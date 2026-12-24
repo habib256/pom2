@@ -34,7 +34,9 @@ bool AdtGuestUdpBackend::open(const AdtEngine::Config& config, std::string& erro
     // whole-file reads: the caller is off `stateMutex`.
     if (!claim_.claim(config.volumes,
                       "the ADTPro Server (Tools > ADTPro Server), for the Apple II in POM2 (network card)", error)) return false;
-    if (engine_.open(config, error, [](const std::string& line) { log().info("ADTPro", line); })) return true;
+    AdtEngine::Config engineConfig = config;
+    engineConfig.datagrams = true;
+    if (engine_.open(engineConfig, error, [](const std::string& line) { log().info("ADTPro", line); })) return true;
     claim_.release();
     return false;
 #endif

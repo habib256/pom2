@@ -873,15 +873,16 @@ void ClockCard::tryLoadDump()
 uint8_t ClockCard::expansionRomRead(uint16_t offset)
 {
     uint8_t v = 0xFF;
-    (void)peekExpansionRom(offset, v);
-    return v;
+    return peekExpansionRom(offset, v) ? v : openBus();
 }
 
 bool ClockCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
 {
     out = (expansionRomLoaded_ && offset < expansionRom_.size())
         ? expansionRom_[offset] : 0xFF;
-    return true;
+    // Past the 1 KB the card decodes, no answer; `out` still holds the dump's
+    // byte, which a session's identity records (SessionSnapshot.cpp).
+    return !expansionRomLoaded_ || offset < 0x400;
 }
 
 // ── Snapshot / rewind ─────────────────────────────────────────────────────

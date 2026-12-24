@@ -98,7 +98,8 @@ dropping its cards and disks.
 - Also since 2026-11-29: POM2's synthetic `printer` card (kind 27, no state:
   it takes every byte at once), VidHD (28), Saturn 128K (29, its 128 KB and
   bank latches), Videx Videoterm (30) and UltraTerm (31, CRTC, control
-  registers, VRAM; firmware and character ROMs embedded), E-Z Color (32, the
+  registers, VRAM, and in blob version 2 a video switch that differs from
+  control 1's bit 6; firmware and character ROMs embedded), E-Z Color (32, the
   TMS9918A with its 16 KB VRAM; the JP2 interrupt jumper in the identity),
   the expansion Super Serial Card (serial identity 2, Apple's EPROM embedded
   when it runs it) and the CFFA3000 rebuilt as itself
@@ -690,7 +691,11 @@ saved one ran). `03` alone, as every session written before wrote it, still
 loads and takes the loading computer's `roms/sc01a.bin`, as it always did;
 any other length, or 512 bytes that are not the SC-01A (CRC), is refused. A
 build older than this refuses the 2- and 513-byte identities ("invalid
-session card identity"). Its MBS2 variant is 3.
+session card identity"). Its MBS2 variant is 3. The state ends on the
+SC-01A's input latch, waiting flag and 32-bit countdown (chip clocks, 720 kHz),
+then, only when it is not zero, the 32-bit remainder of the bus-to-chip clock
+division: 1.3.3 wrote none and refuses it. The first AY's registers are those
+of a socket the card does not fit; 1.3.3 filled them, and they stay silent.
 Six bytes after the two AY records hold the port byte, a pending-commit
 flag and the remaining clocks (u32 little-endian). Restore resumes the
 handshake. The analog filter history and queued samples start fresh.
@@ -1300,7 +1305,9 @@ the latched NMI, the INT line and its data byte, MEMPTR (WZ), a DD/FD
 prefix retired but not yet followed, and whether the last instruction was
 `LD A,I` / `LD A,R` (an INT accepted on the next step clears P/V; bit 6 of
 the blob's flag byte since 2026-12-17 — an older blob reads it as 0, an
-older POM2 refuses a blob with it set; POM2's core models no Q register) —
+older POM2 refuses a blob with it set) and whether it wrote no flag (the Q
+register that SCF / CCF read; bit 7 since 2026-12-24, set only when an SCF or
+CCF next would show it, refused by an older POM2) —
 plus what that blob leaves out, which a rewind can afford to restart and a
 session cannot. Every absolute stamp a card keeps is a CPU cycle, and the
 session restores the CPU counter as saved, so none is rebased. The 64 KB of

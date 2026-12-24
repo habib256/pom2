@@ -9073,6 +9073,16 @@ target_include_directories(test_z80_block_io_flags PRIVATE ${CMAKE_SOURCE_DIR}/s
 add_test(NAME z80_block_io_flags COMMAND test_z80_block_io_flags)
 set_tests_properties(z80_block_io_flags PROPERTIES TIMEOUT 10)
 
+# SCF / CCF and the Q register: vectors and CRCs of raxoft/z80test (a real
+# 48K Spectrum), walked natively — no download.
+add_executable(test_z80_q_flags
+    z80_q_flags_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Z80.cpp
+)
+target_include_directories(test_z80_q_flags PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME z80_q_flags COMMAND test_z80_q_flags)
+set_tests_properties(z80_q_flags PROPERTIES TIMEOUT 15)
+
 # Frank Cringle's zexdoc/zexall exercisers — the exhaustive flag oracle
 # (CRCs captured on real Zilog silicon; zexall covers the undocumented
 # X/Y flags, but not MEMPTR itself: WZ is always $0112 in its harness, so

@@ -806,6 +806,132 @@ void testA2r3()
     CHECK(error.find("capture duration") != std::string::npos);
 }
 
+// [B] A2R 3 reference, RWCP: a capture an index signal started leaves that
+// signal out, so its first entry is a turn. One started `lead` ticks before
+// the index is not: its turn is between two signals.
+void testA2r3IndexStart()
+{
+    const auto revolution = [](uint32_t turn) {
+        std::vector<uint32_t> rev;
+        std::mt19937 rng(77);
+        uint32_t total = 0;
+        while (total < turn - 64 * 4) { rev.push_back(64 * (1 + rng() % 3)); total += rev.back(); }
+        rev.push_back(turn - total);
+        return rev;
+    };
+    uint32_t turn = 3200000;                // 200 ms of 62.5 ns
+    int percent = 260;                      // of a turn captured
+    auto rev = revolution(turn);
+    // The disk's angle 0 (rev[0] starts there) passes at `lead`.
+    const auto convert = [&](uint32_t lead, const std::vector<uint32_t>& signals, Bytes& woz, std::string& note) {
+        Bytes f = {'A', '2', 'R', '3', 0xFF, 0x0A, 0x0D, 0x0A};
+        Bytes info(37, 0);
+        info[0] = info[33] = info[35] = 1;  // 5.25", synchronized
+        chunk(f, "INFO", info);
+        std::vector<uint64_t> marks;        // absolute, from the capture start
+        for (int k = -1; k < 3; ++k) {
+            int64_t at = int64_t(lead) + int64_t(k) * turn;
+            for (uint32_t v : rev) if ((at += v) > 0 && at < int64_t(turn) * percent / 100) marks.push_back(uint64_t(at));
+        }
+        Bytes data;
+        uint64_t before = 0;
+        for (uint64_t at : marks) {
+            uint64_t v = at - before;
+            before = at;
+            while (v >= 255) { data.push_back(255); v -= 255; }
+            data.push_back(uint8_t(v));
+        }
+        Bytes rwcp = {1};
+        put32le(rwcp, 62500);
+        rwcp.resize(16, 0);
+        rwcp.insert(rwcp.end(), {'C', 3, 0, 0, uint8_t(signals.size())});
+        for (uint32_t s : signals) put32le(rwcp, s);
+        put32le(rwcp, uint32_t(data.size()));
+        rwcp.insert(rwcp.end(), data.begin(), data.end());
+        rwcp.push_back('X');
+        chunk(f, "RWCP", rwcp);
+        std::vector<pom2::exchange::Image> images;
+        std::string error;
+        if (!pom2::exchange::convert("Disk.a2r", f, images, note, error) || images.size() != 1) return false;
+        woz = images[0].bytes;
+        return true;
+    };
+    // The track's transitions as angles from the index, in 125 ns ticks.
+    const auto angles = [](const Bytes& woz) {
+        std::vector<uint32_t> d, out;
+        int index = -1;
+        const auto table = pom2::wozphase::find(woz);
+        if (!table || !wozFluxTrack(woz, 0, d, index) || index == 0xFF) return out;
+        const uint32_t period = std::accumulate(d.begin(), d.end(), uint32_t{0});
+        uint32_t at = pom2::wozphase::read(woz.data() + table);
+        for (uint32_t v : d) out.push_back(at = (at + v) % period);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto turnOf = [](const Bytes& woz) {
+        std::vector<uint32_t> d;
+        int index = -1;
+        return wozFluxTrack(woz, 0, d, index) ? std::accumulate(d.begin(), d.end(), uint32_t{0}) : 0u;
+    };
+    Bytes atIndex, woz;
+    std::string note;
+    CHECK(convert(0, {turn, 2 * turn}, atIndex, note));
+    CHECK(turnOf(atIndex) == turn / 2 && note.find("warning") == std::string::npos);
+    const auto want = angles(atIndex);
+    CHECK(want.size() == rev.size());
+    // Junk after a good first signal changes nothing, byte for byte.
+    for (const std::vector<uint32_t>& s : std::vector<std::vector<uint32_t>>{
+            {turn}, {turn, turn}, {turn, 5}, {turn, UINT32_MAX}, {turn, turn + turn * 85 / 100}}) {
+        CHECK(convert(0, s, woz, note));
+        CHECK(woz == atIndex);
+    }
+    // Started off the index: the same turn, and the same angles.
+    for (uint32_t ms : {20u, 50u, 100u, 190u}) {
+        const uint32_t lead = ms * 16000;
+        CHECK(convert(lead, {lead, lead + turn}, woz, note));
+        CHECK(turnOf(woz) == turn / 2);
+        CHECK(angles(woz) == want);
+        CHECK(note.find("warning") == std::string::npos);
+    }
+    // No two signals a turn apart: looped near 300 rpm, no angle, and it says so.
+    const uint32_t lead = 50 * 16000;
+    for (const std::vector<uint32_t>& s : std::vector<std::vector<uint32_t>>{
+            {lead}, {0}, {lead, lead}, {lead + turn, lead}, {lead, UINT32_MAX},
+            {UINT32_MAX, UINT32_MAX}, {lead, lead + 2 * turn},
+            {2 * turn, 3 * turn}}) {        // the second is past the flux
+        CHECK(convert(lead, s, woz, note));
+        CHECK(turnOf(woz) == turn / 2);
+        CHECK(pom2::wozphase::find(woz) == 0);
+        CHECK(note.find("warning: 1 with index signals") != std::string::npos);
+    }
+    // [B] Same reference: a timing capture is 1.25 turns with "a single entry
+    // in the array", the turn as this drive made it, off speed or not.
+    percent = 125;
+    for (int rpm : {280, 285, 288, 300, 315}) {
+        turn = (960000000u / unsigned(rpm)) / 128 * 128;
+        rev = revolution(turn);
+        CHECK(convert(0, {turn}, woz, note));
+        CHECK(turnOf(woz) == turn / 2);
+        CHECK(note.find("warning") == std::string::npos);
+        const auto got = angles(woz);
+        CHECK(got.size() == rev.size());
+        uint32_t at = 0;
+        std::vector<uint32_t> own;
+        for (uint32_t v : rev) own.push_back((at += v / 2) % (turn / 2));
+        std::sort(own.begin(), own.end());
+        CHECK(got == own);
+    }
+    // A lone signal that is the wait for the index, near a turn or not.
+    turn = 3200000;
+    rev = revolution(turn);
+    for (uint32_t ms : {20u, 50u, 100u, 165u, 190u, 193u, 207u, 215u}) {
+        CHECK(convert(ms * 16000, {ms * 16000}, woz, note));
+        CHECK(turnOf(woz) == turn / 2);
+        CHECK(pom2::wozphase::find(woz) == 0);
+        CHECK(note.find("warning: 1 with index signals") != std::string::npos);
+    }
+}
+
 void testHostileInput()
 {
     // A damaged archive is refused with a reason, never read past its end.
@@ -898,6 +1024,7 @@ int main()
     testA2r2();
     testA2rBestCapture();
     testA2r3();
+    testA2r3IndexStart();
     testTrackstar();
     testHostileInput();
     if (g_fail) {

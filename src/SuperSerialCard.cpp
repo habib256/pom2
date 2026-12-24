@@ -70,14 +70,15 @@ constexpr int kInternalDivider[16] = {
 };
 constexpr double kSscXtalHz = 1843200.0;
 
-// MAME `mos6551.cpp:57-64 @ mame0289`: per-cmd[2:3] table of {tx_irq, rts_active, brk}.
-// Only `tx_irq` is consulted in POM2. It drives a real transmit interrupt:
+// Command bits 3-2. [B] Rockwell R6551, Controller Products Databook 1987
+// p. 2-116 (page image), TIC: 00 RTS high, transmitter disabled; 01 RTS low,
+// transmit interrupt enabled; 10 RTS low, disabled; 11 RTS low, disabled,
+// break. (Jan 1981 sheet p. 2: 10 "Enabled"; not followed.) [D] MAME
+// `mos6551.cpp:57-64 @ mame0289`: the same. POM2 uses the interrupt column only:
 // TDRE reads 1 while the host ring has room (0 behind an inactive CTS or a
 // ring a paced peer filled), the write that empties TDR raises it, arming it
 // on an empty transmitter raises it at once, and an idle armed transmitter
-// re-interrupts once a character time (advanceCycles, the R6551's
-// "Continuous Data Transmit"). This comment said until 2026-12-10 that TDRE
-// was pinned high so the IRQ "never fires" — stale. The SSC's chip is a
+// re-interrupts once a character time (advanceCycles). The SSC's chip is a
 // Synertek SY6551 (schematic 050-0045-A): the W65C51N data sheet's "TDRE is
 // always a 1 … Transmitter Interrupts should never be enabled" (March 18,
 // 2024, Bit 4) is that WDC part's erratum and is not cited here.
@@ -959,12 +960,14 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // (setModemLinesTied): the peer going away is silence, not NO CARRIER.
     // An explicit cable decides for itself: only a modem's carrier follows
     // the connection, and every other cable ignores it.
-    // The makers DISAGREE on what else it takes.
-    // DTR on AND IRD clear: [B] WDC W65C51N (March 18, 2024) p. 10, any change
-    // interrupts "unless bit 1 of the Command Register (IRD) is set to a 1";
-    // the same sentence in the Rockwell R6551 and R65C51.
+    // What else it takes depends on the part.
+    // DTR on AND IRD clear: [B] two CMOS parts, WDC W65C51N (March 18, 2024)
+    // p. 10 and Rockwell R65C51 (1987 databook p. 1-99, page image): "unless
+    // bit 1 of the Command Register (IRD) is set to a 1".
     // DTR alone: [B] Synertek SY6551, the SSC's part (1981-1982 Data Catalog
-    // p. 3-174, page image), "Command Register Bit 0 = 1"; [B] Apple IIc TRM
+    // p. 3-174, page image), "Command Register Bit 0 = 1"; [B] GTE G65SC51
+    // (1987 p. 1-59, page image); [B] NMOS Rockwell R6551 (1987 databook
+    // p. 2-114, page image): any change, no exception named; [B] Apple IIc TRM
     // App. E pp. 338-345 (OCR), $0F, IRD set; [C] //c ROM 0, LDA #$0F / TSB
     // $C09A (bank 1 $C5B5, $CE2B); [D] MAME mos6551.cpp:534-555 @ mame0289;
     // [D] CMD's SwiftLink notes: "will always generate an interrupt".
@@ -1038,13 +1041,11 @@ void SuperSerialCard::advanceCycles(int cycles)
         !pom2::HostReplayMute::active())
         servicePrinterReply(cycles);
 
-    // [B] R6551 "Continuous Data Transmit", figure 7: with the transmit
-    // interrupt armed and nothing to send, "IRQ interrupts continue to occur
-    // at the same rate as previously, except no data is transmitted". The
-    // empty transmit register re-interrupts once per character time, so a
-    // driver whose queue ran dry is woken again as soon as it refills it.
-    // ([D] MAME models it by cycling through STATE_START, mos6551.cpp:725-762
-    // @ mame0289; AppleWin raises nothing, and diverges the other way.)
+    // [B] R6551, 1987 databook p. 2-119 (page image), "Transmit Data Register
+    // Not Loaded by Processor", figure 7: "IRQ interrupts continue to occur at
+    // the same rate as previously, except no data is transmitted". So a driver
+    // whose queue ran dry is woken again as soon as it refills it.
+    // ([D] MAME mos6551.cpp:725-762 @ mame0289 does; AppleWin raises nothing.)
     // Not while TDRE reads 0 ([B] R6551 p. 3 "Not Empty"; [D] MAME :735-762
     // raises IRQ_TDRE only as it sets SR_TDRE): a byte held behind an inactive
     // CTS, or a paced peer's full ring (the drain raises it then; 2026-12-22).
@@ -1343,18 +1344,14 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // receiver assembled, so a driver that reads $C0n8 twice (or
                 // reads it without first checking RDRF, which the SSC's own
                 // Pascal firmware protocol allows once a status read has said
-                // a byte is there) gets that byte again. POM2 handed back $00
-                // on the second read, which reads as "the peer sent a NUL".
+                // a byte is there) gets that byte again, not a $00.
                 const uint8_t b = rdrLatch_;
-                // MAME `mos6551.cpp:275-280 @ mame0289` read_rdr: a read of RDR clears
-                // PARITY_ERROR / FRAMING_ERROR / OVERRUN / RDRF in the
-                // STATUS — RDRF here is computed from `rxBuf.empty()` at
-                // read time, so it clears for free; the sticky error flags
-                // need an explicit reset. It does NOT release the IRQ line:
-                // only a status read does (`read_status`, :282-298 @ mame0289, and the
-                // [B] W65C51N data sheet, Mar 2024, p. 10: Interrupt (Bit 7)
-                // "is cleared when the Status Register is read"). POM2 used to drop IRQ_RDRF here too,
-                // under a comment crediting MAME with it (MEMORY-004).
+                // [B] Rockwell R6551, 1987 databook p. 2-114 (page image):
+                // status bits 0-2 "are automatically cleared after a read of
+                // the Receiver Data Register". It does NOT release the IRQ
+                // line: bit 7 "goes to a 0 (is cleared) when the Status
+                // Register is read".
+                // [D] MAME `mos6551.cpp:275-298 @ mame0289`: the same.
                 statusErrors_ &= ~uint8_t{SR_PARITY_ERROR |
                                           SR_FRAMING_ERROR |
                                           SR_OVERRUN};
@@ -1386,6 +1383,9 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // reads STATUS before RDR — so the check runs here, where the
                 // answer is still able to reach it.
                 evaluateRxFraming();
+                // The levels are live. [B] R6551, 1987 databook p. 2-114 (page
+                // image): after a DCD/DSR change they are held until this read,
+                // then a later change interrupts again. Not modelled.
                 const InputLines lines = inputLinesLocked();
                 // TCP buffers TX, so the transmitter is empty the moment a
                 // byte lands — unless CTS is inactive, which parks the byte

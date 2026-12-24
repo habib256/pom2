@@ -71,13 +71,16 @@ public:
 
     /// Nibbles on a SECTOR image's track: what one revolution holds. [B]
     /// Sather, Understanding the Apple II, ch. 9: 300 rpm, so 200 ms, and a
-    /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells (a drive is
-    /// within 1 % or so). POM2 lays 51 194, like most WOZ captures (51 200):
+    /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells. [F] How
+    /// far a Disk II drive is from 300 rpm: no figure with its unit found;
+    /// settled by index-to-index timings on drives. POM2 lays 51 194, like
+    /// most WOZ captures (51 200):
     /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector
     /// track, 5603 and 637 on a 13-sector one ([B] Beneath Apple DOS ch. 3,
-    /// text layer: DOS 3.2.1's own sync bytes are 9 cells, its 341-0010 P6
-    /// could not always see two 0s; POM2's 10 are harmless because its
-    /// 13-sector card reads with the 16-sector P6). The slots from there to
+    /// text layer, and [C] DOS 3.2 INIT $BEE2-$BEF0, a 36-cycle loop:
+    /// its own sync bytes are 9 cells, its 341-0010 P6 could not always see
+    /// two 0s; POM2's 10 are harmless because its 13-sector card reads with
+    /// the 16-sector P6). The slots from there to
     /// kNibblesPerTrack hold $00 and are not on the track. Until 2026-12-13
     /// they held sync bytes and a turn lasted 215 ms: ProDOS's formatter,
     /// which measures the drive, answered "DISK II DRIVE TOO SLOW"
@@ -387,19 +390,19 @@ public:
     /// not go to track k: until 2026-12-03 it REPLACED that track's stream
     /// (a nibble copier or a protection writer stepping to track 2.5 wiped
     /// track 2, and the next sector save refused the disk).
-    /// [B] Shugart SA400 OEM manual 54102-2 (Sep 1978), § 1.1.2 "48 TPI" and
-    ///     § 2.5 p. 4: a "head with straddle erase elements to provide erased
-    ///     areas between data tracks" — the written band is narrower than
-    ///     the pitch, so a half-track write trims the EDGES of k and k+1 and
-    ///     replaces neither. (Read on bitsavers' page images, bug hunt of
-    ///     2026-12-03; that the Disk II mechanism is SA400-family is the
-    ///     usual account, not sourced here.)
+    /// [B] Shugart ES 30172-0 (Aug 1981), head of the SA390/400/400L, § 2.0
+    ///     sheet 4 (page image): a data track 0.0125 in wide between two
+    ///     0.007 in tunnel-erase bands; the pitch is 1/48 = 0.0208 in. So a
+    ///     write at k+1/2 rewrites or erases about 73 % of the width of BOTH
+    ///     neighbours (derived, the bands taken as touching the data).
+    /// [B] Apple, Disk ][ Technical Procedures (1982), Head Radial Adjustment
+    ///     (text layer): the mechanism is SHUGART or ALPS. ALPS head: unknown.
     /// [D] MAME: a .dsk's off-track writes "never reach the file"; Casso
     ///     a1553776 (2026-11-26) stopped replacing the whole track too.
-    /// [F] The written width, so how much of k and k+1 survives, and what a
-    ///     read AT the half track returns afterwards: not in that manual.
-    ///     POM2 keeps both tracks whole and does not keep the half-track
-    ///     data — a sector image cannot hold it; a WOZ can, and does.
+    /// [F] Whether the quarter left still decodes, and what a read AT the
+    ///     half track returns. Settled by: a flux capture after such a write.
+    ///     POM2 keeps both tracks whole, unlike the drive, to protect the
+    ///     image, and drops the half-track data; a WOZ keeps it.
     static bool betweenTracks(int qt) { return (qt & 3) == 2; }
     /// A write refused for that reason: said once per image object, counted
     /// always (a test reads the count).

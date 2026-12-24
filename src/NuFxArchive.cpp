@@ -71,12 +71,14 @@ bool archiveStart(const std::vector<uint8_t>& b, std::size_t& at)
 }
 
 // ── ShrinkIt LZW ──────────────────────────────────────────────────────────
-// [D] NufxLib Lzw.c. ShrinkIt compresses each 4 KiB chunk with RLE, then
-// LZW of 9-12 bit codes, least significant bit first, the code width rising
-// one code EARLY (the width is that of entry+1). LZW/1 starts a fresh table
-// on every chunk and stores a CRC of the padded chunks in the stream; LZW/2
-// carries the table from chunk to chunk, clears it on code $100, and stores
-// each chunk's compressed length.
+// [B] Apple II File Type Note $E0/$8002, thread_format $0002 and $0003:
+// ShrinkIt compresses each 4 KiB chunk (the last padded with zeroes) with
+// RLE, then LZW of 9-12 bit codes, the first $101. LZW/1 clears the table
+// before every chunk and opens with a CRC-16 seeded at zero; LZW/2 clears it
+// on code $100 and on a chunk stored without LZW, and gives each LZW chunk's
+// byte count.
+// [D] NufxLib Lzw.c @ 27bcfcc8: least significant bit first, the code width
+// rising one code EARLY (that of entry+1), the CRC covering the padding.
 
 constexpr uint32_t kClearCode = 0x100;
 constexpr uint32_t kFirstCode = 0x101;
@@ -182,8 +184,9 @@ bool lzwChunk(LzwState& s, bool type2, BitReader& in, std::size_t length,
 
 // [D] NufxLib Nu_ExpandRLE (Lzw.c:1238-1248 @ 27bcfcc8): escape byte, value,
 // count; count + 1 copies, always exactly one 4 KiB chunk out. [B] File Type
-// Note $E0/$8002's prose lists the count before the value; NufxLib, which
-// reads real archives, reads value then count, and so does this.
+// Note $E0/$8002's prose lists the count before the value; a real archive
+// (nulib.com/library/yanksrc.shk, its 11 threads checked by CRC) decodes only
+// as value then count, and so does this.
 bool expandRle(const uint8_t* in, std::size_t size, uint8_t escape, uint8_t (&out)[kChunk],
                std::string& error)
 {
@@ -291,8 +294,9 @@ bool expandLzw(int format, const uint8_t* data, std::size_t size, std::size_t un
                 chunk = lzwOut.data();
             }
         } else {
-            // [D] NufxLib: a chunk stored without LZW resets the table, and
-            //     holds rleLen bytes when RLE'd, else only the bytes written.
+            // A chunk stored without LZW resets the table ([B] the note
+            // above); it holds rleLen bytes when RLE'd, else only the bytes
+            // written ([D] NufxLib).
             const std::size_t inCount = rleUsed ? rleLen : writeLen;
             if (!need(inCount)) { error = "LZW thread ends early"; return false; }
             if (rleUsed) {

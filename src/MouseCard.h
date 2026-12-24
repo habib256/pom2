@@ -32,8 +32,9 @@
 //   PIA Port A      ↔ MCU Port A      (bidirectional, internal pull-ups)
 //   PIA PB4..PB7    ↔ MCU PC0..PC3    (bidirectional)
 //   PIA PB1..PB3    →  EPROM A8..A10  (8 banks of 256-byte slot ROM)
-//   PIA PB0         →  sync latch     (not modelled — used by firmware
-//                                      for read/write pacing)
+//   PIA PB0         ←  sync latch     (an output of the PAL16R4 U2A, pin 17:
+//                                      [B] Apple schematic 050-0101-A, page
+//                                      image; see beamOnSyncLine)
 //   PIA CB1         tied high (10 kΩ pull-up)
 //
 //   MCU PB0/PB1     ←  mouse X direction / X gate   (POM2 labels X0/X1 ;
@@ -67,12 +68,8 @@
 //   * The PAL16R4 sequencer at U2A. It glues E-clock and read/write
 //     strobes into the PIA's chip-select path. We dispatch directly via
 //     the SlotBus → PIA bridge, which is functionally equivalent for
-//     all firmware-visible behaviour.
-//   * PIA Port B bit 0 ("sync latch") — the firmware uses this to
-//     pace its scan loop against the Apple II video timing. We
-//     enable IRQs unconditionally; the firmware's own MCU timer + the
-//     bus's natural pacing keep things synchronised enough for
-//     mouse-driven applications (MousePaint, MouseCalc, etc.) to work.
+//     all firmware-visible behaviour but the sync latch, which
+//     beamOnSyncLine answers by the ROM's contract, not the PAL's logic.
 //   * Mouse motion clamping ranges from `ClampMouse`. The MCU firmware
 //     handles all clamping; POM2 just feeds raw host pixel deltas.
 
@@ -274,6 +271,16 @@ private:
     uint64_t mcuCyclesRun_ = 0;
 
     // ── Internal hooks ────────────────────────────────────────────────
+    /// PB0, the sync latch: true (the pin low) while the beam is on line
+    /// 191, the last visible one, and always on a bus with no beam.
+    /// [C] 341-0270-C $21F-$2D5: on a machine whose $FBB3 is not $06,
+    ///     INITMOUSE clears HGR page 1, stores $01 at $3FD0 and $3FE0 (line
+    ///     191, columns 0 and 16), shows it, and polls PB0 until two reads
+    ///     16 cycles apart are both 0: the 6805's 60 Hz timer starts there,
+    ///     next to VBL. A //e polls $C019 instead.
+    /// [F] What the PAL latches from D0 / D1 (its inputs), so PB0 with any
+    ///     other picture or outside that loop. Settled by: a dump of U2A.
+    bool beamOnSyncLine() const;
     void onPiaPortAOut(uint8_t v);
     void onPiaPortBOut(uint8_t v);
     void onMcuPortWrite(int port);

@@ -152,6 +152,23 @@ void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t va
     const double before = a.cpuSpeedMultiplier(cycleCounter);
     a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
     if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
+    if (unlockWatch_ || addr == 0xC05A) refreshUnlockWatch();
+}
+
+// While a Zip counts its four $5A writes, ANY other write cancels the count
+// (ZipChip.h). flatBus_, which memWrite's fast path already tests, sends every
+// write to memWriteSlow for that moment: nothing is added to the hot path.
+void Memory::refreshUnlockWatch()
+{
+    unlockWatch_ = accel_ && accel_->unlockUnderWay();
+    refreshBusFlags();
+}
+
+void Memory::noteUnlockWrite(uint16_t addr)
+{
+    if (addr >= 0xC000 && addr <= 0xC0FF) return;   // the chip gets it from accelWrite
+    if (accel_) accel_->cancelUnlock();
+    refreshUnlockWatch();
 }
 
 // The socket part and the CPU it puts in the socket (Memory.h). Seating reads
@@ -162,6 +179,7 @@ void Memory::setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a)
     accel_ = a;
     accelOnII_ = a && a->fitsAppleII();
     accelOnIIc_ = a && a->fitsAppleIIc();
+    refreshUnlockWatch();
     syncSocketCpu();
 }
 
@@ -178,8 +196,11 @@ void Memory::syncSocketCpu()
     cpu->setSocketCmos(a && a->runsOwn65C02());
 }
 
-// [D] MAME apple2e.cpp:2224-2232 @ mame0289 — the Zip's $C05E STATEREG-like
-// byte. On a ][ / ][+ bits 4-7 (ALTZP, RAMRD, RAMWRT, 80STORE) read 0: the
+// The Zip's $C05E STATEREG-like byte. [B] ZIP.MANUAL Table 2 (ZipChip.h
+// § Sources): bit 0 ROMRD, 1 RAMBNK, 2 PAGE2, 3 HIRES, 4 80STORE, 5 MWR*,
+// 6 MRD*, 7 ALTZP. [A by report] ZIPTEST test 9 checks each against $C011-
+// $C01D, bits 0-1 inverted. [D] MAME apple2e.cpp:2224-2232 @ mame0289, same.
+// On a ][ / ][+ bits 4-7 (ALTZP, RAMRD, RAMWRT, 80STORE) read 0: the
 // switches do not exist and iieMemMode stays 0 there (softSwitchAccess sends
 // $C001-$C00B writes to the //e handler only under iieMode). Bits 0-1 follow
 // the language card, which POM2's ][ / ][+ always have (MemoryLanguageCard.cpp),

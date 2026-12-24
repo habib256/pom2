@@ -56,8 +56,11 @@ uint8_t Hd6845Crtc::registerRead() const
 {
     // [B] Hitachi HLN062 (1981), HD6845S register descriptions, R12-R17:
     // display start and cursor are readable 14-bit addresses. The light-pen
-    // address is read-only. [D] MAME mc6845.cpp @ mame0289 supplies the
-    // zero returned here for a read of a write-only register.
+    // address is read-only.
+    // [A] Logon System, Amstrad CPC CRTC Compendium V1.11 (08.2026, text
+    // layer) § 21.2.1 p. 250, CRTC 0 (HD6845S or UM6845, which its tests
+    // cannot tell apart): R12-R17 read back, any other register "returns the
+    // value 0", and only 5 bits of the register number count.
     switch (latch_) {
         case 12: case 13: case 14: case 15: case 16: case 17:
             return r_[latch_];
@@ -91,6 +94,10 @@ double Hd6845Crtc::fieldRateHz(double charClockHz) const
     //     The UltraTerm's 80x48 table (R0=122, R4=57, R5=1, R9=7, R8=3) gives
     //     262.5 lines, 59.98 Hz — the NTSC field rate a monitor locks to —
     //     where frameRateHz() gives MAME's 30.1 Hz two-field frame.
+    // [A] The Compendium, CRTC 0: § 19.4.1 p. 203, R5 counts whole lines in
+    //     every mode; § 19.5.2 pp. 206-207, with RN odd the rows alternate
+    //     even and odd rasters, RN/2 a row on average; § 19.6.1, one extra
+    //     line every second field, the 1/2 above.
     // [D] MAME mc6845.cpp:564-666 @ mame0289 calls update_cursor_state once
     //     per vertical cycle, i.e. once per FRAME in this mode; its opt-in
     //     m_interlace_fields (0b45ad90c8, mos8563 only) is the field count.
@@ -130,6 +137,9 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
     // [D] MAME mc6845.cpp:775-803 @ mame0289 toggles every 16/32 frames
     //     (the Motorola MC6845 sheet's Fig. 15 puts "16 or 32 Times Field
     //     Period" on the lit phase alone) — a different chip's drawing.
+    // [B] Videx UltraTerm manual App. C § C.2 p. C.2 (page image): "the cursor
+    //     will blink at 1/16th of the field rate", 1/32nd: a frequency, so
+    //     again the full period.
     // [F] Hitachi's own Fig. 15 note (p. 461), "changed into display or
     //     non-display mode when field period is 16 or 32-time period", can be
     //     read either way, and no HD6845S has been measured. The phase at
@@ -146,7 +156,7 @@ bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
                                int& cursorX) const
 {
     // HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
-    if (!blinkOn) return false;
+    if (!blinkOn || cursorOff()) return false;
     // [B] Hitachi HLN062, HD6845S block diagram: cursor compare uses MA0..MA13.
     const int column = (cursorAddress() + 0x4000 - lineAddr) & 0x3FFF;
     if (column >= horizDisplayed())

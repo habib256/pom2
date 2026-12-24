@@ -416,6 +416,36 @@ int main()
         v.advanceCycles(TMS9918::kCyclesPerFrame / 2);        // past line 82, before F
         CHECK((v.statusRegister() & 0xDF) == 0x48 && "5S, sprite 8: clones count");
     }
+    {   // 5S rises a line before the five sprites are drawn: the chip picks a
+        // line's sprites during the line above ([B] US 4,243,984). Collision
+        // comes with the pixels, once the line itself is done.
+        auto enters = [&vReg](uint8_t y, int count, uint8_t bit) {
+            TMS9918 v;
+            v.setSiliconStrictMode(false);
+            vReg(v, 5, 0x36); vReg(v, 6, 0x03);             // SAT $1B00, sprite patterns $1800
+            for (int i = 0; i < 8; ++i) v.editorPokeVram(uint16_t(0x1808 + i), 0xFF);
+            for (int s = 0; s < count; ++s) {
+                const uint8_t a[4] = { y, uint8_t(bit == 0x20 ? 40 : s * 20), 1, 15 };
+                for (int i = 0; i < 4; ++i) v.editorPokeVram(uint16_t(0x1B00 + 4 * s + i), a[i]);
+            }
+            v.editorPokeVram(uint16_t(0x1B00 + 4 * count), 0xD0);
+            vReg(v, 1, 0xC0);
+            v.advanceCycles(TMS9918::kActiveDisplayCycles + 10);
+            (void)v.readControl();                          // F, 5S, C clear
+            v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kActiveDisplayCycles - 11);
+            CHECK((v.statusRegister() & 0xE0) == 0);
+            for (int c = 0; c < TMS9918::kActiveDisplayCycles; ++c) {   // c: cycle of the new frame
+                v.advanceCycles(1);
+                if (v.statusRegister() & bit)
+                    return c * TMS9918::kTotalScanlines / TMS9918::kCyclesPerFrame;
+            }
+            return -1;
+        };
+        CHECK(enters(99, 5, 0x40) == 100 && "5S as the beam enters the line displayed");
+        CHECK(enters(0xFF, 5, 0x40) == 0 && "line 0: 5S by the start of the picture");
+        CHECK(enters(99, 4, 0x40) == -1 && "four on a line: no 5S");
+        CHECK(enters(99, 2, 0x20) == 101 && "collision: when line 100 is done");
+    }
     {   // A snapshot taken while a data-port write waits for its VRAM slot
         // keeps it: the restored VDP lands the byte (it used to be dropped).
         EzColorCard c;

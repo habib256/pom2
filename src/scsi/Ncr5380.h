@@ -29,8 +29,8 @@ class ScsiBus;
 //  Arbitration completes as soon as the bus is free, since the chip is the
 //  bus's only initiator. In DMA mode the chip asserts DRQ while the target
 //  requests a byte in the phase the target command register specifies, and
-//  a DACK access moves one byte with its REQ/ACK handshake. A request in
-//  another phase raises the interrupt and ends the transfer.
+//  a DACK access moves one byte with its REQ/ACK handshake. A request that
+//  rises in another phase raises the interrupt and ends the transfer.
 //
 
 class Ncr5380
@@ -102,7 +102,8 @@ private:
     bool  IsPhaseMatch       () const;
     uint8_t  GetBusStatus       () const;
     uint8_t  GetBusAndStatus    ();
-    void  CheckPhaseMismatch ();
+    void  WatchReq           ();
+    void  CheckBusy          ();
     void  PulseAck           ();
 
     ScsiBus  & m_bus;
@@ -115,6 +116,7 @@ private:
     bool       m_arbitrating = false;
     bool       m_irq         = false;
     bool       m_busyError   = false;
+    bool       m_lastReq     = false;   // REQ as WatchReq last saw it
     DmaMode    m_dma         = DmaMode::None;
 };
 

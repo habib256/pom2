@@ -39,12 +39,12 @@ namespace {
 // hardware varies with the LSS state, but DOS 3.3 / ProDOS only need
 // average-rate accuracy because they re-sync on every D5-AA prologue.
 constexpr int kCyclesPerNibble  = 32;
-// The head stops at the DRIVE's range, not the image's 35 tracks (MAME
-// `seek_phase_w` clamps at `(m_tracks-1)*4`, 42 tracks for floppy_525_sd);
-// POM2 once parked it at track 34 and re-read it for any seek past. Cap at the last quarter-track POM2 stores (159): every WOZ TMAP slot is
-// reachable (156 left 157-159 unreachable; bug hunt 2026-11-07). [D] MAME
-// floppy.cpp:1080-1081 @ b2a182f0b7 (42 tracks: :1884); [F] the real inner stop, settled by a seek count on a
-// drive. Past a .dsk's data the stream is empty: read-amplifier noise.
+// POM2's own cap, probably further in than a Disk II goes: the last quarter track it
+// stores, so every WOZ TMAP slot is reachable. Past a .dsk's data: noise.
+// [B] Apple, Disk ][ Technical Procedures (1982) p. 3.13 step 15 (page image):
+// at track 34 the head is "almost to its limit"; Shugart SA400 Service Manual
+// 54096-2 p. 8, Fig. 7 (page image) has the same check. [F] The exact stop:
+// settled by a seek count on a drive. [D] MAME floppy.cpp:1080 @ b2a182f0b7: 42.
 constexpr int kQuarterTrackMax  = DiskImage::kQuarterTracks - 1;  // 159 = track 39.75
 
 // Apple's boot PROM (341-0027-A, "P5") and sequencer PROM (341-0028-A,
@@ -762,7 +762,7 @@ void DiskIICard::seekPhaseW(int phases)
     else if (next > cur + 4) next -= 8;
     // Pulled below track 0: the carriage is against its stop, and the pulse
     // is heard — the rattle of a recalibration (FloppySoundSink::bump). Only
-    // that stop: nothing a guest does drives the head against the inner one.
+    // that stop: the inner one is not modelled (kQuarterTrackMax).
     if (next < 0 && sound_) sound_->bump(cpuCycleTotal);
     next = std::clamp(next, 0, kQuarterTrackMax);
     const bool moved = (next != cur);

@@ -51,7 +51,7 @@
 //
 //   • A detection signature. AppleWin `VidHDCard::IORead` (VidHD.cpp:69-79
 //     @ d3c98bae): READS of $Cn00 / $Cn01 / $Cn02 answer $24 $EA $4C — bytes
-//     the real card's firmware carries — and every other device-select
+//     its slot pages carry ([C] firmware 1.15's PSoC image) — and every other device-select
 //     access is an unclaimed read (`IO_Null`, the floating bus).
 //   • Eight registers latched off the motherboard bus, WRITE-ONLY — the card
 //     has no read-back ("VidHD has no support for reading the IIgs video

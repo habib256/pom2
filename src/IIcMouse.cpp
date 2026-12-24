@@ -31,6 +31,8 @@ void IIcMouse::setHostMouse(uint8_t x, uint8_t y, bool button)
 
 void IIcMouse::onReset()
 {
+    // [B] IIc Technical Reference (1986) p. 189 (page image): reset "selects
+    // the rising edge of X0 and Y0 ... and masks out all mouse interrupts".
     enabled_ = xEdge_ = yEdge_ = false;
     x0_ = y0_ = x1_ = y1_ = xIrq_ = yIrq_ = false;
     countX_ = countY_ = phase_ = 0;
@@ -41,11 +43,19 @@ void IIcMouse::onReset()
 bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
                              uint8_t bus, uint8_t& out)
 {
+    // [C] //c ROM (32 KB rev 0, bank 1) $C13B-$C150: LDA $C015 / ORA $C017,
+    // then BIT $C015 and BIT $C017: the flags survive a read; $C18E, STA
+    // $C048, ends the handler. [B] IIc Technical Reference (1986) p. 189
+    // (page image) calls $C015 "Reset mouse X0 interrupt flag"; read
+    // literally, that ROM would not work.
     // [D] MAME apple2e.cpp @ mame0289: c000_iic_r (:2240-2296), do_io
     // (:1807-1849, $C048 at :1924): the axis latches survive IRQ acknowledge;
     // $C048 clears both latches. $C015/$C017 release the shared IRQ only.
     out = bus;
-    if (low == 0x48) { xIrq_ = yIrq_ = false; assertIrq(false); return true; }
+    // [B] IIc Technical Reference (1986) p. 354 (page image): "reading or
+    // writing any address from $C048 through $C04F resets both the X and Y
+    // mouse interrupts"; drawing SK3518-00 sheet 2 decodes C04X and A3 only.
+    if (low >= 0x48 && low <= 0x4F) { xIrq_ = yIrq_ = false; assertIrq(false); return true; }
     if (low >= 0x58 && low <= 0x5F && !ioudis) {
         switch (low) {
         case 0x58: enabled_ = false; break;
@@ -63,6 +73,14 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     switch (low) {
     case 0x15: bit = xIrq_; assertIrq(false); break;
     case 0x17: bit = yIrq_; assertIrq(false); break;
+    // $C040 (and $C041, Memory.cpp): 1 = enabled. [B] Apple drawing
+    // SK3518-00 (IOU emulator, preliminary, 2/7/83) sheet 2 (page image): S9
+    // puts AN0 / AN1 on MD7 uninverted, and they are the D inputs of the
+    // XINT-YINT / VBLINT latches. [B] Preliminary TRM, Dec. 1983, p. 9-7
+    // (page image): $C058 "(off)", $C059 "(on)"; [D] MAME, the same.
+    // Against: [B] IIc Technical Reference (1986) pp. 189-190 (page images),
+    // "(1 = mask on)", $C058 being "Disable (mask)". [F] The production
+    // IOU: a read of both on a real //c.
     case 0x40: bit = enabled_; break;
     case 0x42: bit = xEdge_; break;
     case 0x43: bit = yEdge_; break;
@@ -95,8 +113,13 @@ void IIcMouse::advanceCycles(int cycles)
 void IIcMouse::step()
 {
     // [D] MAME apple2e.cpp update_iic_mouse (:2650-2762 @ mame0289). Each pending step
-    // toggles X0/Y0. X1/Y1 encode direction with opposite Y polarity;
-    // only the selected X0/Y0 edge raises the shared mouse interrupt.
+    // toggles X0/Y0; only the selected edge raises the shared interrupt.
+    // [B] IIc Technical Reference (1986) p. 283 and Fig. 11-35 (page image):
+    // X1/Y1 lag X0/Y0 by a quarter wave, so for one direction of travel they
+    // read one level at a rising edge and the other at a falling edge.
+    // [C] Which level: //c ROM $C143-$C187, on rising edges, X1 = 1
+    // increments X and Y1 = 1 decrements Y. ([B] p. 284 says "0 (indicating
+    // a movement to the right)"; the ROM is what moves the cursor.)
     //
     // Back-pressure: while an axis' interrupt latch is still pending, that
     // axis holds its next transition. One transition per scanline (65
@@ -124,13 +147,13 @@ void IIcMouse::step()
     const bool stale = releasedFor_ >= kStaleLatchLines;
     bool irq = false;
     if (countX_ && !(enabled_ && xIrq_ && !stale)) {
-        x1_ = countX_ > 0;
+        x1_ = (countX_ > 0) != x0_;    // x0_ still the level before the edge
         countX_ += countX_ > 0 ? -1 : 1;
         if (enabled_ && x0_ == xEdge_) { xIrq_ = true; irq = true; }
         x0_ = !x0_;
     }
     if (countY_ && !(enabled_ && yIrq_ && !stale)) {
-        y1_ = countY_ < 0;
+        y1_ = (countY_ < 0) != y0_;
         countY_ += countY_ > 0 ? -1 : 1;
         if (enabled_ && y0_ == yEdge_) { yIrq_ = true; irq = true; }
         y0_ = !y0_;

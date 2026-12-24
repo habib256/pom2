@@ -193,6 +193,68 @@ static bool testKeyboardBoundaries()
         check(keyboard.readLatch() == ('X' | 0x80), "the held key's own character repeats");
     }
     {
+        // Two keys, one encoder (Keyboard.h § Auto-repeat): the repeat ends
+        // when the last typed key comes up, and strikes the last code.
+        const auto strikes = [](pom2::Keyboard& k, uint64_t at) {
+            k.clearStrobe();
+            k.serviceRepeat(at);
+            const uint8_t v = k.readLatch();
+            return (v & 0x80) != 0 ? v & 0x7F : 0;
+        };
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('A');
+        keyboard.stampRepeat(0, 100, 3);
+        keyboard.setKeyHeld(8, true);
+        keyboard.queueKey('B');
+        keyboard.stampRepeat(100, 100, 3);
+        keyboard.setKeyHeld(8, false);
+        check(strikes(keyboard, 4799) == 0 && strikes(keyboard, 4800) == 'B',
+              "A held, B tapped: B repeats after its own delay");
+        keyboard.queueKey('Q', pom2::KeySource::Injected);
+        check(strikes(keyboard, 5200) == 'B', "an on-screen key does not take over the repeat");
+        keyboard.pasteText("P", 1, false);
+        check(strikes(keyboard, 5600) == 'P' && strikes(keyboard, 6000) == 'B',
+              "nor does pasted text, delivered first");
+        keyboard.setKeyHeld(7, false);
+        check(!keyboard.repeatArmed() && strikes(keyboard, 6400) == 0,
+              "the last key up ends the repeat");
+
+        // B down and up within one slice, before its press is stamped.
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('A');
+        keyboard.stampRepeat(8000, 100, 3);
+        keyboard.setKeyHeld(8, true);
+        keyboard.queueKey('B');
+        keyboard.setKeyHeld(8, false);
+        keyboard.stampRepeat(8000, 100, 3);
+        check(strikes(keyboard, 12800) == 'B', "the same for a tap shorter than a CPU slice");
+        keyboard.releaseHeldKeys();
+        check(strikes(keyboard, 20000) == 0, "losing the window's focus ends the repeat");
+
+        // A host key that typed nothing is not an Apple key: it keeps nothing going.
+        pom2::Keyboard dead;
+        dead.setKeyHeld(9, true);
+        dead.setKeyHeld(8, true);
+        dead.queueKey('B');
+        dead.stampRepeat(0, 100, 3);
+        dead.setKeyHeld(8, false);
+        check(!dead.repeatArmed() && strikes(dead, 4800) == 0,
+              "a held key that typed nothing does not keep the repeat going");
+
+        // A ][ / ][+ (no delay edge) never repeats.
+        pom2::Keyboard plus;
+        plus.setKeyHeld(7, true);
+        plus.queueKey('A');
+        plus.stampRepeat(0, 100, 0);
+        plus.setKeyHeld(8, true);
+        plus.queueKey('B');
+        plus.stampRepeat(100, 100, 0);
+        plus.setKeyHeld(8, false);
+        check(!plus.repeatArmed() && !plus.repeatStampDue() && strikes(plus, 9600) == 0,
+              "a ][+ repeats neither key");
+    }
+    {
         pom2::Keyboard keyboard;
         keyboard.pasteText("\rA", 2, false);
         const bool returned = keyboard.readLatch() == ('\r' | 0x80);

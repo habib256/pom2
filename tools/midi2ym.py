@@ -100,7 +100,7 @@ CLOCKS = {
 }
 
 # [A] AY-3-8912 DAC, Westcott 2001, as src/AyPsgSynth.h holds it (0..1).
-VOLUME_TABLE = (0.0, 0.0105, 0.0154, 0.0223, 0.0321, 0.0468, 0.0635, 0.1061,
+VOLUME_TABLE = (0.0, 0.0105, 0.0154, 0.0216, 0.0314, 0.0461, 0.0635, 0.1061,
                 0.1319, 0.2164, 0.2974, 0.3909, 0.5128, 0.6371, 0.8186, 1.0)
 VOLUME_DB = [None] + [20.0 * math.log10(v) for v in VOLUME_TABLE[1:]]
 

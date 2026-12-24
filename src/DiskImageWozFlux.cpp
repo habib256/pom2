@@ -278,8 +278,10 @@ bool DiskImage::growWozFluxSlot(int qt, size_t bytesNeeded)
     const size_t fluxBlock = read16(infoData + 46);
     if (fluxBlock != 0 && fluxBlock * 512 >= insertAt)
         write16(infoData + 46, fluxBlock + blocks);
-    const size_t largest = read16(infoData + 48);
-    if (blocks > largest) write16(infoData + 48, blocks);
+    // [B] WOZ 2.1 reference, INFO +44 Largest Track: "a buffer with a size safe
+    // for all tracks"; +48 Largest Flux Track, the same for the flux ones.
+    for (const size_t field : {size_t{44}, size_t{48}})
+        if (blocks > read16(infoData + field)) write16(infoData + field, blocks);
     for (int a = 0; a < kQuarterTracks; ++a) {
         if (wozQtByteOff[a] >= insertAt && wozQtByteLen[a] != 0)
             wozQtByteOff[a] += extra;

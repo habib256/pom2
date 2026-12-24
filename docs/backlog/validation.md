@@ -138,9 +138,10 @@ what would settle it ([audit § 5](../audits/bug-hunt-2026-12-04.md)).
 
 Needs a real machine:
 
-- the **written width of a half-track write** on a sector image (the SA400
-  manual gives the straddle-erase geometry, not what a neighbouring track
-  reads back);
+- **what is left after a half-track write**: the width is documented (Shugart
+  ES 30172-0: about 73 % of each neighbour's is rewritten or erased; see
+  `DiskImage::betweenTracks`), not whether the rest of a neighbour still
+  decodes, nor what the half track itself reads back;
 - the **//c's own drive with no disk** — what the write-protect sense
   reads (the Disk II card case is settled: AppleWin issue #1433);
 - the **write-protect latch with the motor off**;

@@ -823,11 +823,11 @@ uint8_t SmartPortCard::statusByte() const
 }
 
 // A swap under a restored machine (pom2::mountSessionDrive) while the
-// guest was part-way through a block. [F] What a UniDisk does when its disk
-// is pulled mid-transfer is not measured; POM2 chooses the failure a driver
-// can see — $C0n4 bit 0, so the ROM returns carry-set ($27) — over either
-// the old disk's bytes or the new disk's. Settled by: a real drive, a
-// READ BLOCK in a loop, the disk ejected by hand.
+// guest was part-way through a block. [A] robertrico/a2m2053_controller
+// @ 9eb1d0f7, docs/build_log/m9.md: a real UniDisk 3.5 ejected mid-transfer
+// gives the Apple an error, and the next disk works. So $C0n4 bit 0: the ROM
+// returns carry-set ($27). [F] Which code the real drive gives: not recorded
+// there. Settled by: the same eject with the call's result printed.
 int SmartPortCard::transferInFlight(int bay) const
 {
     if (bay < 0 || bay >= static_cast<int>(kMaxUnits)) return 0;

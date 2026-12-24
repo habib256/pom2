@@ -261,8 +261,9 @@ void M6502::Abs(void)
 // on an Apple II the un-fixed address can be a soft switch, so
 // `STA $C030,X` clicks the speaker TWICE on a ][ / ][+ / unenhanced //e and
 // a page-crossing `LDA $C0F0,X` touches $C030 on its way (bug hunt #8).
-// The 65C02 differs, see cmosIndexedWriteDummyRead below. Cycle counts were
-// already right, which is why no timing test could see it.
+// [B] MCS6500 Hardware Manual (Jan. 1976, page images) has both readings: "ADH: BAH"
+// for STA (zp),Y (A.3.6), "BAH + C", the corrected page, for STA/INC abs,X
+// (A.3.4, A.4.4). The traces decide. 65C02: cmosIndexedWriteDummyRead below.
 void M6502::nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always)
 {
     if (cpuMode == CpuMode::CMOS) return;
@@ -1448,15 +1449,14 @@ void M6502::WAI(void)
     // WDC `WAI` suspends the CPU until an IRQ or NMI is asserted, and wakes
     // even when I=1: then execution goes on at PC+1 WITHOUT the vector.
     // [B] WDC W65C816S data sheet (2024-03-13) § 7.13 p. 52, the sibling
-    // part's WAI: with I set "the IRQB interrupt will cause the next
-    // instruction (following the WAI instruction) to be executed without
-    // going to the IRQB interrupt handler" (the W65C02S sheet is silent).
-    // [D] MAME `ow65c02.lst:875-881` @ mame0289, `wai_imp`: the same.
+    // part's WAI: with I set the IRQ "will cause the next instruction
+    // (following the WAI instruction) to be executed without going to the
+    // IRQB interrupt handler". [D] MAME `ow65c02.lst:875-881` @ mame0289: same.
     // PC already points past WAI; step()'s halted branch lifts the latch on
-    // NMI or an IRQ source and falls into the normal interrupt poll. (It
-    // used to fall through after three cycles, into the code after WAI.)
-    // 3 cycles total (MAME `ow65c02.lst` WAI: fetch + 2 internal) — the
-    // fetch already seeded 1.
+    // NMI or an IRQ source and falls into the normal interrupt poll.
+    // [A] gfoot, 6502Decoder issue #10 (2023-08-30), logic-analyser captures of a
+    // 65C02 with WAI: with /IRQ already low "WAI finishes in three cycles"; a
+    // masked IRQ and an NMI both end it. The fetch already seeded 1.
     halted   = true;
     waiting_ = true;
     cycles += 2;
@@ -1464,10 +1464,10 @@ void M6502::WAI(void)
 
 void M6502::STP(void)
 {
-    // WDC `STP` ($DB) halts the CPU until a RESET. Per MAME
-    // `ow65c02.lst:784-787` @ mame0289 (stp_imp) this is a `for(;;) { eat_all_cycles; }`
-    // loop inside the dispatch handler — only `reset_c` (RESET line)
-    // can break out. NMI does **not** wake STP (unlike WAI).
+    // WDC `STP` ($DB) halts the CPU until a RESET. [A] gfoot, 6502Decoder issue
+    // #10 (2023-08-30), logic-analyser captures: it "just stops ... until the
+    // next reset". [D] MAME `ow65c02.lst:784-787` @ mame0289 (stp_imp): only
+    // the RESET line breaks out. NMI does **not** wake STP (unlike WAI).
     //
     // POM2 can't run a forever loop inside one instruction (we're
     // cooperative-stepping), so we set a sticky `halted` flag.

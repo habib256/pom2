@@ -83,6 +83,12 @@ public:
         /// cross; a real Apple II's cleared the emulated machine's history at
         /// every block (bug hunt 2026-12-09).
         bool peerIsEmulated = true;
+        /// The replies leave as UDP datagrams (the Ethernet client), not as a
+        /// byte stream. [C] That client reads one byte a datagram and takes a
+        /// nibble track's verdict from the same buffer, so it can never see
+        /// "read the track again" (GETREPLY2, ethproto.asm:81-102 @ ADTPro
+        /// 3580637b): the engine must not ask.
+        bool datagrams = false;
     };
 
     /// What the window shows.

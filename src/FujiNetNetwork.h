@@ -55,8 +55,12 @@ enum : uint8_t {
 
 /// `N:` STATUS error bytes, as FujiNetNetDevice already reports them.
 /// 1 = success, 144 = general failure, 170 = not found (the guest reads that
-/// last one as "no such host").
+/// last one as "no such host"). 136 = end of file: all read, no error.
+/// [C] fujinet-firmware lib/network-protocol/HTTP.cpp:443-444 @ 4597d3f9 and
+/// status_error_codes.h:15. A guest's read loop needs it: fujinet-lib's
+/// network_read_nb() polls until bytes come or the error is above 1.
 constexpr uint8_t kNetErrSuccess      = 1;
+constexpr uint8_t kNetErrEndOfFile    = 136;
 constexpr uint8_t kNetErrGeneral      = 144;
 constexpr uint8_t kNetErrFileNotFound = 170;
 

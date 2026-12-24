@@ -168,7 +168,12 @@ public:
         pom2::noteHostIo();
         heldKeys_.set(token, down);
         if (down) { pressToken_ = token; pressCodeValid_ = false; }
-        else if (token == repeatToken_) disarmRepeat();
+        else if (typedKeys_.test(token)) {
+            // Not a repeat's end while another typed key is down (the
+            // encoder's side, § Auto-repeat below).
+            typedKeys_.reset(token);
+            if (typedKeys_.none()) disarmRepeat();
+        }
     }
     void releaseHeldKeys() {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -196,13 +201,19 @@ public:
     //        display vertical scan rate". So: the first repeat on the
     //        THIRD rising edge of a 16-frame clock after the press (32 to 48
     //        frames, by the press's phase), then one every 4 frames.
-    //        [F] Which edge: the third is the only count that gives Sather's
-    //        32-48. The edges' phase: [B] Sather p. 3-17 (page image)
+    //        [B] Which edge: Apple drawing SK3518-00 (the IOU's TTL emulator,
+    //        preliminary, 2/7/83) sheet 2 (page image): three flip-flops in
+    //        series, clocked once per 16 frames, so the third. It takes the
+    //        15 Hz strobe from the rise of F1, two frames after that clock;
+    //        Sather's Fig. 3.8 p. 3-14 (page image) puts it on the clock's own
+    //        phase, as here. Two drawings, no measurement.
+    //        The edges' phase: [B] Sather p. 3-17 (page image)
     //        — "the flashing text, power-up reset, and auto repeat
     //        functions always toggle just after a video scanner
     //        overflow", and (his deduction) "the video scanner presets to
     //        000000000/0000000 at power-up", which supports frame 0 =
-    //        power-on; the flash counter's own power-up value is [F].
+    //        power-on; the flash counter's own power-up value is [F] (SK3518-00
+    //        sheet 1 gives its two stages no clear).
     //        Settled by: a scope on AUTOSTRB of a real //e. On a
     //        PAL //e the same counts give 640-960 ms and 12.5 Hz: [B] Sather
     //        p. 3-19 (page image), "durations will be about 1.2 times longer
@@ -212,7 +223,7 @@ public:
     //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed., 1985)
     //        p. 239, Fig. 11-17 (text layer; p. 255 in the 1987
     //        Addison-Wesley printing, page image), and 2nd ed. Fig. 11-26
-    //        p. 355 (text layer): "0.8 to 1.07 seconds" before
+    //        p. 355 (page image): "0.8 to 1.07 seconds" before
     //        the IOU strobes on its own — 48-64 frames, the FOURTH edge.
     //        Rate not stated by Apple: [B] G. Little, *Inside the Apple
     //        //c* (Brady 1985) p. 168 — "about 900 milliseconds", then "15
@@ -224,6 +235,15 @@ public:
     //        makes it is not on that page); 15 Hz on the later AY-5-3600 board, [B] Sather,
     //        *Understanding the Apple II* p. 7-17). POM2 has no REPT key.
     //
+    //   Two keys: a release ends the repeat only when no key is left down.
+    //        [B] SK3518-00 sheet 2 and Sather Fig. 3.8 (page images): only AKD
+    //        low or a new key strobe clears the delay; Sather p. 7-12 (text
+    //        layer): AKD "stays high until all matrix keys are released", and
+    //        p. 7-13, from the AY-5-3600 sheet, "The code of the last key
+    //        encoded remains in the output data buffer". So A held and B tapped
+    //        repeats B. Only keys that typed a character count (typedKeys_): a
+    //        host key with no Apple counterpart closes no switch.
+    //
     // The press is stamped at the first CPU slice after it (stampRepeat,
     // EmulationController::runCpuSlice) — a recorded press is applied at a
     // slice start, so a playback stamps the recorded cycle — and repeats are
@@ -234,14 +254,14 @@ public:
     // not in any snapshot.
     bool repeatStampDue() const { return repeatStampDue_.load(std::memory_order_relaxed); }
     bool repeatArmed() const { return repeatArmed_.load(std::memory_order_relaxed); }
-    /// A held key's auto-repeat is armed or about to be (its key still down).
+    /// A held key's auto-repeat is armed or about to be (a typed key still down).
     /// Not in appendSdkState: a recording refuses to START then
     /// (EmulationController::inputRecordingRefusalLocked).
     bool repeatingHeldKey() const {
         std::lock_guard<std::mutex> lk(mtx_);
         return (repeatArmed_.load(std::memory_order_relaxed) ||
                 repeatStampDue_.load(std::memory_order_relaxed)) &&
-               repeatToken_ < heldKeys_.size() && heldKeys_.test(repeatToken_);
+               typedKeys_.any();
     }
     /// `delayEdges`: 0 = no auto-repeat; else the 16-frame edge that starts it.
     void stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdges);
@@ -350,7 +370,7 @@ public:
         keyReady_ = held;
         disarmRepeat();
         if (held) {
-            repeatToken_ = pressToken_;
+            typedKeys_.set(pressToken_);
             repeatCode_ = pressCode_;
             repeatStampDue_.store(true, std::memory_order_relaxed);
         }
@@ -362,7 +382,7 @@ private:
     void disarmRepeat() {
         repeatArmed_.store(false, std::memory_order_relaxed);
         repeatStampDue_.store(false, std::memory_order_relaxed);
-        repeatToken_ = kNoRepeatToken;
+        typedKeys_.reset();
     }
     // Shared body of pasteText / pasteKeyStream. `mtx_` held by the caller.
     std::size_t pushChars(const char* data, std::size_t length,
@@ -396,11 +416,13 @@ private:
     bool                 pressCodeValid_ = false;
     // pasteKeyStream's persistent "saw a CR" state — see its declaration.
     bool                 streamPrevCR_ = false;
-    // Auto-repeat (see stampRepeat). The key and its character under `mtx_`;
+    // Auto-repeat (see stampRepeat). The keys and the character under `mtx_`;
     // the two flags are atomics so the slice start and the $C000 poll test
     // them without the lock.
-    static constexpr uint16_t kNoRepeatToken = 0xFFFF;
-    uint16_t             repeatToken_ = kNoRepeatToken;
+    // The held keys that typed a character: a subset of heldKeys_, empty
+    // whenever no repeat is armed or due (disarmRepeat), so a recording that
+    // may start then has nothing hidden here to miss.
+    std::bitset<512>     typedKeys_;
     uint8_t              repeatCode_  = 0;
     uint64_t             repeatNext_  = 0;   // beam cycle of the next repeat
     uint64_t             repeatPeriod_ = 0;

@@ -17,6 +17,7 @@ uint8_t Ncr5380::ReadRegister (int reg)
     constexpr uint8_t  kTcrMask     = 0x0F;
     uint8_t            value        = 0;
 
+    WatchReq();
     UpdateArbitration();
 
     switch (reg & kRegisterMask)
@@ -67,6 +68,8 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
     constexpr uint8_t  kIcrWritable = 0x9F;
     constexpr uint8_t  kTcrMask     = 0x0F;
 
+    WatchReq();   // an edge before this write is judged by the old registers
+
     switch (reg & kRegisterMask)
     {
         case 0:
@@ -92,6 +95,9 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
             break;
 
         case 2:
+            // [B] NCR SP-1051 p. 14 (page image): "BSY must be active in order
+            // to set the DMA Mode bit". Not modelled: the bit is taken as
+            // written. [C] 341-0437-A sets it only with a target selected.
             m_mode = value;
 
             if ((m_mode & kModeArbitrate) == 0)
@@ -180,7 +186,7 @@ bool Ncr5380::IsDrq()
 {
     bool  isDmaMode = (m_mode & kModeDma) != 0;
 
-    CheckPhaseMismatch();
+    WatchReq();
 
     return m_dma != DmaMode::None && isDmaMode && m_bus.IsReq() && IsPhaseMatch();
 }
@@ -228,6 +234,7 @@ void Ncr5380::Drive()
     lines.rst       = (m_icr & kIcrAssertRst)  != 0;
 
     m_bus.SetInitiatorLines (lines);
+    WatchReq();
 }
 
 //
@@ -290,6 +297,7 @@ uint8_t Ncr5380::GetBusAndStatus()
 {
     uint8_t  value = 0;
 
+    CheckBusy();
     value |= IsDrq()          ? kBsrDrq        : 0;
     value |= m_irq            ? kBsrIrq        : 0;
     value |= IsPhaseMatch()   ? kBsrPhaseMatch : 0;
@@ -301,25 +309,42 @@ uint8_t Ncr5380::GetBusAndStatus()
 }
 
 //
-//  CheckPhaseMismatch
+//  WatchReq
 //
-//  A target that requests in a phase other than the one the transfer is for
-//  raises the interrupt, and the transfer ends. With MONITOR BUSY set, a
-//  target that lets go of BSY is a busy error.
+//  Every access and every change of the lines passes here, so each rise of
+//  REQ is seen once.
+//  [B] NCR SP-1051 § 8.5, p. 22 (page image): "If the DMA MODE bit (port 2,
+//  bit 1) is active and a phase mismatch occurs when REQ (pin 20) transitions
+//  from false to true, an interrupt (IRQ) is generated." No start register is
+//  needed, and a request already up when the bit is set is not an edge.
+//
+
+void Ncr5380::WatchReq()
+{
+    const bool  isReq  = m_bus.IsReq();
+    const bool  isEdge = isReq && !m_lastReq;
+
+    m_lastReq = isReq;
+
+    if (isEdge && (m_mode & kModeDma) != 0 && !IsPhaseMatch())
+    {
+        m_irq = true;
+        m_dma = DmaMode::None;
+    }
+}
+
+//
+//  CheckBusy
+//
+//  With MONITOR BUSY set, a target that lets go of BSY is a busy error.
 //  [B] NCR SP-1051 pp. 13 and 16 (text layer): that loss of BSY also resets
 //  the lower six bits of the Initiator Command Register and the DMA MODE
 //  bit; not modelled. [C] 341-0437-A never sets MONITOR BUSY.
 //
 
-void Ncr5380::CheckPhaseMismatch()
+void Ncr5380::CheckBusy()
 {
     bool  isMonitoring = (m_mode & kModeMonitorBsy) != 0;
-
-    if (m_dma != DmaMode::None && m_bus.IsReq() && !IsPhaseMatch())
-    {
-        m_irq = true;
-        m_dma = DmaMode::None;
-    }
 
     if (isMonitoring && !m_bus.IsBsy())
     {
@@ -346,6 +371,7 @@ void Ncr5380::PulseAck()
     lines.ack       = true;
 
     m_bus.SetInitiatorLines (lines);
+    WatchReq();
 
     lines.ack = false;
     m_bus.SetInitiatorLines (lines);

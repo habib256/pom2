@@ -1246,20 +1246,29 @@ void AdtEngine::sendGetPacketLocked()
 
 void AdtEngine::ackLocked(const std::vector<uint8_t>& payload)
 {
-    // [D] `sendPacketWide`: ACK whose block is the one after the packet;
-    // NAK or a wrong block, send it again (3 times at most); CAN, stop. [B]
-    // protocolwide.apt:136-148 @ v_2_1_0: $06 ACK / $15 NAK + the block
-    // number. The 3 is the server's alone (D).
+    // [B] protocolwide.apt:136-148 @ v_2_1_0: $06 ACK / $15 NAK + the block
+    // number. [C] That number is the block the client WANTS, on a NAK too: it
+    // moves only after a good packet, and what comes is stored unchecked
+    // (serproto.asm:363-410, 485-493 and ethproto.asm:521-562 @ 3580637b). So
+    // the block after the packet means "it arrived", even on a NAK: the ACK
+    // was lost and the client timed out. [D] `sendPacketWide`
+    // (CommsThread.java:2241-2254) sends the old packet again there, which the
+    // client writes over the next blocks; a deliberate difference. Any other
+    // number: again, 3 times at most ([D], the server's alone). CAN stops.
     const uint8_t type = payload.empty() ? kCan : payload[0];
     const uint32_t block = payload.size() >= 3 ? (payload[1] | (static_cast<uint32_t>(payload[2]) << 8)) : 0;
     switch (ctx_) {
     case Context::GetStartAck:
-        if (type != kAck) { cancelLocked("the Apple II declined the disk"); return; }
+        // A NAK for block 0 is the first ACK, lost, asked for again.
+        if (type != kAck && !(type == kNak && block == 0 && payload.size() >= 3)) {
+            cancelLocked("the Apple II declined the disk");
+            return;
+        }
         ctx_ = Context::GetAck;
         sendGetPacketLocked();
         return;
     case Context::GetAck:
-        if (type == kAck && block == next_ + sending_) {
+        if ((type == kAck || type == kNak) && block == next_ + sending_) {
             next_ += sending_;
             fortyCount_ += sending_;
             if (fortyCount_ >= kClientBufferBlocks) fortyCount_ = 0;
@@ -1451,7 +1460,9 @@ void AdtEngine::dataPacketLocked()
         }
         if (trackBytes_.size() < adt::kNibbleCaptureBytes) return;
         // [D] `receiveNibbleDiskWide`: analyse; under 0.9, ask for the track
-        // again (ENQ) and keep the better of the two reads.
+        // again (ENQ) and keep the better of the two reads. Not of an
+        // Ethernet client (Config::datagrams): it went on to the next track,
+        // which was taken for the second read, and the whole copy was lost.
         const adt::NibbleTrack t = adt::analyzeNibbleCapture(trackBytes_);
         trackBytes_.clear();
         if (t.accuracy > bestAccuracy_) {
@@ -1459,7 +1470,7 @@ void AdtEngine::dataPacketLocked()
             bestTrack_ = t.track;
             bestFound_ = t.foundLength != 0;
         }
-        if (!trackRetry_ && t.accuracy < 0.9) {
+        if (!config_.datagrams && !trackRetry_ && t.accuracy < 0.9) {
             trackRetry_ = true;
             sendByteLocked(kEnq);
             // The client still waits for the ENQ, which it took for a refusal

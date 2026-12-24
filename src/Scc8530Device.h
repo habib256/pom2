@@ -337,6 +337,10 @@ private:
         uint8_t txShiftData = 0;
         int txHalfBits = 0;     ///< half-bit periods left in the frame
         uint64_t txAcc = 0;     ///< PCLK accumulator for the half-bit clock
+        /// SDLC (datasheet, not MAME): the shifter holds the CRC of `txFrame`
+        /// (16 bit times); RR0 D2 reads 0, and the frame's delivery and the
+        /// transmit interrupt wait for its end.
+        bool txSendingCrc = false;
 
         // Baud-rate generator Zero Count timer — MAME `m_baudtimer`.
         unsigned brgTimerRate = 0;
@@ -382,6 +386,8 @@ private:
     uint8_t modifyVector(uint8_t vec, int index, uint8_t src) const; ///< :679 @ mame0289
     static int extIntPriority(int type);              ///< z80scc.cpp:714 @ mame0289
     void triggerInterrupt(int index, int type);       ///< z80scc.cpp:733 @ mame0289
+    /// The source behind priority slot `k`, as the vector reports it.
+    int  pendingSource(int k) const;
     int  updateExtInt(int index);                     ///< z80scc.cpp:793 @ mame0289
 
     // ─── Channel helpers (z80scc_channel::) ──────────────────────────────

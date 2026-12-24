@@ -67,16 +67,24 @@
 //
 // Reads while UNLOCKED (apple2e.cpp:2186-2233): $C058 = $C0, $C059 = $20,
 // $C05A = $C05D = $C05F = $00, $C05B = status (bit 7 PH0/1024 tap, bit 5
-// paddle delay on, bit 4 Zip disabled, bit 3 delay active, bits 0-1 cache
+// LC caching disabled, bit 4 Zip disabled, bit 3 delay active, bits 0-1 cache
 // size = 64 KB; bit 6 "cache updated by data read" reads 0, no cache is
 // modelled), $C05C = the slot/speaker mask, $C05E = a STATEREG-like
 // paging summary. The annunciator side effect of the read is SKIPPED when
 // unlocked AND fast ("executes from cache", which MAME approximates by
 // m_accel_fast; :2186-2195). Locked, $C058-$C05F are plain annunciators.
-// $C05D reads $00 as MAME has it ([D] apple2e.cpp:2202). [B] The
-// manual's Table 2 (p. 19) lists $C05D as "Write" only and says nothing of
-// a read. [F] Whether a real chip answers a read of $C05D with $00, with the
-// set speed or not at all. Settled by: reading $C05D unlocked on a real Zip.
+// [A by report] $C05D reads $00 whatever was written: ZIPTEST test 11 wants
+// it over 128 reads. [B] ZIP.MANUAL Table 2 lists it as "Write" only.
+//
+// ─── Sources ────────────────────────────────────────────────────────────
+//
+// ZIP.MANUAL: [B] Zip Technology's own electronic manual, a text file on "Zip
+//   Chip II Utilities v1 DOS 3.3.dsk" (TECH.DETAILS on the v2 disk),
+//   mirrors.apple2.org.za, Interface Cards/Accelerators/Zip Chip Model 8000.
+// ZIPTEST: [A by report] arekkusu42's test disk (MAME PRs #15387 and #15464,
+//   2026-05/06), "written by verifying against hardware behavior" on a //c+
+//   (T. Greene, D. Schmidt) and a //e Platinum with an 8 MHz Zip Chip
+//   (T. Greene); read here as a disassembly. Not a 4 MHz Zip 4000.
 //
 // ─── Speed register $C05D ───────────────────────────────────────────────
 //
@@ -101,15 +109,9 @@
 //     that is set (none 1, bit 2 2/3, bit 3 3/4, bit 4 4/5, bit 5 5/6; Table
 //     3's X columns are what says a higher bit masks the lower ones). All 19
 //     printed rows are that product rounded to four places (pinned zip_chip).
-// [F] $80-$83 has no row in Table 3. Table 2's bits give Clk/4 = 1.0000 MHz,
-//     and POM2 runs it at 1.0000 MHz: the bits of that byte mean the same as
-//     in every other byte, and that reading also makes the prose agree with
-//     itself. Read literally, p. 22 says "one of twenty speeds", p. 23 "the
-//     eighteen available clock speeds", and the table prints 19 rows. With
-//     the $80 row the 20 patterns (and the configurer's "twenty possible
-//     system speeds", p. 14) give 18 distinct values: 1.3333 twice ($44,
-//     $C0) and 1.0000 twice ($80, $C8). Why the row is missing is not known.
-//     Settled by: timing a cached loop on a real Zip Chip after $80 → $C05D.
+// [B] $80-$83 = 1.0000 MHz: ZIP.MANUAL's Table 3 prints the row the paper
+//     Table 3 leaves out, "1 0 0 0 0 0 X X    1.0000". That makes the twenty
+//     settings both texts announce, 18 distinct speeds.
 // [B] Gated like the other registers: p. 20, $C05A "allows access to all
 //     other ZIP CHIP registers. This is done through the Lock/Unlock
 //     feature." A locked $C05D write reaches only the motherboard (AN2).
@@ -138,8 +140,9 @@
 //     configuration to the default configuration" — without Space, a reset
 //     restores the defaults, as POM2 does. It documents the later ZIP CHIP
 //     II, so the two manuals may describe different firmware.
-//     Settled by: a real Zip, $C05D = $84 written, then RESET, then a timed
-//     cached loop.
+//     [A by report] MAME PR #15464 (hardware, § Sources): reset is "always
+//     restoring default register state on a //e or //c configured with Zip
+//     Chip". [F] The 4 MHz Zip 4000 itself was not measured.
 // [C] The //c Plus ROM writes $C05D once, `STZ $C05D` at $FE71 (bank 1, its
 //     reset path $FE54-$FE76): $00 = 4.0000 MHz, so the //c Plus still runs
 //     at 4 MHz after reset. [F] Whether its CGGA honours the other values
@@ -173,11 +176,11 @@
 //
 // ─── POM2 divergences, stated ───────────────────────────────────────────
 //
-// * MAME cancels an unlock on ANY intervening write. POM2 sees writes
-//   to $C000-$C0FF only — the others below it never leave the fast path,
-//   and watching them would put a branch there (PERFORMANCE §§ 8.2/8.5).
-//   An intervening write to the I/O page still cancels; a write to RAM does
-//   not. Real unlock code (four consecutive `STA $C05A`) is unaffected.
+// * ANY write between the four $5A cancels the unlock, the stack's included.
+//   [B] ZIP.MANUAL (§ Sources): "Any other program write instruction coming
+//   between the first four $5A writes will invalidate the unlock."
+//   [A by report] ZIPTEST test 5, steps 10-11: a STA to RAM or a JSR/RTS in
+//   the middle leaves the chip locked. [D] MAME :2519-2541, the same.
 // * The multiplier is read at each CPU slice, and a change of speed ends the
 //   slice (Memory::requestSliceEnd), as for the TransWarp.
 // * The "Bootup speed" default is FAST here (MAME's config defaults to
@@ -186,11 +189,12 @@
 //   1504); the chip boots accelerated unless told otherwise, and a user who
 //   installs one expects it to accelerate. `setBootFast(false)` gives MAME's
 //   default.
-// * $C05B bit 5 is the PADDLE delay flag ($C05F bit 6), not MAME's "LC
-//   cache off" ($C05F bit 7): [B] manual p. 22, "Bit five indicates whether
-//   or not a paddle softswitch access will cause a synchronous sequence"
-//   (Table 2 p. 19: "bit 5 - Paddle fast/normal"). [D] MAME
-//   apple2e.cpp:2213-2214 reads it from bit 7. Pinned zip_chip.
+// * $C05B bit 5 is "language card caching disabled" ($C05F bit 7).
+//   [B] ZIP.MANUAL, Table 2 and prose. [A by report] ZIPTEST test 7: it
+//   follows $C05F bit 7 and no bit of $C05B follows bit 6. [B] The 1987
+//   PAPER manual, p. 22 and Table 2 p. 19, makes it the paddle delay: that
+//   is wrong — MAME PR #15464, on hardware ("the paper manual is wrong (the
+//   electronic manual included on the Zip Chip Utilities disk is correct.)").
 // * $C05D sets the speed (§ Speed register), where MAME ignores the write
 //   and always runs at 4 MHz ([D] apple2e.cpp:1289, 2512-2598).
 //   The manual's Tables 2 and 3 are primary documents and agree with each
@@ -291,10 +295,11 @@ public:
     // saved at $CE02), $FE5B stores it in $C05C (speaker, slots 1, 2, 5, 6),
     // and $C05F gets $40; [B] IIc Tech. Ref. App. H p. 626 (text layer) lists
     // the same ports, the speaker and the paddles at 1.023 MHz.
-    static constexpr uint8_t kResetSlotSpk  = 0xE4;        // :1499
+    static constexpr uint8_t kResetSlotSpk  = 0xE4;        // :1499; [A by report] ZIPTEST line 140
     static constexpr uint8_t kResetGameIo   = 0x40;        // :1500
     // [B] manual p. 21 — a slot $C0nX access: "a 52 to 54 millisecond
     // period" at Apple speed; speaker or paddle: "a delay of 5 milliseconds".
+    // [A by report] ZIPTEST: 51-55 ms and 5-7 ms; none on $Cnxx or $C800.
     static constexpr int     kSlotDelayMs   = 52;          // :1534
     static constexpr int     kShortDelayMs  = 5;           // :1880, :2010
 
@@ -310,6 +315,8 @@ public:
     /// nothing.
     uint64_t speedChangeAt(uint64_t now) const override
     { return now < slowUntil_ ? slowUntil_ : kNoChange; }
+    bool   unlockUnderWay() const override { return stage_ != 0; }
+    void   cancelUnlock() override { stage_ = 0; }
     void   onReset(uint64_t now) override;
     /// [B] Sold for the Apple // Plus (1987 manual p. 1, p. 5; v3 cover, p. 5).
     bool   fitsAppleII() const override { return true; }

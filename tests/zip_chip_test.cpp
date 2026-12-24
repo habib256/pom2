@@ -514,6 +514,23 @@ int main()
         m.memWrite(0xC030, 0x00);                       // another write in between
         m.memWrite(0xC05A, 0x5A); m.memWrite(0xC05A, 0x5A);
         expect(!zip.unlocked(), "an intervening write cancels the unlock");
+        // ...and so does one to RAM or the stack ([A by report] ZIPTEST test
+        // 5, ZipChip.h), on the //e and the ][ write paths alike.
+        for (const bool iie : {true, false}) {
+            m.setIIEMode(iie);
+            for (const uint16_t between : {uint16_t{0x0300}, uint16_t{0x01FF}, uint16_t{0xD000}}) {
+                m.memWrite(0xC05A, 0xA5);               // locked, count at zero
+                m.memWrite(0xC05A, 0x5A); m.memWrite(0xC05A, 0x5A);
+                m.memWrite(between, 0x77);
+                if (between < 0xC000)
+                    expect(m.memRead(between) == 0x77, "the write between still lands");
+                m.memWrite(0xC05A, 0x5A); m.memWrite(0xC05A, 0x5A);
+                expect(!zip.unlocked(), iie ? "//e: a RAM write cancels the unlock"
+                                            : "][: a RAM write cancels the unlock");
+                m.memWrite(0x0300, 0x00);
+            }
+        }
+        m.setIIEMode(true);
         unlock(m);
         expect(zip.unlocked(), "four $5A writes unlock");
 
@@ -521,13 +538,13 @@ int main()
         expect(m.memRead(0xC05C) == pom2::ZipChip::kResetSlotSpk, "unlocked: $C05C reads the mask");
         expect((m.memRead(0xC05B) & 0x13) == 0x03, "unlocked: $C05B status = fast, 64 KB cache");
         expect((m.memRead(0xC05E) & 0x01) == 0x01, "unlocked: $C05E bit 0 = LC reads ROM");
-        // $C05B bit 5 is the PADDLE delay ($C05F bit 6), as the ZIP CHIP
-        // manual p. 22 says; MAME read it from $C05F bit 7 (LC cache off).
-        expect((m.memRead(0xC05B) & 0x20) == 0x20, "$C05B bit 5 = paddle delay on at reset ($40)");
+        // $C05B bit 5 is "LC caching disabled" ($C05F bit 7), not the paddle
+        // delay the paper manual p. 22 makes it (ZipChip.h § divergences).
+        expect((m.memRead(0xC05B) & 0x20) == 0x00, "$C05B bit 5 = 0 at reset ($40)");
         m.memWrite(0xC05F, 0x80);                       // LC cache off, paddle delay off
-        expect((m.memRead(0xC05B) & 0x20) == 0x00, "$C05B bit 5 ignores $C05F bit 7");
+        expect((m.memRead(0xC05B) & 0x20) == 0x20, "$C05B bit 5 follows $C05F bit 7");
         m.memWrite(0xC05F, 0x40);                       // back to the reset value
-        expect((m.memRead(0xC05B) & 0x20) == 0x20, "$C05B bit 5 follows $C05F bit 6");
+        expect((m.memRead(0xC05B) & 0x20) == 0x00, "$C05B bit 5 ignores $C05F bit 6");
 
         // Unlocked + fast: a READ of $C059 skips the annunciator...
         (void)m.memRead(0xC059);

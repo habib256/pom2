@@ -161,31 +161,45 @@ void testSony35SenseWithDisk()
     drv.seekPhaseW(0x02);                      // CA1 → reg 0xA
     assert(drv.senseR() == false);
 
-    // Disk-change latch, MAME polarity (floppy.cpp:672-673 @ mame0289 load → m_dskchg=1,
-    // :723 unload → 0; mac wpt_r reg 3 returns !m_dskchg): right after an
-    // INSERT the latch is armed, so the sense reads 0 ("disk in place");
-    // reads do not touch it. An EJECT drops the latch (sense 1 =
-    // changed/empty) until the DskchgClear STROBE (reg 0xC) re-arms it.
-    // The old, inverted map made an EMPTY drive read "disk in place",
-    // which walked the //c+ firmware's boot drive-scan into reading a
-    // diskless drive and hung every cold boot at $F0FC.
+    // Register 3, the EJECT latch. [B] ERS 699-0452-A § 3.2.4.4: high from
+    // the strobe to the rising edge of /CSTIN, or 2 s at most; low at
+    // power-on. [A] a2m2053_controller: 0 with a disk in and with none.
     drv.ssW(false);
     drv.seekPhaseW(0x03);                      // reg 0x3
-    assert(drv.senseR() == false);             // inserted → in place
-    assert(drv.senseR() == false);             // read does NOT change it
+    assert(drv.senseR() == false);
     drv.seekPhaseW(0x07);                      // CA2|CA1|CA0, LSTRB low
     drv.seekPhaseW(0x0F);                      // + LSTRB → EjectOn strobe
     drv.seekPhaseW(0x03);
-    assert(drv.senseR() == true);              // ejected → changed/empty
-    drv.reset();                              // no host unmount yet
-    drv.seekPhaseW(0x03);
-    assert(drv.senseR() == true);              // reset cannot acknowledge an eject
-    drv.ssW(true);
-    drv.seekPhaseW(0x04);                      // CA2 → reg 0xC, LSTRB low
-    drv.seekPhaseW(0x0C);                      // + LSTRB → DskchgClear
-    drv.ssW(false);
-    drv.seekPhaseW(0x03);
-    assert(drv.senseR() == false);             // latch re-armed
+    assert(!drv.isInserted() && drv.senseR() == false);   // the disk left
+    // Nothing to eject: the latch stays up for 2 s, across a reset.
+    const uint64_t at = 5000, twoSeconds = 2 * 1022727;
+    drv.seekPhaseW(0x07, at);
+    drv.seekPhaseW(0x0F, at);
+    drv.seekPhaseW(0x03, at);
+    drv.reset();
+    drv.seekPhaseW(0x03, at);
+    assert(drv.senseR(at) && drv.senseR(at + twoSeconds - 10) && !drv.senseR(at + twoSeconds + 10));
+    // In the snapshot while it is up, as a tail v1.3.3 ignores: its reader
+    // takes 18 bytes, then an angle it drops when out of bounds.
+    std::vector<uint8_t> up, down;
+    drv.appendSnapshotState(up);
+    assert(up.size() == 18 + 16 && up[4] == 1 && up[5] == 0);
+    pom2::Sony35Drive back;
+    assert(back.loadSnapshotState(up.data(), up.size()) && !back.hasRevolutionAnchor());
+    assert(back.senseR(at + 10) && !back.senseR(at + twoSeconds + 10));
+    drv.seekPhaseW(0x03, at + twoSeconds + 10);
+    drv.appendSnapshotState(down);
+    assert(down.size() == 18);
+    assert(back.loadSnapshotState(down.data(), down.size()) && !back.senseR(at + 10));
+    // Flag bit 5, v1.3.3's disk-switched sense: any value of it comes back.
+    for (uint8_t bit : {0x00, 0x20}) {
+        std::vector<uint8_t> old = down, again;
+        old[6] = static_cast<uint8_t>((old[6] & ~0x20) | bit);
+        assert(back.loadSnapshotState(old.data(), old.size()) && !back.senseR(at));
+        back.appendSnapshotState(again);
+        assert(again == old);
+    }
+    drv.reset(/*newMechanism=*/true);
     for (uint8_t reg : {0, 1}) {               // DirNext, Step
         drv.seekPhaseW(reg);
         drv.seekPhaseW(reg | 8);
@@ -195,7 +209,7 @@ void testSony35SenseWithDisk()
     assert(drv.track() == 1);
 
     fs::remove(p);
-    std::printf("  ok: Sony35Drive sense — MAME map (present/track0/dskchg)\n");
+    std::printf("  ok: Sony35Drive sense — MAME map (present/track0/eject latch)\n");
 }
 
 void testSony35MotorStrobe()
@@ -722,10 +736,10 @@ void testIwmForwardsPhases()
     // Without LSTRB strobe nothing changes inside the drive, but its
     // `senseR()` honours the current phase bits.
     drv.setSel(false);                          // SEL=0; reg = {0, 0, 1, 1} = 0x3
-    // Reg 0x3 is the DSKCHG sense (!m_dskchg, MAME polarity): this drive
-    // has no image, so it reads HIGH ("changed/empty"). What matters here
-    // is that the phase bits selected reg 3 at all — the value pins the
-    // MAME map on the way.
+    // Reg 0x3 is the EJECT latch, low here. Reg 0x2 (/MOTORON, high with
+    // the motor stopped) then shows which register the phase bits select.
+    assert(drv.senseR() == false);
+    iwm.write(0x0, 0);                          // PH0 low: reg 0x2
     assert(drv.senseR() == true);
     std::printf("  ok: IWM forwards phase bits to active 3.5\" drive\n");
 }

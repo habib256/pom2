@@ -200,6 +200,7 @@ int main()
         net.status(st);
         check(st[0] == 0 && st[1] == 0, "no bytes waiting once drained");
         check(st[2] == 0, "connected clears when the body runs out");
+        check(st[3] == pom2::kNetErrEndOfFile, "all read is END OF FILE, not success");
         net.close();
         stub.stop();
     }

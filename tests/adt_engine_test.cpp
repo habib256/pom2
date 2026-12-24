@@ -471,6 +471,34 @@ int main()
         e.take(out, 1 << 20, 3.0);
         CHECK((talk(e, request(0xDA, "BIG.PO")) == Bytes{0x20, 0x03, 0x00}));   // 800 blocks
     }
+    // ── Get: an ACK is lost, so the client times out and NAKs with the block
+    //    it wants NEXT. It stores what comes without looking at the number
+    //    ([C] serproto.asm:379-410, 485-493 @ 3580637b): the old packet sent
+    //    again went over the next blocks, and as the last one it did so
+    //    under "complete". Each ACK in turn, the first one included. ──────
+    {
+        const Bytes small = pattern(280 * 512, 33);
+        put(dir / "LOSTACK.PO", small);
+        for (int lost = 0; lost <= 18; ++lost) {
+            CHECK((talk(e, request(0xC7, "LOSTACK.PO", {16})) == Bytes{0x00}));
+            Bytes disk;
+            int acks = 0;
+            auto answer = [&] {
+                return talk(e, ack(acks++ == lost ? 0x15 : 0x06, static_cast<uint32_t>(disk.size() / 512)));
+            };
+            Bytes out = answer();
+            while (disk.size() < small.size() && !out.empty()) {
+                std::size_t at = 0;
+                uint32_t block = 0;
+                Bytes bytes;
+                if (!decodePacket(out, at, block, bytes)) break;
+                disk.insert(disk.end(), bytes.begin(), bytes.end());   // unchecked, as the client
+                out = answer();
+            }
+            CHECK(disk == small);
+            CHECK(out.empty());
+        }
+    }
     // ── Nibble: 35 tracks of 26 blocks; each packet ACKed, each track
     //    ACKed once analysed; a .nib of 35 x 6656 bytes ────────────────
     {
@@ -570,6 +598,42 @@ int main()
         CHECK(!talk(e, request(0xDA, "BIG.PO")).empty());
         const Bytes data = capture(34, false);
         CHECK(talk(e, dataPacket(data.data() + 24 * 512, 1024, 24)).empty());
+    }
+    // ── Nibble over Ethernet: the client reads one byte a datagram and takes
+    //    the track's verdict from the same byte, so it goes on to the next
+    //    track whatever the server asks ([C] GETREPLY2, ethproto.asm:81-102 @
+    //    3580637b). One unreadable track lost the whole copy. ─────────────
+    {
+        pom2::AdtEngine udp;
+        pom2::AdtEngine::Config c = cfg;
+        c.volumes = {"", ""};
+        c.datagrams = true;
+        CHECK(udp.open(c, err));
+        const auto capture = [](uint32_t track) {
+            Bytes rev, out;
+            uint32_t x = 99u + track * 7919u;
+            const std::size_t length = track == 3 ? pom2::adt::kNibbleCaptureBytes : 6400;
+            while (rev.size() < length) {
+                if (rev.size() % 400 >= 390) { rev.push_back(0xFF); continue; }
+                x = x * 1103515245u + 12345u;
+                rev.push_back(static_cast<uint8_t>(0x96 + ((x >> 16) % 0x60)));
+            }
+            while (out.size() < pom2::adt::kNibbleCaptureBytes) out.insert(out.end(), rev.begin(), rev.end());
+            out.resize(pom2::adt::kNibbleCaptureBytes);
+            return out;
+        };
+        CHECK((talk(udp, request(0xCE, "UDPNIB", {0, 0})) == Bytes{0x00}));
+        for (uint32_t t = 0; t < 35; ++t) {
+            const Bytes data = capture(t);
+            for (uint32_t b = 0; b < 26; b += 2) {
+                const Bytes out = talk(udp, dataPacket(data.data() + b * 512, 1024, b));
+                CHECK(!out.empty() && out[0] == 0x06);
+            }
+            CHECK(udp.status().done == (t == 34 ? 0 : t + 1));
+        }
+        talk(udp, summary(0));
+        CHECK(slurp(dir / "UDPNIB.nib").size() == 35 * 6656);
+        udp.close();
     }
     // ── A write-protected file of that name is refused at the request,
     //    as ADTPro's server does (it opens the output first), and keeps

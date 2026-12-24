@@ -21,6 +21,12 @@
 // openMSX VDP slot tables — TMS9918/MSX1 branch, verbatim from
 // src/video/VDPAccessSlots.cc:89-146 @ a0a4f24199 (GPL-2.0+, as POM1).
 //
+// [B] TI design chart "9918 ADDRESS SELECT / RAM DATA LOAD TIMING" (S. Maggi; slide 27 of
+// K. Guttag, "The TMS9918", VCF Southwest 2025, page image): CPU accesses at HCNT 2 of every
+// 32 clocks, then 256, 258, 288-294, 466, 488-494 = slotsMsx1Gfx12, all 19; refresh mode =
+// slotsMsx1ScreenOff, all 107; Text one per 6-clock character. A chart of the 9918: the 9918A
+// is taken to be the same (TI Table 2-2 agrees). [D] openMSX: Multicolor, the ticks' origin.
+//
 // Each table publishes the absolute tick positions (within a 1368-tick
 // scanline) where the VDP grants the CPU a VRAM access slot. The trailing
 // `1368+x` cyclic duplicates ensure a "next slot ≥ targetTick" search always
@@ -269,12 +275,11 @@ uint16_t TMS9918::liveVramMask() const
 // allowTooFastAccess=off (its `tooFastCallback` is only a notification hook).
 // POM1 additionally counts every too-fast event as a "drop" for diagnostics.
 //
-// Timing is PURE slot-table + D28 — no artificial active-display floor (the
-// retired kMinActiveDrainCycles): POM1 follows openMSX's MSX1 timing exactly.
+// Timing is PURE slot-table + D28, no active-display floor.
 //
-// Side note: openMSX does not split sprites-on/off on MSX1 — the same
-// `slotsMsx1Gfx12` table covers both. We follow suit and removed the
-// old SAT[0]==$D0 fast-path (silicon doesn't discriminate either).
+// Sprites on or off, one table: [D] openMSX, and the TI chart draws one fixed CPU line. [F] TI's
+// patent US 4,243,984 (text) frees "a substantial number" of accesses for the CPU after the stop
+// code $D0. Settled by: a fast burst in Graphics I with a short SAT on a real chip.
 //
 // Reference: src/video/VDPAccessSlots.cc in the openMSX repository.
 // --------------------------------------------------------------------------
@@ -735,6 +740,7 @@ void TMS9918::advanceCycles(int cycles)
     while (frameCycleCounter >= kCyclesPerFrame) {
         frameCycleCounter -= kCyclesPerFrame;
         lastScanlineProcessed = -1;               // reset per-line scan progress
+        scanSpritesForLine(0, true);              // line 0's sprites are picked on line 261
         lastScanlineRendered  = -1;               // reset per-line render progress
         beamRenderLine   = 0;                     // reset the sub-scanline render cursor
         beamRenderX      = 0;
@@ -1139,8 +1145,8 @@ bool TMS9918::inHBlank() const
 //   block 3 (l 192-255, the top line on screen) always; block 0 never.
 // So clones count toward the 4-a-line limit, 5S and collisions, and real
 // sprites 8-31 lose rows: in block 1 with R3 b5 = 0 the part below l 64 of
-// one that starts in block 0; in block 2 with R3 b6 = 0 all of them. meisei
-// assumes sprites 0-7 are fetched in HBlank. Not modelled: heat fading.
+// one that starts in block 0; in block 2 with R3 b6 = 0 all of them. Sprites 0-7 escape:
+// [B] the TI chart fetches 8 Y bytes in the blanking (HCNT 496-510). Not modelled: heat fading.
 // --------------------------------------------------------------------------
 int TMS9918::spriteRow(int line, int slot, uint8_t y, const uint8_t* regs,
                        ChipType chip, int spriteH)
@@ -1346,8 +1352,10 @@ void TMS9918::advanceSpriteScanTo(int activeNow)
     // (bit 5) are sticky latches cleared ONLY by a status-register read
     // (TI datasheet; openMSX SpriteChecker::frameStart resets no status
     // bits either). Bits 0..4 keep updating per line while 5S is clear.
-    for (int line = lastScanlineProcessed + 1; line < activeNow; ++line)
-        scanSpritesForLine(line);
+    for (int line = lastScanlineProcessed + 1; line < activeNow; ++line) {
+        scanSpritesForLine(line, false);
+        scanSpritesForLine(line + 1, true);      // picked during `line`
+    }
     lastScanlineProcessed = (activeNow - 1 < kScreenHeight - 1) ? activeNow - 1
                                                                 : kScreenHeight - 1;
     if (activeNow >= kScreenHeight) lastScanlineProcessed = kScreenHeight;
@@ -1357,8 +1365,8 @@ void TMS9918::advanceSpriteScanTo(int activeNow)
 // the status register so 5S / collision / index reflect the beam's scanline at
 // the exact read cycle (not merely as of the last advanceCycles). inFlightCycles
 // = CPU cycles accumulated for the in-flight instruction — the same
-// sub-instruction idiom as renderBeamCatchUp. Makes the 5S raster-split poll
-// loop cycle-precise. No-op when blanked (the sprite engine is idle).
+// sub-instruction idiom as renderBeamCatchUp; the scan itself moves a line at
+// a time. No-op when blanked (the sprite engine is idle).
 void TMS9918::syncSpriteScanToBeam(int inFlightCycles)
 {
     if ((regs[1] & 0x40) == 0) return;                      // blanked — scan skipped
@@ -1643,8 +1651,11 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 }
 
 // --------------------------------------------------------------------------
-// scanSpritesForLine — per-scanline sprite scan. Updates the sticky status
-// bits as the simulated raster crosses each active line:
+// scanSpritesForLine — per-scanline sprite scan, in two passes. `picking`: 5S and the number,
+// as the beam ends the line BEFORE the one displayed; else: collision, as it ends that line.
+// [B] US 4,243,984 (text): each row "preprocesses" the sprites "to be displayed on the following
+// row"; [D] openMSX fillSprites1 @ a0a4f24199, checked one line up. [F] The clock 5S rises at,
+// and line 192: TI § 2.3.3 p. 2-11 says "lines 0 to 192", no second source, so not scanned.
 //   bit 5 ($20) — sprite-sprite collision (ANY two opaque pattern bits
 //                 overlap, color 0 included), in [0, 256) only (openMSX /
 //                 meisei; the [-32, 288) model retired May 2026; below).
@@ -1662,11 +1673,8 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 // pair overlapping only in the border on a real TMS9918A. 5th-sprite number
 // with 5S = 0: [B] § 2.3.3 "valid whenever the 5S flag is 1", undefined
 // otherwise; [D] meisei / openMSX: the last sprite walked.
-//
-// Source of truth: openMSX SpriteChecker::checkSprites1, line-major (POM1
-// walks the SAT once per scanline; no sprite-major optimisation needed).
 // --------------------------------------------------------------------------
-void TMS9918::scanSpritesForLine(int line)
+void TMS9918::scanSpritesForLine(int line, bool picking)
 {
     if (line < 0 || line >= kScreenHeight) return;
     // [B] TI TMS9918A Data Manual, Sprite Mode: Text has no displayed sprites.
@@ -1679,7 +1687,7 @@ void TMS9918::scanSpritesForLine(int line)
         // holds one: [B] TI TMS9918A Data Manual § 2.3.3 p. 2-11, the number
         // "is valid whenever the 5S flag is 1" (meisei folds its own in only
         // under `if (~status&0x40)` too).
-        if (!(statusReg & 0x40)) statusReg = (uint8_t)((statusReg & 0xE0) | 0x1F);
+        if (picking && !(statusReg & 0x40)) statusReg = (uint8_t)((statusReg & 0xE0) | 0x1F);
         return;
     }
 
@@ -1708,12 +1716,11 @@ void TMS9918::scanSpritesForLine(int line)
     bool collisionAlreadyLatched = (statusReg & 0x20) != 0;
     int  visible = 0;
     int  lastSpriteIdx = 0;                       // last SAT slot walked this line
-    bool sawTerminator = false;
 
     for (int i = 0; i < 32; ++i) {
         const uint16_t attrAddr = (sprAttrBase + i * 4) & vramMask;
         const uint8_t  yRaw     = vram[attrAddr];
-        if (yRaw == 0xD0) { lastSpriteIdx = i; sawTerminator = true; break; }
+        if (yRaw == 0xD0) { lastSpriteIdx = i; break; }
 
         const int row = spriteRow(line, i, yRaw, regs.data(), chipType, spriteH);
         if (row < 0) { lastSpriteIdx = i; continue; }
@@ -1722,11 +1729,8 @@ void TMS9918::scanSpritesForLine(int line)
         if (visible == 4) {
             // 5S latches only while F (bit 7) is still clear AND 5S itself
             // is not already set — [B] data manual § 2.3.3 p. 2-11 ("and the
-            // frame flag is equal to a 0"); [D] openMSX SpriteChecker::
-            // checkSprites1: `if ((status & 0xC0) == 0)`. Once F rises at
-            // VBlank and the program hasn't read status yet, later 5th-sprite
-            // conditions are NOT recorded, exactly as silicon.
-            if ((statusReg & 0xC0) == 0) {
+            // frame flag is equal to a 0"); [D] openMSX checkSprites1 the same.
+            if (picking && (statusReg & 0xC0) == 0) {
                 statusReg = (uint8_t)((statusReg & 0xE0) | (i & 0x1F));
                 statusReg |= 0x40;
                 fiveAlreadyLatched = true;
@@ -1739,9 +1743,8 @@ void TMS9918::scanSpritesForLine(int line)
         ++visible;
         lastSpriteIdx = i;
 
-        // Skip per-pixel work when both flags are sticky for the rest of
-        // the frame — no further state can change.
-        if (collisionAlreadyLatched && fiveAlreadyLatched) continue;
+        // The pixels matter to the collision pass alone, until C is latched.
+        if (picking || collisionAlreadyLatched) continue;
 
         uint8_t patName = vram[(attrAddr + 2) & vramMask];
         const uint8_t color = vram[(attrAddr + 3) & vramMask];
@@ -1794,14 +1797,11 @@ void TMS9918::scanSpritesForLine(int line)
         }
     }
 
-    // Bug N°6: bits 0..4 reflect the last SAT index walked on this line when
-    // 5S is not latched. Silicon-correct: the chip latches whichever sprite
-    // index the line-scanner reached last (terminator, sprite 31, or
-    // no-match cases). When 5S latches, bits 0..4 stay at the 5th's index.
-    if (!fiveAlreadyLatched) {
+    // Bug N°6: with 5S clear, bits 0..4 are the last SAT index walked (the
+    // terminator's, or 31); once 5S latches they stay at the 5th's.
+    if (picking && !fiveAlreadyLatched) {
         statusReg = (uint8_t)((statusReg & 0xE0) | (lastSpriteIdx & 0x1F));
     }
-    (void)sawTerminator;                          // documented for future use
 }
 
 // --------------------------------------------------------------------------

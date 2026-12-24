@@ -284,9 +284,17 @@ public:
             // answer RST and the next send kill the whole POM2 process: no log
             // line, no dialog, the emulated machine and any un-written-back
             // disk state simply gone.
-            res = sendToSocket(fd_, data, size,
-                               reinterpret_cast<const sockaddr*>(&destination),
-                               static_cast<socklen_c>(sizeof(destination)));
+            const auto once = [&] {
+                return sendToSocket(fd_, data, size,
+                                    reinterpret_cast<const sockaddr*>(&destination),
+                                    static_cast<socklen_c>(sizeof(destination)));
+            };
+            res = once();
+            // The error was an earlier datagram's, and reporting it cleared
+            // it: this one has not left yet.
+            if (res < 0 && kind_ == W5100SocketKind::Udp &&
+                errDatagramEarlierRefused(lastSocketError()))
+                res = once();
         }
 
         if (res >= 0) {
@@ -297,12 +305,12 @@ public:
         const int e = lastSocketError();
         if (errWouldBlock(e) || errInterrupted(e)) {
             out.status = W5100IoStatus::WouldBlock;
+        } else if (kind_ == W5100SocketKind::Udp && errDatagramEarlierRefused(e)) {
+            out.status = W5100IoStatus::EarlierRefused;
         } else if (kind_ == W5100SocketKind::Udp && errDatagramSendDiscard(e)) {
-            // The classification the RECEIVE path has had since SocketCompat.h
-            // trap 7, applied to the other direction. On a datagram socket
-            // these errnos describe the datagram (no route right now, an ICMP
-            // port-unreachable from a previous one), not the socket
-            // (bug hunt #8).
+            // On a datagram socket these errnos describe the datagram (no
+            // route right now, a bad destination), not the socket, as on the
+            // receive path (SocketCompat.h trap 7).
             out.status = W5100IoStatus::Discarded;
         } else {
             out.status = W5100IoStatus::Failed;

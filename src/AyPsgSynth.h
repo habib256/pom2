@@ -113,12 +113,10 @@ namespace ay {
 /// MAME `ay8910.cpp:695-711,720-726 @ mame0289` (`ay8910_param`, f69af40d25 and later).
 /// Renormalised to 0..1. Index 0 is silence, index
 /// 15 the per-channel peak, so three channels at peak put one AY at 3.0.
-/// [F] Levels 3-5 sit 0.0007 above Westcott's voltages renormalised
-/// ((V - 1.147) / 1.433 gives 0.0216, 0.0314, 0.0461): as if those three
-/// readings were 1 mV higher; where these three values came from is not
-/// recorded. The other thirteen agree to 0.0001. Kept, because changing them
-/// moves every pinned render. Settled by: the original post's figures (the
-/// thread MAME links), or a measurement of an 8913's DAC.
+/// The post itself ("AY output measurements", 2001-12-22, thread
+/// -zCR2kxMryY on Google Groups, text) gives volts, 1.147 at level 0 to 2.58
+/// at 15; every entry is (V - 1.147) / 1.433 to 0.0001.
+/// [F] An 8913's DAC. Settled by: measuring one.
 ///
 /// This is not MAME's `build_single_table` output. At revision
 /// a2b6ba2d4be7, ay8910.cpp:1577-1580 defaults AY8913 to
@@ -128,7 +126,7 @@ namespace ay {
 /// POM2 retains the measured curve above a zero baseline; analogue
 /// amplitudes therefore remain an approximation, documented in the audit.
 inline constexpr float kVolumeTable[16] = {
-    0.0000f, 0.0105f, 0.0154f, 0.0223f, 0.0321f, 0.0468f, 0.0635f, 0.1061f,
+    0.0000f, 0.0105f, 0.0154f, 0.0216f, 0.0314f, 0.0461f, 0.0635f, 0.1061f,
     0.1319f, 0.2164f, 0.2974f, 0.3909f, 0.5128f, 0.6371f, 0.8186f, 1.0000f
 };
 

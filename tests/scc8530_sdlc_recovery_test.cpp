@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Bug hunt #17 — the two SDLC seams a LocalTalk frame actually crosses.
+// Bug hunt #17 — the two SDLC seams a LocalTalk frame actually crosses,
+// and what the transmitter and the address search do around a frame.
 //
 //  1. **WR0 Send Abort left the transmit buffer loaded.** The command means
 //     "flush the transmitter", and POM2 flushed the frame and the shift
@@ -212,6 +213,134 @@ void testPendingTailRoundTrips()
     std::printf("  ok: a frame still arriving survives a rewind\n");
 }
 
+/// [B] Zilog 1992 p. 5-8 and 00-2057-03 p. 7-6 (page images), WR3 D1 in SDLC:
+/// "only the four most significant bits of WR6 must match the receiver address".
+void testSdlcAddressRange()
+{
+    const auto takes = [](uint8_t wr3, uint8_t address) {
+        Scc8530Device scc;
+        writeReg(scc, A, 4, 0x20);
+        writeReg(scc, A, 6, 0x40);
+        writeReg(scc, A, 3, wr3);
+        const uint8_t frame[] = { address, 0x01, 0x81 };
+        scc.receiveFrame(A, frame, sizeof frame);
+        return scc.rxFifoCount(A) > 0;
+    };
+    assert(takes(0xC7, 0x4A) && takes(0xC7, 0x40) && takes(0xC7, 0xFF));
+    assert(!takes(0xC7, 0x5A));
+    assert(takes(0xC5, 0x40) && !takes(0xC5, 0x4A));         // one address
+    assert(takes(0xC3, 0x5A) && "no address search: D1 is ignored");
+    std::printf("  ok: SDLC address range (WR3 D1)\n");
+}
+
+/// [B] Zilog 1992 p. 5-3 and 00-2057-03 p. 7-2 (page images): "If the
+/// transmitter is disabled, this command does not reset the latch."
+void testEomResetNeedsTheTransmitter()
+{
+    Scc8530Device scc;
+    writeReg(scc, A, 4, 0x20);
+    writeReg(scc, A, 5, 0x60);
+    scc.controlWrite(A, 0xC0);
+    assert(scc.peekRr(A, 0) & 0x40);
+    writeReg(scc, A, 5, 0x68);
+    scc.controlWrite(A, 0xC0);
+    assert(!(scc.peekRr(A, 0) & 0x40));
+    std::printf("  ok: Reset Tx Underrun/EOM needs the transmitter enabled\n");
+}
+
+/// [B] Zilog 1992 § 2.4.8.1 p. 2-25 (page image): "When the last bit of the CRC
+/// has cleared the Transmit Shift Register … the NMOS/CMOS version sets the
+/// TxIP and TBE bit", after the Reset Tx Int the same page asks for at the end
+/// of a frame; 00-2057-03 p. 7-20 (page image): TBE is "reset while CRC is
+/// sent". A snapshot taken inside the CRC keeps it.
+void testInterruptAfterTheCrc()
+{
+    for (const bool acknowledged : { true, false }) {
+        Scc8530Device scc;
+        setupSdlc(scc);
+        writeReg(scc, A, 1, 0x02);              // Tx interrupt
+        writeReg(scc, A, 9, 0x08);              // MIE
+        int frames = 0;
+        scc.setFrameCallback([&](int, const std::vector<uint8_t>&) { ++frames; });
+        scc.dataWrite(A, 0x11);
+        scc.controlWrite(A, 0xC0);
+        if (acknowledged) scc.controlWrite(A, 0x28);        // Reset Tx Int Pending
+        assert(scc.intAsserted() == !acknowledged);
+        scc.tick(kByteCycles);                               // the byte has left
+        assert(frames == 0 && !(scc.peekRr(A, 0) & 0x04) && (scc.peekRr(A, 0) & 0x40));
+        assert(scc.intAsserted() == !acknowledged);
+        scc.tick(2 * kByteCycles - 1);
+        assert(!(scc.peekRr(A, 0) & 0x04) && scc.txBusy(A));
+
+        std::vector<uint8_t> blob;
+        scc.appendSnapshot(blob);
+        assert(blob[4] == 5);
+        Scc8530Device other;
+        other.setRtxc(A, Scc8530Device::kDefaultPclk);
+        int otherFrames = 0;
+        other.setFrameCallback([&](int, const std::vector<uint8_t>& f) {
+            otherFrames += f == std::vector<uint8_t>{ 0x11 };
+        });
+        assert(!other.restoreSnapshot(blob.data(), blob.size() - 1));
+        assert(other.restoreSnapshot(blob.data(), blob.size()));
+        for (Scc8530Device* s : { &scc, &other }) {
+            s->tick(1);
+            assert((s->peekRr(A, 0) & 0x04) && !s->txBusy(A));
+            assert(s->intAsserted() && s->peekRr(A, 3) == 0x10);
+        }
+        assert(frames == 1 && otherFrames == 1 && "delivered once its CRC is out");
+        // Outside a CRC the blob is the v4 one, byte for byte in size.
+        blob.clear();
+        scc.appendSnapshot(blob);
+        assert(blob[4] == 4);
+        // The next frame starts from that interrupt.
+        scc.dataWrite(A, 0x22);
+        scc.controlWrite(A, 0xC0);
+        scc.tick(3 * kByteCycles);
+        assert(frames == 2);
+        // An abort inside the CRC frees the transmitter.
+        scc.dataWrite(A, 0x33);
+        scc.controlWrite(A, 0xC0);
+        scc.tick(kByteCycles);
+        scc.controlWrite(A, 0x18);
+        assert(!scc.txBusy(A) && (scc.peekRr(A, 0) & 0x04));
+        scc.tick(4 * kByteCycles);
+        assert(frames == 2 && "and the frame is lost with it");
+    }
+    std::printf("  ok: the transmit interrupt that follows a frame's CRC\n");
+}
+
+/// [B] Zilog 1992 § 2.4.8.3 p. 2-27 (page image), NMOS/CMOS: "the data has
+/// higher priority over CRC data; writing data before this interrupt would
+/// terminate the packet illegally. In this case, the CRC byte(s) are replaced
+/// with a Flag or Sync pattern, followed by the data written." The first frame
+/// is the spoiled one; the next keeps its first byte.
+void testDataWrittenDuringTheCrc()
+{
+    for (const uint64_t into : { uint64_t{0}, kByteCycles, 2 * kByteCycles - 1 }) {
+        Scc8530Device scc;
+        setupSdlc(scc);
+        std::vector<std::vector<uint8_t>> frames;
+        scc.setFrameCallback([&](int, const std::vector<uint8_t>& f) { frames.push_back(f); });
+        scc.dataWrite(A, 0x11);
+        scc.controlWrite(A, 0xC0);
+        scc.tick(kByteCycles + into);
+        assert((scc.peekRr(A, 0) & 0x44) == 0x40 && "inside the CRC");
+        for (uint8_t b : { 0xA1, 0xA2, 0xA3 }) {
+            scc.dataWrite(A, b);
+            scc.controlWrite(A, 0xC0);
+            assert(scc.txBusy(A) && (b != 0xA1 || (scc.peekRr(A, 0) & 0x04)));
+            std::vector<uint8_t> blob;
+            scc.appendSnapshot(blob);
+            assert(blob[4] == 4 && "no CRC is being sent any more");
+            if (b != 0xA3) scc.tick(kByteCycles - 1);
+        }
+        scc.tick(8 * kByteCycles);
+        assert(frames.size() == 1 && (frames[0] == std::vector<uint8_t>{ 0xA1, 0xA2, 0xA3 }));
+    }
+    std::printf("  ok: a byte written during the CRC opens the next frame\n");
+}
+
 } // namespace
 
 int main()
@@ -220,6 +349,10 @@ int main()
     testWholeFrameReachesTheDriver();
     testBadFcsMarksTheClosingByteOnly();
     testPendingTailRoundTrips();
+    testSdlcAddressRange();
+    testEomResetNeedsTheTransmitter();
+    testInterruptAfterTheCrc();
+    testDataWrittenDuringTheCrc();
     std::printf("OK scc8530_sdlc_recovery\n");
     return 0;
 }

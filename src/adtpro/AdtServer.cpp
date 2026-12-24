@@ -171,6 +171,9 @@ bool AdtServer::serveOn(const Config& config, AdtLink& link, const std::atomic<b
     engineConfig.readOnly = config.readOnly;
     engineConfig.bootstrap = config.bootstrap;
     engineConfig.peerIsEmulated = false;      // a REAL Apple II: no rewind to fence
+    // The Ethernet link; also true for the audio one, whose client has no
+    // nibble copy ([C] audmain.asm:51 @ 3580637b, a stub).
+    engineConfig.datagrams = true;
     if (!engine_.open(engineConfig, error, log)) return false;
     struct Close {
         AdtEngine& engine;

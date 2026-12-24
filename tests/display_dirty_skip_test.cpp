@@ -99,6 +99,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -439,10 +440,10 @@ void runSkipStillEngages()
 
 }  // namespace
 
-// The ][ and ][+ flash from a 555 at 2 Hz in real time, the //e from the
-// frame count (MAME apple2video.cpp:1170-1178). On PAL the two part at once:
-// a quarter second is 12.5 frames, so the ][+ text first changes at frame
-// 13, the //e's at frame 16.
+// The ][ and ][+ flash from a 555, 229.1 ms a phase by its parts
+// (Apple2Display::kFlash555HalfPeriod), the //e from the frame count (MAME
+// apple2video.cpp:1170-1178). On PAL the two part at once: 229.1 ms is 11.5
+// frames, so the ][+ text first changes at frame 12, the //e's at frame 16.
 int firstFlashFrame(bool iie)
 {
     Memory mem;
@@ -463,12 +464,39 @@ int firstFlashFrame(bool iie)
     return -1;
 }
 
+// Phase changes over ten emulated seconds: 43 for the 555 on either
+// standard, the frame count / 16 on a //e (37 NTSC, 31 PAL).
+int flashFlips(bool iie, VideoStandard standard)
+{
+    Memory mem;
+    mem.setIIEMode(iie);
+    mem.setVideoStandard(standard);
+    const int step = static_cast<int>(pom2VideoTiming(standard).cpuClockHz / 1000);
+    bool phase = Apple2Display::textFlashPhase(mem);
+    int flips = 0;
+    for (int ms = 0; ms < 10000; ++ms) {
+        mem.advanceCycles(step);
+        const bool now = Apple2Display::textFlashPhase(mem);
+        flips += now != phase;
+        phase = now;
+    }
+    return flips;
+}
+
 void runFlashTimers()
 {
+    for (const auto& [iie, standard, want] :
+         { std::tuple{false, VideoStandard::NTSC, 43}, std::tuple{false, VideoStandard::PAL, 43},
+           std::tuple{true, VideoStandard::NTSC, 37}, std::tuple{true, VideoStandard::PAL, 31} })
+        if (const int got = flashFlips(iie, standard); got != want) {
+            std::printf("FAIL flash rate, %s %s: %d phase changes in 10 s (want %d)\n",
+                        iie ? "//e" : "][+", standard == VideoStandard::PAL ? "PAL" : "NTSC", got, want);
+            ++failures;
+        }
     const int plus = firstFlashFrame(false), iie = firstFlashFrame(true);
-    if (plus != 13 || iie != 16) {
+    if (plus != 12 || iie != 16) {
         std::printf("FAIL flash timers on PAL: ][+ first flips at frame %d "
-                    "(want 13, the 555), //e at %d (want 16)\n", plus, iie);
+                    "(want 12, the 555), //e at %d (want 16)\n", plus, iie);
         ++failures;
     }
 }

@@ -76,11 +76,18 @@ void testBus()
     CHECK(c.expansionRomRead(0x600) == 0xAB);       // $CE00 mirrors $CC00
     c.deviceSelectWrite(0xC, 0);                     // a write moves it too: block 3
     CHECK(c.windowBase() == 1536);
-    // VID-2: a WRITE decodes $C0n0-$C0n3 exactly. `STA $C0n6` (a block
-    // select in Videoterm mode) used to land in ctrl1 through `low4 & 3`.
-    c.deviceSelectWrite(0x6, 0xFF);
-    CHECK(c.control1() == 0 && c.control2() == 0);  // no register touched
+    // A0-A1 choose the register, A2-A3 only the block ([B] manual App. Y
+    // § Y.1 and App. S): `STA $C0n6` is control 1, `STA $C0nF` control 2.
+    c.deviceSelectWrite(0x6, VidexUltratermCard::kVidSel);
+    CHECK(c.control1() == VidexUltratermCard::kVidSel && c.control2() == 0);
+    CHECK(c.deviceSelectRead(0xE) == VidexUltratermCard::kVidSel);
+    c.deviceSelectWrite(0x6, 0);
     CHECK(c.windowBase() == 512);                    // the block select still is
+    c.deviceSelectWrite(0xF, 0x02);
+    CHECK(c.control1() == 0 && c.control2() == 0x02);
+    c.deviceSelectWrite(0x4, 14);                    // the 6845, by its mirror
+    c.deviceSelectWrite(0x9, 0x12);
+    CHECK(c.deviceSelectRead(0xD) == 0x12 && c.deviceSelectRead(0x1) == 0x12);
 
     // MCP bit 7: firmware over $CC00 for reads; writes still go to VRAM.
     c.deviceSelectWrite(2, VidexUltratermCard::kMemSel);
@@ -96,12 +103,10 @@ void testBus()
     CHECK(c.vram()[9 * 256 + 0xFF] == 0x77);
     CHECK(c.displayMask() == 0x0FFF);
     CHECK(c.deviceSelectRead(2) == (VidexUltratermCard::kPages256 | 9));
-    // Exact decode, reads as writes ([D] MAME; the real card is [F]):
-    // $C0n6 is not control 1.
-    CHECK(c.deviceSelectRead(6) != (VidexUltratermCard::kPages256 | 9) ||
-          (VidexUltratermCard::kPages256 | 9) == 0xFF);
+    CHECK(c.deviceSelectRead(6) == (VidexUltratermCard::kPages256 | 9));
 
     c.deviceSelectWrite(3, 0x21);
+    c.deviceSelectWrite(2, 0);
     CHECK(c.ownsScreen(true, false) == false);
     c.deviceSelectWrite(2, VidexUltratermCard::kVidSel);
     CHECK(c.ownsScreen(false, false));
@@ -115,6 +120,55 @@ void testBus()
     VidexUltratermCard d(3);
     d.loadSnapshotState(blob.data(), blob.size());
     CHECK(d.control1() == (VidexUltratermCard::kPages256 | 2) && d.vram()[9 * 256 + 0xFF] == 0x77);
+}
+
+// The video switch (U24) and the page latch (U11), [B] manual App. S.
+void testVideoSwitchAndPageLatch()
+{
+    using C = VidexUltratermCard;
+    const auto blobOf = [](const C& card) { std::vector<uint8_t> b; card.appendSnapshotState(b); return b; };
+    C c(3);
+    c.deviceSelectWrite(2, C::kPages256);            // Apple video
+    const std::vector<uint8_t> plain = blobOf(c);
+    CHECK(plain[4] == 1 && !c.ownsScreen(true, false));
+    (void)c.expansionRomRead(0x400);                 // a read leaves it
+    c.expansionRomWrite(0x100, 'A');                 // so does a write below the VRAM
+    CHECK(!c.ownsScreen(true, false));
+    c.expansionRomWrite(0x400, 'A');                 // a VRAM write sets it
+    CHECK(c.ownsScreen(true, false) && c.control1() == C::kPages256);
+
+    // Version 2 only while the switch and bit 6 differ; both round-trip.
+    const std::vector<uint8_t> set = blobOf(c);
+    CHECK(set[4] == 2 && set.size() == plain.size() + 1);
+    C d(3);
+    d.loadSnapshotState(set.data(), set.size());
+    CHECK(d.ownsScreen(true, false) && blobOf(d) == set);
+    d.loadSnapshotState(set.data(), set.size() - 1);  // short: refused whole
+    CHECK(blobOf(d) == set);
+    d.loadSnapshotState(plain.data(), plain.size());  // a 1.3.3 blob: bit 6
+    CHECK(!d.ownsScreen(true, false) && blobOf(d) == plain);
+    c.deviceSelectWrite(2, C::kPages256 | C::kVidSel);
+    CHECK(blobOf(c)[4] == 1);
+    d.loadSnapshotState(blobOf(c).data(), blobOf(c).size());
+    CHECK(d.ownsScreen(true, false));
+
+    c.deviceSelectWrite(2, 0);                       // a control-1 write reloads it
+    CHECK(!c.ownsScreen(true, false));
+    c.expansionRomWrite(0x400, 'A');
+    c.deviceSelectRead(0xC);                         // block 3
+    c.onReset();
+    CHECK(!c.ownsScreen(true, false));               // RESET clears the switch
+    {   // $CFFF, any card's firmware release, is no video write.
+        const auto blob = blobOf(c);
+        c.expansionRomWrite(0x7FF, 0xD3);
+        CHECK(!c.ownsScreen(true, false) && blobOf(c) == blob);
+    }
+    CHECK(c.windowBase() == 3 * 512);                // ... and not the latch
+    c.deviceSelectWrite(2, C::kPages256 | 0x5);      // page 5: A9 = 0, A10 = 1
+    c.onReset();
+    CHECK(c.windowBase() == 2 * 512);
+    c.onPowerCycle();
+    CHECK(c.windowBase() == 0 && !c.ownsScreen(true, false));
 }
 
 // The HD6845S's INTERLACE-AND-VIDEO adjust (R8 bits 1-0 == 11): a character
@@ -223,7 +277,7 @@ void testPicture()
 
 // The ninth dot (VidexUltratermCard.h): blank for a text glyph whose bit 0 is
 // lit, bit 0 repeated for the line-drawing / graphics codes $00-$1F (with or
-// without VRAM bit 7), lit under the cursor. [B] UltraTerm manual App. Y
+// without VRAM bit 7), inverted under the cursor. [B] UltraTerm manual App. Y
 // § Y.5; MAME's every-glyph repeat painted 'A' joined to its neighbour.
 void testNinthDot()
 {
@@ -255,8 +309,24 @@ void testNinthDot()
     CHECK(pic[36 + 8] == dark);
     reg(10, 0x00); reg(11, 0x00);                   // steady cursor, raster 0
     c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
-    for (int j = 0; j < 9; ++j) CHECK(pic[std::size_t(36 + j)] == lit);   // solid block
+    // The cursor inverts the cell, ninth dot included ([B] schematic).
+    for (int j = 0; j < 9; ++j) CHECK(pic[std::size_t(36 + j)] == (j == 7 ? dark : lit));
     CHECK(pic[8] == dark);
+    c.deviceSelectWrite(3, 0x03);                   // inverse: normal under the cursor
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    for (int j = 0; j < 9; ++j) CHECK(pic[std::size_t(36 + j)] == (j == 7 ? lit : dark));
+    CHECK(pic[7] == dark && pic[8] == lit);
+    c.deviceSelectWrite(3, 0x11);
+    // R8 "non-output" ([B] Hitachi HLN062 p. 168): $C0 the cursor, $30 all.
+    reg(8, 0xC0);
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    CHECK(pic[36] == dark && pic[36 + 7] == lit);
+    reg(8, 0x30);
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    for (uint32_t px : pic) if (px != dark) { CHECK(px == dark); break; }
+    reg(8, 0x20);                                   // a skew, not "non-output"
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    CHECK(pic[7] == lit);
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }
@@ -373,6 +443,7 @@ int testFirmware()
 int main()
 {
     testBus();
+    testVideoSwitchAndPageLatch();
     testInterlaceAndVideoRasterAdjust();
     testPicture();
     testNinthDot();

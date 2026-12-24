@@ -56,14 +56,16 @@
 //    halted M1 re-reads that byte. Young v0.91 § 5.4 says the HALT byte is
 //    re-fetched, which Brewer measured wrong; the pushed PC is the same.
 //    Each idle step reads that address on the card's bus and bumps R.
-//  - SCF/CCF X/Y: [B] Young v0.91, table note 1, "YF and XF are copied
-//    from register A" — the NEC NMOS behaviour. [A by report] Zilog NMOS
-//    parts (the SoftCard's Z80-A) give ((Q ^ F) | A) & 0x28, Q = F if the
-//    previous instruction wrote F, else 0 (hoglet67/Z80Decoder wiki
-//    "Undocumented Flags", P. Rak 2012). [F] POM2 copies from A (no Q
-//    register); the two agree after any flag-writing instruction. zexall is
-//    blind to it (its SCF/CCF vector never sets F bits 3/5). Settled by: the
-//    Q model in DEV.md § Z80 core.
+//  - SCF/CCF X/Y = ((Q ^ F) | A) & 0x28, Q = F if the previous instruction
+//    wrote F, else 0: the Zilog NMOS rule. [A by report] raxoft/z80test @
+//    c490c0ca (P. Rak), CRCs from a real 48K Spectrum with a Zilog Z80; its
+//    SCF, CCF and post-CCF vectors run in z80_q_flags, which also pins that
+//    POP AF and EX AF,AF' leave Q = 0. [B] Young v0.91, table note 1, copies
+//    A alone: the NEC part's behaviour (zexall is blind to it).
+//    [D] redcode/Z80 sources/Z80.c @ 0f1244c3: a DD/FD prefix and an interrupt
+//    entry leave Q = 0, as here. [A by report] Not every Zilog part follows Q:
+//    date code 8039 does, 8811 copies A, 8634 is unstable (hoglet67/Z80Decoder
+//    wiki, "Unstable CCF SCF Behaviour"). [F] A given SoftCard's Z80-A.
 
 #ifndef POM2_Z80_H
 #define POM2_Z80_H
@@ -165,6 +167,17 @@ public:
         /// setState() dropping it changed the branch a program takes (bug
         /// hunt 2026-12-17). Misc bit 6 in the blobs (Z80StateBlob.h).
         bool     afterLdAIr = false;
+        /// The last step's opcode ($CBxx / $EDxx on those pages, 0 for one
+        /// that ran none), stored on every step and decoded only when an SCF /
+        /// CCF or a blob asks for Q (deciding it on each step costs several per cent).
+        uint16_t lastOp = kWroteF;
+        static constexpr uint16_t kWroteF = 0x37, kWroteNoF = 0;
+        /// That step wrote no flag, so the Q register is 0 (else Q = F): SCF /
+        /// CCF take bits 5 and 3 from ((Q ^ F) | A). See the header.
+        bool qClear() const;
+        /// What a blob records (misc bit 7): only when an SCF / CCF next
+        /// would show it. Clear is what a blob older than 2026-12-24 means.
+        bool qClearShows() const { return !pendingPrefix && (f & ~a & 0x28) && qClear(); }
     };
 
     explicit Z80(Z80Bus& bus);
@@ -301,6 +314,11 @@ private:
     void execCB();                 // unprefixed CB page
     void execIndexedCB(int mode);  // DD CB d op / FD CB d op
     void execED();
+    /// SCF / CCF bits 5 and 3. A DD/FD prefix is an instruction of its own.
+    uint8_t scfCcfXY(int mode) const {
+        const bool q0 = mode != MODE_HL || st.qClear();
+        return uint8_t((st.a | (q0 ? st.f : 0)) & 0x28);
+    }
     /// Fetch the displacement byte and form the (IX+d)/(IY+d) effective
     /// address (also latches it into WZ, as hardware does). MODE_HL → HL.
     uint16_t memEA(int mode);

@@ -215,6 +215,15 @@ public:
     /// card really serves $C800 (bug hunt #9; same rule as the Grappler+).
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
     bool takesC800() const override { return expansionRomLoaded_; }
+    /// The enable latch lets go on ANY $CC00-$CFFF access, and RESET clears
+    /// it; the EPROM answers $C800-$CBFF only (its A10 is grounded).
+    /// [B] Schematic of a rev 880-02 board traced by a third party (M.
+    ///     Aikens, 2024-11-03; not Thunderware's drawing; page image,
+    ///     markadev/AppleII-RevEng @ c98d14e8): latch U5C/U5D, set by /IOSEL,
+    ///     reset by U4C = /RES AND U5B, U5B = NAND(/IOSTB active, A10).
+    /// [C] The v1.3 dump agrees: $CC00-$CFFF is all $FF.
+    bool releasesC800At(uint16_t offset) const override { return offset >= 0x400; }
+    bool releasesC800OnReset() const override { return true; }
 
     /// Was the slot ROM sourced from a real Thunderware U9 dump (vs the
     /// synthetic ProDOS-signature stub)? Surfaced for the UI's About /

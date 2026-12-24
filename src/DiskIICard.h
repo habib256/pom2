@@ -1146,9 +1146,12 @@ private:
     ///     them a few cycles apart, and its 3/4-track disks work on several
     ///     real drives; an older Disk ][ misses a few tracks going outward.
     /// [D] AppleWin Disk.cpp:573-609 @ d3c98bae does it for 10 cycles.
-    /// [F] The 256: a rotor needs milliseconds ([B] Sather p. 9-13: wait
-    ///     "approximately 20 milliseconds"), and no source gives the shortest
-    ///     pulse that moves one. Settled by: VALIDATION-001.
+    /// [B] N. Leung, Software Control of the Disk II or IWM Controller
+    ///     (Apple, 1984-04-26) p. 7 and Fig. 2 (page images): a one-track step
+    ///     holds its first phase 11.5 ms and its last 36.6 ms (25 ms of it
+    ///     settling); the shortest pulse of a seek from 0 to 9 is 8.5 ms.
+    /// [F] The 256, far under those: no source gives the shortest pulse that
+    ///     moves a rotor. Settled by: VALIDATION-001.
     static constexpr uint64_t kStepperResponseCycles = 256;   // 0.25 ms
     struct PendingStep {
         uint64_t cycle = 0;

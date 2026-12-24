@@ -960,13 +960,25 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
              | (static_cast<uint32_t>(buf[o + 3]) << 24);
     };
 
+    std::string cutChunk;   // why the chunk walk stopped early; empty = it did not
     size_t off = 12;
     while (off <= wozSize && wozSize - off >= 8) {
         const uint32_t len = readU32LE(off + 4);
         const size_t   dataOff = off + 8;
         if (static_cast<size_t>(len) > wozSize - dataOff) {
-            lastError = "WOZ chunk length runs past EOF";
-            loaded = false; return false;
+            // [B] WOZ 2.1 reference: INFO, TMAP and TRKS hold the disk, META
+            // and WRIT are optional. Those three read whole, it mounts as a
+            // bad CRC does, read-only; a FLUX map in use is asked for below.
+            if (!haveInfo || !haveTmap || trksLen == 0) {
+                lastError = "WOZ chunk length runs past EOF";
+                loaded = false; return false;
+            }
+            std::string id(buf.begin() + static_cast<std::ptrdiff_t>(off),
+                           buf.begin() + static_cast<std::ptrdiff_t>(off + 4));
+            for (char& c : id) if (c < ' ' || c > '~') c = '?';
+            cutChunk = "its " + id + " chunk runs past the end of the file";
+            integrity += (integrity.empty() ? "" : "; ") + cutChunk;
+            break;
         }
         if (std::memcmp(buf.data() + off, "INFO", 4) == 0) {
             if (len >= 5) {
@@ -1092,6 +1104,11 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             std::memcpy(fluxFidx.data(), buf.data() + chunkOff + 8, 160);
             haveFlux = true;
         }
+    }
+    // The map says which tracks are flux: without it they would mount empty.
+    if (!cutChunk.empty() && fluxBlock != 0 && !haveFlux) {
+        lastError = "WOZ is cut before the end of its FLUX map: " + cutChunk;
+        loaded = false; return false;
     }
 
     // Expanded tracks store one BYTE per bit plus an int per flux event.
@@ -2428,8 +2445,9 @@ void DiskImage::nibblizeTrack13(int track, const uint8_t* sectors, uint8_t volum
     std::fill_n(buf.begin(), kSectorTrackNibbles13, uint8_t{0xFF});   // the unwritten tail: sync
     uint8_t* dst = buf.data();
 
-    // Physical position i holds sector S = (i*10)%13 (the 10:13 interleave,
-    // MAME ap2_dsk.cpp:326 @ mame0289); the address field AND the file data are both
+    // Physical position i holds sector S = (i*10)%13: [C] DOS 3.2 INIT,
+    // $BF61-$BF6E (DOS32STD.d13, SHA-256 c45bb52f, file offset $95F), adds 10
+    // modulo 13 from sector 0. The address field AND the file data are both
     // indexed by S. ~450 nibbles/sector × 13 = ~5850, fits kNibblesPerTrack.
     for (int i = 0; i < kSectorsPerTrack13; ++i) {
         const int s = (i * 10) % kSectorsPerTrack13;

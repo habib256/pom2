@@ -35,7 +35,9 @@ enum class W5100SocketKind { Tcp, Udp };
 /// unsent tail, and a plain `send()` is what the second one must use.
 enum class W5100SendMode { Addressed, Stream };
 enum class W5100ConnectResult { Connected, InProgress, Failed };
-enum class W5100IoStatus { Ok, WouldBlock, Closed, Discarded, Failed };
+/// Discarded: THIS datagram was dropped, the socket is sound. EarlierRefused
+/// (send only): the host reports the ICMP answer to an EARLIER datagram.
+enum class W5100IoStatus { Ok, WouldBlock, Closed, Discarded, EarlierRefused, Failed };
 
 struct W5100ReceiveResult {
     W5100IoStatus status = W5100IoStatus::Failed;

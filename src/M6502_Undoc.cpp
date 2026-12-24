@@ -12,14 +12,19 @@
 // the Tom Harte SingleStepTests `6502/v1` vectors (tomharte_cpu_test).
 //
 // The two "unstable" families are modelled the way those vectors (and
-// Visual6502) describe a typical chip:
-//   * ANE ($8B) / LXA ($AB): A is OR'd with a magic constant ($EE) first.
-//     [D] SingleStepTests/65x02 6502/v1 8b.json and ab.json (10 000 cases
-//     each); MAME has no constant there. [F] For a given chip: settled by
-//     running both with a known A and X on a real ][+.
+// Visual6502) describe them, but for ANE's constant:
+//   * ANE ($8B) / LXA ($AB): A is OR'd with a constant first, and the constant
+//     is the chip's. ANE: $FF. [A] Two charts made by experiment: Apple Assembly
+//     Line, March 1981 (a Synertek 7720), and N. Westgate, 1995 (an unenhanced
+//     //e, R6502-40); [A] visual6502 wiki, "6502 Opcode 8B": $FF, stable, on a
+//     Rockwell R6502P (8228), but $EE on a MOS 6502 (8402) and 6502B (8207).
+//     LXA: $EE, the value of [D] SingleStepTests/65x02 6502/v1 ab.json, because
+//     the two charts disagree ($FF on the Synertek, $00 on the //e). [F] A given
+//     machine's: settled by running both with a known A and X on it.
 //   * SHA / SHX / SHY / TAS: the stored value is ANDed with (high byte of
 //     the base address + 1); on a page cross the address's high byte is
-//     replaced by that value.
+//     replaced by that value ([D] the same vectors). [A] SHX and TAS without
+//     a page cross: both charts above.
 //
 // Cycle totals are the ones the placeholders already carried (Tom Harte);
 // `cycles` is seeded with 1 for the opcode fetch. Each handler advances it to
@@ -43,7 +48,8 @@ constexpr bool isRmw(int k)   { return k == kSLO || k == kRLA || k == kSRE || k 
                                        k == kDCP || k == kISC; }
 constexpr bool isStore(int k) { return k == kSAX || k == kSHA || k == kSHX || k == kSHY ||
                                        k == kTAS; }
-constexpr uint8_t kAneMagic = 0xEE;
+constexpr uint8_t kAneMagic = 0xFF;
+constexpr uint8_t kLxaMagic = 0xEE;
 } // namespace
 
 void M6502::undocAt(int kind, uint16_t ea, uint16_t base, bool crossed)
@@ -210,7 +216,7 @@ template <int Kind> void M6502::UndocImm()
         setStatusRegisterNZ(accumulator);
         break;
     case kLXA:
-        accumulator = xRegister = static_cast<uint8_t>((accumulator | kAneMagic) & v);
+        accumulator = xRegister = static_cast<uint8_t>((accumulator | kLxaMagic) & v);
         setStatusRegisterNZ(accumulator);
         break;
     case kSBX: {
@@ -317,8 +323,9 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
 // nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
-// the base). Clark/Laughton, 6502.org "65C02 Opcodes" §9 note i, gives
-// absolute reads for $DC and $FC. [B] WDC Table 7-1 gives 3 bytes and 4
+// the base). [A] J. Laughton, "My experiments with the 65C02" (part not named):
+// "2 op-codes for LDD Absolute (DC FC)", a read that is discarded; Clark/
+// Laughton, 6502.org "65C02 Opcodes" §9 note i, the same. [B] WDC Table 7-1 gives 3 bytes and 4
 // cycles. [D] SingleStepTests/65x02 @ 2f6980a2 wdc65c02/v1 fc.json
 // re-reads the high operand. [F] The address on Apple's NCR part needs
 // a bus trace with X nonzero. Use the published absolute mode meanwhile.

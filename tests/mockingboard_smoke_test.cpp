@@ -783,7 +783,8 @@ void testSoundI()
     mb.slotRomWrite(12,0xb0); // pulse CB2, rising CB1
     mb.slotRomWrite(14,0x90);
     mb.slotRomWrite(0,0);
-    const int duration=rom ? 44426 : 73;
+    // Chip clocks, on the chip's own 720 kHz (Sc01a.h).
+    const int duration=int(std::ceil((rom ? 44426 : 73)*double(POM2_CPU_CLOCK_HZ)/720000));
     mb.advanceCycles(duration-1);
     assert(!(mb.slotRomRead(13)&0x10));
     mb.advanceCycles(1);
@@ -799,9 +800,95 @@ void testSoundI()
     }
 }
 
+// The SC-01A's phoneme length is machine time: the same on an NTSC and a PAL
+// bus and under an accelerator. [B] Votrax data sheet p. 3 Table 1: EH3 59 ms.
+void testSoundIOwnClock()
+{
+    const char* rom = std::getenv("POM2_TEST_SC01A");
+    for (double bus : {1022727.0, 1015625.0})
+        for (double accel : {1.0, 3.5}) {
+            MockingboardCard mb(4,MockingboardCard::Variant::SoundI);
+            if (rom) assert(mb.loadSc01a(rom));
+            mb.setStandardClock(bus);
+            mb.setCpuClock(bus*accel);
+            mb.slotRomWrite(2,255);
+            mb.slotRomWrite(12,0xb0);
+            mb.slotRomWrite(0,0);
+            long cycles=0;
+            while (!(mb.slotRomRead(13)&0x10) && cycles<1000000) { mb.advanceCycles(1); ++cycles; }
+            const double want=(rom ? 44426 : 73)/720000.0, got=cycles/(bus*accel);
+            std::printf("  SC-01A, bus %.0f x%.1f: %.3f ms (want %.3f)\n",bus,accel,got*1e3,want*1e3);
+            assert(std::fabs(got-want)<3.0/bus);
+        }
+}
+
+// Ctrl-Reset leaves the phone going; removing power does not.
+void testSoundIReset()
+{
+    MockingboardCard mb(4,MockingboardCard::Variant::SoundI);
+    const auto phone=[&] {
+        std::vector<uint8_t> s;
+        mb.appendSnapshotState(s);
+        return int(s.at(6+2*pom2::Via6522::kSnapshotBytes+2*pom2::Ay3_8910::kSnapshotBytes));
+    };
+    mb.slotRomWrite(2,255);
+    mb.slotRomWrite(12,0xb0);
+    mb.slotRomWrite(0,0x24);
+    mb.advanceCycles(1000);
+    mb.onReset();
+    assert(phone()==0x24);
+    mb.onPowerCycle();
+    assert(phone()==63);
+}
+
+// One AY-3-8910, on the second 6522; the first 6522's port A floats high.
+void testSoundIOneAy()
+{
+    MockingboardCard mb(4,MockingboardCard::Variant::SoundI);
+    const auto r7=[&](MockingboardCard& card,int via) {
+        const auto w=[&](int reg,int v) { card.slotRomWrite(uint8_t(via+reg),uint8_t(v)); };
+        w(3,255); w(2,255); w(0,4); w(1,7); w(0,7); w(0,4); w(1,0xFE); w(0,6); w(0,4);
+        w(3,0); w(0,5);
+        const int v=card.slotRomRead(uint8_t(via+1));
+        w(0,4);
+        return v;
+    };
+    assert(r7(mb,0)==0xFF);
+    assert(r7(mb,0x80)==0xFE);           // an 8913 would read $3E
+    assert(mb.getAyCommandCount(0,3)==0);
+
+    // A 1.3.3 blob: six bytes of speech state, registers in the first AY.
+    std::vector<uint8_t> blob, back;
+    MockingboardCard two(4);
+    r7(two,0); r7(two,0x80);
+    two.appendSnapshotState(blob);
+    blob[4]=3;
+    const size_t ay0=6+2*pom2::Via6522::kSnapshotBytes, sc=ay0+2*pom2::Ay3_8910::kSnapshotBytes;
+    blob[ay0]=0x40; blob[ay0+8]=15;      // a full-level tone on it
+    for (int b : {0x24,0,0x00,0x10,0,0}) blob.push_back(uint8_t(b));
+    mb.loadSnapshotState(blob.data(),blob.size());
+    mb.appendSnapshotState(back);
+    assert(back==blob);                  // a session requires it, byte for byte
+    assert(back[ay0+7]==0xFE && back[sc]==0x24);
+    float quiet[512];
+    mb.audioSource()->fillAudioBuffer(quiet,512);
+    for (float v : quiet) assert(v==0.0f);   // that first AY is not heard
+    // And with a remainder: the next blob restores to itself.
+    mb.advanceCycles(101);
+    back.clear(); mb.appendSnapshotState(back);
+    assert(back.size()==blob.size()+4);
+    MockingboardCard other(4,MockingboardCard::Variant::SoundI);
+    other.loadSnapshotState(back.data(),back.size());
+    std::vector<uint8_t> again; other.appendSnapshotState(again);
+    assert(again==back);
+}
+
 int main()
 {
     testSoundI();
+    testSoundIOwnClock();
+    testSoundIReset();
+    testSoundIOneAy();          std::printf("Sound/Speech I ........ OK\n");
     testAddressDecode();        std::printf("address decode ........ OK\n");
     testSnapshotTimerBounds();  std::printf("snapshot timer bounds . OK\n");
     testAcceleratorKeepsBusClock();

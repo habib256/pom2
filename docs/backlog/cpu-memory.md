@@ -78,6 +78,16 @@ gate checks final state only. The gap is papered over per device —
 `getCurrentInstructionCycles()` for the Disk II, `syncToCpuCycle()+1` for the
 Mockingboard T1 IRQ phase, the 6522 T1 read-back bias tuned on TRIBU.
 
+**A known case, a taken branch:** [A] blargg, *cpu_interrupts_v2*, expected
+results from a real NES (2A03, an NMOS 6502 core): "A taken non-page-crossing
+branch ignores IRQ during its last clock, so that next instruction executes
+before the IRQ"; the same for NMI, he says, untested. On `WAIT LDA FLAG / BEQ
+WAIT` with a 6522 T1 interrupt in the BEQ's last cycle, the silicon runs the
+LDA first; POM2 enters at once, a few cycles early. It is not patched in
+`branch()`: an IRQ that comes earlier in the branch must NOT be delayed, and
+`step()` cannot tell the two apart, because the devices advance, and raise the
+line, only once the instruction's cycles are all counted.
+
 - Derive the per-cycle microsequences from MAME's `om6502.lst` /
   `ow65c02.lst` (the cores already follow them instruction-wise).
 - **A separate core, never a flag on the bus path**: `docs/PERFORMANCE.md`

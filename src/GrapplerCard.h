@@ -140,6 +140,7 @@ public:
     ///     banks — sixteen bytes the card cannot serve.
     /// [D] MAME `grappler.cpp` @ mame0289 releases on $CFFF alone.
     bool releasesC800At(uint16_t offset) const override { return offset >= 0x7F0; }
+    uint8_t releasingRead(uint16_t) override { return 0xFF; }   // SlotPeripheral.h
     void    onReset() override;
 
     /// Rewind/snapshot hooks — the ROM bank / ACK latch / IRQ-enable

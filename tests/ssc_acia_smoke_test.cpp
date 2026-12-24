@@ -715,7 +715,7 @@ void testStatusReadDcdDsr()
 void testTiedModemLinesSilenceThePeerEdge()
 {
     {
-        // [B] WDC W65C51N datasheet p. 13: a DCD/DSR edge interrupts "unless
+        // [B] WDC W65C51N datasheet p. 13 (a CMOS part): a DCD/DSR edge interrupts "unless
         // bit 1 of the Command Register (IRD) is set to a 1 to disable IRQB".
         // Command $09 leaves IRD clear, so the edge DOES interrupt.
         SuperSerialCard ssc(2);
@@ -733,7 +733,7 @@ void testTiedModemLinesSilenceThePeerEdge()
         // `if (!m_dtr)` — which, with SW2-6 on, killed ProDOS under every
         // polling driver, $0B being what the Apple 341-0065-A firmware, the
         // //c ROM and A2 File Cmd's VDrive all write. [B] Synertek's SY6551
-        // sheet (the SSC's part) agrees with MAME: this pins POM2's choice for
+        // (the SSC's part) and Rockwell's NMOS R6551 agree with MAME: this pins POM2's choice for
         // the SLOT card (DEV § Super Serial Card, "Tied modem lines").
         SuperSerialCard ssc(2);
         ssc.deviceSelectWrite(kCommandAddr, 0x0B);   // DTR on, IRD SET
@@ -1207,8 +1207,8 @@ void testResetKeepsTransmitRing()
 }
 
 
-/// [B] Rockwell R6551, "Continuous Data Transmit" and figure 7 (*Transmit
-/// Data Register Not Loaded by Processor*): "IRQ interrupts continue to occur
+/// [B] Rockwell R6551, 1987 databook p. 2-119 (page image), "Transmit Data
+/// Register Not Loaded by Processor", figure 7: "IRQ interrupts continue to occur
 /// at the same rate as previously, except no data is transmitted" — caption:
 /// "interrupts continue at character rate, even though no data is
 /// transmitted". POM2 raised TDRE once on arming and once per byte written,

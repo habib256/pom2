@@ -27,6 +27,9 @@ namespace {
 // The ROMs never travel (SlotPeripheral.h contract).
 constexpr uint8_t kMagic[4] = { 'V', 'D', 'X', 'U' };
 constexpr uint8_t kVersion  = 1;
+// Version 2 adds the video switch at the end, written only while it differs
+// from control 1's bit 6 (a VRAM write set it); version 1 means they agree.
+constexpr uint8_t kVersionSwitch = 2;
 constexpr std::size_t kHeader = 4 + 1 + 3;
 constexpr std::size_t kBlobBytes =
     kHeader + pom2::Hd6845Crtc::kStateBytes + VidexUltratermCard::kVramBytes;
@@ -66,7 +69,7 @@ bool VidexUltratermCard::installSessionIdentity(const std::vector<uint8_t>& id)
 uint8_t VidexUltratermCard::deviceSelectRead(uint8_t low4)
 {
     selectBlock(low4);
-    switch (low4) {                // exact, as writes (header: [D] MAME)
+    switch (low4 & 3) {            // A0-A1 only (header)
     case 1: return crtc_.registerRead();
     case 2: return ctrl1_;
     case 3: return ctrl2_;
@@ -76,19 +79,15 @@ uint8_t VidexUltratermCard::deviceSelectRead(uint8_t low4)
 
 void VidexUltratermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // $C0n0-$C0n3 EXACTLY, as reads (header). [D] MAME a2ultraterm.cpp:
-    // 287-315 @ b2a182f0b7, as POM2's own VidexVideotermCard. `low4 & 3` let
-    // $C0n4-$C0nF reach the 6845 and both control registers, and in
-    // Videoterm-emulation mode (the reset state) $C0n4/8/C are the bank
-    // selects: `STA $C0n6` rewrote ctrl1 and could take the monitor away
-    // mid-draw (bug hunt 2026-11-01 round 3, VID-2). The bank select below
-    // still sees every address.
-    switch (low4) {
+    switch (low4 & 3) {            // A0-A1 only (header)
     case 0: crtc_.addressWrite(v); break;
     case 1: crtc_.registerWrite(v); break;
     // [C] Both UltraTerm firmware images (B537 and B5C9), +$988:
     // LDX $06F8 / STA $C082,X. Firmware uses offset 2 for control 1.
-    case 2: ctrl1_ = v; break;     // write_ctrl1: the page comes from ctrl1 itself
+    case 2:                        // write_ctrl1: the page comes from ctrl1 itself
+        ctrl1_ = v;
+        videoSwitch_ = (v & kVidSel) != 0;
+        break;
     case 3: ctrl2_ = v; break;
     }
     selectBlock(low4);
@@ -115,15 +114,20 @@ uint8_t VidexUltratermCard::expansionRomRead(uint16_t offset)
 
 void VidexUltratermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    if (offset >= 0x400)
-        vram_[windowIndex(offset)] = v;
+    // $CFFF is the firmware's release, not a video write (header).
+    if (offset < 0x400 || offset == 0x7FF) return;
+    vram_[windowIndex(offset)] = v;
+    videoSwitch_ = true;           // [B] schematic, U24 /PRE (header)
 }
 
 void VidexUltratermCard::onReset()
 {
-    // reset_from_bus: write_ctrl1(0) and the 6845's reset. Control 2 stays.
+    // [B] Schematic: RESET clears U9 (MCP bits 7-4), U24 and the 6845. The
+    // page latch U11 keeps what it holds: in page mode its middle bits are
+    // the block seen afterwards. Control 2 stays.
+    if (ctrl1_ & kPages256) block512_ = ((ctrl1_ >> 1) & 3) * 512;
     ctrl1_ = 0;
-    block512_ = 0;
+    videoSwitch_ = false;
     crtc_.reset();
 }
 
@@ -135,6 +139,7 @@ void VidexUltratermCard::onPowerCycle()
     ctrl2_ = 0;
     crtc_ = {};
     onReset();
+    block512_ = 0;
 }
 
 int VidexUltratermCard::pictureWidth() const
@@ -155,7 +160,7 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
     std::fill(dst, dst + std::size_t(w) * std::size_t(h), dark);
     const int cols = w / kCellWidth;
     const int rasters = crtc_.rasterCount();   // interlace adjust included
-    if (cols <= 0 || h <= 0) return;
+    if (cols <= 0 || h <= 0 || crtc_.displayOff()) return;
 
     // Grey levels of crtc_update_row: 0 dark, 1 lowlight, 3 highlight.
     const uint32_t level[4] = { dark, scaled(lit, 3, 4), scaled(lit, 3, 4), lit };
@@ -184,10 +189,10 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
                 int fg = (attributes & (high ? 0x10 : 0x01)) ? 3 : 1, bg = 0;
                 if (attributes & (high ? 0x20 : 0x02)) std::swap(fg, bg);
                 const bool cursor = (i == cursorX);
-                if (cursor) data = 0xFF;
+                if (cursor) std::swap(fg, bg);     // [B] schematic, an XOR (header)
                 // Ninth dot: blank, but bit 0 repeated for the line-drawing
-                // and graphics codes $00-$1F, and lit under the cursor (header).
-                const bool ninth = cursor || ((chr & 0x7F) < 0x20 && (data & 1));
+                // and graphics codes $00-$1F (header).
+                const bool ninth = (chr & 0x7F) < 0x20 && (data & 1);
                 for (int j = 0; j < kCellWidth - 1; ++j) {
                     *p++ = level[(data & 0x80) ? fg : bg];
                     data = uint8_t(data << 1);
@@ -202,12 +207,14 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
 void VidexUltratermCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     out.insert(out.end(), kMagic, kMagic + 4);
-    out.push_back(kVersion);
+    const bool extra = videoSwitch_ != ((ctrl1_ & kVidSel) != 0);
+    out.push_back(extra ? kVersionSwitch : kVersion);
     out.push_back(ctrl1_);
     out.push_back(ctrl2_);
     out.push_back(uint8_t(block512_ / 512));
     crtc_.saveState(out);
     out.insert(out.end(), vram_.begin(), vram_.end());
+    if (extra) out.push_back(videoSwitch_ ? 1 : 0);
 }
 
 void VidexUltratermCard::appendReplayWitness(std::vector<uint8_t>& out) const
@@ -218,18 +225,23 @@ void VidexUltratermCard::appendReplayWitness(std::vector<uint8_t>& out) const
     out.push_back(uint8_t(block512_ / 512));
     crtc_.saveState(out);
     pom2::putReplayWitnessHash(out, vram_.data(), vram_.size());
+    if (videoSwitch_ != ((ctrl1_ & kVidSel) != 0)) out.push_back(videoSwitch_ ? 1 : 0);
 }
 
 void VidexUltratermCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < kBlobBytes) return;
-    if (!std::equal(kMagic, kMagic + 4, data) || data[4] != kVersion || data[7] > 3) return;
+    if (!std::equal(kMagic, kMagic + 4, data) || data[7] > 3) return;
+    const bool extra = data[4] == kVersionSwitch;
+    if (!extra && data[4] != kVersion) return;
+    if (extra && (len < kBlobBytes + 1 || data[kBlobBytes] > 1)) return;
     pom2::Hd6845Crtc crtc;
     if (!crtc.loadState(data + kHeader, pom2::Hd6845Crtc::kStateBytes)) return;
     crtc_ = crtc;
     ctrl1_ = data[5];
     ctrl2_ = data[6];
     block512_ = data[7] * 512;
+    videoSwitch_ = extra ? data[kBlobBytes] != 0 : (ctrl1_ & kVidSel) != 0;
     const uint8_t* v = data + kHeader + pom2::Hd6845Crtc::kStateBytes;
     std::copy(v, v + kVramBytes, vram_.begin());
 }

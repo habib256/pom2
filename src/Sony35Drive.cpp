@@ -38,26 +38,32 @@
 //   0x0   /DIRTN (1 after DirPrev)        DirNext  (dir → cyl+1)
 //   0x1   /STEP (always 1: no delay)      StepOn   (one step)
 //   0x2   /MOTORON (0 = running)          MotorOn
-//   0x3   see below                       EjectOff (no-op)
-//   0x4   [B] RDDATA head 0 (sense → 0)   DirPrev  (dir → track 0)
-//   0x5   unassigned in [B]; SUPERDRIVE, low on an 800K drive [E] (→ 0)
+//   0x3   EJECT latch, see below          EjectOff (no-op)
+//   0x4   [B] RDDATA head 0 ([A] 0 at rest) DirPrev  (dir → track 0)
+//   0x5   unassigned in [B]; [A] reads 0 (SUPERDRIVE)
 //   0x6   /SINGLE SIDE (1 = two heads)    MotorOff
 //   0x7   /DRVIN (0 = drive present)      EjectOn
 //   0x8   /CSTIN (1 = NO disk)            —
 //   0x9   /WRTPRT (0 = protected/empty)   MFMModeOn  (GCR drive: no-op)
 //   0xA   /TKO (0 = track 0)              —
 //   0xB   /TACH (60 pulses a turn)        —
-//   0xC   [B] RDDATA head 1 (sense → 0)   DskchgClear (tashnotes "Reset SWITCHED")
-//   0xD   unassigned in [B] and [E] for an 800K drive (→ 0)   GCRModeOn
+//   0xC   [B] RDDATA head 1 ([A] 0 at rest) [E] tashnotes "Reset SWITCHED": no-op
+//   0xD   unassigned in [B]; [A] reads 0 GCRModeOn
 //   0xE   /READY (0 = medium + motor on)  —
 //   0xF   REVISED (1 = 699-0326, 800K)    —
 //
-// Register 3: three sources, three readings. [B] the ERS lists EJECT (the
-// eject latch) there; [E] tashnotes lists SWITCHED, "High when disk has been
-// changed since signal was last cleared"; [D] MAME returns `!m_dskchg`
-// (floppy.cpp:3269 @ mame0289), which a load clears (:673). POM2 keeps
-// MAME's (the //c Plus boot is pinned on it). [F] Settled by: reading
-// register 3 before and after an insert on a real Apple 3.5 Drive.
+// [A] in the table: robertrico/a2m2053_controller @ 9eb1d0f7, docs/captures/
+// m1/, one 800K unit, motor off; the same captures read 0x1 = 1, 0x6 = 1 and
+// 0x7 = 0.
+//
+// Register 3: the EJECT latch. [B] ERS 699-0452-A sheet 17 Table 1 and sheet
+// 19 § 3.2.4.4 (page images): "EJECT is set to low at rising edge of /CSTIN
+// or 2 sec maximum after rising edge of EJECT. When power is turned on, EJECT
+// is set to low." [A] the captures above: 0 with no disk and with one;
+// docs/build_log/m2.md step 4: high at the strobe, low about 2 s later when
+// the eject stalls. [E] tashnotes ("SWITCHED") and [D] MAME (`!m_dskchg`,
+// floppy.cpp:3269 @ mame0289) read a disk-switched flag there instead.
+// [F] Other mechanisms than that unit. Settled by: the same read on them.
 // Registers 4 and C carry the read data on the real drive; POM2 serves flux
 // to the IWM whatever the address (the //c Plus ROM selects 4/C before it
 // reads: bank 1 $E4E5-$E4E8).
@@ -798,8 +804,8 @@ void Sony35Drive::reset(bool newMechanism)
     sel_           = false;
     // [B] Apple Peripheral Interface Guide 072-0213F, disk drive port:
     // no RESET line. Controller reset sends neither a step, nor a
-    // direction command, nor DskchgClear: the head's track, the direction
-    // latch and the disk-switched flag are the drive's own state, set only
+    // direction command, nor an eject: the head's track, the direction
+    // latch and the eject latch are the drive's own state, set only
     // by a command strobe. Only replacing the machine discards them.
     // [D] MAME src/devices/imagedev/floppy.cpp @ mame0289: `m_dir(0)` is
     // the CONSTRUCTOR's initialiser (:290, a new drive); neither
@@ -808,6 +814,7 @@ void Sony35Drive::reset(bool newMechanism)
     if (newMechanism) {
         track_ = 0;
         directionIn_ = false;
+        ejectAt_ = kNoAnchor;
         dskchg_ = isInserted();
     }
     phases_        = 0;
@@ -830,12 +837,7 @@ void Sony35Drive::setImage(Disk35Image* image)
 
 void Sony35Drive::notifyMediaChange()
 {
-    // MAME: load() sets m_dskchg = 1 (floppy.cpp:672-673 @ mame0289), unload()
-    // sets it 0 (floppy.cpp:723 @ mame0289). The old code set a "switched" flag on
-    // BOTH events and returned it un-negated from sense reg 3, so an
-    // EMPTY external drive read as "disk in place" — the //c+ firmware's
-    // boot drive-scan then walked into the read-a-disk path of a drive
-    // with no disk and hung the whole cold boot at $F0FC (no banner).
+    ejectAt_      = kNoAnchor;    // /CSTIN moved: the EJECT latch falls
     dskchg_       = image_ && image_->isLoaded();
     // The medium under the head changed: any write arc in flight is void,
     // and the new disk's angle is its own.
@@ -919,6 +921,7 @@ void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles, bool enabled)
     prevPhases_ = phases_;
     phases_     = static_cast<uint8_t>(phases & 0x0F);
     lastStrobeCycle_ = emuCycles;
+    if (!ejectLatch(emuCycles)) ejectAt_ = kNoAnchor;   // ran out
     const bool lstrbWasLow = !(prevPhases_ & kBitLSTRB);
     const bool lstrbNowHi  =  (phases_     & kBitLSTRB);
     if (lstrbWasLow && lstrbNowHi && enabled) {
@@ -938,7 +941,8 @@ void Sony35Drive::completeEject()
     // The flux under the head left with the disk: a cache keyed on track and
     // side alone kept serving it to the IWM until the head moved.
     invalidateCache();
-    dskchg_ = false;   // MAME unload(): m_dskchg = 0
+    ejectAt_ = kNoAnchor;   // the rising edge of /CSTIN
+    dskchg_ = false;
     revAnchor_ = kNoAnchor;
     if (writeActive_) writeVoid_ = true;
     writeActive_     = false;
@@ -1042,6 +1046,7 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             revAnchor_ = kNoAnchor;   // the disk coasts to a stop
             break;
         case 0x7:                                      // EjectOn
+            ejectAt_ = static_cast<int64_t>(lastStrobeCycle_);
             if (image_ && image_->isLoaded() && !ejectPending_) {
                 if (ejectHandler_) { ejectHandler_(); break; }
                 // A host eject is committing this medium unlocked: its
@@ -1090,7 +1095,7 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             }
             break;
         case 0x9: break;                              // MFMModeOn — GCR-only drive
-        case 0xC: dskchg_ = true; break;   // DskchgClear (MAME: m_dskchg = 1)
+        case 0xC: dskchg_ = true; break;   // nothing the sense shows (see dskchg_)
         case 0xD: break;                              // GCRModeOn — already GCR
         default:
             // Unmapped register — MAME logs but does nothing.
@@ -1121,13 +1126,21 @@ bool Sony35Drive::senseR(uint64_t nowCycles) const
     return v;
 }
 
+// High from the strobe until the disk leaves, or 2 s: the ERS's maximum, and
+// about what the A2M2053 unit takes (table at the top of this file).
+bool Sony35Drive::ejectLatch(uint64_t nowCycles) const
+{
+    const int64_t now = static_cast<int64_t>(nowCycles);
+    return ejectAt_ != kNoAnchor && now >= ejectAt_ &&
+           now - ejectAt_ < static_cast<int64_t>(2.0 * standardClockHz_);
+}
+
 bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 {
     // MAME `mac_floppy_device::wpt_r` — raw line level per register (see
     // the table at the top of this file). Notable deltas from the old
-    // boot-tuned map: DIRTN polarity is `m_dir` (1 after DirPrev), the
-    // disk-change latch lives at 0x3 and is cleared by the DskchgClear
-    // STROBE (0xC) — not by reading it — and a write-protect sense (0x9)
+    // boot-tuned map: DIRTN polarity is `m_dir` (1 after DirPrev), 0x3 is
+    // the eject latch and not MAME's disk change, and a write-protect sense (0x9)
     // exists at all (it used to be missing entirely, so a WP image was
     // invisible to firmware and writes were silently dropped).
     switch (reg) {
@@ -1137,10 +1150,8 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             return true;
         case 0x2:                                       // /MOTORON — 0 = running
             return !motorOn_;
-        case 0x3:                                       // disk-change / empty
-            // MAME mac wpt_r: `return !m_dskchg;` — HIGH means "empty or
-            // ejected since the last DskchgClear".
-            return !dskchg_;
+        case 0x3:                                       // EJECT latch
+            return ejectLatch(nowCycles);
         case 0x4:                                       // index pulse (MFM-only)
         case 0xC:
             return false;
@@ -1166,6 +1177,9 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     Number of pulse per rotation: 60" and Inside Macintosh
             //     Hardware chapter (preliminary, 1985-02-11) p. 27 (OCR):
             //     "60 pulses for each rotation of the drive motor".
+            // [A] a2m2053_controller: 392 rpm is 392.93 Hz on the scope, 60 a
+            //     turn. With the motor off its line rests at either level
+            //     (docs/build_log/m1.md); 0 here.
             // 120 inversions = 60 full cycles per revolution, so one half
             // period is `cyclesPerRev() / 120`.
             if (!(image_ && image_->isLoaded()) || !motorOn_) return false;
@@ -1183,7 +1197,8 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     settled on desired track, motor is at the desired speed,
             //     and a diskette is in the drive"; its Table 1 puts /READY at
             //     SEL CA2 CA1 CA0 = 1110, this register. So: a medium AND
-            //     the spindle. [D] MAME's m_ready follows mon_w too.
+            //     the spindle. [A] a2m2053_controller: 1 with a disk in and
+            //     the motor off (m1), 0 after MotorOn (m2). [D] MAME's m_ready follows mon_w too.
             // [C] //c+ ROM (roms/apple2cp.rom, bank 1, read 2026-12-10): its
             //     two /READY waits ($E4C7, no timeout, from $E7C4 and the
             //     seek at $EA7A) come after $E9C5, which reads /MOTORON
@@ -1193,8 +1208,9 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     a reading that the ROM strobes MotorOff and then waits;
             //     that reading is not in the ROM, and iicplus_boot35 boots
             //     both the protected and the writable medium with this gate.
-            // [F] Spin-up (ERS § 3.4.4: READY ≤ 600 ms after MOTORON) and
-            //     the step settle (§ 3.4.3.3) take no time here. Settled by:
+            // [F] Spin-up (ERS sheet 28 § 3.4.4: READY ≤ 600 ms after MOTORON,
+            //     ≤ 1.0 s after disk-in) and the step settle (sheet 27
+            //     § 3.4.3.3; both page images) take no time here. Settled by:
             //     a /READY capture on an Apple 3.5 Drive.
             // Pinned by smartport_35_smoke (testSony35MotorStrobe).
             return !(image_ && image_->isLoaded() && motorOn_);
@@ -1251,6 +1267,10 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle)
     if (sel_)          flags |= 0x08;
     if (directionIn_)  flags |= 0x10;
     if (dskchg_)       flags |= 0x20;
+    // The EJECT latch: a second tail word after the angle's, and only while
+    // the latch is up. v1.3.3 ignores the bit and what follows the angle.
+    const bool latch = withAngle && ejectAt_ != kNoAnchor;
+    if (latch)         flags |= 0x40;
     out.push_back(flags);
     out.push_back(static_cast<uint8_t>(track_ & 0xFF));
     out.push_back(phases_);
@@ -1265,8 +1285,10 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle)
     // it is not written either: the firmware's probe of an empty drive
     // strobes MotorOn (a Liron's at every boot scan), and its record has to
     // stay 1.3.0's.
-    if (withAngle && revAnchor_ != kNoAnchor && isInserted())
-        byteio::putU64(out, static_cast<uint64_t>(revAnchor_));
+    const bool angle = withAngle && revAnchor_ != kNoAnchor && isInserted();
+    if (angle || latch)      // kNoAnchor is out of every reader's bounds: no angle
+        byteio::putU64(out, static_cast<uint64_t>(angle ? revAnchor_ : kNoAnchor));
+    if (latch) byteio::putU64(out, static_cast<uint64_t>(ejectAt_));
 }
 
 bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -1305,6 +1327,11 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
         // inside 64 bits.
         constexpr int64_t kBound = INT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE;
         if (a >= -kBound && a <= kBound) revAnchor_ = a;
+    }
+    ejectAt_ = kNoAnchor;
+    if ((flags & 0x40) && r.has(8)) {
+        const int64_t at = static_cast<int64_t>(r.u64());
+        if (at >= 0) ejectAt_ = at;
     }
     // A restored machine is not mid-write: the arc that was open when the
     // snapshot was taken died with the controller state around it. Its aim

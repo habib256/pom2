@@ -46,6 +46,8 @@ struct Capture {
     bool solved = false;              // A2R 3 SLVD: already one revolution
     uint8_t mirrorOut = 0, mirrorIn = 0;  // SLVD: same flux this many locations down / up
     uint64_t loopHintPs = 0;          // 0 = none
+    uint64_t indexPs = 0;             // an index signal, from the capture start (0: it starts on one)
+    bool offTurnIndex = false;        // index signals, but none gives a turn
     std::optional<uint64_t> solvedIndexPs;
     std::vector<uint64_t> timesPs;    // each flux transition, from the capture start
     uint64_t endPs = 0;               // duration of the entire recorded stream
@@ -71,6 +73,93 @@ bool decodeFlux(const uint8_t* data, std::size_t size, uint64_t psPerTick, Captu
     }
     cap.endPs = ticks * psPerTick;
     return true;
+}
+
+// Where the flux from transition a repeats best, `reach` either side of
+// `target`: 512 intervals compared. 0 = nothing to compare.
+constexpr std::size_t kWindow = 512;
+std::size_t bestWindow(const std::vector<uint64_t>& t, std::size_t a, uint64_t target,
+                       uint64_t reach, bool indexed, uint64_t& best)
+{
+    const std::size_t n = t.size();
+    const uint64_t lo = target - reach, hi = target + reach;
+    auto delta = [&](std::size_t i) { return t[i + 1] - t[i]; };
+    best = std::numeric_limits<uint64_t>::max();
+    uint64_t closest = std::numeric_limits<uint64_t>::max();
+    std::size_t bestAt = 0;
+    for (std::size_t j = std::lower_bound(t.begin(), t.end(), lo) - t.begin(); j < n && t[j] <= hi; ++j) {
+        if (j + kWindow >= n) break;
+        const uint64_t distance = t[j] > target ? t[j] - target : target - t[j];
+        // Prefer the measured period when two windows match equally well.
+        const bool closer = indexed && distance < closest;
+        uint64_t score = 0;
+        bool worse = false;
+        for (std::size_t k = 0; k < kWindow; ++k) {
+            const auto left = delta(a + k), right = delta(j + k);
+            const auto difference = left >= right ? left - right : right - left;
+            if (difference > best - score || (!closer && difference == best - score)) {
+                worse = true;
+                break;
+            }
+            score += difference;
+        }
+        if (!worse && (score < best || (closer && score == best))) {
+            best = score;
+            bestAt = j;
+            closest = distance;
+        }
+    }
+    return bestAt;
+}
+
+// Whether the flux leaves a lone index signal as the turn: false when it
+// repeats clearly better near 200 ms than within 2 % of that signal.
+bool fluxAllowsTurn(const Capture& cap, uint64_t turn)
+{
+    const auto& t = cap.timesPs;
+    if (t.empty()) return true;
+    const auto a = static_cast<std::size_t>(
+        std::lower_bound(t.begin(), t.end(), t.front() + 1000000000ull) - t.begin());
+    if (t.size() < kWindow * 4 || a + kWindow >= t.size()) return true;
+    uint64_t own = 0, nominal = 0;
+    if (!bestWindow(t, a, t[a] + turn, turn / 50, true, own) ||
+        !bestWindow(t, a, t[a] + kNominalRevolutionPs, kNominalRevolutionPs / 25, true, nominal)) return true;
+    return nominal >= own / 2;
+}
+
+// The turn an A2R 3 raw capture's index signals give, and where the index is.
+// [B] A2R 3 reference, RWCP: "loop_time = capture.indexSignals[
+//     info.hardSectorCount]", for a capture an index signal started, which
+//     "do[es] not include this signal in the Array". Started elsewhere, that
+//     entry is the wait for the first signal: the turn is then the distance
+//     between two signals hardSectorCount + 1 apart.
+//     A 1.25-turn capture has one signal, "around 200ms": the turn, unless
+//     the flux says otherwise (fluxAllowsTurn).
+// [F] The tolerances are POM2's (a drive within 20 % of 300 rpm): a capture
+//     started within 2 % of a turn of the index cannot be told from one started
+//     on it. Settled by: a real capture that starts off the index.
+void turnFromIndex(const std::vector<uint64_t>& signals, std::size_t hardSectors, Capture& cap)
+{
+    if (signals.size() <= hardSectors) return;
+    const auto near = [](uint64_t a, uint64_t b, uint64_t part) { return (a > b ? a - b : b - a) <= b / part; };
+    const uint64_t first = signals[hardSectors];
+    uint64_t turn = 0, at = 0;
+    for (std::size_t k = 0; !turn && k + hardSectors + 1 < signals.size(); ++k) {
+        const uint64_t from = signals[k], to = signals[k + hardSectors + 1];
+        if (to > from && to <= cap.endPs && near(to - from, kNominalRevolutionPs, 5)) { turn = to - from; at = from; }
+    }
+    const bool firstIsTurn = near(first, kNominalRevolutionPs, 25);
+    if (turn && near(first, turn, 50)) {
+        cap.loopHintPs = first;
+    } else if (turn && !(firstIsTurn && !near(turn, kNominalRevolutionPs, 25))) {
+        cap.loopHintPs = turn;
+        cap.indexPs = at;
+    } else if ((firstIsTurn || (first <= cap.endPs && near(first, kNominalRevolutionPs, 5))) &&
+               fluxAllowsTurn(cap, first)) {
+        cap.loopHintPs = first;
+    } else {
+        cap.offTurnIndex = true;   // looped as if it had no index signal
+    }
 }
 
 uint32_t crc32(const uint8_t* data, std::size_t size)
@@ -102,38 +191,12 @@ bool chooseLoop(const Capture& cap, std::size_t& a, std::size_t& b, bool& refine
         b = std::lower_bound(t.begin() + a, t.end(), end) - t.begin();
         return b > a;
     };
-    constexpr std::size_t kWindow = 512;
     if (n < kWindow * 4 || a + kWindow >= n) return atIndex();
     const uint64_t hint = cap.loopHintPs && cap.loopHintPs <= cap.endPs
         ? cap.loopHintPs : kNominalRevolutionPs;
     const uint64_t target = t[a] + hint;
-    const uint64_t lo = target - hint / 25, hi = target + hint / 25;
-    auto delta = [&](std::size_t i) { return t[i + 1] - t[i]; };
-    uint64_t best = std::numeric_limits<uint64_t>::max();
-    uint64_t closest = std::numeric_limits<uint64_t>::max();
-    std::size_t bestAt = 0;
-    for (std::size_t j = std::lower_bound(t.begin(), t.end(), lo) - t.begin(); j < n && t[j] <= hi; ++j) {
-        if (j + kWindow >= n) break;
-        const uint64_t distance = t[j] > target ? t[j] - target : target - t[j];
-        // Prefer the measured period when two windows match equally well.
-        const bool closer = indexed && distance < closest;
-        uint64_t score = 0;
-        bool worse = false;
-        for (std::size_t k = 0; k < kWindow; ++k) {
-            const auto left = delta(a + k), right = delta(j + k);
-            const auto difference = left >= right ? left - right : right - left;
-            if (difference > best - score || (!closer && difference == best - score)) {
-                worse = true;
-                break;
-            }
-            score += difference;
-        }
-        if (!worse && (score < best || (closer && score == best))) {
-            best = score;
-            bestAt = j;
-            closest = distance;
-        }
-    }
+    uint64_t score = 0;
+    const std::size_t bestAt = bestWindow(t, a, target, hint / 25, indexed, score);
     if (bestAt) {
         b = bestAt;
         refined = true;
@@ -320,7 +383,8 @@ bool alignedFields(const Loop& base, const SectorRead& field,
                    const Loop& neighbor, const SectorRead& candidate)
 {
     const auto angle = [](const Loop& pass, uint64_t offset) {
-        return double((pass.cap->timesPs[pass.a] + offset) % pass.period) / double(pass.period);
+        const uint64_t index = pass.period - pass.cap->indexPs % pass.period;
+        return double((pass.cap->timesPs[pass.a] + offset + index) % pass.period) / double(pass.period);
     };
     const double gap = std::abs(angle(base, field.start) - angle(neighbor, candidate.start));
     // Both captures use the same physical index. Allow for drive speed
@@ -532,10 +596,14 @@ bool parseA2r3(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
                 // [B] "loop_time = capture.indexSignals[info.hardSectorCount]".
                 if (solved && indexCount && hardSectors == 0)
                     cap.solvedIndexPs = uint64_t(rd32(f.data() + indexAt)) * psPerTick;
-                if (!solved && indexCount > hardSectors)
-                    cap.loopHintPs = uint64_t(rd32(f.data() + indexAt + 4u * hardSectors)) * psPerTick;
                 if (cap.qt < kQuarterTracks && (cap.type == kTiming || cap.type == kXTiming)) {
                     if (!decodeFlux(f.data() + q, length, psPerTick, cap, error)) return false;
+                    if (!solved) {
+                        std::vector<uint64_t> signals(indexCount);
+                        for (unsigned i = 0; i < indexCount; ++i)
+                            signals[i] = uint64_t(rd32(f.data() + indexAt + 4u * i)) * psPerTick;
+                        turnFromIndex(signals, hardSectors, cap);
+                    }
                     caps.push_back(std::move(cap));
                 }
                 q += length;
@@ -587,7 +655,7 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     std::array<std::vector<uint8_t>, kQuarterTracks> tracks;
     std::array<uint32_t, kQuarterTracks> phases;
     phases.fill(wozphase::kUnknown);
-    int solved = 0, refined = 0, hinted = 0, cleaner = 0, repaired = 0, indexedTracks = 0;
+    int solved = 0, refined = 0, hinted = 0, cleaner = 0, repaired = 0, indexedTracks = 0, offTurn = 0;
     bool tooLong = false;
     std::size_t fileBytes = kWozTrackDataStart + kFluxChunkSize;
     auto encodeTrack = [&](std::size_t qt, const std::vector<uint64_t>& times,
@@ -712,13 +780,14 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
         const auto& times = best.cap->timesPs;
         const uint64_t origin = times[best.a];
         if (best.indexed) {
-            phases[qt] = seamPhase(origin, 0, best.period);  // timing and xtiming begin at the index
+            phases[qt] = seamPhase(origin, best.cap->indexPs, best.period);
         } else {
             ++(best.refined ? refined : hinted);
+            if (best.cap->offTurnIndex) ++offTurn;
         }
         if (recovered) {
             const uint64_t seam = repairedFlux.front();
-            if (best.indexed) phases[qt] = seamPhase(origin + seam, 0, best.period);
+            if (best.indexed) phases[qt] = seamPhase(origin + seam, best.cap->indexPs, best.period);
             encodeTrack(qt, repairedFlux, 1, repairedFlux.size(), seam, best.period);
             repaired += recovered;
         } else if (best.indexed) {
@@ -852,6 +921,8 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     if (solved) note += ", " + std::to_string(solved) + " solved by Applesauce";
     if (refined) note += ", " + std::to_string(refined) + " looped where the flux repeats";
     if (hinted) note += ", " + std::to_string(hinted) + " looped at the nominal turn";
+    if (offTurn) note += " (warning: " + std::to_string(offTurn) +
+        " with index signals that are not a turn apart, looped near 300 rpm)";
     if (cleaner) note += ", " + std::to_string(cleaner) + " from a capture that reads cleaner than the longest";
     if (repaired) note += ", " + std::to_string(repaired) +
         (repaired == 1 ? " sector data field" : " sector data fields") + " recovered from other passes";

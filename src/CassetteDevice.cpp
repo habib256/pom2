@@ -169,11 +169,10 @@ struct PcmLevelStats {
     // comparator", minimum input "about 1 volt peak-peak"; [B] Sather,
     // Understanding the Apple II (1983) p. 7-11 (page image) gives
     // thresholds of "±.15 volt (very approximately)" at the 741's pin 2 — a
-    // band about three times Gayler's; [E] Applefritter node/32657 (2022)
-    // computes 87.2 mV from the component values (its post #6), 174.4 mV
-    // referred to the jack, agreeing with Gayler. Two primary readings
-    // disagree and neither is a measurement; settled by: a scope on a real
-    // ][+'s pin 2. [B] Apple II Reference Manual (1979) p. 103 (page
+    // band about three times Gayler's. [A] Applefritter node/32657 (2022,
+    // "Part 4"), a real //e on a scope: 87.6 mV of hysteresis at the
+    // comparator's input (photograph), so about 175 mV at the jack; a ][
+    // clone, 81.4 mV. That is Gayler's figure, not Sather's. [B] Apple II Reference Manual (1979) p. 103 (page
     // image): input "1 volt peak-to-peak (nominal)", "12K Ohms". That band
     // is ABSOLUTE (a voltage), this one relative to the file: they do not
     // map.

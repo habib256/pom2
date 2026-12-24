@@ -36,7 +36,7 @@
 // lose it: IW II ROM listing (github.com/RealDeuce/iw2analysis @ d05862c0)
 // $2116-$2123, the receive interrupt reads RXB, compares the count $AA00
 // with the capacity $AA64 (`DEQ EA,BC`) and skips the append when they are
-// equal — the byte is read and not stored (TR p. 190, "the excess data is
+// equal — the byte is read and not stored (TR p. 193, "the excess data is
 // lost").
 
 #ifndef POM2_IMAGEWRITER_SERIAL_LINK_H

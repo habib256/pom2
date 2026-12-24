@@ -104,7 +104,9 @@ public:
     /// p. 5 (page image): A0 is "Also the /READ input. A low on this input
     /// enables the IWM to send the register selected by the state onto the
     /// data bus"; p. 7: "Other registers are read during any operation in
-    /// which A0 is a zero." An odd read still moves the state bit (`read`
+    /// which A0 is a zero." [B] Apple, "IWM: Some Undocumented Features"
+    /// (1984-04-10) p. 2 (page image): "the load must be from a bit clearing
+    /// location, such as L6CLR, for valid data to be loaded". An odd read still moves the state bit (`read`
     /// runs it, and returns the register as [D] MAME iwm.cpp:122-135 @
     /// mame0289 does); the caller on the Apple II bus answers its floating
     /// bus instead (Memory's //c-class path, LironCard, IIcExternalSmartPort).

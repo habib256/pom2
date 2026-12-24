@@ -52,6 +52,7 @@
 #include "NetworkBackend.h"
 #include "UthernetCard.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -77,6 +78,8 @@ constexpr uint16_t kPpCcRxCtl   = 0x0104;
 constexpr uint16_t kPpCcLineCtl = 0x0112;
 constexpr uint16_t kPpCcSelfCtl = 0x0114;
 constexpr uint16_t kPpSeRxEvent = 0x0124;
+constexpr uint16_t kPpSeIsq      = 0x0120;
+constexpr uint16_t kPpSeTxEvent  = 0x0128;
 constexpr uint16_t kPpSeSelfSt  = 0x0136;
 constexpr uint16_t kPpSeBusSt   = 0x0138;
 constexpr uint16_t kPpMacAddr   = 0x0158;
@@ -921,6 +924,104 @@ void testDisabledReceiverDropsIncomingFrames()
     std::printf("  disabled receiver drops incoming frames\n");
 }
 
+// SerRxON stops arrivals, not the frames already in the chip.
+// [B] DS271F2 (Jan 2004), page images: § 4.4.16 p. 62 "no subsequent receive
+// packets"; § 5.2.5 p. 85 lists how a committed frame is freed, and SerRxON is
+// not in the list; p. 88 has a driver clear it to change the DA filter.
+void testSerRxOffKeepsBufferedFrames()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+    constexpr size_t kLen = 64;
+    std::vector<std::vector<uint8_t>> frames;
+    for (int i = 0; i < 3; ++i) {
+        frames.push_back(makeFrame(kOurMac, kOurMac, kLen, static_cast<uint8_t>(0x10 * (i + 1))));
+        raw->transmit(frames.back().data(), static_cast<int>(kLen));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    }
+    const auto readFrom = [&](const std::vector<uint8_t>& f, size_t from) {
+        for (size_t i = from; i < kLen; ++i)
+            assert(card.deviceSelectRead((i & 1) ? kRxTxDataHi : kRxTxDataLo) == f[i]);
+    };
+    const auto skipHeader = [&] {
+        for (int k = 0; k < 2; ++k) {
+            (void)card.deviceSelectRead(kRxTxDataHi);
+            (void)card.deviceSelectRead(kRxTxDataLo);
+        }
+    };
+    assert(readPpWord(card, kPpSeRxEvent) & 0x0100);
+    skipHeader();
+    for (size_t i = 0; i < 20; ++i)
+        assert(card.deviceSelectRead((i & 1) ? kRxTxDataHi : kRxTxDataLo) == frames[0][i]);
+
+    writePpWord(card, kPpCcLineCtl, 0x0093);                 // SerTxON alone
+    assert(!card.chip().receiverEnabled() && card.chip().transmitterEnabled());
+    readFrom(frames[0], 20);                                 // the rest of it
+    assert(readPpWord(card, kPpSeRxEvent) & 0x0100);         // by RxEvent
+    skipHeader();
+    readFrom(frames[1], 0);
+    assert(readPpWord(card, kPpSeIsq) & 0x0100);             // by the ISQ
+    skipHeader();
+    readFrom(frames[2], 0);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0004 && "nothing left to announce");
+    std::printf("  SerRxON clear keeps the buffered frames\n");
+}
+
+// SerRxON and SerTxON are independent ([B] DS271F2 § 4.4.16 p. 62): moving the
+// receiver between BusST and the data must not cancel the transmit.
+void testSerRxChangeKeepsTransmit()
+{
+    pom2::UthernetCard card(3);
+    card.setBackend(std::make_unique<pom2::LoopbackNetworkBackend>());
+    programMac(card, kOurMac);
+    writePpWord(card, kPpCcLineCtl, 0x0093);                 // SerTxON alone
+    const auto f = makeFrame(kOurMac, kOurMac, 64, 0x10);
+    writePpWord(card, 0x0144, 0x00C9);
+    writePpWord(card, 0x0146, 64);
+    assert(readPpWord(card, kPpSeBusSt) & 0x0100);
+    enableTxRx(card);
+    for (size_t i = 0; i < f.size(); ++i)
+        card.deviceSelectWrite((i & 1) ? kRxTxDataHi : kRxTxDataLo, f[i]);
+    assert(card.chip().framesSent() == 1);
+    assert(readPpWord(card, kPpSeTxEvent) & 0x0100);
+    std::printf("  SerRxON change keeps the transmit\n");
+}
+
+// InhibitCRC: the driver's last four bytes are the FCS, which a backend never
+// carries ([B] DS271F2 Table 36 p. 106, page image).
+void testInhibitCrcStripsTheFcs()
+{
+    const auto sentLength = [](uint16_t txCmd, size_t len) {
+        pom2::UthernetCard card(3);
+        auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+        auto* raw = backend.get();
+        card.setBackend(std::move(backend));
+        programMac(card, kOurMac);
+        writePpWord(card, kPpCcLineCtl, 0x0093);
+        writePpWord(card, 0x0144, txCmd);
+        writePpWord(card, 0x0146, static_cast<uint16_t>(len));
+        (void)readPpWord(card, kPpSeBusSt);
+        const auto f = makeFrame(kOurMac, kOurMac, len, 0x10);
+        for (size_t i = 0; i < len; ++i)
+            card.deviceSelectWrite((i & 1) ? kRxTxDataHi : kRxTxDataLo, f[i]);
+        assert(card.chip().framesSent() == 1);
+        std::array<uint8_t, 1600> got{};
+        const int n = raw->receive(got.data(), static_cast<int>(got.size()));
+        assert(n > 0 && std::memcmp(got.data(), f.data(), std::min<size_t>(len, 14)) == 0);
+        return n;
+    };
+    assert(sentLength(0x10C9, 1518) == 1514);
+    assert(sentLength(0x10C9, 64) == 60);
+    assert(sentLength(0x00C9, 1514) == 1514);
+    assert(sentLength(0x00C9, 64) == 64);
+    std::printf("  InhibitCRC: the FCS stays off the wire format\n");
+}
+
 void testSnapshotRoundTrip()
 {
     pom2::UthernetCard card(3);
@@ -1072,8 +1173,6 @@ void testMacSurvivesCardReset()
 
 // ── Bug-hunt pins (2026-09-06) ────────────────────────────────────────
 
-constexpr uint16_t kPpSeIsq      = 0x0120;
-constexpr uint16_t kPpSeTxEvent  = 0x0128;
 constexpr uint16_t kPpSeBufEvent = 0x012C;
 constexpr uint16_t kPpSeRxMiss   = 0x0130;
 
@@ -1662,6 +1761,9 @@ int main()
     testMulticastUsesGroupBit();
     testHashFilteredRxEventFormat();
     testDisabledReceiverDropsIncomingFrames();
+    testSerRxOffKeepsBufferedFrames();
+    testSerRxChangeKeepsTransmit();
+    testInhibitCrcStripsTheFcs();
     testSnapshotRoundTrip();
     testSnapshotCorruptTxStateIsClamped();
     testMacSurvivesCardReset();

@@ -89,10 +89,11 @@ void speech(const char* image, bool berzap)
         board.audioSource()->fillAudioBuffer(samples, int(std::size(samples)));
         if (i < (berzap ? 2740 : 1600)) continue;
         for (double sample : samples) energy += sample * sample;
-        // Sound I appends the input latch, commit flag and 32-bit timer.
+        // Sound I appends its input latch right after its 6522s and AYs.
         state.clear();
         board.appendSnapshotState(state);
-        const int phone = state.at(state.size() - 6) & 63;
+        const int phone = state.at(6 + 2 * pom2::Via6522::kSnapshotBytes +
+                                   2 * pom2::Ay3_8910::kSnapshotBytes) & 63;
         if (phone != last) { last = phone; ++changes; phones.push_back(phone); }
     }
     if (berzap) {

@@ -434,6 +434,73 @@ void test_vbl_interrupt_rate()
     assert(mem.memRead(0x77C) & 0x20);
 }
 
+// INITMOUSE on a ][+ polls PIA PB0 for line 191 (MouseCard::beamOnSyncLine)
+// and starts the 6805's timer there, so the first VBL-mode interrupt falls at
+// one place in the frame whatever the cycle the call was made at. `speed` is
+// an accelerator's.
+void test_initmouse_finds_the_beam(bool pal, double speed)
+{
+    const std::string rom     = firstExisting({"roms/apple2p.rom"});
+    const std::string slotRom = firstExisting({"roms/mouse_341-0270-c.bin"});
+    const std::string mcuRom  = firstExisting({"roms/mouse_341-0269.bin"});
+    if (rom.empty() || slotRom.empty() || mcuRom.empty()) {
+        std::printf("  skip: INITMOUSE sync needs the ][+ and Mouse Card ROMs\n");
+        return;
+    }
+    const long frame = pal ? 20280 : 17030;
+    long lo = frame, hi = 0, worst = 0;
+    for (long delay = 0; delay < frame; delay += frame / 23) {
+        Memory mem; M6502 cpu(&mem); mem.setCpu(&cpu);
+        mem.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
+        const int loaded = mem.loadAppleIIRom(rom.c_str());
+        assert(loaded > 0); (void)loaded;
+        auto owned = std::make_unique<MouseCard>(4);
+        const bool ok = owned->loadRoms(slotRom, mcuRom);
+        assert(ok); (void)ok;
+        MouseCard* m = owned.get();
+        mem.slotBus().plug(4, std::move(owned));
+        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        cpu.hardReset(); mem.slotBus().reset();
+        m->setStandardClock(1'000'000.0);
+        m->setMachineCpuClock(1'000'000.0 * speed);
+        mem.setVideoClockRatio(1.0 / speed);
+        const auto park = [&] {
+            const uint8_t s[] = {0x78, 0x4C, 0x01, 0x03};   // SEI; JMP $0301
+            for (unsigned i = 0; i < sizeof(s); ++i)
+                mem.memWrite(static_cast<uint16_t>(0x300 + i), s[i]);
+            cpu.setProgramCounter(0x300);
+        };
+        const auto call = [&](int off, uint8_t a) {
+            const uint8_t s[] = {0x78, 0xA2, 0xC4, 0xA0, 0x40, 0x20,
+                                 mem.memRead(static_cast<uint16_t>(0xC400 + off)),
+                                 0xC4, 0xEA, 0x4C, 0x09, 0x03};
+            for (unsigned i = 0; i < sizeof(s); ++i)
+                mem.memWrite(static_cast<uint16_t>(0x300 + i), s[i]);
+            cpu.setAccumulator(a); cpu.setProgramCounter(0x300);
+            long spent = 0;
+            while (cpu.getProgramCounter() != 0x309 && spent < 2'000'000) spent += cpu.run(1);
+            assert(cpu.getProgramCounter() == 0x309 && "a Mouse Card entry never returned");
+            return spent;
+        };
+        park();
+        for (long c = 0; c < delay * speed; ) c += cpu.run(1);
+        worst = std::max(worst, call(0x19, 0x00));      // INITMOUSE
+        call(0x12, 0x09);                               // SETMOUSE: on + VBL IRQ
+        park();
+        long c = 0;
+        while (!m->slotIrqAsserted() && c < 2'000'000) c += cpu.run(1);
+        assert(m->slotIrqAsserted());
+        const long at = static_cast<long>(mem.videoNow() % static_cast<uint64_t>(frame));
+        lo = std::min(lo, at); hi = std::max(hi, at);
+    }
+    std::printf("  INITMOUSE on a ][+ (%s, x%g): first VBL interrupt at %ld-%ld of %ld,"
+                " %ld cycles at worst\n", pal ? "PAL" : "NTSC", speed, lo, hi, frame, worst);
+    assert(hi - lo < 200);
+    // About 92 000 cycles of clearing page 1 and handshakes, one frame of
+    // waiting; far under the ROM's own give-up point (some 2.9 million).
+    assert(worst < 100'000 + 2 * frame * speed);
+}
+
 int main()
 {
     test_missing_roms_refuses_to_load();
@@ -444,6 +511,9 @@ int main()
     test_mcu_pacing_ratio();
     test_mcu_pacing_ratio(4.0);   // Zip Chip / //c+ CGGA
     test_vbl_interrupt_rate();
+    test_initmouse_finds_the_beam(/*pal=*/false, 1.0);
+    test_initmouse_finds_the_beam(/*pal=*/true, 1.0);
+    test_initmouse_finds_the_beam(/*pal=*/false, 4.0);
 
     std::printf("OK mouse_card_smoke\n");
     return 0;

@@ -627,7 +627,7 @@ void testEnvelopeShapes()
 
     // Amplitude table (must match AyPsgSynth.h's ay::kVolumeTable).
     static const float kTab[16] = {
-        0.0000f, 0.0105f, 0.0154f, 0.0223f, 0.0321f, 0.0468f, 0.0635f, 0.1061f,
+        0.0000f, 0.0105f, 0.0154f, 0.0216f, 0.0314f, 0.0461f, 0.0635f, 0.1061f,
         0.1319f, 0.2164f, 0.2974f, 0.3909f, 0.5128f, 0.6371f, 0.8186f, 1.0000f
     };
 
@@ -723,7 +723,7 @@ void testEnvelopeShapes()
 // Everything ELSE in the chain measured transparent down to 27.5 Hz, which
 // is why this test asserts against the analytic filter response rather
 // than a fudge factor: the volume table is Westcott's measurement to
-// within 0.0007 (levels 3-5: see kVolumeTable's [F] note), the box integrator's sinc is
+// within 0.0001, the box integrator's sinc is
 // 1.0000 below 100 Hz, and the two DC blockers sit in PARALLEL on
 // independent channels, so the mono fold-down cannot cancel any of it.
 void testLowFrequencyResponse()

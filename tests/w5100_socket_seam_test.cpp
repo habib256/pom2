@@ -25,6 +25,7 @@
 // real peer on the far end, and both are behaviours the chip is expected to
 // get right rather than incidental plumbing.
 
+#include "SocketCompat.h"
 #include "W5100Device.h"
 #include "W5100Resolver.h"
 
@@ -563,17 +564,19 @@ void testLoopbackDatagramIsRefused()
 
 // ── Case 5b: a discarded datagram is one datagram, not the socket ─────────
 //
-// Bug hunt #8. sendto() reports ENETUNREACH / EHOSTUNREACH / ECONNREFUSED
-// (host off the network, an ICMP report from an earlier datagram) through the
-// same channel as a genuine fault, and the device answered every non-EAGAIN
-// error with clearSocket: Sn_SR to CLOSED, fd gone. A real W5100 answers an
-// undeliverable datagram with nothing at all, so a period UDP client that
-// loops SEND/RECV never re-OPENs and goes silent for good. The receive path
-// has classified this as Discarded since SocketCompat.h trap 7; the send path
-// does now too. A genuine fault still tears the socket down.
+// Bug hunt #8. sendto() reports ENETUNREACH / EHOSTUNREACH (host off the
+// network) through the same channel as a genuine fault; only the fault may
+// close the socket, or a UDP client that loops SEND/RECV goes silent for good.
+// [B] W5100 data sheet v1.2.8 p. 55 (page image): "Timeout occurs if remote
+// peer does not exist or data transmission is not normally processed" — so
+// TIMEOUT, no SEND_OK. ECONNREFUSED is the ICMP answer to an EARLIER datagram:
+// SEND_OK stands for this one.
 void testDiscardedDatagramKeepsTheSocket()
 {
-    for (const bool genuine : { false, true }) {
+    for (const W5100IoStatus outcome : { W5100IoStatus::Discarded,
+                                         W5100IoStatus::EarlierRefused,
+                                         W5100IoStatus::Failed }) {
+        const bool genuine = outcome == W5100IoStatus::Failed;
         W5100Device device;
         auto factory = std::make_unique<test::FakeW5100SocketFactory>();
         auto* fake = factory.get();
@@ -584,7 +587,7 @@ void testDiscardedDatagramKeepsTheSocket()
         device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrOpen);
         assert(device.socketInfo(0).status == kW5100SnSrUdp);
         fake->lastSocket->sendResult =
-            W5100SendResult{genuine ? W5100IoStatus::Failed : W5100IoStatus::Discarded, 0};
+            W5100SendResult{outcome, 0};
 
         // Destination 10.0.2.2:123, one byte staged, SEND.
         const uint8_t ip[4] = { 10, 0, 2, 2 };
@@ -608,8 +611,18 @@ void testDiscardedDatagramKeepsTheSocket()
             assert(device.socketInfo(0).status == kW5100SnSrUdp &&
                    "one undeliverable datagram destroyed the guest's UDP socket");
             assert(device.socketInfo(0).hasHostSocket);
+            const uint8_t ir = device.readValueAt(socketReg(0, kW5100SnIr));
+            assert(ir == (outcome == W5100IoStatus::Discarded ? kW5100SnIrTimeout
+                                                              : kW5100SnIrSendOk) &&
+                   "TIMEOUT for a datagram that did not leave, SEND_OK otherwise");
         }
     }
+    // The host half: which errno is which.
+#ifdef _WIN32
+    assert(errDatagramEarlierRefused(WSAECONNRESET) && !errDatagramEarlierRefused(WSAEHOSTUNREACH));
+#else
+    assert(errDatagramEarlierRefused(ECONNREFUSED) && !errDatagramEarlierRefused(EHOSTUNREACH));
+#endif
     std::printf("  discarded datagram keeps the socket, a fault closes it: OK\n");
 }
 

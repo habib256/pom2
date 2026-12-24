@@ -10,8 +10,11 @@ public:
     explicit ProFileCard(const std::array<uint8_t, 2048>& rom) : rom_(rom) {}
     ~ProFileCard() override { ProFileCard::rescueUnsavedMedia(); }
     void rescueUnsavedMedia() override { if (!disk_.saveDirty()) disk_.rescueUnsaved("ProFile"); }
-    // [D] Casso c57c591 ProFileDrive::IsBusy. The disk is present during
-    // spin-up, but the drive cannot assert its handshake until it is ready.
+    // [B] ProFile Communication Protocol (Apple, n.d.) p. 1 (page image): at
+    // power-on the drive's processor "waits 18 seconds for the disk to come
+    // up to speed", then reads every block, "about 55 seconds", more with
+    // errors, "without the CMD - BSY handshakes"; only then is it ready.
+    // POM2 starts ready unless a delay is set here.
     void setReadyDelay(uint64_t cycles) { readyDelay_ = cycles; }
     void onPowerCycle() override { poweredAt_ = busCycleCounter() ? *busCycleCounter() : 0; onReset(); }
     bool mount(const std::string& path, size_t blocks);

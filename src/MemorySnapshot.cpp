@@ -545,6 +545,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
             if (!accel_) return true;
             if (!accel_->loadSnapshotState(p, k)) return false;
             accel_->boundRestoredDeadline(cycleCounter);
+            refreshUnlockWatch();
             return true;
         }, /*wantsEmpty=*/true)) return false;
     if (!readSection([&](const uint8_t* p, size_t k) {

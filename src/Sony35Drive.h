@@ -89,9 +89,9 @@ public:
                                 const std::vector<uint8_t>& blocks, std::vector<uint8_t>& cells);
 
     /// Controller reset stops activity but retains the track, the step
-    /// direction and the disk-change latch (the drive port has no RESET
-    /// line). A new mechanism starts at track zero, stepping toward cylinder 1, with
-    /// the latch showing whether a disk is in.
+    /// direction and the eject latch (the drive port has no RESET line). A
+    /// new mechanism starts at track zero, stepping toward cylinder 1, with
+    /// the eject latch low.
     void reset(bool newMechanism = false);
 
     /// Attach (or detach with nullptr) the Disk35Image slot the drive
@@ -191,8 +191,8 @@ public:
     /// Returns true if SENSE is HIGH (=> IWM read-side reports WP bit
     /// SET, i.e. the high bit of the status byte is 1).
     ///
-    /// `nowCycles` is the caller's emulated CPU-cycle clock. Only register
-    /// 0xB (the tachometer) needs it — MAME reads `machine().time()` there
+    /// `nowCycles` is the caller's emulated CPU-cycle clock, for register 3
+    /// (the eject latch's 2 s) and 0xB (the tachometer) — MAME reads `machine().time()` there
     /// (floppy.cpp:3293-3301 @ mame0289). Callers that do not have a clock pass 0 and
     /// get a tach stuck at the start of its cycle, which is what every
     /// register-table test wants.
@@ -404,9 +404,13 @@ private:
     bool         sel_           = false;
     bool         directionIn_   = false;  // true → step toward track 0
                                           // (MAME floppy.cpp:290 @ mame0289 m_dir(0))
-    /// MAME `m_dskchg` polarity (floppy.cpp:560/672/723 @ mame0289): HIGH = disk in
-    /// place or latch cleared, LOW = empty / ejected since last clear.
-    /// Sense register 3 returns it NEGATED (mac wpt_r `!m_dskchg`).
+    /// When EjectOn was strobed, while the EJECT latch may still be high
+    /// (sense register 3, Sony35Drive.cpp). kNoAnchor: the latch is low.
+    int64_t      ejectAt_       = kNoAnchor;
+    bool         ejectLatch(uint64_t nowCycles) const;
+    /// Flag bit 5 of the snapshot record, which v1.3.3 read as its
+    /// disk-switched sense: kept as that build kept it, and read by nothing
+    /// else, so records still pass both ways byte for byte.
     bool         dskchg_        = false;
     int          track_         = 0;
     uint8_t      phases_        = 0;

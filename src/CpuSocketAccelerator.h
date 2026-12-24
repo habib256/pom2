@@ -63,6 +63,11 @@ public:
     /// motherboard as well (MAME calls `do_io` on every one).
     virtual void ioWrite(uint8_t low, uint8_t value, uint64_t now) = 0;
 
+    /// An unlock sequence is under way: Memory then reports a write outside
+    /// $C000-$C0FF through cancelUnlock (Memory::noteUnlockWrite).
+    virtual bool unlockUnderWay() const { return false; }
+    virtual void cancelUnlock() {}
+
     /// The 6502 clock multiplier at `now` (1.0 = stock).
     virtual double cpuSpeedMultiplier(uint64_t now) const = 0;
     /// How many STOCK-clock cycles the CPU span [from, to) is worth — for a

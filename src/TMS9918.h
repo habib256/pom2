@@ -119,9 +119,10 @@ public:
 
     // "Hostile frame-flag" model — worst-case TMS9918/9928/9929 silicon where
     // the status-register frame flag (F, bit 7) NEVER registers to the CPU.
-    // Real chips occasionally miss F for a frame, and a status read landing
-    // exactly on the F-set edge clears it while returning the old (not-set)
-    // value (documented, chip-revision-dependent — MSX.org). A program that
+    // [B] TI Data Manual § 2.3 p. 2-11 (page image): "asynchronous reads will
+    // cause the frame flag (F) bit to be reset and therefore missed". POM2's
+    // reads never lose it: [F] the width of that race. Settled by: a count of
+    // the frames a polling loop loses on a real card. A program that
     // spins on F with an UNBOUNDED poll (`BIT $CC01 / BPL`) then freezes: this
     // is why TMS_Rogue was black on Claudio's Replica-1 yet fine in POM1 (which
     // sets F deterministically every frame). Turning this ON makes any naked
@@ -335,7 +336,9 @@ public:
     // Y = .299 R + .587 G + .114 B. All 15 colours recomputed, within one count.
     // [D] MAME tms9928a.cpp @ mame0289 — the same table and method, same values.
     // [F] The 9918A's own composite colours: the table gives only their luminance
-    // and chroma amplitude, no phase. Settled by: a capture of a real 9918A.
+    // and chroma amplitude, no phase. [B] TI § 3.6.1 p. 3-8 (page image): made from
+    // an internal six-phase 3.58 MHz clock, "not exact equivalents to the standard
+    // NTSC colors". Settled by: a capture of a real 9918A.
     static const uint32_t kPalette[16];
 
     // Hybrid-mode detector: true when 2 or more of M1/M2/M3 are set.
@@ -380,8 +383,8 @@ public:
 
     // Étape 1 — beam/CPU sync for the sprite status. Call from the MMIO read
     // path BEFORE returning $CC01 so 5S / collision / index reflect the beam's
-    // scanline at the exact read cycle (not just as of the last advanceCycles),
-    // making the 5S raster-split poll loop cycle-precise. Same in-flight idiom.
+    // scanline at the exact read cycle (not just as of the last advanceCycles).
+    // Same in-flight idiom; the scan moves a line at a time.
     void syncSpriteScanToBeam(int inFlightCycles);
     // The same for F (POM2, bug hunt 2026-12-22): a status read whose cycle
     // lies at or past the frame flag's instant sees F, though advanceCycles
@@ -410,8 +413,8 @@ public:
     // [B] Both cards carry their own crystal, asynchronous to the computer's:
     //     P-LAB Apple-1 Graphic Card doc rev 0.4 § 5 (POM1's card) and the
     //     E-Z Color's X1, 10.7386 MHz (BYTE, August 1982, Fig. 4 p. 65).
-    // [B] The VDP crystal is 10.738635 MHz ± 0.005 % (TI Data Manual § 3.6
-    //     p. 3-8 / § 4.2.3 p. 4-4, text layer).
+    // [B] The VDP crystal is 10.738635 MHz ± 0.005 % (TI Data Manual § 4.2.3
+    //     p. 4-4, text layer; § 3.6 p. 3-8 prints "(± 0.005) MHz", page image).
     // [F] The two crystals are independent, so the real phase between CPU and
     //     beam drifts by their tolerance; this fixes the NOMINAL ratio only.
     //     Settled by: a capture of /INT against PHI0 on a real card.
@@ -520,9 +523,10 @@ private:
     // not set, the index of the last sprite the chip walked). Bit-pattern
     // based (color=0 sprites still collide). Invoked from advanceCycles
     // every time the simulated raster crosses an active scanline boundary,
-    // so collision/5S latch silicon-correctly mid-frame (cf. sketchs/doc/Programming_TMS9918.md
-    // §12 / §13 / §12 Bug N°5 / N°6 / N°10). Source-of-truth: openMSX SpriteChecker::checkSprites1.
-    void scanSpritesForLine(int line);
+    // so collision/5S latch mid-frame (cf. sketchs/doc/Programming_TMS9918.md
+    // §12 / §13 / §12 Bug N°5 / N°6 / N°10). `picking`: 5S and the number,
+    // one line before the display; else the collision of the line displayed.
+    void scanSpritesForLine(int line, bool picking);
 
     // Legacy 1×/frame scan kept as a VBlank-edge fallback for the case where
     // display was blanked the entire active period (no per-line work happened).

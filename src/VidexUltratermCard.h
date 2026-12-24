@@ -27,29 +27,27 @@
 // Bus map (a2ultraterm.cpp:254-382 @ mame0289):
 //   $C0n0 W   6845 address latch           $C0n1 R/W  the selected register
 //   $C0n2 R/W control 1 (MCP)              $C0n3 R/W  control 2 (attributes)
-//             $C0n0-$C0n3 decode EXACTLY, reads and writes alike; while MCP
-//             bit 4 is 0 (Videoterm mode) EVERY access also selects the
-//             512-byte VRAM block from A2-A3, as on the Videoterm.
-//             [D] MAME a2ultraterm.cpp:258-315 @ b2a182f0b7: `switch (offset)`
-//             cases 1-3 / 0-3, other reads $FF. [D] izapple2
-//             cardVidexUltraterm.go:104-146 @ 9d8aafa5 mirrors A0-A1 in both directions.
+//             A0-A1 choose the register, reads and writes alike, so
+//             $C0n4-$C0nF mirror $C0n0-$C0n3; while MCP bit 4 is 0
+//             (Videoterm mode) EVERY access also selects the 512-byte VRAM
+//             block from A2-A3, as on the Videoterm.
+//             [B] App. Y § Y.1 (page image): "The device selected is
+//             determined by the two low-order address bits". [B] Schematic
+//             (below): A2-A3 reach U10 and U11 only, no decoder. Doubt: A1's
+//             pin is not visible in the drawing, so it is not complete, and
+//             the ch. 8 table gives $C0n4-$C0nF writes no function.
+//             [D] izapple2 cardVidexUltraterm.go:104-146 @ 9d8aafa5 mirrors
+//             too; MAME a2ultraterm.cpp:258-315 @ b2a182f0b7 decodes
+//             $C0n0-$C0n3 only, not followed. `STA $C0n6` is control 1.
 //             [B] Videx UltraTerm manual ch. 8 pp. 8-9/8-10 (page image): W
 //             $C0B0 CRTC address, $C0B1 CRTC data, $C0B2 MCP, $C0B3
 //             attributes; R $C0B0/4/8/C select block 0-3, R $C0B2 "Select
 //             Apple 40-col. video signal"; every other cell "No Effect"
-//             ("no predictable effect"). App. Y § Y.1 (page image): "The device
-//             selected is determined by the two low-order address bits"
-//             (PALs Videx1/2) — leaning to izapple2's mirror, but the table
-//             leaves $C0n4-$C0nF writes undefined. App. Y § Y.4 (page image):
+//             ("no predictable effect"). App. Y § Y.4 (page image):
 //             the block bits "are latched from Apple addresses A3 and A2
 //             when the slot-dependent I/O locations are read" — silent on
 //             writes; POM2 latches on both, and the firmware only reads.
-//             [F] The mirror and the write latch: settled by the Videx1/2
-//             PAL equations, the schematic (blank in the scan) or a card.
-//             POM2 had read-mirror +
-//             exact-write after VID-2, a hybrid neither emulator has; it
-//             follows MAME on both sides since 2026-11-07, which keeps
-//             `STA $C0n6` (a Videoterm-mode block select) off control 1.
+//             [F] The write latch: the PAL equations or a card.
 //             READS of $C0n2/$C0n3 return control 1/2. [B] Manual p. 8-9
 //             (page image): of the reads, "the data byte that you read has
 //             no significance"; p. 8-10 table: READ $C0B1 and $C0B3 "No Effect"
@@ -58,9 +56,10 @@
 //             UltraTerm video" / "read $C0B2: Select Apple 40-col. video"
 //             contradict its own bit table and § Y.7 (MCP bit 6, followed;
 //             [F] whether the two accesses also switch). Its bit 4 is
-//             printed the wrong way round ("0 = 256-Byte Pages"): [C] both
-//             firmware images set bit 4 (MCP $D0 / $F0, table at +$9AD) in
-//             the modes that put a page in bits 0-3.
+//             printed the wrong way round ("0 = 256-Byte Pages"): [B] the
+//             firmware listing, App. F p. F.3 (page image), MPADDR = $10,
+//             "BLOCK ADDRESS MODE" for 0, "PAGE ADDRESS MODE" for 1; the
+//             schematic agrees (U9 /4Q is U11's word select).
 //             Returning ctrl1/ctrl2 is [D] MAME a2ultraterm.cpp:267-277 @ mame0289
 //             and izapple2 cardVidexUltraterm.go:127-138 @ 9d8aafa5 only;
 //             [C] neither firmware dump (B537, B5C9) reads them, it only
@@ -75,10 +74,25 @@
 //               mirrored) or the 256-byte page MCP bits 0-3 name.
 //   take_c800() = true.
 //
+// "Schematic": [B] Videx UltraTerm manual, App. S p. S.1, page image, in the
+//     scan apple2online.com/wp-content/uploads/Videx-UltraTerm-Manual-KB.pdf
+//     (PDF p. 151; the page is blank in the asimov scan).
+//
 // MCP (control 1): bit 7 firmware page at $CC00, bit 6 the video switch
 // (the card's picture on the monitor — `ownsScreen`), bit 5 the 28.7595 MHz
 // clock, bit 4 256-byte pages (else Videoterm 512-byte blocks), bits 0-3 the
-// page. Reset writes 0: Apple video, Videoterm mode.
+// page. RESET clears bits 7-4: Apple video, Videoterm mode.
+// The video switch is a flip-flop of its own: loaded from bit 6 by a write of
+// control 1, SET by a CPU write to video RAM, cleared by RESET.
+// [B] Schematic: U24 has D = D6, clock = U9's, /CLR = RESET, and /PRE on the
+//     net of the VRAM /WE and of U2's /OE (U16 pin 19). [F] That U16, a PAL, pulls the
+//     net low for a CPU write only is read from what the net drives. A write
+//     to $CFFF is left out: [B] App. Y § Y.1 (text layer) has the PALs disable
+//     the firmware there, [C] the card's own SHUTUP routine ($CB1E, listing
+//     p. F.19) is STA $CFFF, and a picture brought back by every other card's
+//     release would not be usable. Settled by: the PAL equations or a card.
+// [B] Schematic: the page latch U11 has no clear, so RESET leaves the
+//     window's block; [F] a clock from the PAL U5 during RESET.
 //
 // Control 2: bit 7 attributes from the DIP switches; bit 2 high-density
 // glyphs; for characters with VRAM bit 7 set, bit 4 highlight and bit 5
@@ -91,17 +105,20 @@
 //     were set in the RIGHT position and switch 4 was set in the LEFT
 //     position ... This will give you the expected normal and inverse
 //     displays when you use the appropriate commands in BASIC."
+// [B] Schematic: S1-S3 closed ground U17's highlight 0, inverse 0 and
+//     highlight 1 inputs, S4 open leaves /inverse 1 low (R5): $20.
 // [D] MAME a2ultraterm.cpp:71 @ mame0289 `CT2_USEDIPS`: bit 7 selects them
 //     (it then draws plain text, as POM2 did until 2026-12-23).
 // [C] Both firmware images need it: in every mode they write control 2 = $80
 //     or $84 (table at +$9B5), and store INVERSE characters with bit 7 set.
-// [F] The manual's own account differs on three points, not followed: p. 8-11
-//     (page image) calls bits 7 and 3 not significant and makes bit 6 the
-//     character set of the bit-7 characters (App. Y § Y.8, J2: "determined
-//     by bit 2"); App. Y § Y.5 (page image) loads the switches into this
-//     register "whenever the Apple RESET line is pulled low", where POM2, as
-//     MAME, keeps control 2 across RESET. Settled by the Videx1/2 PAL
-//     equations or a card.
+// [B] Schematic: control 2 is U17 (D0, D1, D4, /D5; word select = D7, 1 =
+//     the switches) plus two latches of U8 (D2, D3); D6 goes nowhere, so
+//     p. 8-11's "bit 6 = the character set of the bit-7 characters" is
+//     wrong. [F] D3 enters the timing PAL (U16 pin 9), effect unknown.
+// [F] App. Y § Y.5 (page image) loads the switches into this register
+//     "whenever the Apple RESET line is pulled low"; the schematic takes
+//     RESET to U9, U15 and U24 only, and POM2, as MAME, keeps control 2.
+//     Settled by the PAL equations or a card.
 //     [C] Software never meets the bit-6 account: Ctrl-W in both firmware
 //     images (+$E09) keeps bits 0-2 of the first digit and puts two bits of
 //     the second in 4-5; bit 6 is never written, and bit 2 serves both kinds
@@ -124,14 +141,17 @@
 //     repeats, anything else blank — the rule taken. [D] MAME a2ultraterm.cpp
 //     @ b2a182f0b7 repeats bit 0 for EVERY glyph (POM2 until 2026-12-10): the
 //     manual says otherwise, so do not "align" back on it.
-// [F] Which codes U27/U28/U34 decode is not in the scan (App. S, the
-//     schematic, is a blank page) — $00-$1F is izapple2's reading of the
-//     manual, and the enhanced ROM's MouseText in those codes is taken to
-//     follow it. Settled by the schematic or a photo of a real card.
-// The cursor raster is all lit, ninth dot included (MAME `data = 0xFF`;
-// [F] how the card mixes CURSOR into the dot stream is not described — the
-// manual calls the cursor a "solid or flashing block"). Lowlight is 3/4 of
-// highlight (izapple2; MAME's grey levels $55/$FF would make normal text a
+// [B] Schematic: U28 is the NOR of character bits 5 and 6, NANDed in U27 with
+//     the character ROM's O0 into U22's serial input: $00-$1F, bit 7 unseen.
+// The cursor inverts its cell, ninth dot included; over an inverse cell it
+// shows the character normal. [B] Schematic: CURSOR XOR the inverse attribute
+// (U26 pins 9-10-8) XORs the serial dots (U26 pins 12-13-11). U19's outputs 7
+// and 12 are exchanged in the drawing (inverse would clear U18 in blanking,
+// against App. B p. B-1's note); the cursor is an XOR either way. [D] izapple2
+// inverts too; MAME paints `data = 0xFF`, not followed. Lowlight is 3/4 of
+// highlight: [B] schematic, computed, 0.73 above black with typical TTL levels
+// (R5 1K, R6 220, R7 330, CR2-CR3), 0.58-0.85 over the parts' range ([D]
+// izapple2 has 3/4; MAME's grey levels $55/$FF would make normal text a
 // third as bright).
 //
 // The picture is R1 × 9 dots by R6 × rasterCount() rasters (R9 + 2 in
@@ -160,6 +180,7 @@ public:
     static constexpr int kCellWidth = 9;
     static constexpr int kMaxWidth  = 160 * kCellWidth;
     static constexpr int kMaxHeight = 64 * 16;
+    // [B] Schematic: crystals Y2 17.430 MHz, Y1 28.7595 MHz.
     static constexpr double kLowClockHz  = 17.43e6;
     static constexpr double kHighClockHz = 28.7595e6;
     /// MAME ROM sets: a2ulttrm (original) and a2ultrme (enhanced //e,
@@ -195,6 +216,7 @@ public:
     /// Byte offset of the VRAM window's base.
     int windowBase() const { return (ctrl1_ & kPages256) ? (ctrl1_ & 0x0F) * 256 : block512_; }
     /// VRAM as the display walks it: 2 KB in Videoterm mode, 4 KB in pages.
+    /// [B] Schematic: U28 holds VRAM A11 at 0 in block mode; MA12-13 unwired.
     uint16_t displayMask() const { return (ctrl1_ & kPages256) ? 0x0FFF : 0x07FF; }
 
     // ─── SlotPeripheral ─────────────────────────────────────────────────
@@ -226,8 +248,8 @@ public:
     void    appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
-    /// The card's own video switch, MCP bit 6 — no AN0, unlike the Videoterm.
-    bool ownsScreen(bool, bool) const override { return (ctrl1_ & kVidSel) != 0; }
+    /// The card's own video switch (header) — no AN0, unlike the Videoterm.
+    bool ownsScreen(bool, bool) const override { return videoSwitch_; }
     int  pictureWidth()  const override;
     int  pictureHeight() const override;
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,
@@ -251,6 +273,7 @@ private:
     uint8_t ctrl1_ = 0;
     uint8_t ctrl2_ = 0;
     int block512_ = 0;
+    bool videoSwitch_ = false;   // U24: MCP bit 6, or a CPU write to VRAM
     pom2::Hd6845Crtc crtc_;
 };
 

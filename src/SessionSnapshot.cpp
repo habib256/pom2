@@ -68,7 +68,8 @@ bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio, bool 
     const size_t size = 6 + 2 * Via6522::kSnapshotBytes + 2 * Ay3_8910::kSnapshotBytes +
                         (speech ? Ssi263::kSnapshotBytes : sc ? 6 : 0);
     const uint8_t variant = speech ? 1 : sc ? 3 : megaAudio ? 2 : 0;   // MockingboardCard::Variant
-    if (bytes.size() != size || bytes[3] != (speech ? 3 : 2) || bytes[4] != variant ||
+    // The SC-01A's clock remainder, four bytes, only when it is not zero.
+    if ((bytes.size() != size && !(sc && bytes.size() == size + 4)) || bytes[3] != (speech ? 3 : 2) || bytes[4] != variant ||
         bytes[5] != (speech ? 0x1F : 0x0F)) return false;
     auto u32 = [&](size_t p) {
         uint32_t v = 0;

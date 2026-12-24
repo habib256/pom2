@@ -518,7 +518,9 @@ void FujiNetNetDevice::status(uint8_t out[4]) const
     // "Connected" stays true while there is still body to hand over: guest
     // loops read until this clears, and dropping it early truncates the page.
     out[2] = (open_ && available() > 0) ? 1 : 0;
-    out[3] = error_;
+    // All read and nothing wrong is END OF FILE (kNetErrEndOfFile): with
+    // "success" there, fujinet-lib's read loop never ended.
+    out[3] = open_ && available() == 0 && error_ == kErrSuccess ? kNetErrEndOfFile : error_;
 }
 
 std::size_t FujiNetNetDevice::read(uint8_t* dst, std::size_t n)

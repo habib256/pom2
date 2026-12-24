@@ -180,6 +180,7 @@ public:
     ///     continuity check from pin 31 to IC2 on a real card.
     bool releasesC800At(uint16_t offset) const override { return offset >= 0x7FE; }
     bool releasesC800OnReset() const override { return true; }
+    uint8_t releasingRead(uint16_t) override { return openBus(); }   // SlotPeripheral.h
 
     void advanceCycles(int cycles) override;
     /// The Apple's RESET line: the IWM and the bus exchange in flight go, the

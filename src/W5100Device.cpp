@@ -500,9 +500,9 @@ void W5100Device::clearSocket(size_t i)
     s.host.reset();   // the handle's destructor closes the host socket
     s.pendingTx.clear();
     s.closeAfterTx = false;
-    // CLOSE clears Sn_IR here. [F] The data sheet (v1.2.8) is silent on Sn_IR
-    // at CLOSE and OPEN (WIZnet's own close() writes $FF to it). Settled by:
-    // Sn_IR read after CLOSE on a real Uthernet II.
+    // CLOSE clears Sn_IR here. [F] The data sheet (v1.2.8) is silent; [C]
+    // ioLibrary socket.c:483 @ 86f8d55b clears it itself after CLOSE.
+    // Settled by: Sn_IR read after CLOSE on a real Uthernet II.
     s.interrupt = 0;
     setSocketStatus(i, kW5100SnSrClosed);
 }
@@ -739,8 +739,8 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         // Uthernet II, then read Sn_SR.
         if (sockets_[i].closeAfterTx) break;   // said twice: the first still drains ([F] the chip's answer)
         // Graceful: the FIN follows the data the guest was already told was
-        // sent (SEND_OK); closing at once truncated an upload to a slow peer
-        // without an error. CLOSE stays abortive.
+        // sent (SEND_OK). CLOSE does not wait: [B] v1.2.8 p. 28 (text), no
+        // termination process. [F] The host's close does tell the peer.
         // From CLOSE_WAIT too (bug hunt 2026-11-01 round 2, NET-1): the peer
         // half-closed, the guest may still SEND (`sendData` allows it), and
         // a short write parks a tail here after SEND_OK. The HTTP/1.0 and
@@ -779,10 +779,9 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
     // while the TX ring filled up behind it.
     case kW5100SnCrSendMac: sendData(i);     break;
     case kW5100SnCrSendKeep:
-        // A TCP keep-alive probe carries no payload and the host stack owns
-        // keep-alives, so there is nothing to transmit — but the command must
-        // still be ACCEPTED and answered with SEND_OK, or a driver that polls
-        // Sn_IR after issuing one never comes back.
+        // The host stack owns keep-alives: nothing to transmit. [E] SEND_OK
+        // is POM2's answer, for a driver that polls Sn_IR; [B] data sheet
+        // v1.2.8 p. 28 (text) names only TIMEOUT, when the probe fails.
         if (sockets_[i].status == kW5100SnSrEstablished ||
             sockets_[i].status == kW5100SnSrCloseWait)
             raiseSocketIrq(i, kW5100SnIrSendOk);
@@ -1395,15 +1394,14 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
     } else if (sent.status == W5100IoStatus::WouldBlock) {
         if (isTcp) s.pendingTx = data;
     } else if (sent.status == W5100IoStatus::Discarded) {
-        // ONE DATAGRAM, not the socket — the mirror of the arm
-        // receiveOnePacketFromSocket already has. sendto() reports
-        // ENETUNREACH / EHOSTUNREACH / ECONNREFUSED (host off the network,
-        // an ICMP report from an earlier datagram) through the same channel
-        // as a genuine fault, and a datagram socket has no connection to
-        // lose: the real chip answers an undeliverable datagram with nothing
-        // at all, never with SOCK_CLOSED. Tearing the socket down here meant
-        // a guest that lost one datagram had to notice and re-OPEN, which no
-        // period UDP client does (bug hunt #8).
+        // One datagram, not the socket. [B] W5100 data sheet v1.2.8 p. 55
+        // (page image): "Timeout occurs if remote peer does not exist".
+        raiseSocketIrq(i, kW5100SnIrTimeout);
+        return false;
+    } else if (sent.status == W5100IoStatus::EarlierRefused) {
+        // An earlier datagram's ICMP answer: SEND_OK stands. [B] v1.2.8 p. 22
+        // (page image) reports it in IR bit 6 UNREACH + UIPR/UPORT, which
+        // POM2 does not model.
     } else {
         clearSocket(i);
         // clearSocket zeroed Sn_IR, and a CLOSED socket gets no SEND_OK:

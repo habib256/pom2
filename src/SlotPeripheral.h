@@ -170,13 +170,22 @@ public:
     ///     the ROM bytes it then cannot use. So the WIDTH of the decode is a
     ///     per-card fact, read off each card's schematic:
     ///         Super Serial Card            all of $CFxx   (its manual, p. 46)
+    ///         ThunderClock Plus            $CC00-$CFFF    (A10, traced board)
     ///         Grappler, Grappler+          $CFF0-$CFFF    (A4-A10)
     ///         Liron                        $CFFE-$CFFF    (A1-A10)
     ///         CFFA 2.0                     $CFEF, $CFFF   (A4 not wired)
     ///         Videoterm                    $CE00-$CFFF    (A9-A10, schematic V8010)
-    ///     Each override cites its own source. A card not listed keeps the
+    ///     [A by report] The SSC, Grappler, Grappler+, Liron and Videoterm
+    ///     rows were run on a ][+ (@retro-mike, MAME PR #15619, 2026-06-30,
+    ///     screen photo). Each override cites its own source. A card not listed keeps the
     ///     default, which for it is [F]: nobody read its schematic.
     virtual bool releasesC800At(uint16_t offset) const { return offset == 0x7FF; }
+
+    /// The byte read BY the access that releases the window. Default: the
+    /// card's own ([D] MAME `c800_r` @ mame0289). Overridden only where it was
+    /// measured: [A by report] one ][+ (@retro-mike, same photo), SSC and
+    /// Grappler+ $FF, Grappler and Liron floating bus.
+    virtual uint8_t releasingRead(uint16_t offset) { return expansionRomRead(offset); }
 
     /// Does RESET clear this card's $C800 enable latch? By default, no.
     ///
@@ -191,10 +200,10 @@ public:
     ///     mame0289) and AppleWin (4a43bcdb).
     /// There is no general rule beyond that — a card may add the input, and
     /// some did, so this too is read off each schematic:
-    ///         clears on RESET:  Super Serial Card, Liron
+    ///         clears on RESET:  Super Serial Card, Liron, ThunderClock Plus
     ///         does not:         Grappler, Grappler+, CFFA 2.0, Videoterm
-    /// [F] Not read: ThunderClock+, Memory Expansion (Slinky), Workstation
-    ///     Card, UltraTerm, Apple II SCSI Card, ProFile, the 3.5
+    /// [F] Not read: Memory Expansion (Slinky), Workstation Card,
+    ///     UltraTerm, Apple II SCSI Card, ProFile, the 3.5
     ///     Disk Controller (SuperDriveGcrCard), and the HLE SmartPortCard (no
     ///     schematic) — they keep the default.
     virtual bool releasesC800OnReset() const { return false; }

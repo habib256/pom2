@@ -39,6 +39,8 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "Mockingboard.h"
+#include "Sc01a.h"
+#include "Utf8Path.h"
 #include "PhasorCard.h"
 #include "PorteParoleCard.h"
 #include "PrinterSoundDevice.h"
@@ -526,13 +528,10 @@ void testPorteParole()
     expect(fq == mq, "Porte Parole: a full queue renders nothing more at 0.1 % slow motion");
 }
 
-// Sound/Speech I: the Votrax SC-01A renders on the card's bus clock, one
-// sample per 18 bus ticks; the host hears those samples at k times their
-// rate, like every other source, and at the STANDARD's rate — a PAL bus
-// makes 1 015 625 / 18 of them a second, not the NTSC 1 022 727 / 18 (bug
-// hunt 2026-12-16: the mix consumed a fixed NTSC rate whatever k and the
-// standard, so x2 kept the x1 pitch and a PAL machine ran the speech ring
-// dry every buffer). Needs the phoneme ROM (roms/sc01a.bin).
+// Sound/Speech I: the Votrax SC-01A renders on its own 720 kHz clock, one
+// sample per 18 of them; the host hears those samples at k times their rate,
+// like every other source, and at the same pitch on an NTSC and a PAL
+// machine. Needs the phoneme ROM (roms/sc01a.bin).
 std::vector<float> sc01aRender(double k, double standard, int frames, bool& loaded)
 {
     MockingboardCard card(4, MockingboardCard::Variant::SoundI);
@@ -573,6 +572,21 @@ void testSc01a()
                 "longest silence NTSC %d PAL %d samples\n",
                 corr, zcHz(tail(x1)), zcHz(tail(x2)), longestSilence(tail(x1)),
                 longestSilence(tail(pal)));
+    // The chip alone, drained at 720 kHz: the pitch both cards must make.
+    pom2::Sc01a chip;
+    expect(chip.load(pom2::fsPath(pom2::findResource("roms/sc01a.bin"))), "SC-01A ROM");
+    chip.write(0x24);
+    std::vector<float> alone;
+    for (int i = 0; i < 100; ++i) {
+        float b[480]{};
+        chip.advance(int(480 * 720000.0 / kSr));
+        chip.mix(b, 480, 720000.0 / kSr, 0.0);
+        alone.insert(alone.end(), b, b + 480);
+    }
+    const double own = zcHz(tail(alone));
+    std::printf("  SC-01A alone %.1f Hz, PAL card %.1f\n", own, zcHz(tail(pal)));
+    expect(near(zcHz(tail(x1)), own, 0.02) && near(zcHz(tail(pal)), own, 0.02),
+           "Sound/Speech I: the voice of a 720 kHz chip on NTSC and PAL");
     expect(corr > 0.9, "Sound/Speech I: x2 is the x1 voice compressed by two (pitch and pace)");
     expect(longestSilence(tail(x1)) < 4, "Sound/Speech I: the vowel sounds without gaps (NTSC)");
     expect(longestSilence(tail(pal)) < 4, "Sound/Speech I: the vowel sounds without gaps (PAL)");

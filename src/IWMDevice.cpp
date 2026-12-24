@@ -604,6 +604,13 @@ void IWMDevice::dataW(uint8_t data)
     //      the gate POM2 originally got wrong: it cleared whd bit 7 on
     //      every sync+write data_w regardless of mode bit 0, which
     //      ignored the mode register entirely.)
+    // [B] Apple, "IWM: Some Undocumented Features" (1984-04-10) p. 1 (page
+    // image): in asynchronous writes, "for 9 FCLK periods after the shift
+    // register load, writes to the write latch are disabled", so a store
+    // whose false read loaded the latch can be lost. Not modelled: every
+    // store is taken. [F] What starts the 9 periods in that case: the text
+    // allows two readings. Settled by: two stores a few cycles apart on a
+    // real IWM, read back.
     data_ = data;
     if (isSync() && rw_ == MODE_WRITE) {
         wsh_ = data;

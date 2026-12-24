@@ -1475,7 +1475,11 @@ private:
     // The test BOTH slow paths and memWrite's fast path already made, widened
     // from `testMode` to "testMode or a foreign bus" — the two cases where
     // none of the Apple II decode applies. Same one test, not one more.
-    bool                 flatBus_     = false;
+    // Also set while a Zip unlock is under way, so that it sees every write
+    // (noteUnlockWrite, MemoryGamePort.cpp); flatMap() is the exact question.
+    bool                 flatBus_     = false, unlockWatch_ = false;
+    bool flatMap() const { return testMode || foreignBus_ != nullptr; }
+    void refreshUnlockWatch(); void noteUnlockWrite(uint16_t addr);
     struct RomPatch { uint8_t original, value; uint64_t generation; };
     std::map<pom2::DebugAddress, RomPatch> romPatches_;
     uint8_t peekUnpatched(uint16_t addr) const;
@@ -1487,7 +1491,7 @@ private:
         romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty();
     }
     void refreshBusFlags() {
-        flatBus_ = testMode || foreignBus_ != nullptr;
+        flatBus_ = flatMap() || unlockWatch_;
         refreshReadFastFlags();
     }
     // Apple II/II+ 16 KB Language Card. $D000-$DFFF has two 4 KB banks;

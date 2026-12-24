@@ -22,10 +22,10 @@
 //      `iwm.cpp:129 @ mame0289` `(!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0`).
 //      POM2 answered with the 5.25" image's write-protect bit even at
 //      devsel=0, so the firmware's boot drive-scan waited forever.
-//   2. Sony 3.5" DSKCHG latch, MAME polarity (`floppy.cpp:560/672/723 @ mame0289`,
-//      mac wpt_r `!m_dskchg`): an EMPTY drive must sense "changed/empty"
-//      (1), not "disk in place" (0) — the scan walked into reading a
-//      diskless drive. DIR init is 0 (`floppy.cpp:290 @ mame0289`).
+//   2. Sony 3.5" sense registers: an EMPTY drive says "no disk" on
+//      register 8, and its EJECT latch (register 3) is low at power-on
+//      ([B] ERS 699-0452-A § 3.2.4.4). DIR init is 0 (`floppy.cpp:290 @
+//      mame0289`).
 //   3. $C0Ex reads are IWM-authoritative ONLY while the hub routes to a
 //      3.5" Sony; the 5.25" data path stays on DiskIICard's LSS. The
 //      IWM walker mis-framed RWTS enough that write-verify failed
@@ -98,30 +98,17 @@ void testSonySensePolarities()
     selectReg(drive, 0x0);
     assert(drive.senseR() == false);
 
-    // Empty drive: reg 3 (!m_dskchg) reads HIGH (changed/empty) and
-    // reg 8 ("no disk in place") reads HIGH. This pair is what tells the
-    // //c+ boot scan to skip the drive.
-    selectReg(drive, 0x3);
-    assert(drive.senseR() == true);
-
-    // DskchgClear strobe (write reg 0xC = HDSEL + CA2) latches
-    // m_dskchg = 1 (MAME mac strobe case 0xc), so reg 3 sense drops LOW
-    // even with no disk...
-    drive.ssW(true);                    // HDSEL → register bank 8-15
-    drive.seekPhaseW(0x04, 0);          // CA2 selected, LSTRB low
-    drive.seekPhaseW(0x04 | 0x08, 0);   // LSTRB rising → strobe reg 0xC
-    drive.ssW(false);
+    // Empty drive: reg 3 (the EJECT latch) reads LOW, reg 8 ("no disk in
+    // place") HIGH.
     selectReg(drive, 0x3);
     assert(drive.senseR() == false);
-
-    // ...until the next media event re-derives it (still empty → HIGH,
-    // MAME unload() m_dskchg = 0).
-    drive.notifyMediaChange();
-    selectReg(drive, 0x3);
+    drive.ssW(true);                    // HDSEL → register bank 8-15
+    selectReg(drive, 0x0);
     assert(drive.senseR() == true);
+    drive.ssW(false);
 
-    std::printf("  ok: Sony sense polarities (DIR init 0, empty drive "
-                "reads DSKCHG high)\n");
+    std::printf("  ok: Sony sense polarities (DIR init 0, empty drive: "
+                "no disk, eject latch low)\n");
 }
 
 void testIwmSenseWithNoSelectedDrive()

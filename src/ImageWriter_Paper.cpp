@@ -308,7 +308,7 @@ void ImageWriter::formFeed()
         // Load": "pressing the Form Feed button causes the printer to load
         // the sheet with its top of form set 1/6 inch below the top edge of
         // the paper. In this position, printing begins on the first line of
-        // the page"; the glossary p. 115 says the same (both read on OCR).
+        // the page" (page image); the glossary p. 115 says the same (OCR).
         // A single sheet only goes in that way, so every new cut sheet comes
         // up so. The ImageWriter II's feature: the other heads keep the
         // sheet's edge at the head. Fanfold keeps it too — its top of form

@@ -501,6 +501,22 @@ static bool messagesAndUnits()
     EXPECT("VERIFY, equal bytes", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, same) == 0);
     EXPECT("VERIFY, another byte", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, other) == 2 && senseIs(0x0e, 0x1d));
 
+    // NCR SP-1051 § 8.5, p. 22: with DMA MODE set, a REQ that rises in another
+    // phase than the TCR's interrupts, started transfer or not; one already
+    // up when the bit is set does not.
+    write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0);
+    (void)read(7);
+    write(2, 2);
+    EXPECT("an IRQ with no edge of REQ", !(read(5) & 0x10));
+    write(0, 0); write(1, 0x11); write(1, 1);          // a CDB byte: REQ again
+    EXPECT("no phase-mismatch IRQ in DMA MODE", read(5) & 0x10);
+    (void)read(7);
+    write(3, 2);                                        // the phase now matches
+    write(1, 0x11); write(1, 1);
+    EXPECT("an IRQ in the right phase", !(read(5) & 0x10));
+    write(2, 0); write(1, 0x80); write(1, 0); (void)read(7);   // bus reset
+    EXPECT("UNIT ATTENTION", command({0, 0, 0, 0, 0, 0}) == 2);
+
     // MODE SELECT(6) (S1 pp. 98-101, S2 p. 105): what MODE SENSE says is
     // accepted, another value is refused.
     EXPECT("MODE SELECT, no list", command({0x15, 0, 0, 0, 0, 0}) == 0);
@@ -688,6 +704,21 @@ int main()
         if (cpu.getProgramCounter() != 0x303) return -1;
         return (cpu.getStatusRegister() & 1) ? int(cpu.getAccumulator()) : 0;
     };
+    // SmartPort CONTROL $13, Set Block Size: [C] 341-0437-A bank 10 takes the
+    // size from the list pointer, high byte first, and sends the target's own
+    // MODE SENSE data back with it: 512 is what the disk has, 1024 is refused.
+    for (const auto& [high, expected] : {std::pair<uint8_t, int>{2, 0}, {4, 0x27}}) {
+        const uint8_t sp[] = {0x20, uint8_t(driver + 3), 0xc7, 4, 0x20, 3, 0x4c, 6, 3};
+        const uint8_t list[] = {3, 1, high, 0, 0x13};
+        for (unsigned i = 0; i < sizeof(sp); ++i) mem.memWrite(0x300+i, sp[i]);
+        for (unsigned i = 0; i < sizeof(list); ++i) mem.memWrite(0x320+i, list[i]);
+        cpu.setProgramCounter(0x300);
+        cpu.run(6'000'000);
+        const int got = cpu.getProgramCounter() != 0x306 ? -1 :
+                        (cpu.getStatusRegister() & 1) ? int(cpu.getAccumulator()) : 0;
+        if (got != expected) { std::fprintf(stderr, "Set Block Size $%02X00: $%02x\n", high, unsigned(got)); return 1; }
+    }
+    for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);
     for (uint8_t cmd : {1, 2, 1}) for (unsigned drive = 0; drive < 2; ++drive) {
         for (unsigned i=0;i<512;++i) mem.memWrite(0x2000+i, cmd==2 ? uint8_t(i+drive) : 0);
         if (invoke(cmd, drive, 42) != 0) return 1;

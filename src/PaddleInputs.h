@@ -93,7 +93,9 @@ public:
 
     /// Is a joystick or a pair of paddles plugged into the game port? With
     /// nothing there each pot is an open circuit, so the 558 never times out
-    /// and every paddle reads 255; and on a ][ / ][+ the pull-downs of PB0
+    /// and every paddle reads 255 ([B] Apple IIe Technical Note #6, Nov. 1988:
+    /// "If after 4 ms the paddle output is not low, then there is a good chance
+    /// that there is no paddle connected"); and on a ][ / ][+ the pull-downs of PB0
     /// and PB1 are in the controller, so those two inputs float HIGH and
     /// read pressed — the //e put its pull-downs on the motherboard ([D] MAME
     /// `apple2.cpp` flags_r cases 1-2, L441-445 @ b2a182f0b7, "polls high if
@@ -178,7 +180,9 @@ public:
     // `kCyclesPerCount` — what one unit of `value_` is worth. The monitor's
     // [C] PREAD at $FB25 in the II, II Plus and both IIe ROMs executes
     // LDA $C064,X / BPL / INY / BNE. Each continuing iteration costs
-    // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3. At the machine's real
+    // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3; [B] Apple IIe Technical Note #6
+    // calls it "a 11 usec. loop" (the firmware listing's 12 is wrong). At the
+    // machine's real
     // composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
     // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
@@ -236,7 +240,10 @@ public:
 
     // $C070 (mirrored $C070-$C07F). The 558 is four monostables, and a
     // running one cannot be retriggered: only an axis whose count has run out
-    // restarts (MAME apple2e.cpp:2019-2035 @ mame0289, apple2.cpp controller_strobe_w).
+    // restarts. [B] Apple IIe Technical Note #6: "retriggering (reading location
+    // $C070) the 558 timer will not help ... The only way for the capacitor to
+    // discharge is to let the circuit time out completely". [D] MAME
+    // apple2e.cpp:2019-2035 @ mame0289, apple2.cpp controller_strobe_w: the same.
     // So PDL(1) read straight after PDL(0) still sees the first strobe's
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //

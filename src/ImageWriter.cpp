@@ -1276,7 +1276,7 @@ void ImageWriter::queueBytes(const uint8_t* data, size_t n)
         // without losing any text" ([B] Owner's Manual p. 42).
         // Past a full buffer with no handshake the byte is lost, as on the
         // iron: [C] IW II ROM $2116-$2123 (iw2analysis @ d05862c0) reads RXB
-        // and skips the store at count = capacity; [B] TR p. 190.
+        // and skips the store at count = capacity; [B] TR p. 193.
         if (!paperOut_) return;
         const size_t have = pendingBytes();
         n = std::min(n, have < kInputBufferBytes ? kInputBufferBytes - have : size_t{0});

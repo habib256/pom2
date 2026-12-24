@@ -137,8 +137,11 @@ struct Via6522
     /// Synertek SY6522, 1983 Data Book, note to Fig. 19 (text layer), "Both
     /// DDRB bit 7 and ACR bit 7 must be 1 for PB7 to function as the timer
     /// output. If one is 1 and the other is 0, then PB7 functions as a normal
-    /// output pin, controlled by ORB bit 7". [F] Settled by: ORB bit 7 read
-    /// with ACR = $C0, DDRB = $00 on a real Rockwell and a real WDC 6522.
+    /// output pin, controlled by ORB bit 7". [A] The MOS part follows its own
+    /// sheet: VICE testprogs VIC20/viavarious via10-via13, reference checked
+    /// on a real VIC-20 (gpz), read the timer in ORB bit 7 under ACR = $80
+    /// and $C0 with DDRB7 0 or 1; this code matches all 8192 samples. [F]
+    /// Rockwell and WDC. Settled by: the same read on each.
     /// No POM2 card wires PB7: only a guest's ORB read sees it.
     bool    t1Pb7 = true;
     /// Port-A input latch (ACR bit 0). Loaded from the composed port-A

@@ -1854,6 +1854,12 @@ void soundISpeechRomTravels()
     auto target = iieWith(0, nullptr); std::string e;
     check(reconstructSession(*target, legacy, e) && reconstructSession(*target, legacy, e),
           "a v1.3.3 Sound/Speech I session (`03` alone) still loads");
+    // v1.3.3 also filled the registers of an AY this card does not fit, and
+    // wrote no clock remainder.
+    const std::size_t ay0 = 6 + 2 * pom2::Via6522::kSnapshotBytes, base = ay0 + 2 * pom2::Ay3_8910::kSnapshotBytes + 6;
+    legacy.slots[4].state.resize(base);
+    legacy.slots[4].state[ay0 + 7] = 0x3E; legacy.slots[4].state[ay0 + 8] = 0x0F;
+    check(reconstructSession(*target, legacy, e), "a v1.3.3 session with music on the first AY still loads");
     // A short dump, and one that is not the SC-01A (CRC), are refused.
     for (std::size_t n : {std::size_t(511), std::size_t(512)}) {
         auto bad = session; bad.slots[4].identity.assign(1 + n, 0); bad.slots[4].identity[0] = 3;

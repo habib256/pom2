@@ -608,9 +608,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // pattern as EchoPlusCard::AudioSrc::fillAudioBuffer. Mixed into
         // the output below at unity (pre-volume) gain, matching the
         // EchoPlus loudness; the chip's own amplitude register scaling
-        // stays inside Ssi263::fillAudio. Before 2026-06-12 nothing
-        // called fillAudio here at all, so Sound II speech was silent
-        // despite the register/IRQ emulation being complete.
+        // stays inside Ssi263::fillAudio.
         const float* speechBuf = nullptr;
         if (parent->ssi_ || parent->sc_) {
             if (speechScratch.size() < static_cast<size_t>(frameCount))
@@ -621,10 +619,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // CPU cycle this buffer's first sample covers, so a DURPHON
             // write lands on its own sample instead of at a buffer edge.
             // The Sound/Speech I's SC-01A keeps its own sample ring, filled
-            // on the bus clock (advanceVias) and drained here at the
-            // replay's bus ticks per sample, k included (Sc01a::mix).
-            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, cyclesPerSample,
-                                              static_cast<double>(3 * burst));
+            // by advanceVias and drained here on the chip's clock, k included.
+            const double scPerTick = pom2::Sc01a::kClockHz / ayClockHz();
+            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, cyclesPerSample * scPerTick,
+                                              static_cast<double>(3 * burst) * scPerTick);
             else parent->ssi_->fillAudioTimed(
                 speechScratch.data(), frameCount, sr,
                 static_cast<double>(audioCursor) + cursorFrac,
@@ -650,7 +648,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // Per chip, NOT summed: chip 0 is the left channel and chip 1
             // the right one (MAME `a2mockingboard.cpp:161-165 @ mame0289`).
             float chipOut[2] = { 0.0f, 0.0f };
-            for (int ci = 0; ci < 2; ++ci) {
+            for (int ci = parent->firstAy(); ci < 2; ++ci) {
                 ChipState& cs = chip[ci];
                 const uint8_t* r = liveRegs[ci];
 
@@ -777,7 +775,10 @@ MockingboardCard::MockingboardCard(int slotNum, Variant variant)
         for (auto& via : via_) via->setMegaAudio(true);
     ay_[0]  = std::make_unique<Ay3_8910>();
     ay_[1]  = std::make_unique<Ay3_8910>();
-    if (variant_ == Variant::SoundI) sc_ = std::make_unique<pom2::Sc01a>();
+    if (variant_ == Variant::SoundI) {
+        sc_ = std::make_unique<pom2::Sc01a>();
+        ay_[1]->chip = Ay3_8910::Chip::Ay8910;   // the card's one AY (firstAy)
+    }
     if (variant_ == Variant::SoundII) {
         ssi_ = std::make_unique<pom2::Ssi263>();
     }
@@ -797,7 +798,8 @@ void MockingboardCard::setMockingboard4c(bool on)
 {
     std::lock_guard<std::mutex> lk(mtx);
     // The 4c carries no speech chip, and a MEGA Audio is a slot card.
-    if (ssi_ || sc_ || variant_ == Variant::MegaAudio) on = false;
+    if (sc_) return;
+    if (ssi_ || variant_ == Variant::MegaAudio) on = false;
     mb4c_ = on;
     // [A] tomcw, mb-audit issue #22 (2026-07-26): two Microchip AY38912A/P
     // pulled from a Mockingboard 4c. Slot cards carry 8913s.
@@ -855,6 +857,7 @@ void MockingboardCard::appendSnapshotState(std::vector<uint8_t>& out) const
         pom2::byteio::putU8(out, sc_->input);
         pom2::byteio::putU8(out, sc_->advancingCommit());
         pom2::byteio::putU32(out, sc_->remaining);
+        if (sc_->busPhase()) pom2::byteio::putU32(out, sc_->busPhase());
     }
 }
 
@@ -878,6 +881,7 @@ void MockingboardCard::appendReplayWitness(std::vector<uint8_t>& out) const
         pom2::byteio::putU8(out, sc_->input);
         pom2::byteio::putU8(out, sc_->advancingCommit());
         pom2::byteio::putU32(out, sc_->remaining);
+        pom2::byteio::putU32(out, sc_->busPhase());
     }
 }
 
@@ -921,7 +925,8 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         ((present & 0x04) ? pom2::Ay3_8910::kSnapshotBytes : 0) +
         ((present & 0x08) ? pom2::Ay3_8910::kSnapshotBytes : 0) +
         ((present & 0x10) ? ssiBytes : 0);
-    if (sc_ && (len < required + 6 || data[4] != 3)) return;
+    // Sound/Speech I: six bytes, then four of clock remainder when it is not 0.
+    if (sc_ && ((len != required + 6 && len < required + 10) || data[4] != 3)) return;
     if (len < required) return;          // validate before mutating any chip
     {
         // The timers too (Via6522::snapshotCountersInRange): the sections
@@ -969,7 +974,8 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (sc_) {
         const auto input = r.u8();
         const bool waiting = r.u8() != 0;
-        sc_->restore(input, int(std::min(r.u32(), 293186u)), waiting);
+        const int remaining = int(std::min(r.u32(), 293186u));
+        sc_->restore(input, remaining, waiting, r.has(4) ? r.u32() : 0);
     }
 
     // `lastSyncCycle_` is an absolute emuCycles stamp that is deliberately
@@ -1195,22 +1201,17 @@ void MockingboardCard::resetCard(bool powerCycle)
     via_[1]->reset(powerCycle);
     ay_[0]->reset();
     ay_[1]->reset();
-    // [F] Whether the Mockingboard C wires the bus RESET to the SSI263's
-    // PD/RST (pin 18) is unknown; POM2 assumes not: only removing power
-    // resets this chip. [D] AppleWin SSI263.cpp @ 6c579da5 said "not
-    // connected" in its header (l. 38) while its Reset() (930-956) reset an
-    // SSI263AP anyway; @ 3f2fe6612d the header says "TODO: Confirm" and
-    // Reset() keeps resetting the AP "until confirmed". It reports that an
-    // SSI263P's phoneme continues after Ctrl-Reset on a real card. Settled
-    // by: a scope on pin 18 of a Mockingboard C during Ctrl-Reset. (Were it
+    // The bus RESET does not reach the SSI263's PD/RST (pin 18): only
+    // removing power resets this chip. [A] ReactiveMicro Mockingboard C with
+    // an SSI263AP: "CTRL+RESET => continues to repeat phoneme" (tomcw,
+    // mb-audit issue #36, 2025-06-08), where the AP honours RESET on a
+    // Phasor. [F] Sweet Micro's own Mockingboard C ("unknown if RESET is
+    // connected", tomcw, AppleWin issue #175). Settled by: a scope on pin 18
+    // of one during Ctrl-Reset. (Were it
     // wired, the data sheet's PD/RST keeps the registers: Ssi263::reset(false).)
-    // [B] for a CLONE: T. Arnold's "MockingBoard Clone" schematic v1.0
-    // (2010-05-17, wiki.reactivemicro.com Mockingboard_Schematic_Arnold.pdf)
-    // ties each SSI-263's PD/RST (pin 18) to its TP1 (pin 3, "Do not use" in
-    // the SSI 263A data sheet's pin table), not to the RST net that reaches
-    // the 6522s' RESB and, through diodes, the AYs (reading of the drawing by
-    // the 2026-12-10 research). It supports "not wired" — for that clone;
-    // Sweet Micro's own drawing was not found.
+    // [B] T. Arnold's clone schematic v1.0 (2010-05-17, wiki.reactivemicro.com
+    // Mockingboard_Schematic_Arnold.pdf) ties pin 18 to the chip's own TP1
+    // (pin 3), not to the RST net.
     // The AYs above are reset on EVERY variant. [E] ReactiveMicro wiki
     // (Mockingboard page, citing M. J. Mahon, CALL-A.P.P.L.E. 12/1983, not
     // read): "some early slot-based Mockingboard designs" send no /RESET to
@@ -1218,7 +1219,11 @@ void MockingboardCard::resetCard(bool powerCycle)
     // C and the clones add a 1N4148 from each AY's pin 21 to the bus /RESET.
     // Not modelled (no early variant here). Settled by: Mahon's article and
     // Sweet Micro's schematics per revision.
-    if (sc_) sc_->reset();
+    // The SC-01A plays on through RESET: [B] its 22 pins hold no reset
+    // (Votrax data sheet, 1980, p. 2 Fig. 3, page image). [A] AppleWin
+    // SSI263.cpp:819 @ 3f2fe6612d: "Votrax phoneme continues to play after
+    // CTRL+RESET (tested on SMS 'Sound/Speech I' card)".
+    if (sc_ && powerCycle) sc_->reset();
     if (ssi_ && powerCycle) ssi_->reset();
     assertIrq(false);
     // Re-anchor the lazy-sync clock to "now" so a freshly reset card
@@ -1244,12 +1249,7 @@ void MockingboardCard::resetCard(bool powerCycle)
     invalidateAyTimeline(/*resetChips=*/true, resetCursor);
     // BUMP, don't zero — telemetry only today: the audio thread no longer
     // compares this counter, a reset reaches it through invalidateAyTimeline
-    // (ayQueueGen_) just above. History: the audio thread used to resync
-    // only when this counter CHANGED; zeroing it was a no-op whenever it
-    // was already 0 (a driver that never strobes PB2 low), so F12 / cold
-    // boot / profile switch zeroed the CPU-side AY banks while the audio
-    // thread kept the old tone — the card droned on forever. Before the
-    // emuCycles queue the per-buffer snapshot masked this.
+    // (ayQueueGen_) just above.
     ++ayResetCount_[0];
     ++ayResetCount_[1];
 }
@@ -1331,7 +1331,7 @@ void MockingboardCard::advanceVias(uint64_t cpuCycles)
     const int step = (ticks > 0x7FFFFFFFu) ? 0x7FFFFFFF
                                            : static_cast<int>(ticks);
     if (step <= 0) return;
-    if (sc_ && sc_->advance(step) && (via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
+    if (sc_ && sc_->advanceBus(step, busClock_.busHz()) && (via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
     via_[0]->advance(step);
     if (!mb4c_) via_[1]->advance(step);   // a 4c has one 6522: via_[1] is inert
 }
@@ -1540,7 +1540,9 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
             sc_->write(via_[0]->readPortB());
         }
     }
-    if (events) onViaPortBChange(chip);
+    if (events && chip >= firstAy()) onViaPortBChange(chip);
+    // Nothing drives the first 6522's port A; a 1.3.3 snapshot may say so.
+    else if (events) via_[chip]->portAIn = 0xFF;
     updateIrq();
 }
 
@@ -1757,7 +1759,7 @@ void MockingboardCard::ayCaptureResync(bool timeJump)
     // last stamp; the arithmetic is modular, busNow_ + offset == last.
     if (timeJump) ayCaptureOffset_ = ayCaptureLast_ - busNow_;
     const uint64_t stamp = ayCaptureStamp();
-    for (int chip = 0; chip < 2; ++chip)
+    for (int chip = firstAy(); chip < 2; ++chip)
         for (uint8_t r = 0; r < 14; ++r)
             ayCapture_->writes.push_back(pom2::aymusic::Write{
                 stamp, static_cast<uint8_t>(chip), r, ay_[chip]->regs[r] });
@@ -1784,7 +1786,7 @@ void MockingboardCard::startAyCapture(int cyclesPerFrame)
     cap->startCycle     = syncedBusNow();
     ayCaptureOffset_    = 0;
     ayCaptureLast_      = cap->startCycle;
-    for (int chip = 0; chip < 2; ++chip)
+    for (int chip = firstAy(); chip < 2; ++chip)
         for (int r = 0; r < 16; ++r) cap->initial[chip][r] = ay_[chip]->regs[r];
     ayCapture_ = std::move(cap);
 }

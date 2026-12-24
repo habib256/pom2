@@ -70,6 +70,10 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
     mem.advanceCycles(65);
     cpu.setIrqLine(M6502::IRQ_SRC_VBL, true);
     assert(mouse->slotIrqAsserted());
+    // [B] IIc Technical Reference (1986) Fig. 11-35: same travel, falling
+    // edge, so the direction bits read the other way round.
+    assert(!(mem.memRead(0xC066) & 0x80));
+    assert(!(mem.memRead(0xC067) & 0x80));
     (void)mem.memRead(0xC017);
     assert(cpu.getIrqSourceMask() == (1u << M6502::IRQ_SRC_VBL));
     (void)mem.memRead(0xC070);
@@ -96,7 +100,17 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
     assert(mouse->slotIrqAsserted());
     std::vector<uint8_t> pending;
     mouse->saveIicMouseState(pending);
-    (void)mem.memRead(0xC048);
+    // [B] IIc Technical Reference (1986) p. 354: $C048-$C04F all reset both
+    // interrupts, read or written; $C047 does not.
+    (void)mem.memRead(0xC047);
+    assert(mouse->slotIrqAsserted());
+    for (uint16_t a = 0xC048; a <= 0xC04F; ++a)
+        for (const bool write : {false, true}) {
+            assert(mouse->loadIicMouseState(pending.data(), pending.size()));
+            assert(mouse->slotIrqAsserted());
+            if (write) mem.memWrite(a, 0); else (void)mem.memRead(a);
+            assert(!mouse->slotIrqAsserted());
+        }
     assert(mouse->loadIicMouseState(pending.data(), pending.size()));
     assert(mouse->slotIrqAsserted());
     auto bad = pending; bad[14] = 65;

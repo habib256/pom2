@@ -1154,7 +1154,9 @@ int main()
         } },
         { "LironCard",         [] { return std::unique_ptr<SlotPeripheral>(new LironCard(5)); } },
         { "MockingboardAC",    [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4)); } },
-        { "MockingboardSndI", [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::SoundI)); } },
+        { "MockingboardSndI", [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::SoundI)); },
+                               // Without the SC-01A's clock remainder, as 1.3.3 wrote it.
+                               { 6 + 2 * pom2::Via6522::kSnapshotBytes + 2 * pom2::Ay3_8910::kSnapshotBytes + 6 } },
         { "MockingboardSndII", [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::SoundII)); } },
         { "MegaAudio",         [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::MegaAudio)); } },
         { "PhasorCard",        [] { return std::unique_ptr<SlotPeripheral>(new PhasorCard(4)); } },

@@ -254,9 +254,10 @@ void Cs8900aDevice::reset()
     ioRegs_[kIoPpPtr + 1] = hiByte(packetPagePtr_);
 
     // [B] DS271F5 §4.3.1 p.44: $0000-$0001 = 0E 63 (EISA $630E), $0002 = 00,
-    // $0003 = revision (Rev D $09, Rev F $0A). [D] Rev D is MAME
-    // cs8900a.cpp:297 @ mame0289. [F] which revision the Uthernet's IET8900
-    // carries.
+    // $0003 = revision (Rev D $09, Rev F $0A). [B] Cirrus AN205 REV2 (Aug
+    // 2002) Q12: "Rev D is the current shipping version"; [D] MAME
+    // cs8900a.cpp:297 @ mame0289 has Rev D too. [F] which revision the
+    // Uthernet's IET8900 carries.
     ppWrite16(kPpProductId,     0x630E);
     ppWrite16(kPpProductId + 2, 0x0900);
     ppWrite16(kPpIoBase,   0x0300);
@@ -589,17 +590,25 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
         // [B] DS271F5 §4.4.10 p.57: TxEvent bit 8 TxOK. [D] Neither MAME
         // cs8900a.cpp @ mame0289 (:641-701) nor AppleWin Uthernet1.cpp
         // @ 0aee064a ever raises TxOK; POM2 does, gated on the transmitter
-        // (SerTxON), not on a host transport. A card with no backend (the
-        // "none" ethernet_backend, a build with no sockets) has a wire that
-        // goes nowhere, not a broken transmitter: with the flag inside the
-        // backend test, such a machine hung its driver on the first packet.
+        // (SerTxON), not on a host transport.
+        // [F] TxOK with no backend is POM2's own choice: it keeps a driver
+        // that waits for TxOK from hanging on a machine with no network.
+        // [B] DS271F2 § 4.4.22 p. 67 (page image): LinkOK = 0 with DisableLT
+        // = 0 is "No packet transmission or reception allowed" (also
+        // § 5.6.2.1 p. 100). The sheet does not say what TxEvent then shows.
+        // Settled by: a transmit with the cable out on a real Uthernet.
         if (backend_) {
             // The backend carries Ethernet bytes without the FCS. Unless
             // TxPadDis is set, the chip pads short host frames to 60 bytes
             // before appending that CRC (datasheet §4.4.11).
             pom2::noteHostIo();         // a frame leaves for the network (HostIoEpoch.h)
-            const bool pad = (ppRead16(kPpCcTxCmd) & 0x2000) == 0 &&
-                             txLength_ < 60;
+            const uint16_t txCmd = ppRead16(kPpCcTxCmd);
+            const bool pad = (txCmd & 0x2000) == 0 && txLength_ < 60;
+            // [B] DS271F2 § 5.6.11 Table 36 p. 106 (page image): with InhibitCRC
+            // (bit C) the chip appends no CRC, so the host's last four bytes
+            // are the FCS. [F] below 64 bytes, too short to hold one legally,
+            // the frame goes out as written.
+            const int fcs = (txCmd & 0x1000) != 0 && txLength_ >= 64 ? 4 : 0;
             // A Step Back replay sends nothing: counted above, the frame
             // gives the replay up; an exact one never gets here (HostIoEpoch.h).
             if (pom2::HostReplayMute::active()) {
@@ -608,7 +617,7 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
                 std::memcpy(padded.data(), &packetPage_[kPpTxFrameLoc], txLength_);
                 backend_->transmit(padded.data(), static_cast<int>(padded.size()));
             } else {
-                backend_->transmit(&packetPage_[kPpTxFrameLoc], txLength_);
+                backend_->transmit(&packetPage_[kPpTxFrameLoc], txLength_ - fcs);
             }
             ++framesSent_;
         }
@@ -686,10 +695,14 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
     case kPpCcLineCtl: {
         const bool enableTx = (content & 0x0080) == 0x0080;
         const bool enableRx = (content & 0x0040) == 0x0040;
-        if (enableTx != txEnabled_ || enableRx != rxEnabled_) {
-            setTransmitter(enableTx);
-            setReceiver(enableRx);
-        }
+        // Each bit gates its own half only.
+        // [B] CS8900A data sheet DS271F2 (Jan 2004), page images: § 4.4.16
+        // p. 62, SerRxON clear means "no subsequent receive packets"; p. 100
+        // § 5.6.3 lets it change at any time; p. 85 § 5.2.5 lists the only
+        // three ways a committed frame is freed (read whole, Skip_1, implied
+        // skip). So the frame being read and those in the buffer stay.
+        if (enableTx != txEnabled_) setTransmitter(enableTx);
+        rxEnabled_ = enableRx;
         break;
     }
 
@@ -725,7 +738,9 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
             const uint16_t txCommand = ppRead16(kPpCcTxCmd);
 
             if (txLength < kMinTxLength) {
-                // Too short: report space available but commit nothing.
+                // Too short: commit nothing. [B] DS271F2 § 4.4.21 p. 67 (page
+                // image): TxBidErr "is not set when transmit frames are too
+                // short".
                 txState_ = kTxGotCmd;
                 setTxStatus(true, false);
             } else if (txLength > kMaxTxLength ||
@@ -777,9 +792,9 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
 // a WINDOW on the next pending event register; reading it has the same
 // effect as reading that register. A driver reads $C0n8/9 until it gets 0.
 // [B] AN181 REV1 p.2: in 8-bit mode the host polls RxEvent and interrupts
-// are unsupported. [F] whether the ISQ fills in 8-bit mode; POM2 synthesises
-// it for drivers that read it. (It was hard-wired to 0: the loop exited at
-// once and no frame was ever noticed.)
+// are unsupported. [B] AN205 REV2 (Aug 2002) Q1: in 8-bit mode they "might
+// appear to work for a while but will eventually fail". [F] when the ISQ
+// stops; POM2's never does, for the drivers that read it.
 //
 // [B] DS271F5 §5.1 p.78: ISQ priority RxEvent, TxEvent, BufEvent, RxMISS,
 // TxCOL; the last two only on a counter overflow (1FFh→200h, MissOvfloiE /
@@ -805,7 +820,8 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     // Holding the ISQ back instead hid every queued frame behind one a
     // driver had dropped half-read, and an ISQ-only driver never received
     // again.
-    if (rxEnabled_ && !frameQueue_.empty()) {
+    // SerRxON is not asked: it stops arrivals, not frames already buffered.
+    if (!frameQueue_.empty()) {
         const uint64_t receivedBefore = framesReceived_;
         const uint16_t rx = receiveFrame();
         ppWrite16(kPpRxStatus,  rx);
@@ -891,7 +907,9 @@ void Cs8900aDevice::latchInterruptStatusQueue()
 //     configuration, so the bits may only become valid once SerRxON/SerTxON
 //     are set. Settled by: a LineST read on a real Uthernet with the cable
 //     out after the driver sets LineCTL (IP65 writes $00D3) — the
-//     measurement disk's § 1.
+//     measurement disk's § 1. [B] AN205 REV2 Q5: the chip "should link
+//     with just power on"; Q24: with AutoAUI/10BT set it sends no link
+//     pulses, so a 10/100 hub never links.
 uint16_t Cs8900aDevice::lineStatus() const
 {
     constexpr uint16_t kRegisterId = 0x0014, kLinkOk = 0x0080, kAui = 0x0100,
@@ -936,14 +954,13 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
         }
 
         if ((accessMask & rxEventReadMask_) != 0) {
-            if (rxEnabled_) {
-                const bool hasNextFrame = !frameQueue_.empty();
-                const uint16_t retVal = receiveFrame();
-                // RxStatus belongs to the committed frame. An empty event
-                // must not overwrite its status while the guest reads it.
-                if (hasNextFrame) ppWrite16(kPpRxStatus, retVal);
-                ppWrite16(kPpSeRxEvent,  retVal);
-            }
+            // Whatever SerRxON says: it stops arrivals (kPpCcLineCtl).
+            const bool hasNextFrame = !frameQueue_.empty();
+            const uint16_t retVal = receiveFrame();
+            // RxStatus belongs to the committed frame. An empty event
+            // must not overwrite its status while the guest reads it.
+            if (hasNextFrame) ppWrite16(kPpRxStatus, retVal);
+            ppWrite16(kPpSeRxEvent,  retVal);
             rxEventReadMask_ = accessMask;
         } else {
             rxEventReadMask_ |= accessMask;
@@ -1080,8 +1097,9 @@ void Cs8900aDevice::autoIncrementPpPtr()
     if ((packetPagePtr_ & kPpPtrAutoIncrFlag) != kPpPtrAutoIncrFlag) return;
     // [B] DS271F5 Fig. 18 p.76: auto-increment to the next WORD. [D] MAME
     // cs8900a.cpp:1249-1260 @ mame0289 (from VICE): +1 per byte access,
-    // which a low-high pair turns into +2. [F] a lone byte access per word,
-    // on silicon.
+    // which a low-high pair turns into +2. [B] AN181 REV1 p. 2: the
+    // auto-increment "cannot be used in 8 bit mode", so no 8-bit driver may
+    // rely on it. [F] what a lone byte access does on silicon.
     const uint16_t ptr   = static_cast<uint16_t>((packetPagePtr_ & kPpPtrAddrMask) + 1);
     const uint16_t flags = static_cast<uint16_t>(packetPagePtr_ & kPpPtrFlagMask);
     packetPagePtr_ = static_cast<uint16_t>((ptr & kPpPtrAddrMask) | flags);

@@ -533,9 +533,9 @@ void Apple2Display::render(Memory& mem)
         decayPhosphor(emuFrame, mem.getCycleCounter());
         frameCounter  = static_cast<uint32_t>(emuFrame);
         // The //e's flash is the frame count (`frame_number() & 0x10`); the
-        // ][ and ][+ have a 555 astable for it instead, 2 Hz whatever the
-        // video standard — [B] Sather (textFlashPhase); [D] MAME apple2video.cpp:1166-1176 @ mame0289,
-        // `(machine().time() * 4).seconds() & 1`.
+        // ][ and ][+ have a 555 astable for it instead, 2.18 Hz whatever the
+        // video standard (textFlashPhase, with the sources; [D] MAME
+        // apple2video.cpp:1166-1176 @ mame0289 rounds it to 2 Hz).
         // One rule, shared with whoever must blink in step with this
         // screen (textFlashPhase); a scratch display that is never clocked
         // takes the live machine's phase instead (setFlashPhaseOverride).
@@ -949,13 +949,13 @@ bool Apple2Display::textFlashPhase(const Memory& mem)
 {
     // [B] Sather, Understanding the Apple IIe, p. 3-19 Table 3.3 (page image):
     // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase. ][/][+:
-    // [B] Sather, Understanding the Apple II p. 8-16 (page image): "the 2 Hz
-    // flasher" switches "four times a second"; [D] MAME apple2video.cpp:1172-1176 @ mame0289.
+    // [B] Apple, Addendum to the Apple II Reference Manual (031-0004-C), Fig. 22-6 (page image):
+    // 555 B3, R12 12K, R13 3.3M, C15 0.1 uF: kFlash555HalfPeriod. Sather's "2 Hz" (p. 8-16) is rounded.
     // Emulated time, so a paused machine freezes it and the speed menu's
     // pacing scales it with everything else (CLAUDE.md, the universe rule).
     const auto& vt = pom2VideoTiming(mem.videoStandard());
     if (!mem.isIIE())
-        return ((mem.videoNow() / static_cast<uint64_t>(vt.cpuClockHz / 4)) & 1u) != 0;
+        return ((mem.videoNow() / static_cast<uint64_t>(vt.cpuClockHz * kFlash555HalfPeriod)) & 1u) != 0;
     const uint64_t emuFrame = mem.videoNow() / (65ull * static_cast<uint64_t>(vt.scanlinesPerFrame));
     return ((static_cast<uint32_t>(emuFrame) / kFlashHalfPeriodFrames) & 1u) != 0;
 }
@@ -963,7 +963,7 @@ bool Apple2Display::textFlashPhase(const Memory& mem)
 // Map a screen byte to a glyph row pattern + video attributes.
 //   $00-$3F  inverse   ─ low 6 bits = char index (always inverse)
 //   $40-$7F  flashing  ─ low 6 bits = char index (alternates inverse/normal
-//                        at ~2 Hz — drives the Monitor cursor blink and
+//                        at ~2 Hz: drives the Monitor cursor blink and
 //                        any inverse-blinking spaces left behind by
 //                        Applesoft when it moves to a new line). On IIe
 //                        with ALTCHAR=on, this range becomes mousetext
@@ -1207,7 +1207,7 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     const uint8_t* ram = mem.data();
 
     // Flash phase: 0 = invert as-stored, 1 = flip back to normal. Toggles
-    // every kFlashHalfPeriodFrames (16) frames on a //e → 32-frame cycle (1.875 Hz at 60 Hz, 1.56 Hz at 50 Hz; a ][ / ][+ its 2 Hz 555),
+    // every kFlashHalfPeriodFrames (16) frames on a //e → 32-frame cycle (1.875 Hz at 60 Hz, 1.56 Hz at 50 Hz; a ][ / ][+ its 2.18 Hz 555),
     // matching MAME IIe's `frame_number() & 0x10` and AppleWin's
     // `(++counter & 0xF)==0`.
     const bool flashPhase = flashPhase_;

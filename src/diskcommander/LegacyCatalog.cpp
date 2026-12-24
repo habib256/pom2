@@ -160,10 +160,13 @@ bool LegacyCatalog::pascalVolume(const std::vector<uint8_t>& blocks)
     return true;
 }
 
-// [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/RdosVolume.cpp:254
-// DetectLayout, :114 GetUnit, :370-392 ReadBytes (a T file ends at its first
-// $00); [D] CiderPress II 3134148d DiskArc/FS/RDOS-notes.md (entry layout,
-// $80 deleted, $00 end).
+// [C] RDOS 3.3 disassembly (6502disassembly.com/a2-rdos/RDOS33.html): Catalog
+// $B104 reads track 1, 32-byte entries (name +$00/24, type +$18, sectors +$19,
+// load address +$1A, length +$1C, first sector +$1E); DoDel $B5CD writes $80 at
+// +$00; FindFileName $B6C7 stops at a name of $00; skew table $085A: ProDOS.
+// [D] RDOS 2.1, and a T file ending at its first $00: Casso c57c591
+// CassoEmuCore/Machines/Apple2/Common/RdosVolume.cpp:254 DetectLayout, :114
+// GetUnit, :370-392 ReadBytes; CiderPress II 3134148d DiskArc/FS/RDOS-notes.md.
 bool LegacyCatalog::rdos(const std::vector<uint8_t>& image, const std::vector<bool>& present)
 {
     const unsigned stride = image.size() == 35*13*256 ? 13 : 16;

@@ -142,8 +142,8 @@ term is per-frame on a beam-raced split.
 noted it blinks in antiphase with MAME's model::II. On those machines the
 blink comes from a free-running 555 (MAME `apple2video.cpp:1172-1176 @ mame0289`,
 "approximate 555 flash timer"), unsynchronised with video, so its phase at
-power-on is not defined on the hardware or in MAME; POM2's rate (16-frame
-half period, ~1.9 Hz) matches. The Videx marker documentation was corrected
+power-on is not defined on the hardware or in MAME; POM2's rate is the
+555's own, 2.18 Hz by its parts (`kFlash555HalfPeriod`). The Videx marker documentation was corrected
 on 2026-10-19 (`normaliseCharRom` handles the marked dump).
 
 <a id="display-002"></a>
@@ -370,8 +370,8 @@ is slow (~2600 characters/s), one colour pair, the Apple II character set +
 MouseText only. Fonts 24×24, 16×16 and 8×8 are Blue Shift's and are NOT to
 be copied.
 
-**[F] / open.** `$Cn05` reads `$38` in the firmware's table but hdtelnet
-and davex test `$2C`; what happens at `$CnC0` (a DMA request? which
+**[F] / open.** `$Cn05` is `$38` in the firmware's slot page ([C]; `$2C` is at
+`$Cn19`) but hdtelnet and davex test `$2C`; what happens at `$CnC0` (a DMA request? which
 cycles?); the exact cursor, scrolling and clear rules of the new modes;
 whether the card's 40/80 modes are its own drawing of the Apple's screen.
 

@@ -630,6 +630,7 @@ woz_writeflux_smoke
 woz35_load
 z80_block_io_flags
 z80_core
+z80_q_flags
 z80_zexall
 z80_zexdoc
 zip_chip

@@ -749,7 +749,7 @@ void Memory::resetSoftSwitches(bool warm)
     lcWriteEnable = true;
     lcBank2Active = true;
     lcPrewrite    = false;
-    iieMemMode    = 0;
+    iieMemMode    = 0;   // ALTCHAR too: [A] a real //e, Applefritter node/33564; [B] Sather Table 7.1 p. 7-5
     intC8Rom      = false;   // //e expansion-window auto-INTCXROM flip-flop
     // VBL interrupt: disarm AND drop the line. Without this a //c that had
     // enabled it ($C05B) kept re-asserting IRQ_SRC_VBL on the very next
@@ -829,11 +829,13 @@ void Memory::clearRam()
     // [D] MAME `apple2.cpp:296-297` @ mame0289, from commit b24ab572 (2019),
     //     "AppleWin-like memory fill; fixes hang in Joust": never measured.
     // [B] Sather, UtA II p. 4-18 (page image): "much of RAM goes to a state of all zeroes".
-    // [A] (by report) Real machines disagree: AppleWin #206 (Michael Mahon,
-    //     relayed). [E] That it depends on the DRAM maker and the board.
+    // [A] (by report) Real machines disagree: Nick Westgate's readings,
+    //     AppleWin #206; "Hot Rod", comp.emulators.apple2, 2012-08-31, a //e from
+    //     cold: 00 FF 00 FF..., even pages starting FF FF ($5500 = 00, $5600 = FF).
+    // [E] It "depends more on the DRAMs than on anything else": M. Mahon, in
+    //     the second thread, an opinion.
     // [F] Any one machine's pattern. Settled by: a RAM dump taken before the
-    //     cold start runs. Until 2026-11-06 this said real DRAM "settles
-    //     into" the fill, which nothing supports.
+    //     cold start runs.
     // The Language Card is RAM too, so a power-cycle clears it even though
     // its window overlaps motherboard ROM. Pre-Theme-11 POM2 zero-filled.
     auto fill00FF = [](auto& span, size_t bytes) {
@@ -1495,11 +1497,11 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         }
         paddles_.rearm(cycleCounter, videoNow(), [this](int axis) { return stockSincePaddleStrobe(axis); });
         // //c-class: ANY $C070-$C07F access acknowledges the VBL
-        // interrupt — [D] MAME apple2e.cpp do_io case 0x70-0x7F:
-        // `if (m_isiic ...) lower_irq(IRQ_VBL);` (:2008-2018 @ mame0289). Pairs
+        // interrupt: [B] IIc Technical Reference 2nd ed. p. 257 (page image),
+        // "Read or write to $C07n also resets the VBL interrupt". Pairs
         // with the latched $C019 VBLINT read above: poll $C019, then
         // strobe $C070 to re-arm for the next frame (Tech Note #9).
-        // NOT gated on vblIrqPending: MAME's lower_irq is unconditional,
+        // NOT gated on vblIrqPending: MAME's (apple2e.cpp:2008-2018 @ mame0289) is not,
         // and gating it meant any state where the line was asserted while
         // the latch read false (a restored snapshot, a reset race) could
         // never be acknowledged — the //c would spin in its IRQ vector.
@@ -1894,7 +1896,7 @@ uint8_t Memory::memReadSlow(uint16_t addr)
 inline uint8_t Memory::memReadSlowBody(uint16_t addr)
 {
     // Flat test RAM, or a card CPU's own bus. → Memory.h ForeignBus
-    if (flatBus_) return foreignBus_ ? foreignBus_->read(addr) : mem[addr];
+    if (flatBus_ && flatMap()) return foreignBus_ ? foreignBus_->read(addr) : mem[addr];
 
     // Fast path: RAM below $C000. In IIe mode the read may route to aux RAM
     // (RAMRD / ALTZP / 80STORE+PAGE2). In II+ mode, plain main bank.
@@ -2175,9 +2177,9 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
 
     // Flat test RAM, or a card CPU's own bus — see memReadSlowBody.
     if (flatBus_) {
-        if (foreignBus_) foreignBus_->write(addr, value);
-        else             mem[addr] = value;
-        return;
+        if (foreignBus_) { foreignBus_->write(addr, value); return; }
+        if (testMode)    { mem[addr] = value; return; }
+        noteUnlockWrite(addr);   // a Zip unlock under way
     }
 
     // Fast path: writable RAM and Language Card overlay for $D000-$FFFF.

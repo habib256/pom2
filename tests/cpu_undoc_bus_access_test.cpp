@@ -96,6 +96,29 @@ int main()
     const auto N = M6502::CpuMode::NMOS;
     const auto C = M6502::CpuMode::CMOS;
 
+    // ANE's constant is $FF ([A] sources in M6502_Undoc.cpp): with A = 0 the
+    // result is X AND imm. LXA keeps $EE.
+    {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.setCpuMode(N);
+        const uint8_t prog[] = {0x8B, 0xFF, 0x8B, 0x3C, 0xAB, 0xFF};
+        for (int i = 0; i < 6; ++i) mem.memWrite(uint16_t(0x0200 + i), prog[i]);
+        const auto at = [&](uint16_t pc, uint8_t a, uint8_t x) {
+            cpu.setProgramCounter(pc); cpu.setAccumulator(a); cpu.setXRegister(x);
+            const int cycles = cpu.run(1);
+            assert(cycles == 2); (void)cycles;
+            return cpu.getAccumulator();
+        };
+        const uint8_t all = at(0x0200, 0x00, 0xFF), some = at(0x0202, 0x00, 0x5A);
+        const uint8_t lxa = at(0x0204, 0x00, 0x12);
+        std::printf("ANE #$FF -> $%02X, ANE #$3C (X=$5A) -> $%02X, LXA #$FF -> $%02X\n",
+                    all, some, lxa);
+        assert(all == 0xFF && some == 0x18);
+        assert(lxa == 0xEE && cpu.getXRegister() == 0xEE);
+    }
+
     std::printf("undocumented READ forms must touch $C030:\n");
     // 3-byte absolute reads. NOP abs ($0C) and LAX abs ($AF) on NMOS.
     check("NOP $C030      ($0C)", N, {0x0C, 0x30, 0xC0}, 1, 0, 0, 1, 4);

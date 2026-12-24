@@ -102,7 +102,9 @@ MouseCard::MouseCard(int slot)
     // MCU-side read.
     mcu.setPortReadCallback([this](int port) { return onMcuPortRead(port); });
 
-    // Initial pin states. [D] MAME mouse.cpp:43-44 @ mame0289:
+    // Initial pin states. [B] Apple schematic 050-0101-A (page image): R4,
+    // 10K to ground, on PB5 / PC1; no resistor on PC0, PC2, PC3, whose idle
+    // level is [D] MAME mouse.cpp:43-44 @ mame0289:
     //   "PIA port A connects to 68705 port A in its entirety (bi-directional
     //    with internal pullups)"
     //   "PIA PB4-PB7 connects to 68705 PC0-3 (bi-directional but SHOULD NOT
@@ -116,7 +118,7 @@ MouseCard::MouseCard(int slot)
     mcu.setPortInput(0, 0xFF);     // PIA → MCU Port A: pulled up
     mcu.setPortInput(2, 0x00);     // PIA PB[7..4] → MCU PC[3..0]: NOT pulled up
 
-    // CB1 tied high to a 10 kΩ pull-up ([D] MAME mouse.cpp:250 @ mame0289).
+    // [B] Apple schematic 050-0101-A: CB1 and the 6805's /INT share R3, 10K to +5 V.
     pia.setCB1(true);
 }
 
@@ -225,7 +227,12 @@ uint8_t MouseCard::deviceSelectRead(uint8_t low4)
     // register-select bits. The other 14 bits of the device-select
     // window mirror the PIA registers.
     const uint8_t reg = static_cast<uint8_t>(low4 & 0x03);
-    const uint8_t v = pia.read(reg);
+    uint8_t v = pia.read(reg);
+    // PB0 as an input of the data register: the sync latch. Added to the
+    // byte read, so the PIA's own state does not depend on it.
+    if (reg == 2 && (pia.getCRB() & 0x04) && !(pia.getDdrB() & 0x01) &&
+        !beamOnSyncLine())
+        v |= 0x01;
     if (traceEnabled()) {
         static const char* kReg[4] = { "PA/DDRA", "CRA", "PB/DDRB", "CRB" };
         mtrace("R  %s = $%02X  [DDRA=%02X DDRB=%02X CRA=%02X CRB=%02X bank=%X]",
@@ -234,6 +241,17 @@ uint8_t MouseCard::deviceSelectRead(uint8_t low4)
                static_cast<unsigned>(romBank >> 8));
     }
     return v;
+}
+
+bool MouseCard::beamOnSyncLine() const
+{
+    const uint64_t* now = busCycleCounter();
+    if (!now) return true;
+    const uint64_t at  = *now + busAccessOffset();
+    const uint64_t vbl = busNextVblCycle(at);   // the start of line 192
+    // 65 cycles of the beam's clock, which an accelerator does not speed up.
+    return vbl <= at ||
+           static_cast<double>(vbl - at) * busClock_.ratio() <= 65.0;
 }
 
 void MouseCard::deviceSelectWrite(uint8_t low4, uint8_t v)
@@ -312,7 +330,7 @@ void MouseCard::onReset()
     mcu.reset();
     pia.reset();
     pia.setCB1(true);
-    romBank = 0;
+    romBank = 0;           // [B] schematic 050-0101-A: R5-R7 pull PB1-PB3 down
     portAtoMcu = 0xFF;     // PIA Port A pulled up (MAME pull-ups present)
     portCtoMcu = 0x00;     // PIA PB4-7 / MCU PC0-3 NOT pulled up (MAME tspb=0)
     // Seed the per-axis delta trackers from the CURRENT host counters,
@@ -354,7 +372,7 @@ void MouseCard::onPiaPortBOut(uint8_t v)
     // PIA Port B output:
     //   PB1..PB3  → EPROM A8..A10 (8-bank slot ROM bank-select)
     //   PB4..PB7  → MCU PC0..PC3 (high nibble shifted down)
-    //   PB0       → "sync latch" (not modelled)
+    //   PB0       an input, the sync latch (deviceSelectRead)
     romBank = static_cast<uint16_t>(v & 0x0E) << 7;
 
     const uint8_t newPc = static_cast<uint8_t>((v >> 4) & 0x0F);
@@ -452,6 +470,9 @@ void MouseCard::updateAxis(int axis, uint8_t dirBit, uint8_t clkBit)
         // [C] 341-0269 $415-$435 tests the gate XOR and then the
         // direction in the new sample on BOTH edges. Updating direction
         // only on a high gate reverses the first negative step at reset.
+        // [B] Schematic 050-0101-A: the card's LS74 takes the direction on
+        // the RISING gate only, so a real card can count one falling edge
+        // the old way after a reversal. Not modelled.
         portBState ^= clkBit;
         if (countAxis[axis] < 0) {
             ++countAxis[axis];
@@ -527,7 +548,8 @@ void MouseCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     p += mcu.loadSnapshotState(data + p, len - p);
     p += pia.loadSnapshotState(data + p, len - p);
     // Re-drive the slot IRQ from MCU Port B bit 6, the card's ONLY IRQ
-    // source ([D] MAME mouse.cpp:55 @ mame0289 "68705 PB6 is IRQ for the slot", and
+    // source ([B] Apple schematic 050-0101-A: 6805 pin 18, PB6, drives IRQ*;
+    // [D] MAME mouse.cpp:55 @ mame0289 "68705 PB6 is IRQ for the slot", and
     // mouse.cpp:342-352 @ mame0289 `mcu_port_b_w`: `if (!BIT(data, 6)) raise_slot_irq();
     // else lower_slot_irq();`). The PIA's IRQ-A/B outputs are wired but
     // dead — MAME's `pia_irqa_w` / `pia_irqb_w` (mouse.cpp:296-302 @ mame0289) are

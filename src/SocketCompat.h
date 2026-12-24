@@ -325,6 +325,17 @@ inline bool errDatagramSendDiscard(int e)
 #endif
 }
 
+/// The part of that list which is about an EARLIER datagram: an ICMP port
+/// unreachable coming back late, reported on the next call of the socket.
+inline bool errDatagramEarlierRefused(int e)
+{
+#ifdef _WIN32
+    return e == WSAECONNRESET || e == WSAECONNREFUSED;
+#else
+    return e == ECONNRESET || e == ECONNREFUSED;
+#endif
+}
+
 /// Human-readable form. `std::strerror` cannot render a WSA code, so
 /// Windows goes through FormatMessage.
 inline std::string socketErrorText(int e)

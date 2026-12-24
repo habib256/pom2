@@ -250,10 +250,10 @@ uint8_t SlotBus::expansionRomRead(uint16_t addr)
         // access itself still belongs to the card that owned the window:
         // MAME `apple2e.cpp:3088-3106` and `apple2.cpp:546-561` (@ mame0289) `c800_r`
         // save `m_cnxx_slot` before clearing it and return that card's
-        // `read_c800(0x7ff)`. Only an unowned window reads the floating bus.
+        // `read_c800(0x7ff)`; releasingRead has the cards measured. Only an unowned window reads the floating bus.
         deactivateExpansion();
         if (!owned) return openBus();
-        const uint8_t v = slots[owner]->expansionRomRead(offset);
+        const uint8_t v = slots[owner]->releasingRead(offset);
         logAccess(owner, addr, v, false);
         return v;
     }

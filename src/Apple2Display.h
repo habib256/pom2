@@ -147,7 +147,7 @@ public:
 
     // Renders the current frame into the internal RGBA buffer based on
     // the soft-switch state read from `mem`. Frame-counter advances the
-    // 2 Hz flash phase used by the text mode.
+    // flash phase used by the text mode (textFlashPhase).
     void render(Memory& mem);
     /// The FLASH phase this display draws for `mem` now (true = the flashing
     /// codes shown inverted from their first phase). Static and pure: the
@@ -936,7 +936,7 @@ private:
     //   * FLASH — the blinking-glyph phase is `flashPhase_`
     //     (textFlashPhase: on a //e the emulated frame index
     //     videoNow() / (65 * scanlinesPerFrame) / kFlashHalfPeriodFrames & 1,
-    //     on a ][ / ][+ a 2 Hz 555), so it is part of the key. Both count
+    //     on a ][ / ][+ a 2.18 Hz 555), so it is part of the key. Both count
     //     emulated beam time, so PAL's 312-line/50 Hz frame and NTSC's
     //     262-line/60 Hz frame each advance it at their own rate and the key
     //     follows automatically.
@@ -1064,7 +1064,7 @@ private:
     // compares (cpuIdle_), and > 0 once a frame was published. Wraps
     // freely. The FLASH phase does not read it: flashPhase_ (textFlashPhase)
     // counts the same emulated time, so flash runs at the machine's own
-    // 50/60 Hz (a //e) or 2 Hz (a ][ / ][+), not the host monitor's.
+    // 50/60 Hz (a //e) or 2.18 Hz (a ][ / ][+), not the host monitor's.
     uint32_t frameCounter = 0;
     // The emulated frame of the previous render(): decayPhosphor() fades the
     // whole phosphor history by the frames elapsed since (none when a >60 Hz
@@ -1079,8 +1079,12 @@ private:
     // AppleWin NTSC.cpp:444 @ d3c98bae (`(++g_nTextFlashCounter & 0xF) == 0`).
     // (Was 15 — ~6.7% too fast and inconsistent with the cited & 0x10 model.)
     static constexpr uint32_t kFlashHalfPeriodFrames = 16;
+    // ][ / ][+: seconds a phase of the 555 at B3. [B] TI SLFS022K § 6.3.2 (text layer):
+    // 0.693 (RA + RB) C = 229.5 ms high, 0.693 RB C = 228.7 ms low (parts: textFlashPhase).
+    // Nominal: the parts' tolerance is not on the drawing.
+    static constexpr double kFlash555HalfPeriod = 0.2291;
     /// Set each render(): the //e from frameCounter, the ][/][+ from its
-    /// 555 timer (2 Hz in emulated time).
+    /// 555 timer (2.18 Hz in emulated time).
     bool flashPhase_ = false;
     int  flashOverride_ = -1;   // setFlashPhaseOverride
     int  palEncOverride_ = -1;  // setPalEncoderOverride

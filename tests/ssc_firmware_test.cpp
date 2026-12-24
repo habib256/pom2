@@ -227,7 +227,7 @@ void testCableLines()
         (void)card.deviceSelectRead(0x9);           // clear anything pending
         card.setCable(Cable::PrinterOffline);
         expect(card.irqState() == 0, "no DTR: a line change does not interrupt");
-        // [B] WDC W65C51N p. 13: a DCD/DSR edge interrupts "unless bit 1 of
+        // [B] WDC W65C51N p. 13 (a CMOS part): a DCD/DSR edge interrupts "unless bit 1 of
         // the Command Register (IRD) is set to a 1 to disable IRQB". $0B
         // sets IRD, so it does NOT interrupt here. [B] Synertek's SY6551 sheet
         // (the SSC's part) asks for DTR alone: this pins POM2's present

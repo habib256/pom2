@@ -172,13 +172,13 @@ bool budgetBlocksBefore(std::size_t& total, const Blob& media, std::string& erro
 }
 
 // The Z80 register file inside a card blob (Z80StateBlob.h): interrupt mode
-// 0-2, no flag past the after-LD-A,I/R bit (bit 6, 2026-12-17), a prefix that
-// is IX or IY. Every loader
+// 0-2 and a prefix that is IX or IY; every bit of the flag byte is assigned
+// (bit 7, the Q register, since 2026-12-24). Every loader
 // takes any byte there, and a round trip cannot see a wild IM.
 bool z80Sane(const Blob& b, std::size_t at)
 {
     if (b.size() < at + kZ80StateBlobBytes) return false;
-    return b[at + 18] <= 2 && (b[at + 19] & 0x80) == 0 && b[at + 21] <= 2;
+    return b[at + 18] <= 2 && b[at + 21] <= 2;
 }
 // A Z80 paced against the CPU clock ends every advance owing at most its
 // last instruction (23 T-states for the longest): the debt is in (-64, 0].

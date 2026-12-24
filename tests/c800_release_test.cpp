@@ -11,12 +11,13 @@
 //
 //         card                 lets go on        RESET clears   source
 //         (the convention)     $CFFF             no             Fig. 8
-//         Super Serial Card    $CF00-$CFFF       yes            its manual p. 45
+//         Super Serial Card    $CF00-$CFFF       yes            its manual p. 46
 //         Grappler (1981)      $CFF0-$CFFF       no             its schematic
 //         Grappler+            $CFF0-$CFFF       no             its schematic
 //         Liron                $CFFE-$CFFF       yes            board schematic
 //         CFFA 2.0             $CFEF, $CFFF      no             its CPLD source
 //         Videoterm            $CE00-$CFFF       no             schematic V8010
+//         ThunderClock Plus    $CC00-$CFFF       yes            traced board
 //
 // The overrides carry the citations (SlotPeripheral.h has the table). This
 // test pins the table, runs two of the cards through the bus, and — when the
@@ -24,6 +25,7 @@
 // bytes it cannot serve unused.
 
 #include "CffaCard.h"
+#include "ClockCard.h"
 #include "GrapplerCard.h"
 #include "GrapplerClassicCard.h"
 #include "LironCard.h"
@@ -116,6 +118,9 @@ int main()
                  [](uint16_t o) { return o == 0x7FF || o == 0x7EF; }, false);
     expectDecode(videoterm, "Videoterm",
                  [](uint16_t o) { return o >= 0x600; }, false);
+    ClockCard           clock(4);
+    expectDecode(clock, "ThunderClock Plus",
+                 [](uint16_t o) { return o >= 0x400; }, true);
 
     // Through the bus: the hooks are what SlotBus asks.
     std::printf("\n-- on the bus --\n");
@@ -156,6 +161,53 @@ int main()
         bus.reset(false);
         expect(bus.getActiveExpansionSlot() == -1, "RESET clears the Liron's latch");
         bus.reset(true);
+    }
+
+    // What the releasing access itself reads ([A by report] one ][+,
+    // SlotPeripheral::releasingRead), and the ThunderClock on the bus.
+    std::printf("\n-- the releasing read --\n");
+    {
+        SlotBus bus;
+        const uint8_t floating = 0x5C;
+        bus.setFloatingBusSource([] { return uint8_t{0x5C}; });
+        auto serial = std::make_unique<SuperSerialCard>(1);
+        std::vector<uint8_t> fw(2048, 0x33);
+        (void)serial->loadFirmware(fw);
+        auto gplus = std::make_unique<GrapplerCard>(2);
+        (void)gplus->loadRom("roms/grappler_plus.bin");
+        auto classic = std::make_unique<GrapplerClassicCard>(3);
+        (void)classic->loadRom(fw);
+        auto thunder = std::make_unique<ClockCard>(4);
+        const bool havePlus = gplus->takesC800(), haveClassic = classic->takesC800(),
+                   haveClock = thunder->takesC800();
+        bus.plug(1, std::move(serial));
+        bus.plug(2, std::move(gplus));
+        bus.plug(3, std::move(classic));
+        bus.plug(4, std::move(thunder));
+        bus.plug(5, std::make_unique<pom2::LironCard>(5));
+        bus.plug(6, std::make_unique<PlainRomCard>());
+        auto releasing = [&](int slot, uint16_t at) {
+            (void)bus.expansionRomRead(0xCFFF);
+            (void)bus.slotRomRead(static_cast<uint16_t>(0xC000 + slot * 0x100));
+            const bool held = bus.getActiveExpansionSlot() == slot;
+            const uint8_t v = bus.expansionRomRead(at);
+            return held && bus.getActiveExpansionSlot() == -1 ? int(v) : -1;
+        };
+        expect(releasing(1, 0xCF00) == 0xFF, "Super Serial Card: $CF00 reads $FF, not its ROM");
+        if (havePlus) expect(releasing(2, 0xCFF0) == 0xFF, "Grappler+: $CFF0 reads $FF, not its ROM");
+        else std::printf("  [SKIP] no Grappler+ dump\n");
+        if (haveClassic) expect(releasing(3, 0xCFF0) == floating, "Grappler: $CFF0 floats");
+        else std::printf("  [SKIP] no Grappler dump\n");
+        expect(releasing(5, 0xCFFE) == floating, "Liron: $CFFE floats");
+        expect(releasing(6, 0xCFFF) == 0x22, "a card nobody measured keeps its own byte");
+        if (haveClock) {
+            expect(releasing(4, 0xCC00) == floating, "ThunderClock: $CC00 floats and releases");
+            (void)bus.slotRomRead(0xC400);
+            (void)bus.expansionRomRead(0xCBFF);
+            expect(bus.getActiveExpansionSlot() == 4, "ThunderClock keeps the window at $CBFF");
+            bus.reset(false);
+            expect(bus.getActiveExpansionSlot() == -1, "RESET clears the ThunderClock's latch");
+        } else std::printf("  [SKIP] no ThunderClock dump\n");
     }
 
     // The firmware never uses a byte its own decode takes away. Present only

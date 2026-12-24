@@ -42,7 +42,7 @@ std::size_t snapBytesFor(uint16_t version)
 } // namespace
 
 // ZipChip.h § Speed register: 4 MHz / D x F, from Table 2 p. 19's bits; the
-// highest of bits 5-2 wins (Table 3 p. 23). $80-$83 = Clk/4 = 1 MHz is [F].
+// highest of bits 5-2 wins (Table 3 p. 23).
 double ZipChip::speedHzFor(uint8_t c05d)
 {
     static constexpr double kDivider[4] = {1.0, 2.0, 4.0, 3.0};   // bits 7-6
@@ -117,7 +117,7 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
     //     merged 2026-05-27): "ZipGS optional paddle delay on C020/70, Zip
     //     only on C070".
     // [B] Zip Technology, ZIP CHIP instruction manual, pp. 22 and 24 (PDF
-    //     pp. 14-15; $C05B bit 5, $C05F bit 6): "accesses to $C070 cause a 5
+    //     pp. 14-15; $C05F bit 6): "accesses to $C070 cause a 5
     //     millisecond synchronous sequence" — $C070 is the only address named.
     // [D] MAME apple2e.cpp:2008-2011: accel_temp_delay on `case 0x70`,
     //     then a fall-through to 0x71-0x7f WITHOUT it (master b2a182f0b7
@@ -146,10 +146,9 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
             // 1 MHz clock / 512), not the 6502's: at 4 MHz the CPU count ran
             // 3.9x fast and a loop timed against it measured 1 MHz.
             const uint8_t b7 = ((stockNow >> 9) & 1) ? 0x80 : 0x00;
-            // [B] ZIP CHIP manual p. 22 (page image): bit 5 = the paddle
-            // delay, $C05F bit 6. [D] MAME (:2213-2214) shows $C05F bit 7
-            // here; the manual wins (ZipChip.h § divergences).
-            const uint8_t b5 = (gameIo_ & 0x40) ? 0x20 : 0x00;   // paddle delay
+            // [B] + [A by report] $C05F bit 7, whatever the paper manual
+            // says (ZipChip.h § divergences).
+            const uint8_t b5 = (gameIo_ & 0x80) ? 0x20 : 0x00;   // LC caching off
             const uint8_t b4 = fast_ ? 0x00 : 0x10;              // Zip disabled
             const uint8_t b3 = now < slowUntil_ ? 0x08 : 0x00;   // delay active
             r.value = static_cast<uint8_t>(b7 | b5 | b4 | b3 | 0x03);

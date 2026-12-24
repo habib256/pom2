@@ -99,7 +99,7 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
     // resolves, but every branch below is a pure load: nothing here toggles a
     // soft switch, latches INTC8ROM, claims the $C800 window or steps a
     // stateful intercept (NoSlotClock, //c+ MIG).
-    if (flatBus_) return mem[addr];        // Klaus harness / a card CPU's bus
+    if (flatMap()) return mem[addr];       // Klaus harness / a card CPU's bus
 
     if (addr < 0xC000) {
         if (!iieMode || !iieReadFromAux(addr)) return mem[addr];
@@ -206,7 +206,7 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
 
 uint8_t Memory::peekCpuWriteTarget(uint16_t addr) const
 {
-    if (flatBus_) return peekCpuView(addr);
+    if (flatMap()) return peekCpuView(addr);
     if (addr < 0xC000) {
         if (!iieMode || !iieWriteToAux(addr)) return mem[addr];
         // iieMemWrite: an aux write with A15 inverted (Premium SoftCard //e)
@@ -241,7 +241,7 @@ void Memory::snapshotCpuView(uint8_t* out) const
     // league — CLAUDE.md's lock rule. RAM below $C000 routes in whole ranges
     // (the aux table is range-based), so copy those in blocks and only walk
     // the top 16 KiB byte by byte.
-    if (flatBus_ || !iieMode) {
+    if (flatMap() || !iieMode) {
         std::memcpy(out, mem.data(), 0xC000);
     } else {
         struct Range { uint32_t lo, hi; };
@@ -272,7 +272,7 @@ void Memory::snapshotCpuView(uint8_t* out) const
 pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
 {
     using B = pom2::DebugBank;
-    if (flatBus_) return {B::Flat};
+    if (flatMap()) return {B::Flat};
     if (addr < 0xC000) {
         const bool auxiliary = iieMode && (write ? iieWriteToAux(addr) : iieReadFromAux(addr));
         if (!auxiliary) return {B::Main};

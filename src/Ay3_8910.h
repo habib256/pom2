@@ -161,6 +161,11 @@ struct Ay3_8910
         // m_active. No data-bus access is accepted until an address latch.
         // [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:332): /RESET
         // sets the deselect flip-flop — the same.
+        // [A] A bench reading says otherwise and is not followed: right after
+        // a reset, with no address latched, an AY-3-8910 read $00 where an
+        // 8913 reads $FF (tomcw, mb-audit issue #38, 2025-08-10), "perhaps
+        // for the 8910 reg-0 is selected after reset?". Settled by: writing
+        // on an 8910 after /RESET without a latch, then reading R0 back.
         latchedAddr = kDeselected;
         prevCommand = 0;
     }

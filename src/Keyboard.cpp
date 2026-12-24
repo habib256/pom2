@@ -106,7 +106,7 @@ void Keyboard::queueKey(uint8_t apple2Key, KeySource source)
         // The character a held key typed is the one its encoder repeats
         // (stampRepeat): the delay starts at the next CPU slice.
         if (heldKeys_.test(pressToken_)) {
-            repeatToken_ = pressToken_;
+            typedKeys_.set(pressToken_);
             repeatCode_  = b;
             repeatArmed_.store(false, std::memory_order_relaxed);
             repeatStampDue_.store(true, std::memory_order_relaxed);
@@ -154,8 +154,7 @@ void Keyboard::stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdge
     std::lock_guard<std::mutex> lk(mtx_);
     if (!repeatStampDue_.load(std::memory_order_relaxed)) return;
     repeatStampDue_.store(false, std::memory_order_relaxed);
-    if (delayEdges <= 0 || frameCycles == 0 || repeatToken_ == kNoRepeatToken ||
-        !heldKeys_.test(repeatToken_)) {
+    if (delayEdges <= 0 || frameCycles == 0 || typedKeys_.none()) {
         disarmRepeat();
         return;
     }
@@ -179,7 +178,7 @@ void Keyboard::serviceRepeat(uint64_t beamNow)
         // (bug hunt 2026-12-19).
         if (repeatNext_ > beamNow + 17 * repeatPeriod_) repeatNext_ = beamNow + repeatPeriod_;
         if (beamNow < repeatNext_) return;
-        if (repeatToken_ == kNoRepeatToken || !heldKeys_.test(repeatToken_)) {
+        if (typedKeys_.none()) {
             disarmRepeat();
             return;
         }

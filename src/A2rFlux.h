@@ -23,6 +23,11 @@
 //     flux_block / largest_flux_track, the FLUX map (TMAP's shape), TRKS
 //     entries whose bit count is a byte count for flux, 125 ns ticks.
 //
+// An A2R 3 capture that did not start on the index takes its turn and its
+// angles from two index signals (turnFromIndex). A lone signal is the turn
+// unless the flux repeats better elsewhere; then the track is looped near
+// 300 rpm and the note warns.
+//
 // Prefer SLVD unless only the raw captures can preserve a synchronized
 // index. Rank raw captures by readable sectors, starting with the longest.
 // For a damaged standard data field with intact marks, compare complete

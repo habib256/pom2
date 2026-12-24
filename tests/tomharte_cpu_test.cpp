@@ -254,7 +254,17 @@ bool parseVector(const char*& p, Vector& v) {
 
 constexpr uint8_t kPhantomMask = 0x30;   // B (bit4) + unused (bit5)
 
-struct OpResult { int total = 0, passed = 0; };
+struct OpResult { int total = 0, passed = 0, otherChip = 0; };
+
+// ANE ($8B): A = (A | constant) & X & imm, and the constant is the chip's. The
+// corpus encodes $EE; POM2 models $FF, the Apple parts' (M6502_Undoc.cpp). A
+// vector whose result depends on the difference is another chip's and is left
+// out; the rest still check registers, flags and cycles.
+bool aneVectorOfAnotherChip(const CpuState& s) {
+    for (const RamCell& c : s.ram)
+        if (c.addr == uint16_t(s.pc + 1)) return (~s.a & s.x & c.val & 0x11) != 0;
+    return false;
+}
 
 struct Mismatch {
     std::string name, detail;
@@ -408,9 +418,12 @@ int main(int argc, char** argv) {
             if (*p == ']' || *p == '\0') break;
             if (!parseVector(p, v)) break;
             std::string why;
-            const bool ok = runVector(cpu, mem, v, why);
-            ++r.total;
-            if (ok) ++r.passed;
+            const bool skipped = mode == M6502::CpuMode::NMOS && opc == 0x8B &&
+                                 aneVectorOfAnotherChip(v.initial);
+            const bool ok = skipped || runVector(cpu, mem, v, why);
+            if (skipped) ++r.otherChip; else ++r.total;
+            if (skipped) {}
+            else if (ok) ++r.passed;
             else if (int(firstFew.size()) < examples) firstFew.push_back({ v.name, why, v.initial.a, v.initial.p });
             skipWs(p);
             if (*p == ',') { ++p; continue; }
@@ -433,6 +446,7 @@ int main(int argc, char** argv) {
         std::printf("  %-2s : %6d/%-6d %s%s\n", stem.c_str(), r.passed, r.total,
                     fileOk ? "OK" : "FAIL",
                     r.total == 0 ? "  <<< no vectors parsed" : "");
+        if (r.otherChip) std::printf("        %d vectors left out: ANE constant $EE\n", r.otherChip);
         if (!fileOk || verbose) {
             for (const Mismatch& m : firstFew)
                 std::printf("        ✗ \"%s\"  [A0=$%02X P0=$%02X D=%d]  %s\n",

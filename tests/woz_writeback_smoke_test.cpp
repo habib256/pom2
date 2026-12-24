@@ -764,6 +764,11 @@ bool testFluxSlotGrowth()
         saved[66] != 6 || saved[3072] != 'F') {
         std::printf("FAIL: grown TRKS/INFO/FLUX offsets\n"); return false;
     }
+    if (saved[64] != 2 || saved[68] != 2) {   // INFO +44 and +48, in blocks
+        std::printf("FAIL: largest_track %d, largest_flux_track %d after a 2-block growth\n",
+                    saved[64], saved[68]);
+        return false;
+    }
     DiskImage reloaded;
     reloaded.setFluxClockHz(kTickAlignedHz);
     if (!reloaded.loadFile(path) || reloaded.fluxEvents(0).size() != 513 ||
@@ -965,6 +970,61 @@ bool testFluxTimeBase()
     return true;
 }
 
+// A file cut inside an optional chunk after INFO, TMAP and TRKS: mounted
+// read-only with the reason on record, and never written. Cut inside one of
+// the three, or before the end of a FLUX map in use, it is refused.
+bool testCutAfterTheDisk()
+{
+    const auto put32 = [](std::vector<uint8_t>& f, uint32_t v) {
+        for (int i = 0; i < 4; ++i) f.push_back(static_cast<uint8_t>(v >> (8 * i)));
+    };
+    const auto cutMeta = [&](std::vector<uint8_t> f) {
+        for (char c : std::string("META")) f.push_back(static_cast<uint8_t>(c));
+        put32(f, 200);
+        for (char c : std::string("title\tCut\n")) f.push_back(static_cast<uint8_t>(c));
+        return f;
+    };
+    const auto whole = buildFluxWoz();
+    const auto cut = cutMeta(whole);
+    const auto path = writeTempFile(cut, "cut_meta");
+    std::error_code ec;
+    {
+        DiskImage img;
+        img.setFluxClockHz(kTickAlignedHz);
+        img.setWriteBackEnabled(true);
+        if (!img.loadFile(path) || !img.isFileWriteProtected() || img.trackPeriod(0) != 400 ||
+            img.integrityWarning().find("META chunk runs past the end") == std::string::npos) {
+            std::printf("FAIL: a WOZ cut inside META: %s | %s\n", img.getLastError().c_str(),
+                        img.integrityWarning().c_str());
+            return false;
+        }
+        int64_t pulse = 109;
+        img.writeFlux(0, 100, 120, 1, &pulse);
+        img.saveDirty();
+    }
+    if (readWholeFile(path) != cut) {
+        std::printf("FAIL: a cut WOZ was written over\n"); return false;
+    }
+    fs::remove(path, ec);
+    // INFO names a FLUX map (block 4) that the cut took away.
+    auto noMap = whole;
+    noMap.resize(2048 + 100);
+    // Bytes that end inside TRKS, inside TMAP, inside INFO.
+    std::vector<std::vector<uint8_t>> refused{noMap, whole, whole, whole};
+    refused[1].resize(1700); refused[2].resize(120); refused[3].resize(40);
+    for (const auto& f : refused) {
+        const auto p = writeTempFile(f, "cut_refused");
+        DiskImage img;
+        const bool ok = img.loadFile(p);
+        fs::remove(p, ec);
+        if (ok) {
+            std::printf("FAIL: a WOZ cut at byte %zu mounted\n", f.size()); return false;
+        }
+    }
+    std::printf("  ok: a WOZ cut after its tracks mounts read-only and is never written\n");
+    return true;
+}
+
 int main()
 {
     if (!testFluxTimeBase()) return 1;
@@ -975,6 +1035,7 @@ int main()
     if (!testFluxSlotGrowthInMacBinary()) return 1;
     if (!testFluxRecordBounds()) return 1;
     if (!testFluxAndBitsShareARecord()) return 1;
+    if (!testCutAfterTheDisk()) return 1;
     if (!testSharedTrkQuarterTracksAlias()) return 1;
     if (!testWoz1WriteBackRoundTrip())  return 1;
     if (!testWoz2WriteBackRoundTrip())  return 1;

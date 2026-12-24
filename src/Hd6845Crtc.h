@@ -95,6 +95,7 @@ public:
     /// says the same; [D] MAME quotes it, mc6845.cpp:1275-1277 @ dc524e15,
     /// `m_interlace_adjust = 2`). The HD46505R manual (HLN014) gives RN-1 with
     /// RN even for the same mode — a different part; POM2 models the HD6845S.
+    /// [A] The Compendium, § 19.4.1 p. 203: on CRTC 0, N-2 in this mode.
     bool interlaceAndVideo() const { return (r_[8] & 0x03) == 0x03; }
     /// Rasters per character row, interlace adjust included. R8 was latched
     /// and read by nothing, so every interlaced row was one raster short: the
@@ -106,6 +107,17 @@ public:
     /// edge of the box-drawing and MouseText cells) and the picture was 48
     /// scanlines short.
     int rasterCount()    const { return maxRaster() + (interlaceAndVideo() ? 2 : 1); }
+    /// R8 bits 5-4 == 11: DISPTMG non-output, the whole picture blank.
+    /// [B] Hitachi HLN062 (1981) p. 168, Table 1 and note 3 (page image): D1 D0
+    /// = bits 5-4 skew DISPTMG, C1 C0 = bits 7-6 CUDISP; p. 170, Tables 5-6:
+    /// 11 = "Non-output". Those two captions print the bit pairs exchanged;
+    /// [A] Logon System, Amstrad CPC CRTC Compendium V1.11 § 19.2.1 p. 194
+    /// (text layer; its CRTC 0 is an HD6845S or a UM6845): 001100xx turns the
+    /// display off, as Table 1. The 1- and 2-character skews are NOT modelled:
+    /// no Videx table programs them. The Videoterm's painter does not ask.
+    bool displayOff()    const { return (r_[8] & 0x30) == 0x30; }
+    /// R8 bits 7-6 == 11: CUDISP non-output, no cursor ([B] same tables).
+    bool cursorOff()     const { return (r_[8] & 0xC0) == 0xC0; }
     int cursorStart()    const { return r_[10] & 0x1F; }
     int cursorEnd()      const { return r_[11]; }
     /// [B] HLN062 Table 7 (printed p. 170, page image): B = bit 6, P = bit 5 —

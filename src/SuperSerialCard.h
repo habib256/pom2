@@ -535,16 +535,15 @@ public:
     /// [B] Apple II Miscellaneous TN #3 documents simultaneous drivers when
     /// software omits the release before entering the SSC Pascal firmware.
     bool    takesC800() const override { return true; }
-    /// [B] SSC manual p. 45: "The latch is set by an access to the $Csxx
+    /// [B] SSC manual p. 46 (page image): "The latch is set by an access to the $Csxx
     /// space, and is reset by access to the $CFxx space or by a reset" — the
     /// LS279 at 1B decodes the page, not the one address $CFFF. That is also
     /// why the ROM's last page is remapped to $Cs00: "the $CFxx addresses are
     /// unusable. (Access to them disables use of the $C800 address space.)"
-    /// The byte READ at $CFxx is not stated: POM2 keeps returning the ROM's
-    /// ([D] MAME `read_c800`), [F] — the latch has an RC filter and the ROM
-    /// may or may not still drive the bus when PHI2 falls. Settled by: a
-    /// read of $CF00 on a real card.
+    /// The byte READ at $CFxx is $FF: [A by report] $CF00 on a real ][+
+    /// (@retro-mike, MAME PR #15619, 2026-06-30, screen photo).
     bool    releasesC800At(uint16_t offset) const override { return offset >= 0x700; }
+    uint8_t releasingRead(uint16_t) override { return 0xFF; }
     bool    releasesC800OnReset() const override { return true; }
     void    onReset() override;
     void    onPowerCycle() override;
@@ -738,8 +737,7 @@ private:
     // to a paced peer), so this gates a transmit interrupt raised the moment
     // a byte is accepted into TDR, the immediate one a command write that
     // ARMS it produces, and the once-a-character-time re-interrupt of an idle
-    // transmitter (advanceCycles; [B] R6551 "Continuous Data Transmit").
-    // Not "pinned high, never fires" (stale until 2026-12-10); and never the
+    // transmitter (advanceCycles; [B] R6551 figure 7). Never the
     // W65C51N's always-1 TDRE, a WDC erratum — the SSC carries an SY6551.
     bool txIrqEnable_ = false;
     bool echoMode_    = false;
@@ -755,13 +753,11 @@ private:
     uint8_t  wordLength_     = 8;
     bool     extraStop_      = false;
     uint8_t  baudIndex_      = 0;       // ctl[3:0]
-    /// [B] Rockwell R6551 "Continuous Data Transmit", figure 7 (*Transmit
-    /// Data Register Not Loaded by Processor*): "IRQ interrupts continue to
+    /// [B] Rockwell R6551, 1987 databook p. 2-119 (page image), "Transmit Data
+    /// Register Not Loaded by Processor", figure 7: "IRQ interrupts continue to
     /// occur at the same rate as previously, except no data is transmitted",
     /// and the caption — "interrupts continue at character rate, even though
-    /// no data is transmitted". POM2 raised TDRE once on arming and once per
-    /// byte written, so an interrupt-driven driver whose queue ran dry, and
-    /// which left the transmit interrupt armed, was never woken again.
+    /// no data is transmitted". This wakes a driver whose queue ran dry.
     /// `docs/audits/parite-mos6551-2026-11-01.md`, constat 2.
     double   cpuClockHz_     = 1022727.0;
     double   txIdleAcc_      = 0.0;     ///< cycles since the last idle TDRE

@@ -4,7 +4,7 @@
 # Each file holds 10 000 single-instruction vectors. This subset spans every
 # addressing-mode timing class + the historically fragile paths (RMW, branch
 # page-cross, JMP-indirect NMOS bug, JSR/RTS/BRK/RTI, PLP flag-load, decimal
-# ADC/SBC). POM2's NMOS core passes ALL of these 100% (290 000 vectors).
+# ADC/SBC). POM2's NMOS core passes all of these (8b in part, see below).
 # Run the full 256-opcode set with tests/fetch_tomharte.sh for exhaustive runs.
 a9  40ec9bdd6ecd6d37926b3c0256f6ae0071ee126caf82c67909b6489b90c681cd
 a5  b56e9d48efac9a3e210792b2a0fb7bae891f6f35816affacea379f1afdb4407b
@@ -33,6 +33,12 @@ b3  baba96ed7b01a335cc99ac4ed90baedb0d63e04d465369fcdf2d48411cdc8814
 c3  9c56a3281bb92cc671ae78a3251cf0c47609e84c988a61ff118ca74fa518bd0f
 ff  d9d029aa994d5e4d6875dfe0e2baf67eae1c90e4e3059c3f529562bcaa29accb
 6b  43aec41d7cb3149788e24bfc00479e264bdcc1b35f4e3751fb4fe7f18542edd8
+# 8b (ANE): the harness leaves out the vectors whose result depends on the
+# constant $EE. The Apple-side charts and a Rockwell R6502P give $FF
+# (M6502_Undoc.cpp); cpu_undoc_bus_access pins that value.
+# 8b (ANE): the harness leaves out the vectors whose result depends on the
+# constant $EE. The Apple-side charts and a Rockwell R6502P give $FF
+# (M6502_Undoc.cpp); cpu_undoc_bus_access pins that value.
 8b  7581fc223899e58279d7bfa12f7727c48499e8a75da32e69123fdf508ffe4e71
 ab  b9b5b4f512545f656ab4a5b3726124f008b98f573605f70b71d2d64aec0ed86d
 cb  28ea0b99d7b0b9c4fb35c44eec206421f176b9ae756209a1118ae193886e6181

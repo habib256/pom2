@@ -493,7 +493,7 @@ void testModemPinsAndExtStatusLatch()
 
     // With Rx Enable set, the pin gates: inactive /DCD closes the receiver,
     // active /DCD opens it, and neither touches WR3.
-    writeReg(scc2, A, 3, 0x21);     // Auto Enables + Rx Enable
+    writeReg(scc2, A, 3, 0xE1);     // Auto Enables + Rx Enable, 8 bits
     scc2.dcdW(A, true);             // /DCD inactive
     scc2.receiveByte(A, 0x22);
     assert(scc2.rxFifoCount(A) == 0 && "inactive /DCD gates the receiver off");
@@ -760,11 +760,13 @@ void testSdlcFraming()
     assert(scc.txFrameSize(A) == 0);
     std::printf("  ok: an unending SDLC frame is capped, not grown for ever\n");
 
-    // And a one-byte frame is legal: the underrun that closes it arrives
-    // the moment the byte leaves the shift register.
+    // And a one-byte frame is legal: the underrun comes the moment the byte
+    // leaves the shift register, the frame two bytes of CRC later.
     frames.clear();
     scc.controlWrite(A, 0xC0);
     scc.dataWrite(A, 0x5A);
+    scc.tick(byteCycles);
+    assert(frames.empty() && (scc.peekRr(A, 0) & 0x40) != 0);
     scc.tick(byteCycles * 2);
     assert(frames.size() == 1 && frames[0] == (std::vector<uint8_t>{0x5A}));
     std::printf("  ok: a one-byte SDLC frame closes on its own underrun\n");
@@ -1237,9 +1239,8 @@ void testSnapshotV3FifoRestores()
 // Error condition is latched until reset by the Error Reset command"; D4 the
 // same; D6 CRC/Framing is not latched). MAME — and POM2 — wiped both on the
 // NEXT data read, so a polled driver that checks RR1 once per block never saw
-// an overrun. The latch must not make every later character special either:
-// in mode 10 a clean character after the overrun is neither held nor a
-// Special Receive Condition.
+// an overrun. The latch does not HOLD a later clean character; its vector is
+// testSpecialReceiveVector's.
 void testOverrunLatchedUntilErrorReset()
 {
     for (const uint8_t wr1 : { uint8_t(0x00), uint8_t(0x10) }) {   // polled, all chars
@@ -1798,6 +1799,73 @@ void testSyncModesHaveNoStartBit()
     std::printf("  ok: synchronous modes send no start or stop bit\n");
 }
 
+/// [B] Zilog SCC User's Manual 1992 p. 5-23 (page image) and 00-2057-03
+/// p. 7-20 (page image), RR1 D5: "a Special Receive Condition vector is
+/// returned, caused by the overrun characters and all subsequent characters
+/// received until the Error Reset command is issued"; D4 the same for parity
+/// when WR1 D2 is set. 1992 p. 2-23: in mode 10 the vector says so BEFORE the
+/// character is read.
+void testSpecialReceiveVector()
+{
+    DrivenScc scc;
+    writeReg(scc, A, 3, 0xC1);
+    writeReg(scc, A, 4, 0x44);
+    writeReg(scc, A, 1, 0x10);                  // Rx Int on All Characters
+    writeReg(scc, A, 9, 0x08);                  // MIE
+    const auto status = [&] { return (readReg(scc, B, 2) >> 1) & 7; };
+    for (uint8_t b : { 0x10, 0x20, 0x30, 0x40 }) scc.receiveByte(A, b);
+    assert(status() == 6 && scc.dataRead(A) == 0x10);
+    assert(status() == 6 && scc.dataRead(A) == 0x20);
+    assert(status() == 7 && "the overrun character, not read yet");
+    assert(scc.dataRead(A) == 0x40 && scc.rxFifoCount(A) == 0);
+    scc.receiveByte(A, 0x50);
+    assert(status() == 7 && "and a clean one while the overrun is latched");
+    scc.controlWrite(A, 0x30);                  // Error Reset
+    assert(scc.rxFifoCount(A) == 1 && status() == 6);
+    // The acknowledge cycle returns the same status (WR9 VIS).
+    assert(scc.dataRead(A) == 0x50);
+    for (uint8_t b : { 1, 2, 3, 4 }) scc.receiveByte(A, b);
+    (void)scc.dataRead(A); (void)scc.dataRead(A);
+    writeReg(scc, A, 9, 0x09);
+    assert(((scc.intAck() >> 1) & 7) == 7);
+    // End Of Frame is special too, on the frame's last byte alone.
+    DrivenScc sdlc;
+    writeReg(sdlc, A, 4, 0x20);
+    writeReg(sdlc, A, 3, 0xC1);
+    writeReg(sdlc, A, 1, 0x10);
+    const uint8_t one[] = { 0x7E };
+    sdlc.receiveFrame(A, one, 1);
+    for (int want : { 6, 6, 7 }) {
+        assert(((readReg(sdlc, B, 2) >> 1) & 7) == want);
+        (void)sdlc.dataRead(A);
+    }
+    std::printf("  ok: RR2B reports a Special Receive Condition before the read\n");
+}
+
+/// [B] Zilog 1992 p. 5-7 and 00-2057-03 p. 7-5 (page images): "Unused bits in
+/// the Received Data Register (RR8) are set to 1 in asynchronous modes. In
+/// Synchronous and SDLC modes, the SCC merely transfers an 8-bit section".
+void testUnusedReceiveBitsReadOne()
+{
+    const uint8_t wr3[4]  = { 0x01, 0x41, 0x81, 0xC1 };      // 5, 7, 6, 8 bits
+    const uint8_t want[4] = { 0xF5, 0x95, 0xD5, 0x15 };
+    const uint8_t par[4]  = { 0xD5, 0x15, 0x95, 0x15 };      // one more bit: parity
+    for (int i = 0; i < 4; ++i) {
+        DrivenScc scc;
+        writeReg(scc, A, 3, wr3[i]);
+        writeReg(scc, A, 4, 0x44);
+        scc.receiveByte(A, 0x15);
+        assert(scc.dataRead(A) == want[i]);
+        writeReg(scc, A, 4, 0x45);
+        scc.receiveByte(A, 0x15);
+        assert(scc.dataRead(A) == par[i]);
+        writeReg(scc, A, 4, 0x00);                           // monosync
+        scc.receiveByte(A, 0x15);
+        assert(scc.dataRead(A) == 0x15);
+    }
+    std::printf("  ok: unused receive bits read 1 in asynchronous modes\n");
+}
+
 int main()
 {
     testHardwareResetValues();
@@ -1836,6 +1904,8 @@ int main()
     testTransmitUsesWr5WordLength();
     testLocalLoopbackIgnoresTheExternalPin();
     testSyncModesHaveNoStartBit();
+    testSpecialReceiveVector();
+    testUnusedReceiveBitsReadOne();
     std::printf("OK scc8530_smoke\n");
     return 0;
 }

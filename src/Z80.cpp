@@ -347,6 +347,7 @@ void Z80::bitMem(int n, uint8_t v, uint8_t xyFrom)
 void Z80::serviceNmi()
 {
     st.halted = false;
+    st.lastOp = State::kWroteNoF;
     bumpR();
     st.iff1 = false;           // IFF2 keeps the pre-NMI IFF1 for RETN
     busT_ += 4;                // the opcode fetch it throws away (push16 adds the fifth T)
@@ -359,6 +360,7 @@ void Z80::serviceNmi()
 void Z80::serviceIrq()
 {
     st.halted = false;
+    st.lastOp = State::kWroteNoF;
     bumpR();
     st.iff1 = st.iff2 = false;
     // The acknowledge cycle comes first, in every mode: the device sees it
@@ -394,6 +396,33 @@ void Z80::serviceIrq()
 }
 
 // ── top-level execution ──────────────────────────────────────────────
+
+// Which opcodes write F, for the Q register (Z80.h). POP AF and EX AF,AF'
+// load F without counting (z80_q_flags).
+namespace {
+constexpr bool mainWritesF(uint8_t op)
+{
+    const int x = op >> 6, z = op & 7;
+    if (x == 0) return z == 4 || z == 5 || z == 7 || (op & 0x0F) == 0x09;   // INC/DEC r, rotates..CCF, ADD HL
+    return x == 2 || (x == 3 && z == 6);                                    // ALU A,r / A,n
+}
+constexpr bool edWritesF(uint8_t op)
+{
+    const int x = op >> 6, y = (op >> 3) & 7, z = op & 7;
+    if (x == 1) return z == 0 || z == 2 || z == 4 || (z == 7 && y >= 2 && y <= 5);
+    return x == 2 && z <= 3 && y >= 4;                                      // block ops
+}
+}
+
+bool Z80::State::qClear() const
+{
+    const uint8_t op = uint8_t(lastOp);
+    switch (lastOp >> 8) {
+    case 0xCB: return op >= 0x80;              // RES / SET
+    case 0xED: return !edWritesF(op);
+    default:   return !mainWritesF(op);
+    }
+}
 
 int Z80::step()
 {
@@ -434,6 +463,7 @@ int Z80::step()
             (void)rd(st.pc);
             ++busT_;                   // M1 takes four T-states
             bumpR();
+            st.lastOp = State::kWroteNoF;
             cyc = 4;
             return cyc;
         }
@@ -448,6 +478,7 @@ int Z80::step()
         // guest jumping into a $DD/$FD sea used to hold the host lock
         // for the whole run — or forever on a wrapped 64 K of prefixes).
         st.pendingPrefix = (op == 0xDD) ? 1 : 2;
+        st.lastOp = State::kWroteNoF;
         cyc += 4;
         return cyc;
     }
@@ -461,6 +492,7 @@ int Z80::step()
         execED();               // a dangling DD/FD prefix is ignored by ED
     } else {
         execMain(op, mode);
+        st.lastOp = op;
     }
     return cyc;
 }
@@ -742,14 +774,14 @@ void Z80::execMain(uint8_t op, int mode)
                                | (st.a & (F::X | F::Y)));
                 cyc += 4;
                 break;
-            case 6:                    // SCF — X/Y from A ([F] no Q register, see Z80.h)
-                st.f = uint8_t((st.f & (F::S | F::Z | F::PV)) | F::C | (st.a & (F::X | F::Y)));
+            case 6:                    // SCF — X/Y through Q (Z80.h)
+                st.f = uint8_t((st.f & (F::S | F::Z | F::PV)) | F::C | scfCcfXY(mode));
                 cyc += 4;
                 break;
             case 7: {                  // CCF
                 uint8_t oldc = uint8_t(st.f & F::C);
                 st.f = uint8_t((st.f & (F::S | F::Z | F::PV)) | (oldc ? F::H : F::C)
-                               | (st.a & (F::X | F::Y)));
+                               | scfCcfXY(mode));
                 cyc += 4;
                 break;
             }
@@ -944,6 +976,7 @@ void Z80::execMain(uint8_t op, int mode)
 void Z80::execCB()
 {
     uint8_t op = fetchOp();
+    st.lastOp = uint16_t(0xCB00 | op);
     bumpR();
     const int x = op >> 6;
     const int y = (op >> 3) & 7;
@@ -980,6 +1013,7 @@ void Z80::execIndexedCB(int mode)
     uint16_t ea = uint16_t(base + d);
     st.wz = ea;
     uint8_t op = fetch8();
+    st.lastOp = uint16_t(0xCB00 | op);
     busT_ += 2;      // the op byte's M-cycle is 5 T (3 + 2 internal)
     const int x = op >> 6;
     const int y = (op >> 3) & 7;
@@ -1051,6 +1085,7 @@ void Z80::blockIoInterruptedFlags(uint8_t ioByte)
 void Z80::execED()
 {
     uint8_t op = fetchOp();
+    st.lastOp = uint16_t(0xED00 | op);
     bumpR();
     const int x = op >> 6;
     const int y = (op >> 3) & 7;

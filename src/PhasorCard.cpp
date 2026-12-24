@@ -709,6 +709,11 @@ void PhasorCard::resetCard(bool powerCycle)
     if (cpu_ && !powerCycle) syncToCpuCycleAt(now);
     invalidateAyTimeline();   // the CPU-side banks change out of band here
     ayResetHeld_[0] = ayResetHeld_[1] = ayResetHeld_[2] = ayResetHeld_[3] = false;
+    // RESET reaches the SSI263s' pin 18 here. [A] tomcw, on a real Phasor:
+    // "RESET is connected to pin 18" (AppleWin issue #175); mb-audit v1.61,
+    // whose reset tests expect it, run with two SSI263AP (issue #47,
+    // 2026-09-14). An SSI263P plays on instead, "a bug with SSI263P chips"
+    // (#175): the AP is the part modelled.
     for (auto& chip : ssi_) chip.reset(powerCycle);
     via_[0]->reset(powerCycle);
     via_[1]->reset(powerCycle);

@@ -150,7 +150,7 @@ with the capture's numbers pinned in a test.
 
 Raised by "il reste des choses à améliorer au niveau des basses". The
 2026-08-02 sweep measured the whole card render chain against MAME and found
-it already correct down to 27.5 Hz — volume table within 0.0007 of Westcott's
+it already correct down to 27.5 Hz — volume table within 0.0001 of Westcott's
 data, linear channel sum matching `a2mockingboard.cpp`, box integrator with a
 sinc gain of 1.0000 below 100 Hz, no stereo cancellation. The one real gap
 was the DC blocker (1-pole where MAME uses a 2-pole Butterworth), now ported,
@@ -384,7 +384,7 @@ and check the R7 = $FF report against a real board.
 
 **State:** Berzap! and vendor disk verified.
 
-Sound/Speech I is available as `mockingboard_i`. The [D] wiring follows MAME. VIA1 PB0–5 select the phone, PB6–7 select inflection, falling CB2 strobes the chip and CB1 carries A/R. The integration disk in `ai_control_server_smoke` waits for two requests. ROM Status can fetch the 512-byte SC-01A ROM from RetroBIOS. On an Apple II Plus with the card in slot 4, option C of Sweet Micro Systems’ Sound/Speech Generator produced 80 phoneme runs including pauses, nonzero audio and a return to the menu. Berzap! by Infinity Limited also drives the SC-01A in its first room. The [vendor media test](../../tests/corpus/README.md#vendor-media) checks this with an external ROM and disk. Comparison with a physical card and publication in the firmware archive remain separate tasks.
+Sound/Speech I is available as `mockingboard_i`. The [D] 6522 wiring follows MAME; the chip's 720 kHz clock and the card's single AY-3-8910 follow the data sheet and photos of the board (DEV.md). VIA1 PB0–5 select the phone, PB6–7 select inflection, falling CB2 strobes the chip and CB1 carries A/R. The integration disk in `ai_control_server_smoke` waits for two requests. ROM Status can fetch the 512-byte SC-01A ROM from RetroBIOS. On an Apple II Plus with the card in slot 4, option C of Sweet Micro Systems’ Sound/Speech Generator produced 80 phoneme runs including pauses, nonzero audio and a return to the menu. Berzap! by Infinity Limited also drives the SC-01A in its first room. The [vendor media test](../../tests/corpus/README.md#vendor-media) checks this with an external ROM and disk. Comparison with a physical card and publication in the firmware archive remain separate tasks.
 
 <a id="audio-016"></a>
 

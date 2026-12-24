@@ -222,10 +222,19 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
         if (cdb[1] & 1) { fail(5, 0x24); return; }
         result.dataOutLength = cdb[4];
         return;
-    case 0x1a:
-        result.dataIn = {3, 0, uint8_t((disk.isWriteProtected() || !disk.isWriteBackEnabled()) ? 128 : 0), 0};
-        result.dataIn.resize(std::min<int>(4, cdb[4]));
+    // MODE SENSE(6). [B] X3.131-1986 Table 8-20, p. 110 (page image): a header
+    // and zero or more block descriptors. One here: [C] 341-0437-A bank 10
+    // (SmartPort Set Block Size) overwrites the block length in this data and
+    // sends it back with MODE SELECT, so it needs the descriptor.
+    // [F] Whether Apple's own drives gave one. Settled by: a capture.
+    // A count past 24 bits is 0, "all of the remaining" blocks (p. 111, text).
+    case 0x1a: {
+        const uint32_t n = blocks > 0xffffff ? 0 : uint32_t(blocks);
+        result.dataIn = {11, 0, uint8_t((disk.isWriteProtected() || !disk.isWriteBackEnabled()) ? 128 : 0), 8,
+                         0, uint8_t(n >> 16), uint8_t(n >> 8), uint8_t(n), 0, 0, 2, 0};
+        result.dataIn.resize(std::min<int>(12, cdb[4]));
         return;
+    }
     case 0x25: {
         const uint32_t last = blocks ? blocks - 1 : 0;
         result.dataIn = {uint8_t(last >> 24), uint8_t(last >> 16), uint8_t(last >> 8),
@@ -235,7 +244,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     default: break;
     }
     // VERIFY(10): the same address and length as READ(10); no block is no
-    // error. [B] X3.131-1986 p. 121, X3.131-1994 p. 187 (text layer).
+    // error. [B] X3.131-1986 p. 121 (page image), X3.131-1994 p. 187 (text layer).
     const bool ten = cmd == 0x28 || cmd == 0x2a || cmd == 0x2f;
     if (!ten && cmd != 8 && cmd != 10) { fail(5, 0x20); return; }
     const uint32_t block = ten ? (uint32_t(cdb[2]) << 24 | uint32_t(cdb[3]) << 16 |
@@ -268,7 +277,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
 
 // The list may only repeat what MODE SENSE and READ CAPACITY say, as nothing
 // here can change. [B] X3.131-1986 pp. 98-101: a four-byte header, block
-// descriptors of eight, then vendor unique bytes. X3.131-1994 p. 105: a cut
+// descriptors of eight, then vendor unique bytes (page images). X3.131-1994 p. 105: a cut
 // list is ASC $1A, an unsupported value ASC $26 (text layer of the scans). The
 // header's byte 2 is not looked at: it is the WP of a MODE SENSE sent back.
 uint8_t AppleScsiCard::DiskTarget::checkModeList(const std::vector<uint8_t>& list) const
@@ -446,6 +455,7 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     b.m_buffer = std::move(buffer); b.m_lastCommand = std::move(last);
     b.m_message = std::move(message); b.m_resume = resume;
     b.m_identified = identify != 0; b.m_lun = identify & 7;
+    c.m_lastReq = b.IsReq();           // a REQ already up is not a new edge
     for (size_t i = 0; i < targets_.size(); ++i) {
         auto& t = targets_[i];
         const auto& w = writes[i];

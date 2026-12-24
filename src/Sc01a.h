@@ -2,7 +2,22 @@
 // copyright-holders:Olivier Galibert
 // Adapted for POM2 from MAME src/devices/sound/votrax.{h,cpp} @ b6b3f419a7
 // (2026-10-10, after mame0289: its closure delay, fc timing and noise levels).
-// See THIRD-PARTY.md. The card supplies bus clocks and consumes mono PCM.
+// See THIRD-PARTY.md. The card supplies bus time and consumes mono PCM.
+//
+// The chip runs on its OWN clock, not on the slot bus. Votrax SC-01 data
+// sheet, 1980 (page images):
+// [B] p. 4, MCRC: "Select R-C values for 720 kHz to achieve standard phoneme
+//     timing. Connect this input to MCX when using internal clock"; p. 6
+//     Fig. 6 draws that with a potentiometer.
+// [A] The Mockingboard Sound/Speech I is wired that way: photos of both
+//     sides of the board (ReactiveMicro downloads, Mockingboard_Sound-
+//     Speech_I/Pics) show pins 15 and 16 (MCX, MCRC) joined, going to C10
+//     and the trimmer R14.
+// [B] p. 3 Table 1, AH = 250 ms: 244 ms here.
+// [F] Where the trimmer of a given card stood. Settled by: a frequency
+//     counter on pin 16. 720 kHz is the maker's nominal, the same on an
+//     NTSC and a PAL machine. [D] MAME a2mockingboard.cpp:186 @ mame0289
+//     gives the chip the bus clock, 1.42 times that.
 #pragma once
 #include "RomErrata.h"
 #include <algorithm>
@@ -28,12 +43,13 @@ class Sc01a {
         for (int bit : {bits...}) result = u8((result << 1) | ((value >> bit) & 1));
         return result;
     }
-    static constexpr double m_sclock = 1022727.0 / 18, m_cclock = m_sclock / 2;
+    static constexpr double m_sclock = 720000.0 / 18, m_cclock = m_sclock / 2;
     static constexpr double s_glottal_wave[9] = {0,-4./7,1,6./7,5./7,4./7,3./7,2./7,1./7};
     std::array<float,16384> samples{};
     unsigned head = 0, count = 0;
     double fraction = 0;
     int sampleDelay = 18;
+    u32 clockPhase = 0;     // advanceBus: the division's remainder
     bool pending = false;
     void commit() {
         m_phone = input & 63;
@@ -41,8 +57,9 @@ class Sc01a {
         phone_commit();
     }
 public:
+    static constexpr u32 kClockHz = 720000;
     uint8_t input = 63;
-    int remaining = 0;
+    int remaining = 0;      // chip clocks
     bool ready() const { return loaded; }
     static constexpr std::size_t kRomBytes = 512;
     bool load(const std::filesystem::path& path) {
@@ -76,6 +93,7 @@ public:
         head = count = 0;
         sampleDelay = 18;
         fraction = 0;
+        clockPhase = 0;
         input = 63;
         if (!loaded) return;
 	m_phone = 63;
@@ -125,8 +143,12 @@ public:
         pending = true;
     }
     bool advancingCommit() const { return pending; }
-    void restore(u8 data, int ticks, bool waiting) {
+    // The remainder is machine state: a restore without it could end the
+    // phone a bus tick off the timeline it restored.
+    u32 busPhase() const { return clockPhase; }
+    void restore(u8 data, int ticks, bool waiting, u32 phase = 0) {
         reset();
+        clockPhase = phase < (1u << 24) ? phase : 0;
         input = data;
         remaining = ticks;
         pending = waiting;
@@ -137,6 +159,13 @@ public:
         // "Strobe must remain low (72x Master Clock Period)".
         if (pending && remaining == 0) remaining = 72;
         if (loaded && ticks && !pending) commit();
+    }
+    // `busTicks` phase-0 ticks of a bus at `busHz`, in chip clocks.
+    bool advanceBus(int busTicks, double busHz) {
+        const u64 hz = busHz >= 1.0 ? u64(busHz + 0.5) : 1;
+        const u64 t = u64(busTicks) * kClockHz + clockPhase;
+        clockPhase = u32(t % hz);
+        return advance(int(std::min<u64>(t / hz, 0x7FFFFFFF)));
     }
     // [D] MAME phone_tick. An overlapping strobe replaces the pending phone.
     bool advance(int clocks) {
@@ -163,26 +192,23 @@ public:
         }
         return edge;
     }
-    // One chip sample per 18 bus ticks (advance). `busTicksPerSample` is the
-    // bus ticks one host sample spans, the speed menu's k included (the
-    // Mockingboard's replay clock, HostPacing.h): at x2 the samples go twice
-    // as fast — pitch and tempo — and a PAL bus is consumed at the rate it
-    // produces. Until 2026-12-16 this consumed a fixed 1 022 727 / 18 per
-    // host second, so x2 kept the x1 pitch and a PAL machine ran the ring
-    // dry every buffer (host_pacing_law).
-    // `leadTicks`: what the ring may hold beyond this buffer, in bus ticks at
+    // One chip sample per 18 chip clocks (advance). `clocksPerSample` is the
+    // chip clocks one host sample spans, the speed menu's k included
+    // (HostPacing.h): at x2 the samples go twice as fast, pitch and tempo
+    // (host_pacing_law).
+    // `leadClocks`: what the ring may hold beyond this buffer, in chip clocks at
     // the current pacing (the PSG cursor's own lead: the CPU worker makes k
     // frames in one burst). What the host could not play in time beyond that
     // is dropped (HostPacing.h): after MAX, the disk turbo or a late callback
     // the ring kept its whole length as a lag for good, the voice a quarter
     // second behind its own music. A fixed 40 ms dropped real samples from
     // x3 up (bug hunt 2026-12-20, both halves).
-    void mix(float* out, int frames, double busTicksPerSample, double leadTicks) {
-        const double keep = (frames * busTicksPerSample + leadTicks) / 18.0;
-        if (leadTicks > 0.0 && double(count) > keep) count = unsigned(keep);
+    void mix(float* out, int frames, double clocksPerSample, double leadClocks) {
+        const double keep = (frames * clocksPerSample + leadClocks) / 18.0;
+        if (leadClocks > 0.0 && double(count) > keep) count = unsigned(keep);
         for (int i=0; i<frames && count; ++i) {
             out[i] = samples[(head + samples.size() - count) % samples.size()];
-            fraction += busTicksPerSample / 18.0;
+            fraction += clocksPerSample / 18.0;
             unsigned consumed = unsigned(fraction);
             fraction -= consumed;
             count -= std::min(consumed,count);

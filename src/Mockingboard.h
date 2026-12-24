@@ -160,6 +160,14 @@ public:
     ///             another card of this variant in another slot. The board's
     ///             optional $C800 ROM attaches only to the physical slot.
     ///             MegaAudioPlan assigns ALF and SAM to logical slots.
+    ///   SoundI  = Sound/Speech I: a Votrax SC-01A on the first 6522 and ONE
+    ///             AY-3-8910 on the second. [A] Photo of the board's front
+    ///             (ReactiveMicro downloads, Mockingboard_Sound-Speech_I/Pics):
+    ///             a single "AY-3-8910" beside U2, only the SC-01-A beside U1;
+    ///             "there's no AY attached to 6522-A" (tomcw, mb-audit issue
+    ///             #41, 2025-11-04). [F] Which speaker the AY feeds: right
+    ///             here, as MAME's second AY. Settled by: its output traces,
+    ///             or a tone on the card.
     enum class Variant { AC, SoundII, MegaAudio, SoundI };
 
     explicit MockingboardCard(int slot = kDefaultSlot, Variant variant = Variant::AC);
@@ -459,6 +467,10 @@ private:
     int     slot_;
     std::unique_ptr<pom2::Sc01a> sc_;
     Variant variant_ = Variant::AC;
+    /// The first 6522 with an AY behind it. A Sound/Speech I's `ay_[0]` is an
+    /// unfitted socket, never strobed and never heard: the blob keeps its
+    /// place, with whatever registers a 1.3.3 snapshot put there.
+    int firstAy() const { return variant_ == Variant::SoundI ? 1 : 0; }
     bool panelCapable() const override { return variant_ == Variant::MegaAudio; }
     M6502*  cpu_ = nullptr;
     /// Seated as a Mockingboard 4c (`setMockingboard4c`): `via_[0]` answers

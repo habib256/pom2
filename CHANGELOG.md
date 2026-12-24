@@ -12,6 +12,75 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Ten passes against the documents
+
+Ten slices of the emulator read against data sheets, schematics, photographs
+and measurements found on the web; every behaviour that was contradicted is
+fixed, and about a hundred claims carry a better source.
+Report: [docs/audits/bug-hunt-2026-12-24.md](docs/audits/bug-hunt-2026-12-24.md).
+
+- **Sound/Speech I spoke 1.4 times too fast and too high.** The SC-01A was
+  given the Apple's bus clock; the card has a trimmer the maker sets for
+  720 kHz. The voice is now the same on NTSC and PAL. Ctrl-Reset no longer cuts
+  it off (the chip has no reset pin), and the card has its one AY-3-8910
+  instead of two AY-3-8913s. A session may carry four more bytes, which 1.3.3
+  refuses (`mockingboard_smoke`, `host_pacing_law`).
+- **AY volume**: levels 3 to 5 follow Westcott's published figures.
+- **UltraTerm**: the cursor inverts its character; a write to video memory
+  brings the card's picture back; the registers repeat over the sixteen
+  addresses; RESET keeps the memory block; 6845 register 8 can blank the
+  picture or hide the cursor. Read on the maker's schematic (`videx_ultraterm`).
+- **E-Z Color**: the fifth-sprite flag rises one line earlier, the chip picking
+  a line's sprites during the line above (`ezcolor_card`).
+- **][ and ][+**: text flashes at 2.18 Hz, from the parts on Apple's drawing,
+  not 2 Hz (`display_dirty_skip`).
+- **A2R 3 captures not started at the index** convert to a full turn and keep
+  their track angles. **A WOZ cut after its tracks** opens read-only with a
+  warning; a cut inside INFO, TMAP, TRKS or a used FLUX map is still refused. A
+  grown flux track updates the header's largest track (`exchange_media`,
+  `woz_writeback_smoke`).
+- **SCSI**: MODE SENSE returns its block descriptor, so SmartPort Set Block
+  Size works; the 5380 reports a phase mismatch on the edge of REQ
+  (`apple_scsi_firmware`). **3.5" drive**: sense register 3 is the eject latch
+  (`smartport_35`).
+- **FujiNet**: a channel read to its end reports error 136, not success
+  (`fujinet_net_device`).
+- **ADTPro Server**: over Ethernet a nibble track with a read error no longer
+  shifts the copy, and a lost answer in a batched copy no longer shifts its
+  blocks (`adt_engine`). A reply that is late, not lost, can still be stored
+  twice: that is in the protocol.
+- **Uthernet**: turning the receiver off keeps the frame being read and a
+  transmit under way; a frame sent with its own checksum leaves without the
+  four extra bytes. **Uthernet II**: a datagram that cannot be sent gives
+  TIMEOUT (`uthernet_cs8900`, `w5100_socket_seam`).
+- **Z8530**: an SDLC frame is delivered, and the transmit interrupt raised, once
+  its CRC has gone out; a byte written meanwhile spoils that frame and starts
+  the next, as on the chip; the vector
+  tells a special condition before the character is read; unused bits of 5- to
+  7-bit characters read 1; address-range matching; Reset Tx Underrun needs the
+  transmitter on (`scc8530_smoke`, `scc8530_sdlc_recovery`).
+- **Mouse card on a ][ or ][+**: its firmware waits for a beam signal POM2 did
+  not give; the interrupt now starts in step with the screen. **//c mouse**:
+  direction is right on falling edges, and $C048-$C04F all clear its interrupts
+  (`mouse_card_smoke`, `iic_mouse_lle`).
+- **Keyboard**: on a //e, with A held and B tapped, B repeats
+  (`paste_smoke`).
+- **Undocumented opcode $8B** gives the result read on Apple-side chips. 2379
+  Tom Harte vectors that encode another chip's constant are left out, with the
+  reason in their manifest (`cpu_undoc_bus_access`).
+- **Zip Chip**: `$C05B` bit 5 follows `$C05F` bit 7, and any other write between
+  the four `$5A` cancels the unlock (`zip_chip`). **Z80**: SCF and CCF use the Q
+  register, checked against a real Spectrum's results (`z80_q_flags`).
+  **`$C800` release**: the ThunderClock's width and RESET, and the byte the
+  releasing access reads, per measured card (`c800_release`).
+- Two readers then tried to refute all this before the commit: a write to
+  `$CFFF` woke the UltraTerm's picture, an A2R capture from a slow drive lost its
+  turn, a Z8530 frame lost its first byte. The three are in the tests.
+
+Not changed, on purpose: an IRQ in the last cycle of a taken branch (CPU-001 has
+the evidence), and the AY's registers after RESET, where two good sources
+disagree.
+
 ## 2026-12-24 — SCSI messages and units, two Z8530 readings
 
 - **The SCSI disks answer messages.** IDENTIFY names the logical unit, else the
