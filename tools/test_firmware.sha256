@@ -1,0 +1,8 @@
+# tools/test_firmware.sha256 — dumps the tests open that are in POM2's ROM
+# archive (the item src/RomFetch.h names, pom2_firm.zip) and not in the
+# test-media one: sha256 + repo path. tools/fetch_test_media.py fetches them
+# after tools/test_media.sha256 and verifies each against this list.
+5e1efe51b2c8be901ab4283c671bd84364a574845b7269f92bdddc4dae9ae5d5  roms/341-0437-a.bin
+854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4  roms/sc01a.bin
+9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941  roms/ssi263a.bin
+9f9f9160938f0b69c6f532f9acf194e3b48de8b195b6b47faad8423d6c1e3cce  roms/unidisk.bin

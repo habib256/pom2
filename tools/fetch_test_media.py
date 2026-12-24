@@ -19,6 +19,11 @@
 # except the files on ALWAYS_RESTORE, put back after a copy of the owner's.
 # --strict (CI) turns a mismatch into an error instead of a warning.
 #
+# A few dumps are not in that zip but in POM2's ROM archive, the one the
+# desktop downloads (2026-12-23): tools/test_firmware.sha256 lists them, and
+# they are fetched the same way from the address src/RomFetch.h names. With
+# --zip, --url or --manifest only the archive asked for is read.
+#
 # Usage: tools/fetch_test_media.py [--strict] [--url URL] [--zip FILE]
 #                                  [--cache FILE] [--manifest FILE] [--root DIR]
 #   --zip FILE    use a local copy of the archive instead of downloading it
@@ -29,6 +34,7 @@
 #                 then — is asked once per manifest, not once per job). A
 #                 cached file that is not a zip is replaced, and so is a
 #                 cached zip that fails the manifest (downloaded once more).
+#                 The ROM archive is kept beside it, as pom2_firm.zip.
 #                 Every file is SHA-256-checked whatever the zip's origin.
 #   --self-test   offline check of the cache logic (ctest fetch_test_media)
 #   $POM2_TEST_MEDIA_URL overrides the default URL, as --url does.
@@ -37,6 +43,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -253,6 +260,27 @@ def fetch(args, want, fetcher=download):
     return written, kept, problems
 
 
+def firmware_url(root):
+    """The ROM archive's address, from the one place that names it."""
+    with open(os.path.join(root, "src", "RomFetch.h"), encoding="utf-8") as f:
+        m = re.search(r'kPom2RomArchiveUrl\s*=\s*"([^"]+)"', f.read())
+    if not m:
+        raise SystemExit("fetch_test_media: src/RomFetch.h names no kPom2RomArchiveUrl")
+    return m.group(1)
+
+
+def sources(args, here):
+    """(arguments, manifest) of each archive to read, the test media first."""
+    out = [(args, args.manifest or os.path.join(here, "test_media.sha256"))]
+    if args.zip or args.manifest or args.url != DEFAULT_URL:
+        return out
+    firm = argparse.Namespace(**vars(args))
+    firm.url = firmware_url(os.path.dirname(here))
+    if args.cache:
+        firm.cache = os.path.join(os.path.dirname(os.path.abspath(args.cache)), "pom2_firm.zip")
+    return out + [(firm, os.path.join(here, "test_firmware.sha256"))]
+
+
 def self_test():
     """Offline: a poisoned cache is replaced, a good one is not re-fetched."""
     import tempfile
@@ -312,6 +340,18 @@ def self_test():
                 assert f.read() == b"payload", "reference not restored"
         assert sorted(os.listdir(d)) == ["disk.2mg", "disk.modifie-2026-12-08-2.2mg",
                                          "disk.modifie-2026-12-08.2mg"], os.listdir(d)
+    # The ROM archive: read by default, beside the cache, from RomFetch.h's
+    # address, and not when one archive was asked for by name.
+    here = os.path.dirname(os.path.abspath(__file__))
+    base = dict(zip=None, manifest=None, url=DEFAULT_URL, cache=os.path.join(here, "c", "m.zip"))
+    both = sources(argparse.Namespace(**base), here)
+    assert len(both) == 2 and both[1][0].url.endswith("/pom2_firm.zip"), both
+    assert both[1][0].cache == os.path.join(here, "c", "pom2_firm.zip"), both
+    assert both[0][0].cache == base["cache"] and both[0][0].url == DEFAULT_URL, both
+    assert not set(read_manifest(both[0][1])) & set(read_manifest(both[1][1])), "listed twice"
+    assert read_manifest(both[1][1]), "an empty firmware list"
+    for one in (dict(zip="x"), dict(manifest="x"), dict(url="x")):
+        assert len(sources(argparse.Namespace(**{**base, **one}), here)) == 1, one
     print("fetch_test_media: self-test OK")
     return 0
 
@@ -323,7 +363,7 @@ def main():
                                                     DEFAULT_URL))
     ap.add_argument("--zip")
     ap.add_argument("--cache")
-    ap.add_argument("--manifest", default=os.path.join(here, "test_media.sha256"))
+    ap.add_argument("--manifest")
     ap.add_argument("--root", default=os.path.dirname(here))
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--self-test", action="store_true")
@@ -331,16 +371,17 @@ def main():
     if args.self_test:
         return self_test()
 
-    want = read_manifest(args.manifest)
-    written, kept, problems = fetch(args, want)
-
-    print(f"fetch_test_media: {written} written, {kept} already present, "
-          f"{len(problems)} problem(s), {len(want)} listed")
-    for p in problems:
-        print(f"  {p}", file=sys.stderr)
-    if problems and (args.strict or archive_problems(problems)):
-        return 1
-    return 0
+    failed = False
+    for source, manifest in sources(args, here):
+        want = read_manifest(manifest)
+        written, kept, problems = fetch(source, want)
+        print(f"fetch_test_media: {written} written, {kept} already present, "
+              f"{len(problems)} problem(s), {len(want)} listed in "
+              f"{os.path.basename(manifest)}")
+        for p in problems:
+            print(f"  {p}", file=sys.stderr)
+        failed |= bool(problems and (args.strict or archive_problems(problems)))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

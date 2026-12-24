@@ -115,6 +115,17 @@ static bool busAndRecords()
     if (!card->disk(0).loadImage(path)) return false;
     card->disk(0).setWriteBackEnabled(true);
     auto send = [&](uint8_t byte) { write(0, byte); write(1, 0x11); write(1, 1); };
+    // A TEST UNIT READY, which takes the UNIT ATTENTION a power-on leaves:
+    // without it the first WRITE below would be refused once.
+    auto takeAttention = [&] {
+        write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
+        for (int i = 0; i < 6; ++i) send(0);
+        write(1, 0);
+        const int status = read(0);
+        for (int i = 0; i < 2; ++i) { write(1, 0x10); write(1, 0); }   // STATUS, COMMAND COMPLETE
+        return status == 2 && !(read(4) & 0x40);
+    };
+    if (!takeAttention()) { std::puts("no UNIT ATTENTION after power-on"); return false; }
     write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
     const uint8_t cdb[6] = {10, 0, 0, 3, 1, 0};                    // WRITE(6), block 3
     send(cdb[0]);
@@ -220,6 +231,7 @@ static bool busAndRecords()
             return false;
         }
         card->onReset();
+        if (!takeAttention()) { std::puts("no UNIT ATTENTION after the power cycle"); return false; }
     }
 
     // [B] X3.131-1986 p. 63: sense data lives until the next command. An
@@ -238,6 +250,72 @@ static bool busAndRecords()
         return status;
     };
     std::vector<uint8_t> data;
+    // UNIT ATTENTION ([B] X3.131-1986 pp. 52-53, X3.131-1994 pp. 83, 123).
+    // The power cycle above left one: INQUIRY is served and keeps it, the next
+    // command is refused once, REQUEST SENSE says key 6, ASC $29.
+    card->onPowerCycle();
+    const std::array<uint8_t, 6> inquiry{0x12, 0, 0, 0, 36, 0}, test{}, ask{3, 0, 0, 0, 18, 0};
+    auto senseIs = [&](uint8_t key, uint8_t code) {
+        return command(ask, data) == 0 && data.size() == 18 && data[2] == key && data[12] == code;
+    };
+    if (command(inquiry, data) != 0 || data.size() != 36 || command(test, data) != 2 ||
+        !senseIs(6, 0x29) || command(test, data) != 0 || !senseIs(0, 0)) {
+        std::puts("no UNIT ATTENTION after a power cycle");
+        return false;
+    }
+    // Asked for directly, it is reported and cleared; and a record carries it.
+    card->onPowerCycle();
+    record.clear();
+    card->appendSnapshotState(record);
+    if (record[0] != 2 || !senseIs(6, 0x29) || command(test, data) != 0) {
+        std::puts("REQUEST SENSE did not take the UNIT ATTENTION");
+        return false;
+    }
+    if (!card->restoreRuntime(record.data(), record.size()) || command(test, data) != 2 || !senseIs(6, 0x29)) {
+        std::puts("a record lost the pending UNIT ATTENTION");
+        return false;
+    }
+    auto unknownCode = record, cut = record;
+    unknownCode.back() = 0x55;
+    cut.pop_back();
+    if (accepts(unknownCode) || accepts(cut)) {
+        std::puts("a forged UNIT ATTENTION was accepted");
+        return false;
+    }
+    // None pending: the record of before, which an older POM2 reads.
+    // (ID 5 holds no disk and was never spoken to: its own is still there.)
+    record.back() = 0; record[record.size() - 2] = 0;
+    if (!card->restoreRuntime(record.data(), record.size())) return false;
+    record.clear();
+    card->appendSnapshotState(record);
+    if (record[0] != 1 || !accepts(record) || command(test, data) != 0) {
+        std::puts("a record with nothing pending changed format");
+        return false;
+    }
+    // Another disk in the drive: one refusal, ASC $28.
+    if (!card->disk(0).loadImage(path) || command(test, data) != 2 || !senseIs(6, 0x28) ||
+        command(test, data) != 0) {
+        std::puts("no UNIT ATTENTION after a medium change");
+        return false;
+    }
+    // An empty bay is off the bus; the disk put in it later is announced,
+    // through a record taken before the guest is told.
+    card->disk(0).eject();
+    write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5);
+    const bool answered = read(4) & 0x40;
+    write(1, 0);
+    if (answered || !card->disk(0).loadImage(path)) {
+        std::puts("an empty bay answered a selection");
+        return false;
+    }
+    record.clear();
+    card->appendSnapshotState(record);
+    if (!card->restoreRuntime(record.data(), record.size()) || command(test, data) != 2 ||
+        !senseIs(6, 0x28) || command(test, data) != 0) {
+        std::puts("a disk put in an empty drive was not announced");
+        return false;
+    }
+    card->disk(0).setWriteBackEnabled(true);
     const std::array<uint8_t, 6> illegal{0x02, 0, 0, 0, 0, 0}, ready{}, sense{3, 0, 0, 0, 18, 0};
     if (command(illegal, data) != 2 || command(sense, data) != 0 || data.size() != 18 ||
         data[2] != 5 || data[12] != 0x20) { std::puts("no sense after an illegal opcode"); return false; }
@@ -440,7 +518,9 @@ int main()
         }
         if (power) scsi->onPowerCycle(); else scsi->onReset();
         const bool busy = scsi->deviceSelectRead(4) & 0x40;
-        const int next = invoke(1, 1, 42);                          // the driver's next call
+        // The driver's next call. After a power cycle the card's RAM is blank,
+        // so the firmware scans the chain again and takes the UNIT ATTENTION.
+        const int next = invoke(1, 1, 42);
         std::array<uint8_t, 512> now{};
         if (!scsi->disk(0).readBlock(43, now.data())) return 1;
         const auto sent = std::find_if(now.begin(), now.end(), [](uint8_t b) { return b != 0x5a; }) - now.begin();
@@ -451,6 +531,37 @@ int main()
         if (next != 0 || (scsi->deviceSelectRead(4) & 0x40)) return 1;
         for (unsigned i = 0; i < 512; ++i)
             if (mem.memRead(0x2000+i) != uint8_t(i+1)) return 1;    // drive 1's block 42
+    }
+    // The machine switched off and on: the boot page finds both drives and
+    // starts the disk, and no call after that sees the UNIT ATTENTION.
+    {
+        scsi->onPowerCycle();
+        mem.clearRam();
+        mem.resetSoftSwitches();
+        cpu.hardReset();
+        cpu.setProgramCounter(0xc700);
+        cpu.run(10'000'000);
+        if (cpu.getProgramCounter() != 0x0801) {
+            std::fprintf(stderr, "no boot after a power cycle (PC=$%04X)\n", cpu.getProgramCounter());
+            return 1;
+        }
+        for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);
+        for (unsigned drive = 0; drive < 2; ++drive) {
+            const int first = invoke(1, drive, 42);
+            if (first != 0) {
+                std::fprintf(stderr, "first call on drive %u after a power cycle: $%02x\n", drive + 1, unsigned(first));
+                return 1;
+            }
+        }
+    }
+    // Another disk put in ID 5 under the running system: the firmware says so
+    // once, $27 to a ProDOS call ([C] bank 6 FN_66), then reads the new disk.
+    if (!scsi->disk(1).saveDirty() || !scsi->disk(1).loadImage(paths[1])) return 1;
+    scsi->disk(1).setWriteBackEnabled(true);
+    const int changed = invoke(1, 1, 42), after = invoke(1, 1, 42);
+    if (changed != 0x27 || after != 0 || invoke(1, 0, 42) != 0) {
+        std::fprintf(stderr, "medium change: $%02x then $%02x\n", unsigned(changed), unsigned(after));
+        return 1;
     }
     // Distinct from a host-side permission check: the real Apple driver
     // must return an error to its caller and release the bus for the other ID.

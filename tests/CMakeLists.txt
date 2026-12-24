@@ -9888,49 +9888,6 @@ if(WIN32)
     target_link_libraries(premium_softcard_probe PRIVATE winmm)
 endif()
 
-# ─── Diagnostic dumps (build-only, EXCLUDE_FROM_ALL) ──────────────────────
-# Five eyeball tools from the project's early days: they print a screen, a
-# disassembly or a status byte and assert nothing, so they are deliberately
-# NOT ctest tests. They were also unbuildable — each carried a hand-written
-# `g++ -I. tests/foo.cpp M6502.cpp Memory.cpp` line in its header that has
-# not resolved since the sources moved into src/, and Memory.cpp has since
-# grown a dozen dependencies (SlotBus, NoSlotClock, IIcClassProfile…).
-#
-# Declaring them here lets CMake supply the real dependency list, so they
-# build again with `make <name>` and can no longer rot silently. Their
-# assertion-carrying equivalents, which DO gate CI:
-#   cpu_smoke     → klaus_6502_functional, tomharte_6502
-#   iic_dump      → iic_onboard_smartport, system_profile_smoke
-#   rom_boot      → system_profile_smoke
-#   rom_basic     → dos33_save and the boot-path tests
-#   disasm_smoke  → (none — pure disassembler eyeball tool)
-foreach(_diag cpu_smoke disasm_smoke iic_dump rom_basic rom_boot)
-    add_executable(${_diag} EXCLUDE_FROM_ALL
-        ${_diag}.cpp
-        ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
-        ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
-        ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
-        ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
-        ${CMAKE_SOURCE_DIR}/src/DiskIICard_Sequencer.cpp
-        ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
-        ${POM2_TEST_CORE_SOURCES}
-    )
-    target_include_directories(${_diag} PRIVATE ${CMAKE_SOURCE_DIR}/src)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(${_diag} PRIVATE
-            ${CMAKE_DL_LIBS} Threads::Threads m)
-    endif()
-    if(APPLE)
-        target_link_libraries(${_diag} PRIVATE
-            "-framework CoreAudio" "-framework AudioToolbox"
-            "-framework AudioUnit")
-    endif()
-    if(WIN32)
-        target_link_libraries(${_diag} PRIVATE winmm)
-    endif()
-endforeach()
-
-
 # ─── IWM + //c+ MIG snapshot round-trip ───────────────────────────────────
 # Pins the emuCycles stamps and MIG RAM that used to fall out of the
 # snapshot, freezing the IWM after a rewind on //c-class profiles.
@@ -12260,6 +12217,20 @@ pom2_add_headless_test(test_card_shortcut_ui
     INCLUDE_DIRECTORIES ${IMGUI_DIR}
     LINK_LIBRARIES pom2_core_test)
 
+# The Speaker SFX editor's bank asks before it replaces unsaved work.
+pom2_add_headless_test(test_sfx_editor_ui
+    NAME sfx_editor_ui TIMEOUT 15
+    SOURCES sfx_editor_ui_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxEditor.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxModel.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxAsmExport.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    LINK_LIBRARIES pom2_core_test)
+
 # The ImageWriter window under a mouse, no GL: Delete on a Print history row.
 pom2_add_headless_test(test_imagewriter_ui
     NAME imagewriter_ui TIMEOUT 30
@@ -14163,9 +14134,7 @@ set(POM2_PROBE_TARGETS
     c2plus_boot_probe
     cffa_boot_dump
     copy2plus_boot_dump
-    cpu_smoke
     dd2_ay_trace
-    disasm_smoke
     dix_auto_tour_probe
     grouik_sync_probe
     dix_menu_raster_probe
@@ -14175,7 +14144,6 @@ set(POM2_PROBE_TARGETS
     premium_softcard_probe
     hdv_boot_dump
     hero_probe
-    iic_dump
     iicplus_boot_probe
     madef_phase_probe
     oldskool_crash_probe
@@ -14183,8 +14151,6 @@ set(POM2_PROBE_TARGETS
     nox_mb4c_boot_probe
     protected_disk_boot_probe
     render_total_replay_modes
-    rom_basic
-    rom_boot
     rom_fetch_live_probe
     test_choplifter_iie_trace
     test_iic_dual_boot_trace

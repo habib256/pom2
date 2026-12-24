@@ -57,6 +57,11 @@ void AppleScsiCard::onPowerCycle()
     ScsiInitiatorLines reset;
     reset.rst = true;
     bus_.SetInitiatorLines(reset);
+    // The card's own RAM goes with the power. Kept, it told the firmware the
+    // chain was already scanned ([C] 341-0437-A, INIT_FLAG = $77 in that RAM),
+    // so nothing took the drives' UNIT ATTENTION and the first boot read
+    // failed. [F] What the RAM holds at power-on: zeros here, as in a new card.
+    ram_.fill(0);
     onReset();
 }
 
@@ -100,12 +105,15 @@ void AppleScsiCard::DiskTarget::ResetTarget()
     writeMedia = 0;
     writeCount = 0;
     sense = asc = 0;
+    attention = kPowerOnReset;
 }
 
 void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, uint64_t,
                                              ScsiCommandResult& result)
 {
     writeCount = 0;
+    attention = pendingAttention();
+    seenMedia = disk.mountId();
     auto fail = [&](uint8_t key, uint8_t additional) {
         result.status = ScsiStatus::CheckCondition;
         result.dataIn.clear();
@@ -118,10 +126,26 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, ui
     // CHECK CONDITION is kept for REQUEST SENSE and cleared by any other
     // command. Kept longer, it reported an old error after a GOOD command.
     if (cmd != 0x03) sense = asc = 0;
+    // UNIT ATTENTION. [B] X3.131-1986 pp. 52-53 and X3.131-1994 pp. 83, 123
+    // (text layer of the scans): after a power-on, a bus reset or a medium
+    // change the target refuses one command with CHECK CONDITION, key 6 and
+    // ASC $29 or $28. INQUIRY is served and leaves it pending; REQUEST SENSE
+    // reports and clears it. [C] Apple's firmware expects it: 341-0437-A tests
+    // for sense key 6 and then ASC $28 (gorlik/a2scsi-rom, a disassembly:
+    // bank 6 CHECK_REQ_SENSE and FN_66, bank 9 FN_39), and answers $27 to a
+    // ProDOS call, $2E (disk switched) to a SmartPort one. Its boot scan takes
+    // the power-on one, so a guest meets it only after a medium change or a
+    // drive reset under a running system.
+    if (attention && cmd != 0x03 && cmd != 0x12) {
+        fail(6, attention);
+        attention = 0;
+        return;
+    }
     const uint32_t blocks = static_cast<uint32_t>(disk.blockCount());
     switch (cmd) {
     case 0x00: case 0x01: case 0x1b: case 0x1e: return;
     case 0x03:
+        if (attention && !sense) { sense = 6; asc = attention; attention = 0; }
         result.dataIn.resize(18);
         result.dataIn[0] = 0x70;
         result.dataIn[2] = sense;
@@ -178,7 +202,8 @@ ScsiStatus AppleScsiCard::DiskTarget::FinishDataOut(const std::vector<uint8_t>& 
     const unsigned count = writeCount;
     writeCount = 0;
     if (disk.mountId() != writeMedia || !disk.isLoaded()) {
-        sense = 6; asc = 0x28;
+        sense = 6; asc = kMediumChanged;
+        seenMedia = disk.mountId();     // said here: not a second time
         return ScsiStatus::CheckCondition;
     }
     if (bytes.size() != size_t(count) * 512) {
@@ -202,7 +227,10 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
     const auto& c = controller_;
     const auto& b = bus_;
     const auto& l = b.m_initiator;
-    out.insert(out.end(), {1, bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
+    // Version 2 = version 1 + the two pending UNIT ATTENTIONs, written only
+    // while there is one: any other record stays readable by an older POM2.
+    const bool attention = targets_[0].pendingAttention() || targets_[1].pendingAttention();
+    out.insert(out.end(), {uint8_t(attention ? 2 : 1), bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
                            c.m_arbitrating, c.m_irq, c.m_busyError, uint8_t(c.m_dma),
                            l.data, l.driveData, l.bsy, l.sel, l.atn, l.ack, l.rst,
                            uint8_t(b.m_selected ? b.m_selected->GetScsiId() : 0),
@@ -219,11 +247,12 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
         byteio::putU32(out, t.writeCount);
     }
     out.insert(out.end(), ram_.begin(), ram_.end());
+    if (attention) for (const auto& t : targets_) out.push_back(t.pendingAttention());
 }
 
 bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
 {
-    if (!p || length < 44 || p[0] != 1 || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
+    if (!p || length < 44 || (p[0] != 1 && p[0] != 2) || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
         return false;
     const auto selected = p[19];
     const auto phase = ScsiPhase(p[20]);
@@ -237,9 +266,14 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     constexpr unsigned maxTransfer = 65535u * 512u;
     std::vector<uint8_t> buffer, last;
     sessionio::Reader r(p+44, length-44);
+    const size_t attentionBytes = p[0] == 2 ? targets_.size() : 0;
     if (!r.blob(buffer, maxTransfer) || !r.blob(last, 12) || expected > maxTransfer ||
-        index > buffer.size() || !r.need(22 + ram_.size()) ||
-        r.size - r.pos != 22 + ram_.size()) return false;
+        index > buffer.size() || !r.need(22 + ram_.size() + attentionBytes) ||
+        r.size - r.pos != 22 + ram_.size() + attentionBytes) return false;
+    for (size_t i = 0; i < attentionBytes; ++i) {
+        const uint8_t a = p[length - attentionBytes + i];
+        if (a && a != DiskTarget::kPowerOnReset && a != DiskTarget::kMediumChanged) return false;
+    }
     if (phase == ScsiPhase::Command) {
         if (buffer.size() > 12 || (buffer.empty() && !p[22]) ||
             (!buffer.empty() && buffer.size() > ScsiBus::GetCommandLength(buffer[0])) ||
@@ -272,6 +306,8 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         const auto& w = writes[i];
         t.sense = w.sense; t.asc = w.asc; t.writeBlock = w.block; t.writeCount = w.count;
         t.writeMedia = w.same ? t.disk.mountId() : 0;
+        t.attention = attentionBytes ? p[length - attentionBytes + i] : 0;
+        t.seenMedia = t.disk.mountId();    // the session's own disk: no change to report
     }
     std::copy_n(r.data + r.pos, ram_.size(), ram_.begin());
     return true;

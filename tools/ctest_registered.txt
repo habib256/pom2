@@ -481,6 +481,7 @@ session_writable_media
 settings_roundtrip
 seven_zip_archive
 sfx_asm_export
+sfx_editor_ui
 shortcut_help
 sirius_joyport
 slinky_card

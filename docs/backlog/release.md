@@ -506,33 +506,7 @@ declined.
 
 ### RELEASE-015 — Test-media archive update: deater's demos (pom2_media_20261119)
 
-**Priority:** ✅ · **State:** Done 2026-11-19 — uploaded as the new item `pom2_media_20261119`; removed from the active index.
-
-Six corpus titles tagged `deater` (`tests/corpus/corpus.manifest`, blessed
-2026-11-18) skip until their disks are in the test-media archive. Each `.dsk`
-carries Apple's DOS 3.3, so it goes to `pom2_media.zip` on archive.org,
-never to the repository (deater's own code is GPL-2.0-only,
-`dos33fsprogs/LICENSE`). Source: www.deater.net/weave/vmwprod/<page>/.
-
-| Path in the archive | SHA-256 |
-|---|---|
-| `disks_5.4/demo/deater/hectic.dsk` | `61d29bf3dae3e6cfac25adc562d7bfedc65c13f53096e53fe58d7fb3cb9be95a` |
-| `disks_5.4/demo/deater/midline.dsk` | `5234ff1a04272d51079424d419cc15ced8f39f38f6bfd2e434c0f46f4c184353` |
-| `disks_5.4/demo/deater/monster_splash.dsk` | `8d4cf8224e35e38ce118e5ee34c013a9f3e3df5db360e4c57791127bb4bccaa8` |
-| `disks_5.4/demo/deater/second_d1.dsk` | `1bdb8f69247a586c034ccb78df179495110b0584a497ddea725b3349547fc0fe` |
-| `disks_5.4/demo/deater/second_d2.dsk` | `a041ce85a9723df8bd0ebf72c3eac472ddc09d56047d43420710cb93d40b2f8b` |
-| `disks_5.4/demo/deater/heartbeat.dsk` | `b20f1465eee13a9d846b569e01057a2f91a3f56db2e8509d9db490397c4da260` |
-| `disks_5.4/demo/deater/lemm.dsk` | `eb833930ef01bf2a61239b158f1a70e347f59db07f90c8010cca86d3c444dda2` |
-
-- [x] The seven files and RELEASE-012's repaired Service Disk added to
-      `pom2_media.zip` (the 91 earlier entries copied unchanged, 99 in all,
-      every one checked by `fetch_test_media.py --strict` before the upload),
-      uploaded 2026-11-19 as the NEW item `pom2_media_20261119` (zip SHA-256
-      `0361e95f2c57b2bbc5788ac0d6c885c1701c482c7693d8c1d17d9a06fa856aa2`);
-      `pom2_media_202611` stays as it was.
-- [x] In the same commit: the eight lines in `tools/test_media.sha256` and
-      `fetch_test_media.py`'s URL moved to the new item.
-- [x] `deater-hectic` (the `$C019` VBL edge) tagged `ci`.
+**State:** Done 2026-11-19; `tools/test_media.sha256` holds the hashes. Each disk carries Apple's DOS 3.3, so it stays in the archive and never enters the repository.
 
 <a id="release-017"></a>
 
@@ -540,7 +514,7 @@ never to the repository (deater's own code is GPL-2.0-only,
 
 **Priority:** 🟢 · **State:** Verify after the release.
 
-The 2026-11-18 UX notes propose an ES-DE or LaunchBox recipe using the
+The research of 2026-11-18 proposed an ES-DE or LaunchBox recipe using the
 existing `--kiosk` and `--preset` options. Try one frontend with an
 installed package and a disk image whose path contains spaces.
 
@@ -594,9 +568,10 @@ the historical completions.
 
 - [ ] No commercial disk images in the work tree AND none
       reachable in git history, or the history risk accepted in writing
-- [ ] The web demo boots a disk that exists and is freely licensed (record the actual demo disk)
-- [ ] The web demo's boot disk is freely licensed; provenance recorded (GPLv3, THIRD-PARTY.md)
-- [ ] The bundled-firmware decision is made, and README + RomStatus_ImGui +
+- [ ] The web demo boots a disk that exists and is freely licensed; its name and
+      licence are recorded in THIRD-PARTY.md
+- [ ] The bundled-firmware decision (2026-10-29: none in a desktop package, the
+      //c + //e base in the browser's; docs/distribution.md) still holds, and README + RomStatus_ImGui +
       MainWindow_Welcome + packaging/roms_README.txt all agree with the candidate payload
 - [ ] THIRD-PARTY.md exists (MAME, AppleWin, Dear ImGui, GLFW, DejaVu,
       Font Awesome, the two pic/ photos — the photos' provenance still owed)
@@ -685,7 +660,7 @@ the arm's-length host, which is the whole point of using it.
 - [ ] Windows: core ctest subset green under MSVC, OR README says
       "build-verified only"
 - [ ] libslirp/Uthernet I: README's per-platform claim matches each package
-- [ ] Raspberry Pi packages launched on real hardware
+- [ ] Raspberry Pi packages launched on real hardware, or the limitation recorded (G6)
 - [ ] The README's stated limits reconciled against this file
 
 ### First run
@@ -699,4 +674,3 @@ the arm's-length host, which is the whole point of using it.
 
 - [ ] 7 packages + SHA256SUMS.txt attached; body is the hand-written docs/releases notes, not generated ones
 - [ ] Download one package per platform and launch it
-

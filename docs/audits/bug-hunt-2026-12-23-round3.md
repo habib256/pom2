@@ -50,6 +50,8 @@ when the terminal POM2 was started from was closed.
 
 - UNIT ATTENTION in the SCSI target: right by the standard, but it costs one
   ProDOS error after a power cycle. Owner's choice; the values are in TODO.
+  (Done later the same day: the error came from POM2 keeping the card's RAM
+  through a power cycle, not from the standard. See the CHANGELOG.)
 - The macOS logout, which GLFW cancels while POM2 saves and quits: nothing is
   lost.
 - The CRC of NuFX version 2 records: no such archive was found to test with.

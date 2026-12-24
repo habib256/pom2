@@ -14,6 +14,9 @@
 #      and closing it ends the process with status 0. The third reopens a
 #      geometry saved on a bigger screen, the fourth one saved on a monitor
 #      that is gone (WindowFit.h).
+#   3. at the end of a Windows session, what a quit saves is on disk when
+#      WM_ENDSESSION returns: the process may be killed right after
+#      (SessionEndHost.h). A refused end (wParam 0) changes nothing.
 # It says nothing about a vendor's graphics driver, nor about sound.
 #
 #   pwsh tests/windows_launch_test.ps1 -PackageDir dist\POM2-Windows -MesaDir mesa\x64 -ShotDir shots
@@ -38,6 +41,9 @@ public class Win {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Pt p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr res);
   // DWMWA_EXTENDED_FRAME_BOUNDS = 9: the frame as drawn, title bar included,
   // without the invisible resize borders GetWindowRect counts.
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out Rect r, int size);
@@ -180,5 +186,45 @@ foreach ($n in 1..4) {
     if (-not $p.WaitForExit(20000)) { Shot "2-stuck-$n"; $p.Kill(); throw "launch $($n): POM2 did not close" }
     if ($p.ExitCode -ne 0) { throw "launch $($n): exit status $($p.ExitCode)" }
 }
+
+# 3. The end of the session: WM_QUERYENDSESSION (0x11), WM_ENDSESSION (0x16).
+# The window is moved first, so that state.cfg must change; it is read back as
+# soon as the message returns, and the process is then killed, as Windows may.
+$p = Start-Pom2 $mesa
+$w = Wait-Window $p 60 { $_.Title -like 'POM2 v*' }
+if (-not $w) { throw 'session end: no POM2 window' }
+Start-Sleep 8
+function Send-Pom2([uint32] $msg, [int] $wp) {
+    $res = [IntPtr]::Zero
+    $ok = [Win]::SendMessageTimeout($w.H, $msg, [IntPtr] $wp, [IntPtr]::Zero, 0, 20000, [ref] $res)
+    if ($ok -eq [IntPtr]::Zero) { Shot '3-no-answer'; throw "session end: no answer to message $msg" }
+    $res.ToInt64()
+}
+function Saved-X { $l = @(Get-Content $cfg | Where-Object { $_ -match '^window_x=' }); if ($l) { $l[-1] } }
+# SWP_NOZORDER | SWP_NOACTIVATE
+[void][Win]::SetWindowPos($w.H, [IntPtr]::Zero, 137, 60, 900, 600, 0x14)
+Start-Sleep 2
+$old = Saved-X
+if ((Send-Pom2 0x11 0) -ne 1) { throw 'session end: POM2 refused WM_QUERYENDSESSION' }
+[void](Send-Pom2 0x16 0)
+Start-Sleep 3
+if ($p.HasExited -or (Saved-X) -ne $old) { throw 'session end: a refused end was taken for a real one' }
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+[void](Send-Pom2 0x16 1)
+$new = Saved-X; $ms = $clock.ElapsedMilliseconds
+if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+Write-Host "session end: '$old' -> '$new', answered in $ms ms"
+if ($new -eq $old) { throw 'session end: the settings were not saved when WM_ENDSESSION returned' }
+if ($ms -gt 5000) { throw "session end: $ms ms, over Windows' 5 s" }
+
+# Left alive (Restart Manager), POM2 closes by itself, with status 0.
+$p.WaitForExit()
+$p = Start-Pom2 $mesa
+$w = Wait-Window $p 60 { $_.Title -like 'POM2 v*' }
+if (-not $w) { throw 'session end: no POM2 window (second start)' }
+Start-Sleep 8
+[void](Send-Pom2 0x16 1)
+if (-not $p.WaitForExit(20000)) { Shot '3-stuck'; $p.Kill(); throw 'session end: POM2 did not close' }
+if ($p.ExitCode -ne 0) { throw "session end: exit status $($p.ExitCode)" }
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
-Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen, saved geometries included'
+Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen, saved geometries included; the end of a session saves'

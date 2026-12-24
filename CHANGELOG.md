@@ -12,6 +12,86 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Windows: signing out or shutting down saves like a quit
+
+- **The end of a Windows session killed POM2 before its quit saves.** GLFW
+  answers neither of the two messages, so settings, window layout, recordings
+  and a disk write under a second old were lost. They are now written inside
+  `WM_ENDSESSION`, media and settings first (`SessionEndHost.h`,
+  `MainWindow::saveForSessionEnd`). Pinned by `tests/windows_launch_test.ps1`.
+
+## 2026-12-24 — CLAUDE.md is short again
+
+- **From 120 KB to 8 KB.** It is loaded at every session and had grown into a
+  second DEV.md. It keeps each rule in one or two lines; the full text moved
+  unchanged to `docs/conventions.md`, `docs/subsystem-map.md`,
+  `docs/machine-reference.md` and `docs/distribution.md`.
+- **Removed**: the eighteen one-defect audit notes of 2026-12-06, each already
+  told by its entry of that date below; `error.log`, a MAME trace; and
+  `dedupe_manifest.txt`, the output of an old run over disks that left the tree.
+- **Closed backlog entries are two lines** instead of a page: the date, the
+  test that pins the work, and the limits still true. Thirty-one entries keep
+  their heading and anchor; the full account is in this file, DEV.md and git.
+- **The research report of 2026-11-18 and its five notebooks removed**: most of
+  it has shipped or is in the backlog. The eight ideas recorded nowhere else
+  went to `docs/backlog/possibilities.md`, the WOZ fixture links to
+  VALIDATION-009. `reports/Digidream-SID-AY-AB.zip` stays (AUDIO-014).
+- **Five early diagnostic programs removed** (`cpu_smoke`, `disasm_smoke`,
+  `iic_dump`, `rom_basic`, `rom_boot`): they were no ctest test, and
+  `pom2_headless` and the real tests cover what they printed.
+
+## 2026-12-24 — Rules in the docs that blocked work for no reason left
+
+- **The scope ruling says what the rest of the docs already said**: a frozen
+  or parked item reopens on a named need *or* an explicit request (two places
+  said "only" the first). The Disk II row no longer asks for a verbatim MAME
+  port, which contradicted "the silicon is the reference". Shipped cards,
+  closed gates and old line counts left the rules that quoted them.
+- **File-size ceilings**: lowering one needs no decision, raising one takes a
+  written reason in the budget file.
+- **Two TODO waits closed**: the SSI-263A dump is in `pom2_firm_202612`, and
+  `ai_control_rebind` passed on Windows (CI run 51330751581).
+- The audit briefs no longer impose the file name of 2026-11-01, which would
+  have written over the first reports.
+
+## 2026-12-23 — Six points the bug hunts had left to the owner
+
+- **//c serial ports: a carrier change interrupts as soon as DTR is on.**
+  POM2 also asked for the receiver interrupt to be enabled, WDC's and
+  Rockwell's reading of the 6551. Synertek's sheet, Apple's //c manual (its
+  recipe enables the line interrupts with `$0F`), the //c ROM and MAME all say
+  DTR alone. The Super Serial Card keeps the other rule: POM2 ships its
+  interrupt switch on, where Apple shipped it off, and a ProDOS with no handler
+  would stop at `RESTART SYSTEM - $01` (`ssc_acia_smoke`).
+- **SCSI: a drive says it was powered on, reset or given another disk.** The
+  UNIT ATTENTION of X3.131, which Apple's firmware tests for: the first command
+  is refused once, INQUIRY is served, REQUEST SENSE reports it. A disk changed
+  under a running system gives one I/O error, as the firmware decides. It had
+  been put off because it cost a ProDOS error after a power cycle; the cause was
+  POM2, which **kept the card's RAM through a power cycle**, so the firmware
+  thought the chain already scanned. That RAM now goes with the power
+  (`apple_scsi_firmware`).
+- **The Speaker SFX editor asks before a bank cue replaces your sound** when it
+  was changed and not exported (`sfx_editor_ui`).
+- **macOS: POM2 declares itself an editor of disk images**, not a viewer: it
+  writes to them. It still never takes a file type from another program.
+- **An RF64 file with a short `ds64` chunk is refused at the chunk**, before
+  the size wraps round; the bound on seeks stays behind it
+  (`cassette_hostile`).
+- **CI fetches four more dumps** (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C)
+  from POM2's ROM archive, where they already were, so the tests that skipped
+  their second half for want of them now run it. No new upload.
+
+## 2026-12-23 — The Basic profile shows the drives and the whole screen
+
+The built-in "Basic" profile promises the screen large with the drives beside
+it. Its first launch opened with the Drives behind the Disk Library's tab, and
+with the Monitor II frame around the picture: the Emulation layout only takes
+the frame off when a user picks it. The profile now has a layout of its own,
+Drives over the Disk Library, both in view, and no frame. A Basic profile
+already opened keeps its layout; **Restore original…** in the profile dialog
+gives the new one (`config_profile_store`).
+
 ## 2026-12-23 — Third series of ten passes: the second one's result, and what it had not read
 
 Report: [docs/audits/bug-hunt-2026-12-23-round3.md](docs/audits/bug-hunt-2026-12-23-round3.md).

@@ -835,6 +835,7 @@ set(SOURCES
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
     src/PinchZoomHost.cpp
+    src/SessionEndHost.cpp
     src/NativeFileDialog.cpp
     src/main.cpp
 )
@@ -1114,6 +1115,7 @@ set(POM2_FRONTEND_HEADERS
     src/PinchZoom.h
     src/PinchZoom_ImGui.h
     src/PinchZoomHost.h
+    src/SessionEndHost.h
     src/IconsFontAwesome6.h
     src/CrtPresets.h
     src/CrtPanelPolicy.h
@@ -1479,6 +1481,7 @@ set(POM2_FRONTEND_SOURCES
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
     src/PinchZoomHost.cpp
+    src/SessionEndHost.cpp
     src/NativeFileDialog.cpp
     src/main.cpp
 )
@@ -1978,6 +1981,7 @@ set(HEADERS
     src/PinchZoom.h
     src/PinchZoom_ImGui.h
     src/PinchZoomHost.h
+    src/SessionEndHost.h
     src/OpenGLShader.h
     src/MountableMediaCard.h
     src/SlotBusClock.h

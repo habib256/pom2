@@ -158,7 +158,7 @@ répertoire** (`Fetcher.get` + `css('a')`) au lieu de deviner les URL.
 
 ## Le rapport
 
-Un fichier : **`docs/audits/provenance-P<N>-<sujet>-2026-11-01.md`**. C'est le
+Un fichier : **`docs/audits/provenance-P<N>-<sujet>-<date du jour>.md`**. C'est le
 seul fichier du dépôt que tu as le droit de créer. **Tu ne modifies aucun
 fichier de code.**
 

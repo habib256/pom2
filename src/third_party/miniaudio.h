@@ -80361,7 +80361,7 @@ MA_PRIVATE ma_result ma_dr_wav__read_chunk_header(ma_dr_wav_read_proc onRead, vo
         if (onRead(pUserData, sizeInBytes, 8) != 8) {
             return MA_INVALID_FILE;
         }
-        /* POM2 local patch 1/3 (CVE-2026-150624), as upstream 0.11.26: a W64 chunk smaller than its own header underflowed. */
+        /* POM2 local patch 1/4 (CVE-2026-150624), as upstream 0.11.26: a W64 chunk smaller than its own header underflowed. */
         pHeaderOut->sizeInBytes = ma_dr_wav_bytes_to_u64(sizeInBytes);
         if (pHeaderOut->sizeInBytes < 24) {
             return MA_INVALID_FILE;
@@ -80377,7 +80377,7 @@ MA_PRIVATE ma_result ma_dr_wav__read_chunk_header(ma_dr_wav_read_proc onRead, vo
 MA_PRIVATE ma_bool32 ma_dr_wav__seek_forward(ma_dr_wav_seek_proc onSeek, ma_uint64 offset, void* pUserData)
 {
     ma_uint64 bytesRemainingToSeek = offset;
-    /* POM2 local patch 3/3, NOT upstream (0.11.26 still hangs on an RF64 "ds64" chunk under 24 bytes): a file seek past
+    /* POM2 local patch 3/4, NOT upstream (0.11.26 still hangs on an RF64 "ds64" chunk under 24 bytes): a file seek past
        the end succeeds, so an underflowed or absurd size looped here for billions of seeks. No chunk spans 1 TiB. */
     if (offset > ((ma_uint64)1 << 40)) {
         return MA_FALSE;
@@ -81320,6 +81320,11 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
         if (!ma_dr_wav_fourcc_equal(header.id.fourcc, "ds64")) {
             return MA_FALSE;
         }
+        /* POM2 local patch 4/4, NOT upstream: the three fields read below take 24 bytes, and a smaller "ds64" underflowed.
+           [B] EBU Tech 3306-2009 p. 8: "three mandatory 64-bit integer values". */
+        if (header.sizeInBytes < 24) {
+            return MA_FALSE;
+        }
         bytesRemainingInChunk = header.sizeInBytes + header.paddingSize;
         if (!ma_dr_wav__seek_forward(pWav->onSeek, 8, pWav->pUserData)) {
             return MA_FALSE;
@@ -81372,7 +81377,7 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
         if (((pWav->container == ma_dr_wav_container_riff || pWav->container == ma_dr_wav_container_rifx || pWav->container == ma_dr_wav_container_rf64) && ma_dr_wav_fourcc_equal(header.id.fourcc, "fmt ")) ||
             ((pWav->container == ma_dr_wav_container_w64) && ma_dr_wav_guid_equal(header.id.guid, ma_dr_wavGUID_W64_FMT))) {
             ma_uint8 fmtData[16];
-            /* POM2 local patch 2/3, as upstream 0.11.26. */
+            /* POM2 local patch 2/4, as upstream 0.11.26. */
             if (header.sizeInBytes < sizeof(fmtData)) {
                 return MA_FALSE;
             }

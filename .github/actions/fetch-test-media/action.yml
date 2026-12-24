@@ -9,6 +9,8 @@
 # one job of an otherwise green run), so the zip is cached here, keyed on
 # the manifest's hash: a change to tools/test_media.sha256 is a new key,
 # and archive.org is asked once per manifest, by the first job to miss.
+# Four dumps come from POM2's ROM archive instead (tools/test_firmware.sha256,
+# since 2026-12-23): the same script, the same cache folder, the same key.
 # The script still checks every file's SHA-256 against the manifest
 # whatever the zip's origin, so a cache is never trusted further than a
 # download was.
@@ -18,7 +20,7 @@
 # job succeeded — the job that misses may well be the one that then fails
 # on something else, and the next run should not pay the download again.
 name: Fetch the test media
-description: ROMs + third-party disks the suite opens, from archive.org through an Actions cache keyed on tools/test_media.sha256
+description: ROMs + third-party disks the suite opens, from archive.org through an Actions cache keyed on tools/test_media.sha256 and tools/test_firmware.sha256
 inputs:
   peripherals:
     description: Include the guest peripheral scenario disks and firmware
@@ -29,8 +31,8 @@ runs:
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/pom2-test-media/pom2_media.zip
-        key: test-media-${{ hashFiles('tools/test_media.sha256') }}
+        path: ~/.cache/pom2-test-media
+        key: test-media-${{ hashFiles('tools/test_media.sha256', 'tools/test_firmware.sha256') }}
 
     - name: Fetch the test media (ROMs + third-party disks)
       shell: bash
@@ -43,8 +45,8 @@ runs:
     - if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/pom2-test-media/pom2_media.zip
-        key: test-media-${{ hashFiles('tools/test_media.sha256') }}
+        path: ~/.cache/pom2-test-media
+        key: test-media-${{ hashFiles('tools/test_media.sha256', 'tools/test_firmware.sha256') }}
 
     - if: inputs.peripherals == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

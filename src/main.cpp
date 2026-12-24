@@ -53,6 +53,7 @@
 #include "PersistentFs.h"
 #include "ResourcePaths.h"
 #include "ConfigProfileStore.h"
+#include "SessionEndHost.h"
 #include "SessionLoadQueue.h"
 #include "SystemProfile.h"
 
@@ -359,6 +360,76 @@ extern "C" EMSCRIPTEN_KEEPALIVE int pom2_browser_running()
 {
     return gPersistTarget &&
            gPersistTarget->emul().getMode() == EmulationController::Mode::Running;
+}
+#endif
+
+#ifndef __EMSCRIPTEN__   // main() never returns in the browser
+/// Host input and cassette recordings still held in RAM at a quit. The caller
+/// still has its MainWindow; the machine is stopped here.
+static void saveRecordingsAtQuit(MainWindow& mainWindow, const pom2::CliPlan& plan)
+{
+    // ── A recording of host input still running at quit is saved ────────
+    // Stop (File menu) and a recording that ended by itself
+    // (MainWindow::pollInputRecording) were its only savers: quitting
+    // mid-recording threw it away. Same folder and name as Stop's. The
+    // worker is parked first, so the recording ends on a slice boundary.
+    {
+        EmulationController& emul = mainWindow.emul();
+        if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording ||
+            emul.inputRecordingEndedWaiting()) {
+            emul.stop();
+            {
+                auto st = emul.lockState();
+                if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording)
+                    emul.endInputJournalLocked("POM2 was closed");
+            }
+            std::string why, error;
+            std::string path = pom2::newInputRecordingPath();
+            if (pom2::saveNewInputRecording(emul, path, why, error))
+                pom2::log().info("Input", "recording of host input saved at quit (" + why + "): " + path);
+            else
+                pom2::log().error("Input", "recording of host input not saved at quit: " + error);
+        }
+    }
+
+    // ── --save-tape: dump the cassette before anything is torn down ─────
+    // The flag and --save-tape-format were parsed, documented in the usage
+    // and in the README, and then consumed by nobody: resolveSaveTapePath()
+    // had zero callers, so a session recorded with --rec and --save-tape
+    // exited with the recording still only in RAM. This is the clean-shutdown
+    // point — MainWindow is still alive, and the commit goes through the same
+    // atomic write-back the deck's Save uses. The worker is still running
+    // here (~MainWindow stops it), so stop it first: cycles recorded after
+    // the copy were dropped from the saved tape.
+    if (!plan.saveTapePath.empty()) {
+        mainWindow.emul().stop();
+        const std::string out =
+            pom2::resolveSaveTapePath(plan.saveTapePath, plan.saveTapeFormat);
+        if (mainWindow.emul().saveTape(out))
+            pom2::log().info("CLI", "--save-tape wrote " + out);
+        else
+            pom2::log().error("CLI", "--save-tape failed for " + out + ": " +
+                              mainWindow.emul().cassette().getLastError());
+    }
+}
+
+/// What the end of a Windows session needs of main()'s locals. Set before the
+/// frame loop; the window's user pointer says whether MainWindow still lives.
+static const pom2::CliPlan* gSessionPlan = nullptr;
+static std::string gSessionIniPath;
+
+static void saveAtSessionEnd(GLFWwindow* w)
+{
+    auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w));
+    if (!mw || !gSessionPlan) return;
+    // Called by Windows: no exception may cross it. In three parts, so that a
+    // failure in one leaves the others their turn.
+    pom2::runGuarded("Session end", [&] { mw->saveForSessionEnd(); });
+    pom2::runGuarded("Session end", [&] { saveImguiIni(gSessionIniPath); });
+    pom2::runGuarded("Session end", [&] {
+        saveRecordingsAtQuit(*mw, *gSessionPlan);
+        mw->saveTakesForSessionEnd();
+    });
 }
 #endif
 
@@ -1420,6 +1491,7 @@ int main(int argc, char* argv[])
     auto iterate = [](void* userdata) {
         auto& c = *static_cast<FrameCtx*>(userdata);
         glfwPollEvents();
+        if (c.mainWindow->savedForSessionEnd()) return;   // stopped and saved: only the quit is left
 #ifdef __EMSCRIPTEN__
         // Single-threaded build: drive the CPU from the render loop
         // since there's no worker thread on this host. Run one frame's
@@ -1613,6 +1685,11 @@ int main(int argc, char* argv[])
     // Captureless lambda decays to `void(*)(void*)` (em_arg_callback_func).
     emscripten_set_main_loop_arg(iterate, &frameCtx, 0, 1);
 #else
+    // Last of the window procedures, and only now: a session that ends during
+    // the start has nothing to save (SessionEndHost.h).
+    gSessionPlan    = &*plan;
+    gSessionIniPath = iniPath;
+    pom2::installSessionEndHook(window, saveAtSessionEnd);
     std::signal(SIGINT, requestShutdown);
     std::signal(SIGTERM, requestShutdown);
     pom2::stopOnHangup<requestShutdown>();
@@ -1635,53 +1712,9 @@ int main(int argc, char* argv[])
     if (auto queue = frameCtx.mainWindow->emul().sessionLoadQueue()) queue->close();
     if (deferredThread.joinable()) deferredThread.join();
     if (autoBootThread.joinable()) autoBootThread.join();
-#endif
 
-#ifndef __EMSCRIPTEN__
-    // ── A recording of host input still running at quit is saved ────────
-    // Stop (File menu) and a recording that ended by itself
-    // (MainWindow::pollInputRecording) were its only savers: quitting
-    // mid-recording threw it away. Same folder and name as Stop's. The
-    // worker is parked first, so the recording ends on a slice boundary.
-    {
-        EmulationController& emul = mainWindow.emul();
-        if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording ||
-            emul.inputRecordingEndedWaiting()) {
-            emul.stop();
-            {
-                auto st = emul.lockState();
-                if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording)
-                    emul.endInputJournalLocked("POM2 was closed");
-            }
-            std::string why, error;
-            std::string path = pom2::newInputRecordingPath();
-            if (pom2::saveNewInputRecording(emul, path, why, error))
-                pom2::log().info("Input", "recording of host input saved at quit (" + why + "): " + path);
-            else
-                pom2::log().error("Input", "recording of host input not saved at quit: " + error);
-        }
-    }
+    saveRecordingsAtQuit(mainWindow, *plan);
 #endif
-
-    // ── --save-tape: dump the cassette before anything is torn down ─────
-    // The flag and --save-tape-format were parsed, documented in the usage
-    // and in the README, and then consumed by nobody: resolveSaveTapePath()
-    // had zero callers, so a session recorded with --rec and --save-tape
-    // exited with the recording still only in RAM. This is the clean-shutdown
-    // point — MainWindow is still alive, and the commit goes through the same
-    // atomic write-back the deck's Save uses. The worker is still running
-    // here (~MainWindow stops it), so stop it first: cycles recorded after
-    // the copy were dropped from the saved tape.
-    if (plan && !plan->saveTapePath.empty()) {
-        mainWindow.emul().stop();
-        const std::string out =
-            pom2::resolveSaveTapePath(plan->saveTapePath, plan->saveTapeFormat);
-        if (mainWindow.emul().saveTape(out))
-            pom2::log().info("CLI", "--save-tape wrote " + out);
-        else
-            pom2::log().error("CLI", "--save-tape failed for " + out + ": " +
-                              mainWindow.emul().cassette().getLastError());
-    }
 
     // Record where the window ended up WHILE GLFW is still alive.
     // The capture cannot live in ~MainWindow: glfwGetWindowPos/Size bail on

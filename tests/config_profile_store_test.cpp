@@ -213,9 +213,10 @@ void testBuiltin(const fs::path& base)
         pom2::Settings s;
         s.load();
         if (s.getString("hi_res_mode") != "ColorCompositeOE" ||
-            s.getString("ui_first_dock_layout") != "emulation" ||
+            s.getString("ui_first_dock_layout") != "basic" ||
+            s.getBool("monitor_artwork", true) ||
             s.getBool("show_keyboard", true) || s.getBool("show_slot_config", true))
-            fail("the built-in does not start composite with the Emulation layout");
+            fail("the built-in does not start composite, unframed, with its own layout");
         for (const char* absent : {"system_profile", "slot_6_card", "slot_7_card",
                                    "profile_cycles_per_frame", "ui_dock_seeded"})
             if (s.has(absent)) fail(std::string("the built-in sets ") + absent);

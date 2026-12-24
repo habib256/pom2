@@ -81,7 +81,7 @@ correctness before cleanup):
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |
 | 4 | [ARCH-010](docs/backlog/architecture-tooling.md#arch-010) | Env vars are in `--help` (2026-11-19); next: design one precedence chain. |
-| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Apple2Display.cpp`, `ProDOSVolume.cpp` and `Memory.cpp` are under theirs; `W5100Device.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
+| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`DiskImage.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp` and `Memory.cpp` are under theirs; lowering one needs no decision; `W5100Device.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
 
 The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
 serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
@@ -132,10 +132,9 @@ entry of 2026-12-10. Doable alone:
 | AY-3-8910 die netlist | Simulating `ay_model.v` (lvd2 @ cf8d14db, third-party GPL) would settle the first envelope step after an R13 write for the 8910 — only an input to the owner's decision below, not to the 8913. |
 | Pascal area after a contract or Krunch | `verify` now requires the area to end on the last block, with a `PPM` header and its pseudo-volumes inside it (2026-12-22, from an area PPM expanded: `PPMEXAMP.ZIP`'s `PDUCSD12.PO`, Asimov). Unseen: an area PPM contracted or Krunched [F]. Settled by: boot the same zip's `BOOTPPM.DSK` with `PDUCSD12.PO` (README.TXT gives the AppleWin steps), Delete then Krunch a volume, and run `verify` on the result. |
 | Z8530, two readings left | RR1 All Sent always reads 1 in synchronous and SDLC modes (Zilog 1992 p. 5-24); POM2 clears it while an SDLC frame is sent. In Auto Echo the transmitter reaches nothing (p. 2-39); POM2 still hands its characters to the host. No known program depends on either. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
-| End of a Windows session | GLFW 3.4 handles neither WM_QUERYENDSESSION nor WM_ENDSESSION, so the quit saves do not run (read, not reproduced). To do: answer the first with TRUE at once, and save inside WM_ENDSESSION before returning, media and settings first, within about 5 s (one idempotent save shared with the normal quit, in the window procedure POM2 already chains, `PinchZoomHost.cpp`). macOS: GLFW saves and quits but cancels the logout; left as it is. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | miniaudio 0.11.26 | Full update: device code on every platform, so listen on Linux and in the browser. `POM2 local patch` 1 and 2 are upstream there; keep 3. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | ADTPro Server, nibble receive | When the ACK of a track's last packet is lost, the client's repeat gets a NAK as the next track is expected; enough repeats cancel the transfer (`AdtEngine::dataPacketLocked`, read, not reproduced). First a test that drops that one ACK, then recognise the repeat by its block number and CRC, acknowledge and discard it. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
-| SCSI target, SCSI-1 gaps | Values read in X3.131-1986 (S1) and -1994 (S2). LUN = IDENTIFY bits 2-0, else CDB byte 1 bits 7-5 (S1 p. 52); absent LUN: INQUIRY byte 0 = `$7F`, REQUEST SENSE GOOD with key 5 `25/00`, others CHECK CONDITION (S2 pp. 75, 122). UNIT ATTENTION after a reset, power-on or medium change: key 6, `29/00` or `28/00`; INQUIRY keeps it, REQUEST SENSE reports and clears it, any other command is refused once (S1 pp. 52-53, S2 pp. 83, 123). ABORT and BUS DEVICE RESET go to BUS FREE with no status (S1 pp. 45-46); MESSAGE REJECT is then mandatory (S1 p. 44). FORMAT UNIT `04` (S1 pp. 88-89), MODE SELECT `15` (S1 p. 98), VERIFY `2F` (S2 p. 187). A prototype booted Apple's 341-0437-A with UNIT ATTENTION, but one ProDOS call returns `$27` after a power cycle and `apple_scsi_firmware` must change: owner decision. [F] Whether an Apple II utility scans LUNs. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| SCSI target, SCSI-1 gaps | Values read in X3.131-1986 (S1) and -1994 (S2). LUN = IDENTIFY bits 2-0, else CDB byte 1 bits 7-5 (S1 p. 52); absent LUN: INQUIRY byte 0 = `$7F`, REQUEST SENSE GOOD with key 5 `25/00`, others CHECK CONDITION (S2 pp. 75, 122). ABORT and BUS DEVICE RESET go to BUS FREE with no status (S1 pp. 45-46); MESSAGE REJECT is then mandatory (S1 p. 44). FORMAT UNIT `04` (S1 pp. 88-89), MODE SELECT `15` (S1 p. 98), VERIFY `2F` (S2 p. 187). An empty bay leaves its ID off the bus (`IsSelectable`); a removable drive would answer CHECK CONDITION, key 2 NOT READY. [F] Whether an Apple II utility scans LUNs. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | 3.5" panel: a damaged image | Show `Disk35Image::integrityWarning()`, as the Disk II panel does for a damaged WOZ; today the reason is only in the log. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | Kiosk ROM folder list | `Settings.cpp` `readPathListFile` cannot report a read that failed half-way, so the next save could drop folders. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | Fixed temporary names in tests | 178 names in 122 test files are shared by two runs on one computer; one pass onto `TestTempPath`. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
@@ -145,11 +144,11 @@ entry of 2026-12-10. Doable alone:
 | Rewind into the middle of a sector write | When the write is later cut by a deselect or a motor stop, its saved copy (`preWrite_`) is in no frame: resuming from such a frame can leave that sector torn, and the track is then refused at the save. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | //c SmartPort stub: its interrupt window | The armed `$C500` window's interrupt stack (`Memory::irqWindowStack_`, `irqWindowDepth_`) is in no snapshot or session (read only). First a reproduction. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 
-### Follow-up from the recovered research and assets
+### Follow-up from the research of 2026-11-18
 
-The 2026-11-18 report and its five research notebooks are local references
-in `reports/` and `research_notes/`. Start with the checks below. Keep the
-order in § 0 for stabilisation and the release candidate.
+Start with the checks below. Keep the order in § 0 for stabilisation and the
+release candidate. Ideas that are not tasks are in
+[possibilities](docs/backlog/possibilities.md).
 
 | When | Task | Next action and completion gate |
 |---|---|---|
@@ -159,7 +158,7 @@ order in § 0 for stabilisation and the release candidate.
 | After the release, owner decision | [UI-025](docs/backlog/ui-debugger.md#ui-025) | Pick an About POM2 image from the recovered comparison and check it in the actual dialog at normal and high DPI. |
 | After the release, feasibility check | [UI-026](docs/backlog/ui-debugger.md#ui-026) | Check keyboard access to host controls and whether guest typing still works. Record contrast problems and the smallest change worth making. |
 
-The report's remaining work on debugger automation, screen narration,
+The research's remaining work on debugger automation, screen narration,
 raw A2R validation and distribution already has entries in this queue.
 See the [completed work record](docs/backlog/README.md#already-done--do-not-schedule-again)
 for the corpus additions, cc65 import, trace export, test port and web links.
@@ -180,7 +179,6 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 
 | Task | What is needed |
 |---|---|
-| SSI-263A firmware archive | Publish a new `pom2_firm.zip` item including the 2 KiB ROM and update the archive URL and fetch test. Manual import of the verified Appletini table is available. [Archive procedure](docs/backlog/release.md#archiveorg-media--not-a-per-release-chore-ci-says-when) |
 | [RELEASE-012](docs/backlog/release.md#release-012) | POM2's own archives serve the corrected `apple2p.rom` since 2026-11-19; only the RetroBIOS report remains, deferred by the owner. |
 | [RELEASE-016](docs/backlog/release.md#release-016) | libretro buildbot PR and RetroAchievements hardcore request (public steps); the shader presets are done. |
 
@@ -196,7 +194,6 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | [NETWORK-014](docs/backlog/network.md#network-014) | FujiNet peer's MODEM and `N:` dial from the host: keep the setting's fence as final, or require a token on the relay. |
 | [STORAGE-019](docs/backlog/storage.md#storage-019) | ADTPro's own client was implemented for whole disks and the bootstrap (2026-12-03/09, `src/adtpro/`): confirm it as the choice, or still ask for an A2FILECMD transfer mode. |
 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | Confirm or move the ×16 sound ceiling (`kHostPacingSoundCeiling`, a judgement). |
-| [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |
 | [RELEASE-010](docs/backlog/release.md#release-010) | A pre-push check and GL-call guard beyond the existing CI guards — implement one concrete guard or close. |
 | ImageWriter II quality byte | ROM [C] + TR Table A-2 [B]: the Print Quality button and `ESC a/m/M` share one byte, the lights follow the escapes, `ESC c` sets draft. POM2 keeps them apart. (`ESC c` moving no paper stays decided.) ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
@@ -214,9 +211,7 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | A 3.5" save diverted during a unit type change | `StorageCoordinator::setMediaBayType` does not tell the user that the save went to a `.guest-` copy, as `flushOutgoingBay` does. By reading. |
 | `stb_image` JPEG overflow | A corrupt JPEG overflows a signed integer in `src/stb_image.h`'s inverse DCT (v2.30, l. 2502; UBSan, no memory error seen). Vendored: take an upstream fix if there is one. |
 | A diversion made by the LAST save | Left from "A save onto an empty mount point" (option (a) applied 2026-12-22, round 4: the volume is recorded at mount, a gone file whose folder moved to another file system is refused and retried, and the rescue skips that folder). Still open: should a diversion made by the LAST save (at quit) write a next-launch notice, as a rescue does? Today only the log says where the guest's disk went. ([hunt](docs/audits/bug-hunt-2026-12-22.md)) |
-| SSC / //c interrupt on DCD or DSR | The makers disagree: WDC and Rockwell mask the edge with the receiver's disable bit (POM2 today); Synertek's SY6551 (the SSC's part), the //c Technical Reference Manual App. E and MAME ask for DTR alone. (a) DTR rule everywhere, with SW2-6 shipped OFF as Apple's SSC manual p. 24 says; (b) DTR rule on the //c's built-in ports only, SSC unchanged (recommended); (c) keep today's rule. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
-| Four dumps missing from the test media | SC-01A, SSI-263A, UniDisk 3.5 and SCSI Rev C are not in `tools/test_media.sha256`, so the "archive is up" half of `rom_fetch_archive_down` does not run in CI. They need a new archive.org item from the owner. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
-| miniaudio's WAV reader | POM2 carries a bound on forward seeks that upstream 0.11.26 lacks. Report it to miniaudio, or keep it local. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| miniaudio's WAV reader | POM2 carries two guards upstream lacks (0.11.26 and `dev` 65c1fd3, 2026-11-19): a bound on forward seeks, and a refusal of an RF64 `ds64` chunk under 24 bytes. A 104-byte file hangs upstream's `ma_decoder_init_file` (over 45 s) and holds `ma_decoder_init_memory` for 29 s; issue #1209 there is the Wave64 cousin. The report is written; sending it is the owner's call. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 
 Set aside by the owner and not proposed as next steps:
 [RELEASE-001](docs/backlog/release.md#release-001) (history distribution),
@@ -233,7 +228,6 @@ Release obligations: rerun the candidate checklist for each real release.
 | [UI-010](docs/backlog/ui-debugger.md#ui-010) | Open 5.25", 3.5" and HDV images from installed packages on macOS/Windows/Linux without stealing other defaults; confirm the Windows registry test ran in CI. |
 | [UI-002](docs/backlog/ui-debugger.md#ui-002) | Interactive open/save/cancel on each desktop, manual-entry fallback, overwrite checks. |
 | [NETWORK-009](docs/backlog/network.md#network-009) | Uthernet I over the built-in NAT on a Windows build. |
-| AI control Stop/Start re-bind on Windows | Test written: `ai_control_rebind` (portable subset; three Stop/Start rounds on one port, two served clients each). Close this row when the first Windows CI run is green; a red one is the answer too. |
 | [RELEASE-008](docs/backlog/release.md#release-008) | Launch the ARM/Pi packages on target hardware, or document the limitation. |
 | [RELEASE-009](docs/backlog/release.md#release-009) | Execute the Intel macOS slice (boot/render smoke), or document the limitation. |
 

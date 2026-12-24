@@ -56,8 +56,9 @@ bool commitConfigProfileStage(const std::filesystem::path& stage,
 // For beginners (owner, 2026-12-16): the fresh-install machine with its
 // default cards (no profile or slot key: SlotConfigurationCoordinator's
 // map and the ROM fallbacks decide), the composite display, normal speed,
-// sound on, media as usual, and the Emulation dock layout — the Apple II
-// screen large, the drives beside it, no developer tool open.
+// sound on, media as usual, and a dock layout of its own — the Apple II
+// screen large with no monitor frame, the drives over the Disk Library
+// beside it, no developer tool open.
 //
 // It lives in <root>/profiles/builtin-basic, created the first time it is
 // opened, so a user's own profile called "Basic" (profiles/profile-basic)

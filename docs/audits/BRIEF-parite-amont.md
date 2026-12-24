@@ -186,7 +186,7 @@ indiqué** : elle couvre souvent plus de cas que la ligne ci-dessous.
 | IWM sur sa propre horloge 7,16 MHz | `CpuClock.h`, `POM2_IWM_TICKS_PER_CPU_CYCLE` |
 | **Q3 non modélisé dans l'IWM** | Établi tranche 1 : à 0,09 % près, et c'est **MAME qui s'écarte du silicium** sur le timer d'arrêt moteur |
 | Bus étranger : aucune branche ajoutée dans `M6502` | `docs/PERFORMANCE.md` §§ 8.2/8.5 |
-| SmartPort au niveau protocole, firmware UniDisk hors périmètre | `DEV.md` § SmartPort |
+| SmartPort au niveau protocole ; le 65C02 de l'UniDisk ne tourne que pour CONTROL $05-$07 | `DEV.md` § SmartPort, `UniDiskProcessor.h` |
 | Tout seam HLE assumé | **`docs/lle_vs_hle.md` — à lire en entier d'abord** |
 
 Règle générale : **une divergence documentée est une décision, pas un bug.** Si
@@ -196,7 +196,7 @@ tu en trouves une justifiée ailleurs, classe-la `VOULUE` et cite la source.
 
 ## Le rapport
 
-Un fichier : **`docs/audits/parite-<fichier-amont-sans-extension>-2026-11-01.md`**.
+Un fichier : **`docs/audits/parite-<fichier-amont-sans-extension>-<date du jour>.md`**.
 C'est le seul fichier du dépôt que tu as le droit de créer. **Tu ne modifies
 aucun fichier de code.**
 

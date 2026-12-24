@@ -1,7 +1,7 @@
 # DEV.md
 
 Implementation notes: MAME refs, non-obvious gotchas, pinned smoke
-tests. Orientation + memory map + profile table → `CLAUDE.md`. User
+tests. Memory map + profile table → `docs/machine-reference.md`. User
 walkthrough → `README.md`. Fix history + rationale → `CHANGELOG.md`.
 
 Convention: the silicon is the reference, and every hardware claim carries
@@ -10994,7 +10994,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   p. 85, Fig. 8, the recommended latch has no RESET input. [D] MAME unclaims it
   at machine start (`apple2e.cpp:1057` @ mame0289) and, on the ][ / ][+, at
   machine reset (`apple2.cpp:328` @ mame0289); the //e's `machine_reset`
-  (`apple2e.cpp:1208`) clears only `m_intc8rom`. See CLAUDE.md § Memory map, `c800_release`.)
+  (`apple2e.cpp:1208`) clears only `m_intc8rom`. See docs/machine-reference.md § Memory map, `c800_release`.)
 * **SmartPort identity**: `SmartPortCard` restored a primed 512-byte write
   block with no media identity, so swapping a bay and rewinding committed the
   old block to the new disk.
@@ -12368,12 +12368,18 @@ part on the SSC (1981-1982 Data Catalog p. 3-174, page image), asks only for
 "Command Register Bit 0 = 1", and [B] the Apple IIc Technical Reference
 Manual App. E pp. 338-345 (OCR) enables the line interrupts with command
 `$0F`, IRD set; [C] the //c ROM 0 does the same (`LDA #$0F / TSB $C09A`,
-bank 1 `$C5B5`, `$CE2B`). So a real SSC at `$0B` may well interrupt, and a
-program using Apple's recipe gets nothing in POM2. The masked rule stays
-until the owner chooses: POM2 ships SW2-6 (interrupts) on, where [B] Apple's
+bank 1 `$C5B5`, `$CE2B`). [D] CMD's SwiftLink application
+notes, a card maker on its own 6551, say it "will always generate an
+interrupt when a change of state occurs on either the DCD or DSR line". So
+since 2026-12-23 (owner) **a //c's built-in port follows DTR alone** and
+Apple's recipe works there (`lineEdgeInterruptsLocked`); under ProDOS
+BASIC on a //c PAL a peer that hangs up at `$0B` leaves the machine running,
+the firmware taking the interrupt. **The slot card keeps the masked rule, which is
+not its chip's**: POM2 ships SW2-6 (interrupts) on, where [B] Apple's
 SSC manual p. 24 (page image) says "set SW2-6 OFF", and with the switch on
-the other rule brings back `RESTART SYSTEM - $01` for a driver with no
-handler. Tied lines remain a real cable property and keep their switch; the
+DTR alone brings back `RESTART SYSTEM - $01` for a driver with no
+handler. [F] Neither machine's 6551 was measured: a scope on /IRQ while DCD
+moves, command `$0B`, would settle it. Tied lines remain a real cable property and keep their switch; the
 VDrive driver's own IRQ handler is a sound precaution on real hardware.
 `docs/audits/parite-mos6551-2026-11-01.md` (constat 1, with its note).
 
@@ -13117,7 +13123,7 @@ while this table and the handler implementations give the detailed contract):
 | `/cpu` | GET / POST | register dump / set any of `pc`,`a`,`x`,`y`,`p`,`sp`; validate all supplied values before mutation |
 | `/mem?addr=N&len=N[&bank=main\|aux\|cpu]` | GET | hex read, length 0–4096, clipped at `$FFFF`; `cpu` resolves the current CPU view without bus side effects |
 | `/mem?addr=N[&bank=main\|aux]` | POST | `{"data":"A90060"}` writes explicit RAM bytes below `$C000`; rejects `cpu`, unknown banks and writes crossing into I/O/ROM |
-| `/reset` | POST | `{"kind":"soft\|hard\|cold"}` — the three verbs in [CLAUDE § Reset](CLAUDE.md#reset-architecture) |
+| `/reset` | POST | `{"kind":"soft\|hard\|cold"}` — the three verbs in [the machine reference](docs/machine-reference.md#reset-architecture) |
 | `/keyboard` | POST | `{"text":…}` / `{"raw":…}` → the paste queue |
 | `/disk`, `/eject` | POST | insert / eject by `{slot, drive, path}`; the endpoints drive the **primary** (lowest-slot) Disk II — `slot` may be omitted, and when given must match that card's real slot (validated and echoed back; a hard-coded "6" used to touch the slot-5 primary while confirming slot 6) |
 | `/snapshot/save`, `/snapshot/load` | POST | save path **must** end `.pom2snap` so an agent cannot clobber an unrelated file; load magic-byte-checks the blob |
@@ -17716,6 +17722,17 @@ gone, and each checks the drawn frame, title bar included. The screenshots are t
 artifact `windows-launch-shots`. It proves nothing about a vendor's graphics
 driver or about sound.
 
+**The end of a Windows session** (`SessionEndHost.{h,cpp}`). GLFW 3.4 handles
+neither `WM_QUERYENDSESSION` nor `WM_ENDSESSION`, and the process may be killed
+as soon as the second returns, so the quit saves run INSIDE it:
+`MainWindow::saveForSessionEnd` (machine stopped, media, window geometry,
+settings), the ImGui layout, then the recordings and the printer's last page
+(`saveAtSessionEnd`, `main.cpp`). They are the functions of the ordinary quit;
+nothing is destroyed, no frame is drawn after them, and a process left alive
+closes normally. The same script sends both messages and reads `state.cfg` when
+the second returns. Not covered: a real sign-out, and an image whose last save
+fails there (the rescue copy is made by the ordinary quit only).
+
 ### Theme + UI scaling (`Pom2Theme`)
 
 `Pom2Theme.{h,cpp}` owns the whole ImGui look: colour palette, widget
@@ -19826,11 +19843,17 @@ two dialogs `MainWindow_ConfigProfiles.cpp` (moved out of
   first in the picker (`kBuiltinBasicKey = "builtin:basic"`, a key no user
   profile can have). It is created on its first opening in
   `profiles/builtin-basic` — never in `profile-basic`, so a user's own
-  "Basic" is never touched — with four keys: `hi_res_mode` (composite),
-  `ui_first_dock_layout = emulation`, which the first launch's dock seeding
-  reads (`MainWindow::renderDockSpace`: the Emulation preset), and
+  "Basic" is never touched — with five keys: `hi_res_mode` (composite),
+  `ui_first_dock_layout = basic`, which the first launch's dock seeding
+  reads (`MainWindow::renderDockSpace`: `DockLayout::Basic`, a layout of its
+  own that no menu offers), `monitor_artwork = false` (the Monitor II frame is
+  on by default and takes a quarter of the picture), and
   `show_keyboard` / `show_slot_config` = false, two panels a fresh install
-  opens: the screen is left with the Disk Library and the Drives beside it. Every machine and
+  opens. The screen is left with Drives over the Disk Library beside it, both
+  in view *(2026-12-23; until then the Emulation preset put them in one tab
+  group, the Disk Library in front of the drives, and the frame stayed on)*.
+  A profile already opened keeps its layout; **Restore original…** gives the
+  new one. Every machine and
   card key is absent, so `SlotConfigurationCoordinator`'s map and the ROM
   fallbacks decide, and the speed, the sound and the media policy are the
   defaults. ROMs, disks and saves come from `resourceSearchDirs()` /
@@ -21539,7 +21562,9 @@ itself is UI and has no test.
 - **Speaker SFX editor** (Tools; `src/sfxbeep/`, shared verbatim
   with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 70 built-in cues, a
   pitch / duration curve, and an assembler export of the table a program
-  plays through `$C030`. The bank list fills the window's height. POM2's host previews it with its OWN audio source
+  plays through `$C030`. It holds one sound and has no undo, so a click in the
+  bank asks before it replaces one that was changed and not exported
+  (`chooseBankCue`, pinned by `sfx_editor_ui`). The bank list fills the window's height. POM2's host previews it with its OWN audio source
   (`SfxPreviewAudio.h`: pulses to a square wave at the active profile's CPU
   clock), so it sounds with the machine stopped (`playsWhileCpuStopped`) and costs no CPU
   time; pinned by `sfx_preview`, pitch included.

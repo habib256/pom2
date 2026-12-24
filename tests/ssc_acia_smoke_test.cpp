@@ -733,8 +733,8 @@ void testTiedModemLinesSilenceThePeerEdge()
         // `if (!m_dtr)` — which, with SW2-6 on, killed ProDOS under every
         // polling driver, $0B being what the Apple 341-0065-A firmware, the
         // //c ROM and A2 File Cmd's VDrive all write. [B] Synertek's SY6551
-        // sheet (the SSC's part) agrees with MAME: this pins POM2's present
-        // choice, an open one (DEV § Super Serial Card, "Tied modem lines").
+        // sheet (the SSC's part) agrees with MAME: this pins POM2's choice for
+        // the SLOT card (DEV § Super Serial Card, "Tied modem lines").
         SuperSerialCard ssc(2);
         ssc.deviceSelectWrite(kCommandAddr, 0x0B);   // DTR on, IRD SET
         ssc.onTransportConnected();
@@ -742,6 +742,26 @@ void testTiedModemLinesSilenceThePeerEdge()
         ssc.onTransportDisconnected();
         assert((ssc.irqState() & 0x03) == 0 &&
                "IRD=1 disables the DCD/DSR interrupt (W65C51N p. 13)");
+    }
+    // A //c's built-in port: DTR alone ([B] Synertek SY6551, Apple IIc TRM
+    // App. E's $0F; [C] the //c ROM 0). Both edges, by the peer and by the
+    // cable; and nothing with DTR off.
+    for (const uint8_t command : {0x0B, 0x0F, 0x02}) {
+        const bool dtr = command & 1;
+        SuperSerialCard port(2);
+        port.setBuiltInPort(true);
+        port.deviceSelectWrite(kCommandAddr, command);
+        port.onTransportConnected();
+        assert(((port.irqState() & 0x03) != 0) == dtr && "//c port: a carrier edge follows DTR");
+        (void)port.deviceSelectRead(kStatusAddr);
+        assert((port.irqState() & 0x03) == 0 && "the status read acknowledges it");
+        port.onTransportDisconnected();
+        assert(((port.irqState() & 0x03) != 0) == dtr);
+        (void)port.deviceSelectRead(kStatusAddr);
+        port.setCable(SuperSerialCard::Cable::NullModem);
+        (void)port.deviceSelectRead(kStatusAddr);
+        port.setCable(SuperSerialCard::Cable::PrinterOffline);     // DCD drops
+        assert(((port.irqState() & 0x01) != 0) == dtr && "//c port: a cable edge follows DTR");
     }
     {
         SuperSerialCard ssc(2);

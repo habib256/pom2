@@ -22,6 +22,43 @@ SfxEditor::SfxEditor(ISfxHost* host) : host_(host) {
     nameBuf_[sizeof(nameBuf_) - 1] = '\0';
     bank_ = parseSfxAsm(kSfxBank);   // the built-in catalogue
     if (!bank_.empty()) loadFromBank(0);
+    else markClean();
+}
+
+void SfxEditor::markClean() {
+    cleanName_ = model_.name();
+    cleanSteps_ = model_.steps();
+}
+
+void SfxEditor::chooseBankCue(int index) {
+    if (index < 0 || index >= static_cast<int>(bank_.size())) return;
+    if (modified()) pendingCue_ = index;     // renderReplacePrompt asks
+    else takeBankCue(index);
+}
+
+void SfxEditor::takeBankCue(int index) {
+    loadFromBank(index);
+    if (host_) host_->previewSfx(model_.steps());   // audition on click
+}
+
+// There is no undo here and the editor holds one sound: a click in the bank
+// used to replace unsaved work without a word.
+void SfxEditor::renderReplacePrompt() {
+    static const char* const kTitle = "Replace your sound?##sfxbeep";
+    if (pendingCue_ < 0) return;
+    if (!ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
+    if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::Text("\"%s\" has changes that were not exported.", model_.name().c_str());
+    ImGui::Text("Loading \"%s\" from the bank replaces them.",
+                bank_[static_cast<std::size_t>(pendingCue_)].name.c_str());
+    if (ImGui::Button("Replace")) {
+        takeBankCue(pendingCue_);
+        pendingCue_ = -1;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Keep my changes") || ImGui::IsKeyPressed(ImGuiKey_Escape)) pendingCue_ = -1;
+    if (pendingCue_ < 0) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 // Copy one built-in bank cue into the working model.
@@ -35,6 +72,7 @@ void SfxEditor::loadFromBank(int index) {
     selected_ = model_.empty() ? -1 : 0;
     std::strncpy(nameBuf_, b.name.c_str(), sizeof(nameBuf_) - 1);
     nameBuf_[sizeof(nameBuf_) - 1] = '\0';
+    markClean();
 }
 
 void SfxEditor::render() {
@@ -53,6 +91,7 @@ void SfxEditor::render() {
         ImGui::TextUnformatted(status_.c_str());
     }
     renderExportPrompt();
+    renderReplacePrompt();
 }
 
 void SfxEditor::renderToolbar() {
@@ -88,8 +127,7 @@ void SfxEditor::renderBank() {
         for (int i = 0; i < static_cast<int>(bank_.size()); ++i) {
             const bool sel = (i == bankSel_);
             if (ImGui::Selectable(bank_[i].name.c_str(), sel)) {
-                loadFromBank(i);
-                if (host_) host_->previewSfx(model_.steps());   // audition on click
+                chooseBankCue(i);
             }
         }
         ImGui::EndListBox();
@@ -209,8 +247,12 @@ void SfxEditor::doExport() {
 void SfxEditor::writeExport(const std::string& path) {
     const std::string text = formatSfxAsm(model_);
     std::error_code ec;   // whole or not at all: the file there may be a good one
-    status_ = pom2::writeFileAtomic(pom2::fsPath(path), text.data(), text.size(), ec)
-        ? "Exported " + path : "Could not write " + path + ": " + ec.message();
+    if (pom2::writeFileAtomic(pom2::fsPath(path), text.data(), text.size(), ec)) {
+        status_ = "Exported " + path;
+        markClean();
+    } else {
+        status_ = "Could not write " + path + ": " + ec.message();
+    }
 }
 
 void SfxEditor::renderExportPrompt() {

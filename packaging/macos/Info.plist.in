@@ -31,12 +31,14 @@
     <string>POM2 listens to an audio input only when you start the ADTPro Server on the cassette ports, to receive what a real Apple II sends from its cassette output.</string>
 
     <!-- Disk images open with POM2 from Finder. The Apple II formats have no
-         registered UTIs, so they are declared by extension. -->
+         registered UTIs, so they are declared by extension. Editor, not
+         Viewer: POM2 writes what the Apple II writes into the image it
+         opened. Alternate: it never takes a file type from another program. -->
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
             <key>CFBundleTypeName</key>     <string>Apple II disk image</string>
-            <key>CFBundleTypeRole</key>     <string>Viewer</string>
+            <key>CFBundleTypeRole</key>     <string>Editor</string>
             <key>LSHandlerRank</key>        <string>Alternate</string>
             <key>CFBundleTypeExtensions</key>
             <array>

@@ -287,12 +287,12 @@ public:
 
     /// The cable's modem-control lines. By default the TCP peer IS the
     /// carrier: a connect/disconnect toggles DCD and DSR and, with DTR
-    /// asserted **and IRD clear**, raises the 6551's DCD/DSR interrupt — a
-    /// terminal program sees NO CARRIER when the far end hangs up. [B] WDC
-    /// W65C51N p. 13: the edge interrupts "unless bit 1 of the Command
-    /// Register (IRD) is set to a 1", so a polling driver at `$0B` is never
-    /// interrupted. [B] Synertek's SY6551 and [D] MAME need DTR alone: an
-    /// open choice, see `connectionEdgeSourcesLocked`. A
+    /// asserted, raises the 6551's DCD/DSR interrupt — a terminal program
+    /// sees NO CARRIER when the far end hangs up. On a //c's built-in port
+    /// DTR alone is enough; a slot's card also needs IRD clear, so there a
+    /// polling driver at `$0B` is never interrupted
+    /// (`lineEdgeInterruptsLocked`; sources at
+    /// `connectionEdgeSourcesLocked`). A
     /// null-modem or USB-serial cable has those pins strapped active (or
     /// not wired), so a VDrive / VSDrive host going away is only silence:
     /// the driver's read times out and reports an I/O error. With the
@@ -610,6 +610,11 @@ private:
     /// The IRQ sources a connection edge raises (onConnectionEdge), as a
     /// mask, `bufferMtx` held — shared with the session capture's unplug.
     uint8_t connectionEdgeSourcesLocked(bool nowConnected) const;
+    /// May a DCD or DSR edge interrupt now? A //c's port: DTR asserted is
+    /// enough. A slot's card: IRD clear as well. The sources, and why the two
+    /// differ, are at `connectionEdgeSourcesLocked`. Caller holds `bufferMtx`.
+    bool lineEdgeInterruptsLocked() const
+    { return builtInPort_ ? dtrAsserted_ : rxIrqEnable_; }
     int slot;
     std::array<uint8_t, 256> rom{};
     std::array<uint8_t, kFirmwareBytes> firmware_{};
@@ -868,8 +873,7 @@ private:
     /// `inputLines()` with `bufferMtx` already held.
     InputLines inputLinesLocked() const;
     /// The 6551-side consequences of the handshake inputs moving: a DCD/DSR
-    /// edge interrupts (DTR asserted, IRD clear: the WDC/Rockwell reading,
-    /// `connectionEdgeSourcesLocked`), CTS returning releases a
+    /// edge interrupts (`lineEdgeInterruptsLocked`), CTS returning releases a
     /// parked TDR byte. Caller holds `bufferMtx`.
     void applyInputLineChangeLocked(InputLines before, InputLines after);
     /// Put one byte on the line: TX ring, recent-bytes tail, printer spool,

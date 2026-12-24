@@ -149,16 +149,4 @@ as AppleWin issue #700 measured on hardware. One point remains, the second below
 
 ## MEMORY-001 — Saturn 128K LC
 
-**Priority:** ✅ · **State:** Done 2026-10-31 (`f7bcc8fb`) — catalog key
-`saturn`, `SaturnCard.h/.cpp`, pinned by `saturn_card`; see
-[DEV § Saturn 128K](../../DEV.md#saturn-128k-saturncard). Removed from the
-active task index on 2026-11-13; the original entry is kept below.
-
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1052). Original dates and estimates are retained below.
-
-- 🧊 **Saturn 128K LC** (Saturn Systems) — 16 banks ×16 KB on LC
-  `$D000-$FFFF`, switches `$C080-$C08F` slot-relative. MAME refs
-  `bus/a2bus/a2memexp.cpp`. *2-3 d.*
-  Frozen by the scope ruling: it leaves *Parked* only when named software needs it.
+**State:** Done 2026-10-31 (`f7bcc8fb`) → [DEV § Saturn 128K](../../DEV.md#saturn-128k-saturncard).

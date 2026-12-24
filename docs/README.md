@@ -23,6 +23,10 @@ that the current candidate has repeated those runs.
 | Desktop loopback HTTP routes, limits and examples | [AI control server](../DEV.md#ai-control-server-aicontrolserver) |
 | Installed C++ facade and consumer recipe | [SDK](SDK.md) |
 | Profiling and optimization methodology | [Performance](PERFORMANCE.md) |
+| The project's rules, with their reasons | [Conventions](conventions.md) ([in short](../CLAUDE.md)) |
+| Which files own which subsystem | [Subsystem map](subsystem-map.md) |
+| Memory map, profiles, default slots, resets, keys, CLI | [Machine reference](machine-reference.md) |
+| Calibration disks for a real machine and its monitor | [//e](calibration_disk.md), [//c](calibration_disk_iic.md) |
 | Internal architecture and implementation contracts | [Developer reference](../DEV.md) |
 | Presenting POM2: places, claims, ready-to-use texts | [Making POM2 known](outreach.md) |
 
@@ -82,7 +86,7 @@ DEV/domain entries distinguish completed work, bounded research and proposals.
 - [Host-folder instructions](../prodos_folder/README.txt), [Floppy Emu folder](../floppyemu/README.txt)
   and [mechanical sound samples](../roms/floppy_samples/README.txt).
 - [Contributing](../CONTRIBUTING.md), [security policy](../SECURITY.md),
-  [third-party notices](../THIRD-PARTY.md) and [implementation index](../CLAUDE.md).
+  [third-party notices](../THIRD-PARTY.md) and [build, versions and packages](distribution.md).
 - [Release notes](releases/README.md) describe tagged packages;
   [archived documents](archive/README.md) preserve earlier evidence.
   [CHANGELOG](../CHANGELOG.md) records implemented changes.
