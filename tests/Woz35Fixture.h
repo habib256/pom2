@@ -32,6 +32,7 @@
 #ifndef POM2_TESTS_WOZ35FIXTURE_H
 #define POM2_TESTS_WOZ35FIXTURE_H
 
+#include "TestTempPath.h"
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -196,7 +197,7 @@ inline std::vector<uint8_t> buildWoz(const std::vector<std::vector<uint8_t>>& tr
 inline std::filesystem::path writeTemp(const char* name, const std::vector<uint8_t>& bytes)
 {
     const std::filesystem::path p =
-        std::filesystem::temp_directory_path() / name;
+        pom2test::tempDir() / name;
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(bytes.data()),
             std::streamsize(bytes.size()));

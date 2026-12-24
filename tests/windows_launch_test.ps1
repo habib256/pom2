@@ -335,7 +335,7 @@ $p.WaitForExit()
 $h = Hdv-Written $hdv; $f = Nib-Written $nib
 Write-Host "disks: hard disk saved: $h, floppy saved: $f, answered in $ms ms"
 if (-not $h -or -not $f) { Fail-Disks 'disks: the guest writes were not in the files when WM_ENDSESSION returned' }
-if ((Copies 'data').Count -or (Copies 'floppy').Count) { Fail-Disks 'disks: a rescue copy was made of a disk that was saved' }
+if (@(Copies 'data').Count -or @(Copies 'floppy').Count) { Fail-Disks 'disks: a rescue copy was made of a disk that was saved' }
 
 # 4b. Both files held open by another program (no delete sharing): neither can
 # be replaced. The files stay as they were, a copy of each holds the writes.
@@ -348,7 +348,7 @@ try {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
     $p.WaitForExit()
 } finally { $held | ForEach-Object { $_.Dispose() } }
-$ch = Copies 'data'; $cf = Copies 'floppy'
+$ch = @(Copies 'data'); $cf = @(Copies 'floppy')   # a function's array of one comes back bare
 Write-Host "disks held: copies $(($ch + $cf | ForEach-Object Name) -join ', '), answered in $ms ms"
 if ((Hdv-Written $hdv) -or (Nib-Written $nib)) { Fail-Disks 'disks held: the files were written: the case tests nothing' }
 if ($ch.Count -ne 1 -or $cf.Count -ne 1) { Fail-Disks 'disks held: not one rescue copy of each disk' }

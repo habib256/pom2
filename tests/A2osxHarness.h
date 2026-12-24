@@ -25,6 +25,7 @@
 #ifndef POM2_TESTS_A2OSX_HARNESS_H
 #define POM2_TESTS_A2OSX_HARNESS_H
 
+#include "TestTempPath.h"
 #include "ClockCard.h"
 #include "DiskIICard.h"
 #include "IIcExternalSmartPort.h"
@@ -97,7 +98,7 @@ public:
         const std::string disk = image.empty()
             ? pom2::findResource("disks_3.5/A2osX-0.95-STABLE.800.po") : image;
         if (rom.empty() || disk.empty()) return;
-        copy_ = std::filesystem::temp_directory_path() / scratchName;
+        copy_ = pom2test::tempDir() / scratchName;
         std::error_code ec;
         std::filesystem::copy_file(disk, copy_, std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) return;

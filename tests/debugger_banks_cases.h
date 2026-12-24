@@ -1,5 +1,6 @@
 // Bank-aware debugger integration cases, included by debugger_test.cpp.
 #pragma once
+#include "TestTempPath.h"
 #include "DebuggerSourceMap.h"
 #include "DebuggerPatch.h"
 #include <chrono>
@@ -493,7 +494,7 @@ static void testBankSourceMap()
 static void testBankRomAndExplicitStep()
 {
     using B=pom2::DebugBank; using D=pom2::Debugger;
-    const auto path=std::filesystem::temp_directory_path()/
+    const auto path=pom2test::tempDir()/
         ("pom2-debug-rom-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".rom");
     std::vector<uint8_t> bytes(32768,0xEA);
     bytes[0x3BC0]=0; bytes[0x3BBF]=3; // plain //c

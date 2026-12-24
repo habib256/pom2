@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "TestTempPath.h"
 #include "Ay3_8910.h"
 #include "ClockCard.h"
 #include "EmulationController.h"
@@ -128,7 +129,7 @@ struct Workspace {
     Workspace()
     {
         std::error_code ec;
-        dir = fs::temp_directory_path(ec) /
+        dir = pom2test::tempDir() /
               ("pom2-session-catalog-" + std::to_string(static_cast<long>(POM2_CATALOG_GETPID())));
         fs::remove_all(dir, ec);
         fs::create_directories(dir / "roms", ec);
