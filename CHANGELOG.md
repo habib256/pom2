@@ -12,6 +12,14 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Windows: signing out or shutting down saves like a quit
+
+- **The end of a Windows session killed POM2 before its quit saves.** GLFW
+  answers neither of the two messages, so settings, window layout, recordings
+  and a disk write under a second old were lost. They are now written inside
+  `WM_ENDSESSION`, media and settings first (`SessionEndHost.h`,
+  `MainWindow::saveForSessionEnd`). Pinned by `tests/windows_launch_test.ps1`.
+
 ## 2026-12-24 — CLAUDE.md is short again
 
 - **From 120 KB to 8 KB.** It is loaded at every session and had grown into a

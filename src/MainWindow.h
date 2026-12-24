@@ -341,6 +341,13 @@ public:
     /// flushed under the lock in `~MainWindow` moments earlier, and quitting
     /// used to flush twice — once locked, once not.
     void persistSession(bool flushMedia = true, bool publishSettings = true);
+    /// The quit's saves, inside Windows' WM_ENDSESSION (SessionEndHost.h): the
+    /// process may be killed as soon as it returns. Media and settings first.
+    /// Destroys nothing; the destructor may still follow. Draw no frame after it.
+    void saveForSessionEnd();
+    /// The rest of them, slower or less precious: audio, MIDI, the printer.
+    void saveTakesForSessionEnd();
+    bool savedForSessionEnd() const { return savedForSessionEnd_; }
     void restoreConfigProfileSpeed();
     void noteCliSpeedOverride(int budget) { cliSpeedBudget_ = budget; }   ///< persistSession has why
     void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
@@ -1514,6 +1521,7 @@ private:
     int  cliSpeedBudget_ = 0;           ///< noteCliSpeedOverride; 0 = none
     // Desktop shutdown while the window and its GL context still exist.
     void stopMachineForShutdown();
+    bool savedForSessionEnd_ = false;   ///< saveForSessionEnd ran
     void releaseToolTextures();
     void releaseWindowTextures();
 

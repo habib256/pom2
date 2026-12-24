@@ -17722,6 +17722,17 @@ gone, and each checks the drawn frame, title bar included. The screenshots are t
 artifact `windows-launch-shots`. It proves nothing about a vendor's graphics
 driver or about sound.
 
+**The end of a Windows session** (`SessionEndHost.{h,cpp}`). GLFW 3.4 handles
+neither `WM_QUERYENDSESSION` nor `WM_ENDSESSION`, and the process may be killed
+as soon as the second returns, so the quit saves run INSIDE it:
+`MainWindow::saveForSessionEnd` (machine stopped, media, window geometry,
+settings), the ImGui layout, then the recordings and the printer's last page
+(`saveAtSessionEnd`, `main.cpp`). They are the functions of the ordinary quit;
+nothing is destroyed, no frame is drawn after them, and a process left alive
+closes normally. The same script sends both messages and reads `state.cfg` when
+the second returns. Not covered: a real sign-out, and an image whose last save
+fails there (the rescue copy is made by the ordinary quit only).
+
 ### Theme + UI scaling (`Pom2Theme`)
 
 `Pom2Theme.{h,cpp}` owns the whole ImGui look: colour palette, widget

@@ -359,7 +359,7 @@ MainWindow::~MainWindow()
     std::string error;
     if (!flushSlotMedia(error))
         pom2::log().error("Disk", "save-on-shutdown failed: " + error);
-    finishPrinterAtQuit();
+    if (!savedForSessionEnd_) finishPrinterAtQuit();   // else done, and the printer detached
 
     // Stopping the CPU leaves the audio callback running. Detach its raw
     // pointers before any source owned by the window can be destroyed.

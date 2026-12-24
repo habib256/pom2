@@ -133,6 +133,7 @@ Detail lives in `DEV.md`. This map is the index — file pair + one-line note + 
 | Thread exception barrier (every long-lived thread) | `ThreadGuard.h` | [§ Threading](../DEV.md#thread-exception-barrier-threadguardh) |
 | System profiles | `SystemProfile.h/.cpp` | [§ Profiles](../DEV.md#profile-switching-internals) |
 | CLI | `CliDispatcher.h/.cpp` | [§ CLI](../DEV.md#cli-clidispatcher) |
+| End of a Windows session: the quit saves run inside `WM_ENDSESSION` | `SessionEndHost.*`, `MainWindow_Shutdown.cpp` | [§ First launch on Windows](../DEV.md#first-launch-on-windows-hostconsole-windows_launch_testps1) |
 | Windows start: no console window over POM2, a dialog when OpenGL is missing (`tests/windows_launch_test.ps1` opens the real window in CI and release) | `HostConsole.h/.cpp`, `.github/actions/windows-launch-test/` | [§ First launch on Windows](../DEV.md#first-launch-on-windows-hostconsole-windows_launch_testps1) |
 | Host open-file events (macOS Finder double-click / Dock drop → `onFileDrop`; GLFW's delegate has no `application:openFiles:`) | `HostOpenFiles.h/.cpp`, `HostOpenFiles_mac.mm` | — |
 | WebAssembly build (per-drive `?sNdM=` links + Copy link, WASM-004: `wasm/setup_link.js`; `?embed=1` + `postMessage`, WASM-005; Chrome smoke `tools/wasm_links_smoke.mjs`) | `build_wasm.sh`, `wasm/shell.html`, `wasm/setup_link.js` | [§ WASM](../DEV.md#webassembly-browser-build) |

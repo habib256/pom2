@@ -20,6 +20,7 @@
 #include "EmulationController.h"
 #include "HgrPaintEditor.h"
 #include "HgrSpriteEditor.h"
+#include "Logger.h"
 #include "PageMonitorView.h"
 #include "ToolGraphics.h"
 #include "ProgramLoad.h"
@@ -30,6 +31,8 @@
 #include "memoryheatmap/MemoryHeatmap_ImGui.h"
 #include "screeninspector/ScreenInspector_ImGui.h"
 #include "textpaint/TextEditor.h"
+
+#include <string>
 
 void MainWindow::stopMachineForShutdown()
 {
@@ -43,6 +46,26 @@ void MainWindow::stopMachineForShutdown()
     controller->stop();
     memHeatmap_->detach(*controller);   // Memory and the debugger point into it
     debuggerPanel->detachTrace(*controller);   // so does the debugger's trace
+}
+
+void MainWindow::saveForSessionEnd()
+{
+    savedForSessionEnd_ = true;
+    stopMachineForShutdown();
+    std::string error;
+    if (!flushSlotMedia(error))
+        pom2::log().error("Disk", "save at the end of the session failed: " + error);
+    controller->drainDeferredWriteBacks();
+    captureWindowGeometryNow();
+    persistSession(/*flushMedia=*/false);
+    pom2::log().info("Session", "disks and settings saved: the Windows session is ending");
+}
+
+void MainWindow::saveTakesForSessionEnd()
+{
+    saveAudioTakesAtQuit();
+    saveMidiTakeAtQuit();
+    finishPrinterAtQuit();
 }
 
 // main() destroys MainWindow while the GL context is still current.
