@@ -80,7 +80,7 @@ namespace {
 // [B] IWM spec rev 19 p. 8 (page image): the enable "will be held low for
 // 2^23 +-100 FCLK periods (about 1 second) after the LMotor-On state bit is
 // reset to zero"; "If the latch mode bit is set the timer is not guaranteed
-// to count up to 2^23" ([F] POM2 counts 2^23 in latch mode too).
+// to count up to 2^23" — kLatchDisableDelayCycles.
 // [D] MAME `iwm.cpp:238 @ mame0289`: 1 << 23 = 8388608 ticks of the IWM's CLOCK —
 // which on //c-class machines is the 7 MHz bus clock (`A2BUS_7M_CLOCK`,
 // MAME apple2e.cpp IWM instantiation), NOT the CPU clock. 8388608 / 7 M
@@ -90,6 +90,16 @@ namespace {
 // CPU clock, which POM2's own ÷7 window scaling elsewhere contradicts).
 constexpr uint64_t kDriveDisableDelayCycles =
     (8388608ull * POM2_CPU_CLOCK_HZ) / (7159090ull);
+
+// The same timer with the latch mode bit (mode bit 0) set. [B] US patent
+// 4,742,448 (Sander, Bailey; the IWM's designers), col. 6 (page image): "until
+// a one second timer has elapsed (if LATCH is reset or until a one-half
+// millisecond timer has elapsed if LATCH is set)". One source, no count: the
+// spec only says the long count is not guaranteed. [F] The exact length (2^12
+// FCLK would be 0.572 ms). Settled by: status bit 5 polled on a real IWM in
+// mode $01 after the motor latch is cleared. [D] MAME iwm.cpp:235-239 @
+// mame0289 counts 2^23 whatever the latch bit.
+constexpr uint64_t kLatchDisableDelayCycles = POM2_CPU_CLOCK_HZ / 2000ull;
 
 // One platter revolution at 300 RPM (5.25") expressed in IWM ticks. The
 // 3.5" zones are all faster (394-590 RPM), so this is the longest single
@@ -464,6 +474,43 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             // (`Sony35Drive::monW`).
             notifyMonW(false);
         }
+    } else if (active_ == MODE_ACTIVE) {
+        flushWrite();
+        if (mode_ & 0x04) {
+            // Timer mode: drop immediately to idle (MAME line
+            // 226-234). `m_floppy->mon_w(true)` is fired here.
+            writeClockStop();
+            active_   = MODE_IDLE;
+            rw_       = MODE_IDLE;
+            rwState_  = S_IDLE;
+            status_  &= ~0x20;
+            whd_     &= ~0x40;
+            notifyMonW(true);
+        } else {
+            // Normal mode: 1 emulated-second drive-disable delay.
+            // MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
+            // `cycles_to_time(8388608)` and fires `m_devsel_cb`
+            // with the current drive number BEFORE the timer
+            // fires (so the host hub can pre-emptively recalc the
+            // active device while the motor coasts to a stop).
+            // POM2 records a deadline; `sync()` checks it on
+            // entry and runs the drain when reached. The drive-
+            // disable fire of `m_floppy->mon_w(true)` happens
+            // when the timer expires (see sync()), NOT here.
+            fireDevsel(static_cast<uint8_t>(
+                (control_ & 0x20) ? 2 : 1));
+            active_         = MODE_DELAY;
+            delayDeadline_  = now_ + ((mode_ & 0x01) ? kLatchDisableDelayCycles
+                                                     : kDriveDisableDelayCycles);   // stock time
+        }
+    }
+
+    // Read or write follows L7 for as long as the enable is low, the timer's
+    // run-out included. [B] IWM spec rev 19 p. 7 (page image): "The combination
+    // of L7 and Motor-On and /underrun enables /WRREQ low"; p. 8: Motor-On is
+    // "either /ENBL1 or /ENBL2 being low". [D] MAME iwm.cpp:190-241 @ mame0289
+    // looks at L7 only while the motor latch is set.
+    if (active_ != MODE_IDLE) {
         if ((control_ & 0x80) == 0x00) {
             // Q7 = 0 → read mode
             if (rw_ != MODE_READ) {
@@ -507,36 +554,6 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
                         (static_cast<int64_t>(fluxWriteStart_) * 2) /
                             POM2_IWM_TICKS_PER_CPU_CYCLE);
                 }
-            }
-        }
-    } else {
-        if (active_ == MODE_ACTIVE) {
-            flushWrite();
-            if (mode_ & 0x04) {
-                // Timer mode: drop immediately to idle (MAME line
-                // 226-234). `m_floppy->mon_w(true)` is fired here.
-                writeClockStop();
-                active_   = MODE_IDLE;
-                rw_       = MODE_IDLE;
-                rwState_  = S_IDLE;
-                status_  &= ~0x20;
-                whd_     &= ~0x40;
-                notifyMonW(true);
-            } else {
-                // Normal mode: 1 emulated-second drive-disable delay.
-                // MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
-                // `cycles_to_time(8388608)` and fires `m_devsel_cb`
-                // with the current drive number BEFORE the timer
-                // fires (so the host hub can pre-emptively recalc the
-                // active device while the motor coasts to a stop).
-                // POM2 records a deadline; `sync()` checks it on
-                // entry and runs the drain when reached. The drive-
-                // disable fire of `m_floppy->mon_w(true)` happens
-                // when the timer expires (see sync()), NOT here.
-                fireDevsel(static_cast<uint8_t>(
-                    (control_ & 0x20) ? 2 : 1));
-                active_         = MODE_DELAY;
-                delayDeadline_  = now_ + kDriveDisableDelayCycles;   // stock time
             }
         }
     }
@@ -597,25 +614,30 @@ void IWMDevice::dataW(uint8_t data)
     //      SW_WINDOW_LOAD, but a CPU write that lands between two cells
     //      should be seen by the next bit-out without an extra round
     //      trip — MAME parity).
-    //   3. If "latched handshake" mode is selected (mode bit 0 = 1),
-    //      clear WHD bit 7 to signal "data loaded". When that mode bit
-    //      is 0, the IWM does NOT auto-clear the handshake — the CPU is
-    //      expected to use a different write-pacing protocol. (This is
-    //      the gate POM2 originally got wrong: it cleared whd bit 7 on
-    //      every sync+write data_w regardless of mode bit 0, which
-    //      ignored the mode register entirely.)
+    //   3. Clear WHD bit 7, "data loaded", in asynchronous mode (bit 1)
+    //      whatever the latch bit says. [B] Apple (B. Bailey), IWM operation
+    //      notes, 29 Nov 1983, sheet 2 (page image): "The handshake bit is
+    //      set by the end of the parallel load and reset by the write data
+    //      command"; US 4,742,448 col. 10: the same, no latch condition.
+    //      [D] MAME iwm.cpp:311-318 @ mame0289 tests the latch bit, so a mode
+    //      $0E or $0A write underruns there at its first load. [F] The bit
+    //      in SYNCHRONOUS mode, where nothing documents it: cleared with the
+    //      latch bit only, as MAME. Settled by: the register read back on a
+    //      real IWM after a synchronous store.
     // [B] Apple, "IWM: Some Undocumented Features" (1984-04-10) p. 1 (page
     // image): in asynchronous writes, "for 9 FCLK periods after the shift
     // register load, writes to the write latch are disabled", so a store
     // whose false read loaded the latch can be lost. Not modelled: every
     // store is taken. [F] What starts the 9 periods in that case: the text
     // allows two readings. Settled by: two stores a few cycles apart on a
-    // real IWM, read back.
+    // real IWM, read back. [B] Bailey, 29 Nov 1983, sheet 2 (page image): the
+    // first load ends "Eight +/- 1/2 FCLOCKS after set L7", so an indexed
+    // store's false read starts it and the store 7 FCLK later falls inside.
     data_ = data;
     if (isSync() && rw_ == MODE_WRITE) {
         wsh_ = data;
     }
-    if (mode_ & 0x01) {
+    if (mode_ & 0x03) {
         whd_ &= 0x7F;
         writeDataLoaded_ = true;
     }
@@ -686,9 +708,11 @@ uint64_t IWMDevice::windowSize() const
 uint64_t IWMDevice::readRegisterUpdateDelay() const
 {
     // MAME `iwm.cpp:363-366 @ mame0289`: 4 IWM ticks when mode bit 3 is set, 8
-    // otherwise. Both used to be rounded up into 1 and 2 CPU cycles, which
-    // is a 14 % and a 75 % error on a sub-cycle delay; in ticks they are
-    // simply themselves.
+    // otherwise. [B] Bailey, 29 Nov 1983, sheet 1 (page image): once the MSB
+    // is in, the register "will not re-load for 2 data shifts + 4 FCLOCKS (8
+    // FCLOCKS in slow mode)", and shifting begins "when it is fed a 1", so
+    // leading zeros prolong the hold. IWM spec rev 19 p. 3 (page image): two
+    // bit times plus four CLK periods.
     return (mode_ & 0x08) ? 4 : 8;
 }
 
@@ -934,14 +958,18 @@ void IWMDevice::sync(uint64_t nowCycles)
         }
 
         case MODE_WRITE: {
-            // Seven CLK periods in ticks (one tick is one FCLK): 7 in fast
-            // mode, 14 in slow, where CLK is FCLK / 2. [B] IWM spec rev 19
-            // p. 2 gives them for the FIRST asynchronous load. [F] The two
-            // companions below (the load to its first flux, a byte's end to
-            // the next load) are inferred: MAME's 7 is the same number at all
-            // three places, and a slow IWM is taken as the fast one clocked at
-            // half the rate. Settled by: a scope capture of WRDATA in slow mode.
-            const uint64_t clk7 = (mode_ & 0x08) ? 7 : 14;
+            // Asynchronous cadence, in half cells: the first load, its first
+            // flux one half cell later, and each next byte loaded as the last
+            // cell of the one before ends, so the cells run on evenly.
+            // [B] Bailey, 29 Nov 1983, sheet 2 (page image): "Eight +/- 1/2
+            // FCLOCKS after set L7 the parallel load ends. After 8 more
+            // FCLOCKS the MSB ... will cause the WRDATA output to toggle";
+            // each later load ends 8 cells after the last. US 4,742,448 col. 9
+            // says the same in CLK. [A] A real Liron in mode $07: the first
+            // WRDATA edge 3.95 us after /WRREQ falls, 28 FCLK, 14 CLK
+            // (robertrico/a2m2053_controller @ 9eb1d0f,
+            // docs/captures/m6/2026-10-12_pr5_packet-start_20us.png). [D] MAME
+            // iwm.cpp:483 @ mame0289 has the first flux after half of that.
             while (nextSync > lastSync_) {
                 if (nextSync < nextStateChange_ || !(whd_ & 0x40)) {
                     lastSync_ = nextSync;
@@ -961,16 +989,17 @@ void IWMDevice::sync(uint64_t nowCycles)
                             // fast mode the CLK clock is equivalent to the
                             // clock input on FCLK. In slow mode CLK is
                             // equivalent to the clock input on FCLK divided by
-                            // two" — 7 ticks fast, 14 slow (a tick is one
-                            // FCLK). [D] MAME iwm.cpp:483 @ mame0289 uses 7 in
-                            // every mode. Every Sony write runs in fast mode
+                            // two". Bailey and the patent say about eight:
+                            // half a cell is 7 or 8 CLK and fits the scope
+                            // capture above. [D] MAME iwm.cpp:483 @ mame0289
+                            // uses 7 FCLK in every mode. Every Sony write runs in fast mode
                             // ($0F on the //c Plus, $1F on the UniDisk); the
                             // one slow async mode in use, the UniDisk's bus
                             // mode $17, has its bytes served by the protocol
                             // layer. Pinned by `iwm_device` (async load).
                             rwState_         = SW_WINDOW_LOAD;
                             rwBitCount_      = 8;
-                            nextStateChange_ = lastSync_ + clk7;
+                            nextStateChange_ = lastSync_ + halfWindowSize();
                         } else {
                             wsh_             = data_;
                             rwState_         = SW_WINDOW_MIDDLE;
@@ -1019,13 +1048,9 @@ void IWMDevice::sync(uint64_t nowCycles)
                                 else if (gcrFieldBytes_ >= 0 && gcrFieldBytes_ < 708)
                                     ++gcrFieldBytes_;
                             }
-                            // MAME `half_window_size() - 7`, both terms in IWM
-                            // ticks — which is now the unit, so the constant is
-                            // MAME's again. (Under the old CPU-cycle clock
-                            // halfWindowSize() was 1 or 2 and this underflowed
-                            // in uint64_t until the 7 was scaled to 1 as well.)
-                            // Seven CLK, as the load's own wait: 14 ticks slow.
-                            nextStateChange_ = lastSync_ + std::max(halfWindowSize(), clk7) - clk7;
+                            // [D] MAME iwm.cpp:504 @ mame0289 takes 7 off: see
+                            // the cadence note above.
+                            nextStateChange_ = lastSync_ + halfWindowSize();
                         }
                         break;
                     case SW_WINDOW_MIDDLE:
@@ -1047,7 +1072,7 @@ void IWMDevice::sync(uint64_t nowCycles)
                             if (rwBitCount_ == 0) {
                                 rwState_         = SW_WINDOW_LOAD;
                                 rwBitCount_      = 8;
-                                nextStateChange_ = lastSync_ + clk7;
+                                nextStateChange_ = lastSync_;
                             } else {
                                 rwState_         = SW_WINDOW_MIDDLE;
                                 nextStateChange_ = lastSync_ + halfWindowSize();
@@ -1347,6 +1372,20 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     if (hasPhaseTail) {
         phases_          = phasesV;
         writeDataLoaded_ = wdlV != 0;
+    }
+    // Up to 1.3.3 an asynchronous byte's load came 7 ticks after the end of
+    // the byte before it, with the first flux half a cell less 7 ticks after
+    // the load. A load still pending between two bytes is such a blob's: do it
+    // now with its flux where it was due, or that one cell is 7 ticks long.
+    // (The first load of a burst, also pending, is at most half a cell after
+    // the write window opens.) A byte not stored yet keeps its deadline.
+    if (rw_ == MODE_WRITE && rwState_ == SW_WINDOW_LOAD && (mode_ & 0x02) &&
+        !(whd_ & 0x80) && nextStateChange_ > lastSync_ && fluxWriteStart_ != 0 &&
+        nextStateChange_ > fluxWriteStart_ + halfWindowSize()) {
+        wsh_              = data_;
+        whd_             |= 0x80;
+        rwState_          = SW_WINDOW_MIDDLE;
+        nextStateChange_ += halfWindowSize() - 7;
     }
 
     // Re-synchronise the host side. The hub / Sony drives / MIG mirrors

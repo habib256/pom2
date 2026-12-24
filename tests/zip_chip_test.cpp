@@ -634,13 +634,34 @@ int main()
         expect(m.cpuSpeedMultiplier() == 1.0, "STA $C070 slows down for the paddles");
         m.advanceCycles(static_cast<int>(0.006 * 1022727));
         expect(m.cpuSpeedMultiplier() > 3.0, "5 ms later the chip is fast again");
-        // A second event RE-ARMS the window (MAME accel_temp_delay's
-        // timer adjust): a PTRIG 1 ms into a slot window leaves 5 ms.
+        // A shorter window does not end a longer one ([B] IIc Technical
+        // Reference 2nd ed. p. 330 and ZIP.MANUAL, ZipChip.cpp tempDelay):
+        // a PTRIG 1 ms into a slot window leaves it at 52 ms.
         (void)m.memRead(0xC0E0);                    // 52 ms
         m.advanceCycles(static_cast<int>(0.001 * 1022727));
         (void)m.memRead(0xC070);                    // paddles: 5 ms from now
         m.advanceCycles(static_cast<int>(0.006 * 1022727));
-        expect(m.cpuSpeedMultiplier() > 3.0, "the PTRIG event re-armed the window to 5 ms");
+        expect(m.cpuSpeedMultiplier() == 1.0, "a PTRIG event does not end the slot window");
+        {
+            // Saved inside the window, the chip resumes in it and leaves it
+            // at the same cycle.
+            const uint64_t t = m.getCycleCounter();
+            std::vector<uint8_t> blob;
+            zip.appendSnapshotState(blob);
+            pom2::ZipChip resumed;
+            expect(resumed.loadSnapshotState(blob.data(), blob.size()), "the blob loads");
+            resumed.boundRestoredDeadline(t);
+            expect(resumed.delayActive(t) && resumed.speedChangeAt(t) == zip.speedChangeAt(t),
+                   "a state saved inside a window resumes in it");
+        }
+        m.advanceCycles(static_cast<int>(0.044 * 1022727));
+        expect(m.cpuSpeedMultiplier() == 1.0, "51 ms after the slot access: still slow");
+        // ...and an event near the end extends it: PTRIG at 51 ms, 56 ms.
+        (void)m.memRead(0xC070);
+        m.advanceCycles(static_cast<int>(0.003 * 1022727));
+        expect(m.cpuSpeedMultiplier() == 1.0, "a PTRIG near the end carries past it");
+        m.advanceCycles(static_cast<int>(0.003 * 1022727));
+        expect(m.cpuSpeedMultiplier() > 3.0, "then the chip is fast again");
         // A TransWarp DMA-halts the socket CPU: with one running, ITS speed
         // is the machine's, not the product with the Zip's (~14x).
         {

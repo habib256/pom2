@@ -55,6 +55,14 @@ int fetchColumn(uint16_t addr)
     const int off = addr & 0x7F;
     return off < 120 ? off % 40 : 40;
 }
+
+// The same byte as the LAST one a ][ / ][+ scans before column 0 of `line`
+// (hpos 24): $27 for lines 64-127, $4F for 128-191, $7F for 0-63. Its bit 6
+// shows there under a delayed hi-res byte (Apple2Display::hblDot).
+bool lastHblByte(uint16_t addr, uint64_t line)
+{
+    return (addr & 0x7F) == ((line >> 6) * 40 + 127) % 128;
+}
 }  // namespace
 
 void Memory::appendSdkVideoState(std::vector<uint8_t>& out) const
@@ -348,7 +356,8 @@ bool Memory::videoRewindBegin(const std::function<bool(uint16_t, bool)>* cutFilt
             cut = static_cast<uint16_t>(line);
             // Already fetched on this line: the store first shows on the
             // next one. Same column rule as a soft switch (CpuClock.h).
-            if (fetchColumn(w.addr) < static_cast<int>(h) - kVideoAccessColumnOffset)
+            const int column = !iieMode && lastHblByte(w.addr, line) ? -1 : fetchColumn(w.addr);
+            if (column < static_cast<int>(h) - kVideoAccessColumnOffset)
                 ++cut;
         }
         if (rolling) {
@@ -414,6 +423,39 @@ void Memory::videoRewindEnd()
     videoRewindTo(INT_MAX);
     vrActive_ = false;
     vrRollBase_ = -1;
+}
+
+// $C05E / $C05F, and on a //c with IOUDIS on the whole of $C058-$C05F by A0
+// (softSwitchAccess has the sources): AN3, DHIRES, the RGB cards' FIFO clock.
+void Memory::setDhiresSwitch(uint8_t low)
+{
+    const bool an3 = (low & 1) != 0;
+    {
+        std::lock_guard<std::mutex> lk(stateMutex);
+        display.an3 = an3;
+        if (iieMode) display.dhgr = !an3;
+        pushVideoEventLocked(VideoEventKind::An3, an3);
+        if (iieMode) pushVideoEventLocked(VideoEventKind::Dhgr, !an3);
+    }
+    slots.broadcastVideoSwitch(an3 ? 0xC05F : 0xC05E);
+}
+
+// The IOU's GR output at this access: low in TEXT, and in MIXED while V4 and
+// V2 are both set (the four text lines, and part of VBL).
+// [B] "Graphics mode enable", IIc Technical Reference 2nd ed. (text layer).
+// [F] That it drops in MIXED's text lines on a //c is inferred from the //e's
+//     picture; settled by: `LDA $C071` at line 170 of a MIXED screen.
+bool Memory::graphicsLine() const
+{
+    if (display.textMode) return false;
+    if (!display.mixedMode) return true;
+    const uint64_t va = videoAccessCycle();
+    const uint64_t in = va >= vblFrameBase_ ? va - vblFrameBase_ : 0;
+    const int lines   = static_cast<int>(vblFrameCycles_ / 65);
+    if (lines == 0) return true;
+    int v = static_cast<int>(in / 65) % lines;
+    if (v >= 256) v -= lines - 256;       // the counter reloads after 255
+    return (v & 0xA0) != 0xA0;
 }
 
 // ─── //c VBLINT, read inside the instruction ────────────────────────────

@@ -147,8 +147,9 @@ void NoSlotClock::endTransfer()
         const std::tm now = timeFn_();
         // The chip keeps a two-digit year ([B] p. 5-24, Figure 2: register 7,
         // 00-99). POM2 puts it in the HOST's century: a guest that writes 96
-        // in 2026 gets 2096, and reads 96 back. [F] What the chip's leap
-        // rule does with year 00 is not on these pages.
+        // in 2026 gets 2096, and reads 96 back. Year 00 is a leap year, as
+        // 2000 is: [B] Maxim/Dallas DS1216 data sheet, REV 031704, p. 1 (page
+        // image), "Leap-Year Compensation Valid Up to 2100".
         set.tm_year = (now.tm_year / 100) * 100 + fromBcd(byte(7));   // same century
         set.tm_isdst = -1;
         std::tm host = now;   // its tm_isdst as resolved (see addSeconds)

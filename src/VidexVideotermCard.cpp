@@ -105,7 +105,8 @@ void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // /CS grounded, E = DEVICE SELECT inverted — even addresses are the 6845's
     // address register, odd ones its data register. The page latches (4013,
     // D = A2/A3) take the same clock with no R/W term, so a write moves the
-    // bank like a read.
+    // bank like a read. [B] Videoterm manual p. 5-9 (page image) says it too:
+    // by "PEEK" or "POKE", bits 2 and 3 "determine which page will be selected".
     // [D] MAME a2videoterm.cpp:399-411 @ dc524e15 decodes offsets 0 and 1 only;
     // the schematic wins. The v2.4 firmware uses $C0B0/$C0B1 and reads
     // $C0B0/4/8/C, so it cannot tell.
@@ -181,6 +182,10 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
     // (a2videoterm.cpp:473-500 @ dc524e15). What lies outside R1 × R6 rows is black,
     // as outside the display-enable window of a real CRTC.
     std::fill(dst, dst + kPictureWidth * kPictureHeight, dark);
+    // [B] Schematic V8010: DISPEN (6845 pin 18) goes through U22 to gate the
+    // video; Hitachi U70-A (1987) p. 179 (page image): R8 bits 5-4 = 11 stops
+    // it. Both v2.4 ROMs write R8 = 0 ([C] table at +$A1).
+    if (crtc_.displayOff()) return;
 
     const int rasters = crtc_.rasterCount();
     const int cols    = std::min(crtc_.horizDisplayed(), kPictureWidth / kCellWidth);
@@ -204,6 +209,9 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
                 const auto& set = (chr & 0x80) ? charAlt_ : charNormal_;
                 uint8_t data = set[static_cast<std::size_t>(chr & 0x7F) * 16 + glyphRow];
                 uint32_t fg = lit, bg = dark;
+                // [B] Schematic V8010: CURSOR goes through U22 to a 74LS86, an
+                // XOR; manual p. 6-3 (page image): U-1 "allows the cursor to
+                // flash on top of another character".
                 if (i == cursorX) std::swap(fg, bg);
                 // Bits 7..0 then bit 0 once more: `data = (data << 1) |
                 // (data & 1)` shifts the low bit in behind itself.

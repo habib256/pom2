@@ -411,6 +411,13 @@ int glowAfterStep(pom2::CrtEffectStack& fx, float dt, int blackPresents)
 bool checkPersistencePacing(pom2::CrtEffectStack& fx)
 {
     bool ok = true;
+    // The cable's cutoff: an Apple line by its width, a card by its crystal.
+    if (std::fabs(pom2::crtBandwidthCutoff(5.0f, 560, 0.0) - 5.0f / 14.31818f) > 1e-5f ||
+        std::fabs(pom2::crtBandwidthCutoff(5.0f, 280, 0.0) - 5.0f / 7.15909f) > 1e-5f ||
+        std::fabs(pom2::crtBandwidthCutoff(5.0f, 1440, 28.7595e6) - 5.0f / 28.7595f) > 1e-5f) {
+        std::printf("FAIL crtBandwidthCutoff\n");
+        ok = false;
+    }
     const float r = pom2::crtRetention(0.4f, 1.0f / 144.0f, 60.0f);
     if (std::fabs(std::pow(r, 2.4f) - 0.4f) > 1e-4f) {
         std::printf("FAIL crtRetention(0.4, 1/144, 60)^2.4 = %f, not 0.4\n",

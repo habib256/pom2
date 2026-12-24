@@ -379,6 +379,32 @@ void testProgrammedResetPreservesParity()
     std::printf("  ok: programmed reset preserves parity bits\n");
 }
 
+// [B] Synertek SY6551, 1983 Data Book p. 3-184 Fig. 8, and Rockwell R6551 (Jan
+// 1981) p. 3 (page images): a programmed reset leaves status bit 7 unchanged,
+// so a pending line interrupt waits for the status read. [D] MAME
+// mos6551.cpp:316-323 @ mame0289 drops it.
+void testProgrammedResetKeepsLineInterrupt()
+{
+    for (const bool builtIn : {false, true}) {
+        SuperSerialCard ssc(2);
+        ssc.setBuiltInPort(builtIn);
+        ssc.setCable(SuperSerialCard::Cable::NullModem);
+        ssc.deviceSelectWrite(kCommandAddr, 0x09);   // DTR on, IRD clear
+        (void)ssc.deviceSelectRead(kStatusAddr);
+        ssc.advanceCycles(1);
+        assert(!ssc.slotIrqAsserted());
+        ssc.setCable(SuperSerialCard::Cable::PrinterOffline);   // DCD drops
+        ssc.advanceCycles(1);
+        assert(ssc.slotIrqAsserted());
+        ssc.deviceSelectWrite(kStatusAddr, 0x00);    // programmed reset
+        ssc.advanceCycles(1);
+        assert(ssc.slotIrqAsserted() && "still pending after a programmed reset");
+        assert((ssc.deviceSelectRead(kStatusAddr) & 0x80) != 0);
+        assert(!ssc.slotIrqAsserted() && "the status read clears it");
+    }
+    std::printf("  ok: programmed reset leaves a pending DCD/DSR interrupt\n");
+}
+
 void testControlRegBaud()
 {
     SuperSerialCard ssc(2);
@@ -716,7 +742,7 @@ void testStatusReadDcdDsr()
 void testTiedModemLinesSilenceThePeerEdge()
 {
     {
-        // [B] WDC W65C51N datasheet p. 13 (a CMOS part): a DCD/DSR edge interrupts "unless
+        // [B] WDC W65C51N datasheet p. 10 (a CMOS part): a DCD/DSR edge interrupts "unless
         // bit 1 of the Command Register (IRD) is set to a 1 to disable IRQB".
         // Command $09 leaves IRD clear, so the edge DOES interrupt.
         SuperSerialCard ssc(2);
@@ -742,7 +768,7 @@ void testTiedModemLinesSilenceThePeerEdge()
         (void)ssc.deviceSelectRead(kStatusAddr);
         ssc.onTransportDisconnected();
         assert((ssc.irqState() & 0x03) == 0 &&
-               "IRD=1 disables the DCD/DSR interrupt (W65C51N p. 13)");
+               "IRD=1 disables the DCD/DSR interrupt (W65C51N p. 10)");
     }
     // A //c's built-in port: DTR alone ([B] Synertek SY6551, Apple IIc TRM
     // App. E's $0F; [C] the //c ROM 0). Both edges, by the peer and by the
@@ -1516,6 +1542,7 @@ int main()
     testC800LatchFollowsTheManual();
     testOverrunAndRdrClear();
     testProgrammedResetPreservesParity();
+    testProgrammedResetKeepsLineInterrupt();
     testControlRegBaud();
     testRxIrqGatedByCommand();
     testCommandRegWriteClearsPendingRxIrq();

@@ -76,7 +76,9 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 | Deviation | Detail |
 |---|---|
 | Glow / bloom | None in MAME's `apple2video.cpp`. POM2's glow is part of the CRT glass pass (`CrtEffectStack`), on every display mode. |
-| MSB rev-0 mask | Single HGR with AN3 low (`state.dhgr`, 80COL off) masks bit 7 (`bit7Mask=0x7F`) to emulate a rev-0 — `Apple2Display.cpp::renderHiRes`. Same in MAME. |
+| Lo-res borders | Lo-res and double lo-res are flat blocks in modes 1, 2 and 3 (the same as MAME with "Lores artifacts" off, its default). A composite monitor shows a fringe where two colours meet: 7 then 8 gives a violet border, and greys 5 and 10 are told apart by theirs ([B] Sather, *Understanding the Apple IIe* p. 8-28, page image). The OpenEmulator and AppleWin modes show it. |
+| HGR left edge | On a `][` / `][+` a delayed first byte shows bit 6 of the last byte scanned in HBL ([B] Sather, *Understanding the Apple II* pp. 8-21, 8-22, page images; `Apple2Display::hblDot`). MAME starts every line from black. |
+| MSB rev-0 mask | Single HGR with AN3 low (`state.dhgr`, 80COL off) masks bit 7 (`bit7Mask=0x7F`), so it looks as on a rev-0 board ([B] Sather, *Understanding the Apple IIe* p. 8-22 note 5, page image) — `Apple2Display.cpp::renderHiRes`. Same in MAME. |
 | 7M LORES | LORES graphics with AN3 low and 80COL off: the lo-res pattern at HIRES40 speed, undelayed ([B] Sather, *Understanding the Apple IIe* p. 8-22) — `Apple2Display_LoRes7M.cpp`. Same in AppleWin. MAME @ e1479b7a knows the mode but does not draw it: `apple2video.cpp` `lores_update` keeps the 14 MHz words under a `// TODO: lo-res in 7M drawing here`. |
 
 **Tests**: `hgr_render_smoke` (LUT corners, $7F→white, MSB shift),
@@ -96,7 +98,7 @@ better but make 40-col text uglier.
 **POM2 algorithm** ([`Apple2Display.cpp::renderHiRes`](../src/Apple2Display.cpp), `composite_color_mode = 1`):
 identical to `ColorNTSC` except `lutRow = 1`.
 
-**Deviations**: none.
+**Deviations**: those of mode 1 (flat lo-res blocks among them).
 
 **Tests**: no dedicated test — covered by `dhgr_render_smoke`.
 
@@ -120,7 +122,7 @@ palette_idx = rotl4b(nibble | (nibble << 4), absX + is_80_column - 1)
 pixel = kLoResPalette[palette_idx]               // is_80_column = 0 HGR, 1 DHGR
 ```
 
-**Deviations**: none. Literal port of MAME `rotl4(w & 0x0f,
+**Deviations**: lo-res is drawn as flat blocks, as in mode 1. HGR and DHGR: none. Literal port of MAME `rotl4(w & 0x0f,
 x + is_80_column - 1)` (`apple2video.cpp:554-561 @ mame0289`). ⚠️ Fixed 2026-05:
 the old formula (`window >> 3`, rotation `absX`) diverged from MAME on
 ~50 % of interior dots; verified bit-exact against a MAME oracle

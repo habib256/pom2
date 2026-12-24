@@ -785,6 +785,8 @@ void testSdlcReceive()
     assert((scc.peekRr(A, 0) & 0x10) != 0 && "Enter Hunt sets Sync/Hunt");
 
     const uint8_t frame[] = { 0x21, 0x01, 0x81 };
+    // The abort that ends the frame sets it again, once the frame is in: Zilog
+    // 1992 pp. 2-31, 4-27, 5-7 against p. 5-22 (Scc8530Device::pumpRxPending).
     scc.receiveFrame(A, frame, 2);          // a two-byte frame
     assert((scc.peekRr(A, 0) & 0x10) == 0 && "the opening flag clears hunt");
     // Data, then the two FCS bytes (Zilog manual pp. 123-124): four bytes
@@ -795,6 +797,7 @@ void testSdlcReceive()
     assert((scc.peekRr(A, 1) & 0x80) == 0 && "not the end yet");
     assert(scc.dataRead(A) == 0x01);
     const uint8_t fcs1 = scc.dataRead(A);
+    assert((scc.peekRr(A, 0) & 0x10) != 0 && "the frame's abort sets hunt");
     // RR1 describes the EXIT character before it is read: the second FCS
     // byte, with End Of Frame and the no-residue code.
     assert((scc.peekRr(A, 1) & 0x80) != 0 && "End Of Frame, ahead of the read");
@@ -870,6 +873,20 @@ void testSdlcReceive()
     off.receiveFrame(A, one, 1);
     assert(off.rxFifoCount(A) == 0);
     std::printf("  ok: frames need SDLC and an enabled receiver\n");
+
+    // The return to hunt interrupts like the other edge, with WR15 D4 set.
+    DrivenScc edge;
+    writeReg(edge, A, 9, 0x08);
+    writeReg(edge, A, 4, 0x20);
+    writeReg(edge, A, 3, 0xD1);             // enter hunt, before WR15 arms it
+    writeReg(edge, A, 15, 0x10);
+    writeReg(edge, A, 1, 0x01);             // Ext/Status interrupts
+    edge.receiveFrame(A, frame, 2);         // the opening flag: hunt 1 -> 0
+    assert((edge.peekRr(A, 3) & 0x08) != 0);
+    edge.controlWrite(A, 0x10);             // Reset Ext/Status
+    assert((edge.peekRr(A, 3) & 0x08) == 0);
+    (void)edge.dataRead(A);                 // room for the last byte, then the abort
+    assert((edge.peekRr(A, 3) & 0x08) != 0 && "the abort's hunt edge interrupts");
 }
 
 // Bug hunt #8: one bad-FCS frame poisoned a receive-FIFO slot for the rest

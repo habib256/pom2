@@ -88,6 +88,18 @@ constexpr uint16_t kTxEventTxOk    = 0x0100;
 /// DS271F5's BufEvent leaves bits C-D blank. Raising $0200 for a missed
 /// frame told the driver the transmitter had starved.
 constexpr uint16_t kBufEventRxMiss = 0x0400;
+/// [B] DS271F2 §4.4.12-13 pp. 59-60 (page images): SWint-X, bit 6 of BufCFG,
+/// and SWint, bit 6 of BufEvent.
+constexpr uint16_t kBufEventSwInt  = 0x0040;
+/// [B] DS271F2 §4.4.3.1 p. 50 (page image): Skip_1, RESET, ResetRxDMA and
+/// SWint-X are bit 6 of their registers; "Act-Once bits are always read as
+/// clear".
+constexpr uint16_t kActOnceBit     = 0x0040;
+/// [B] DS271F2 p. 107 (page image): TxEvent bit F, 16coll.
+constexpr uint16_t kTxEvent16Coll  = 0x8000;
+/// [B] DS271F2 §4.4.22 p. 67 (page image): TestCTL bits 9 and E.
+constexpr uint16_t kTestCtlEndecLoop = 0x0200;
+constexpr uint16_t kTestCtlFdx       = 0x4000;
 /// Everything above the register-number field, i.e. "is anything pending?".
 constexpr uint16_t kEventBitsMask  = 0xFFC0;
 
@@ -289,10 +301,14 @@ void Cs8900aDevice::reset()
 
     ppWrite16(kPpTxCmd,      0x0009);
 
-    // [B] DS271F5 §4.4.19 p.65: reset $0016, INITD (bit 7) set when
-    // initialisation is done → $0096. [D] MAME cs8900a.cpp:328-330 @ mame0289
-    // also sets bit B, ELpresent ($0896). [F] whether the IET8900 ties ELCS
-    // low. Settled by: a SelfST read on a real Uthernet.
+    // [B] DS271F2 §4.4.19 p. 65: reset $0016, INITD (bit 7) set when
+    // initialisation is done. Bit B, ELpresent, is set too, by inference
+    // from three page images: IET8900 PB1 p. 2 leaves ELCS (pin 2)
+    // unconnected; DS271F2 p. 15 gives that pin a weak pull-up; AN83REV3
+    // p. 32: the chip samples ELCS at reset and, if it is not low, takes
+    // external address decode logic to be present. EEDI is tied to GND, so
+    // EEPROMpresent stays clear. Same value as [D] MAME cs8900a.cpp:328-330
+    // @ mame0289. Not read on a real Uthernet.
     ppWrite16(kPpSeSelfSt,   0x0896);
 
     // The DECODED filter must follow the register, not just be remembered
@@ -386,8 +402,12 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
         *correctMac = true;
         // Even when "individual address" is off, the address may still
         // pass the hash filter, so don't return early unless it's a match
-        // we're configured to take.
-        if (recvMac_ || recvPromiscuous_) return true;
+        // we're configured to take. With IAHashA on, the hash is asked first:
+        // [B] DS271F2 Table 26 p. 89 (page image) gives an individual address
+        // that passes it the hash form (Hashed, IAHash, the table index).
+        // [F] the form when the LAF matches but IAHashA is clear.
+        if ((recvMac_ || recvPromiscuous_) &&
+            (!recvHashFilter_ || (buffer[0] & 0x01) != 0)) return true;
     }
 
     static const uint8_t kBroadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -416,7 +436,7 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
         return recvHashFilter_ || recvPromiscuous_;
     }
 
-    return recvPromiscuous_;
+    return recvPromiscuous_ || (*correctMac && recvMac_);
 }
 
 // ── Frame reception (`cs8900a.cpp:491-618 @ mame0289`) ───────────────────────────
@@ -506,37 +526,45 @@ void Cs8900aDevice::pumpBackend()
         // LineCTL.SerRxON gates the physical receiver. Consume and discard
         // packets seen while it is clear; leaving them in the host backend
         // would replay pre-enable traffic when the guest turns reception on.
-        if (!rxEnabled_) continue;
-
-        // Pre-filter exactly as MAME's recv_start_cb does
-        // (`cs8900a.cpp:1483-1512 @ mame0289`) so rejected traffic never queues.
-        bool hashed = false, correctMac = false, broadcast = false, multicast = false;
-        int  hashIndex = 0;
-        if (!shouldAccept(buf, len, &hashed, &hashIndex,
-                          &correctMac, &broadcast, &multicast)) {
-            ++framesFiltered_;
-            continue;
-        }
-
-        // Out of buffer memory: the chip drops the frame ARRIVING and counts
-        // it. It cannot do anything else — the frames already queued are in
-        // the buffer it has no more of. Dropping the OLDEST (what the entry
-        // cap did) replays packets whose senders timed out minutes ago and
-        // reorders every stream on the link.
-        if (queueBytes_ + static_cast<size_t>(len) > kMaxFrameQueueBytes ||
-            frameQueue_.size() >= kMaxFrameQueue) {
-            noteMissedFrame();
-            continue;
-        }
-        queueBytes_ += static_cast<size_t>(len);
-        // The status bits follow the filter as it stood at arrival
-        // ([B] DS271F5 §4.4.7 p.55: IndividualA, BroadcastA).
-        frameQueue_.push_back({ std::vector<uint8_t>(buf, buf + len),
-                                hashed, hashIndex, correctMac && recvMac_,
-                                broadcast && recvBroadcast_,
-                                multicast,
-                                (ppRead16(kPpCcRxCfg) & 0x0800) != 0 });
+        // ENDECloop disconnects the receiver from the wire as well.
+        if ((ppRead16(kPpCcTestCtl) & kTestCtlEndecLoop) != 0) continue;
+        acceptArrival(buf, len);
     }
+}
+
+// One frame at the decoder: from the wire, or the chip's own (ENDECloop).
+void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
+{
+    if (!rxEnabled_) return;
+
+    // Pre-filter exactly as MAME's recv_start_cb does
+    // (`cs8900a.cpp:1483-1512 @ mame0289`) so rejected traffic never queues.
+    bool hashed = false, correctMac = false, broadcast = false, multicast = false;
+    int  hashIndex = 0;
+    if (!shouldAccept(buf, len, &hashed, &hashIndex,
+                      &correctMac, &broadcast, &multicast)) {
+        ++framesFiltered_;
+        return;
+    }
+
+    // Out of buffer memory: the chip drops the frame ARRIVING and counts
+    // it. It cannot do anything else — the frames already queued are in
+    // the buffer it has no more of. Dropping the OLDEST (what the entry
+    // cap did) replays packets whose senders timed out minutes ago and
+    // reorders every stream on the link.
+    if (queueBytes_ + static_cast<size_t>(len) > kMaxFrameQueueBytes ||
+        frameQueue_.size() >= kMaxFrameQueue) {
+        noteMissedFrame();
+        return;
+    }
+    queueBytes_ += static_cast<size_t>(len);
+    // The status bits follow the filter as it stood at arrival
+    // ([B] DS271F5 §4.4.7 p.55: IndividualA, BroadcastA).
+    frameQueue_.push_back({ std::vector<uint8_t>(buf, buf + len),
+                            hashed, hashIndex, correctMac && recvMac_,
+                            broadcast && recvBroadcast_,
+                            multicast,
+                            (ppRead16(kPpCcRxCfg) & 0x0800) != 0 });
 }
 
 // [B] DS271F5 §4.4.14 p.61 "RxMISS": a 10-bit counter of frames the receiver
@@ -597,41 +625,62 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
         // = 0 is "No packet transmission or reception allowed" (also
         // § 5.6.2.1 p. 100). The sheet does not say what TxEvent then shows.
         // Settled by: a transmit with the cable out on a real Uthernet.
-        if (backend_) {
-            // The backend carries Ethernet bytes without the FCS. Unless
-            // TxPadDis is set, the chip pads short host frames to 60 bytes
-            // before appending that CRC (datasheet §4.4.11).
+        uint16_t event = kTxEventTxOk;
+        const uint16_t testCtl = ppRead16(kPpCcTestCtl);
+        if ((testCtl & kTestCtlEndecLoop) != 0) {
+            // [B] DS271F2 §4.4.22 p. 67 and Table 37 p. 107 (page images):
+            // the encoder feeds the decoder and the transmitters are off, so
+            // nothing reaches the network. With FDX the frame is received;
+            // without it every try collides and 16coll is set. On the AUI
+            // (Table 38) the frame is received. [F] AUIonly with AUIloop
+            // clear is in neither table; TxCOL is not counted.
+            const bool aui = (ppRead16(kPpCcLineCtl) & 0x0100) != 0;
+            if ((testCtl & kTestCtlFdx) != 0 || aui) {
+                const std::vector<uint8_t> frame = outgoingFrame();
+                acceptArrival(frame.data(), static_cast<int>(frame.size()));
+            } else {
+                event = kTxEvent16Coll;
+            }
+        } else if (backend_) {
             pom2::noteHostIo();         // a frame leaves for the network (HostIoEpoch.h)
-            const uint16_t txCmd = ppRead16(kPpCcTxCmd);
-            const bool pad = (txCmd & 0x2000) == 0 && txLength_ < 60;
-            // [B] DS271F2 § 5.6.11 Table 36 p. 106 (page image): with InhibitCRC
-            // (bit C) the chip appends no CRC, so the host's last four bytes
-            // are the FCS. [F] below 64 bytes, too short to hold one legally,
-            // the frame goes out as written.
-            const int fcs = (txCmd & 0x1000) != 0 && txLength_ >= 64 ? 4 : 0;
             // A Step Back replay sends nothing: counted above, the frame
             // gives the replay up; an exact one never gets here (HostIoEpoch.h).
-            if (pom2::HostReplayMute::active()) {
-            } else if (pad) {
-                std::array<uint8_t, 60> padded{};
-                std::memcpy(padded.data(), &packetPage_[kPpTxFrameLoc], txLength_);
-                backend_->transmit(padded.data(), static_cast<int>(padded.size()));
-            } else {
-                backend_->transmit(&packetPage_[kPpTxFrameLoc], txLength_ - fcs);
+            if (!pom2::HostReplayMute::active()) {
+                const std::vector<uint8_t> frame = outgoingFrame();
+                backend_->transmit(frame.data(), static_cast<int>(frame.size()));
             }
             ++framesSent_;
         }
         ppWrite16(kPpSeTxEvent,
-                  static_cast<uint16_t>(ppRead16(kPpSeTxEvent) | kTxEventTxOk));
+                  static_cast<uint16_t>(ppRead16(kPpSeTxEvent) | event));
     }
     // Whether or not it went out, the transmitter returns to idle.
     txState_ = kTxIdle;
     setTxStatus(false, false);
 }
 
+// The staged transmit frame as the wire carries it, less the FCS (what a
+// backend takes). txLength_ was checked by the caller.
+std::vector<uint8_t> Cs8900aDevice::outgoingFrame() const
+{
+    const uint16_t txCmd = ppRead16(kPpCcTxCmd);
+    // [B] DS271F2 § 5.6.11 Table 36 p. 106 (page image): with InhibitCRC
+    // (bit C) the chip appends no CRC, so the host's last four bytes
+    // are the FCS. [F] below 64 bytes, too short to hold one legally,
+    // the frame goes out as written.
+    const int fcs = (txCmd & 0x1000) != 0 && txLength_ >= 64 ? 4 : 0;
+    const uint8_t* start = &packetPage_[kPpTxFrameLoc];
+    std::vector<uint8_t> frame(start, start + (txLength_ - fcs));
+    // Unless TxPadDis is set, the chip pads short host frames to 60 bytes
+    // before appending the CRC (datasheet §4.4.11).
+    if ((txCmd & 0x2000) == 0 && txLength_ < 60) frame.resize(60, 0);
+    return frame;
+}
+
 uint8_t Cs8900aDevice::readRxBuffer(bool oddAddress)
 {
-    // Reading with no frame staged returns zero on real hardware.
+    // [D] MAME cs8900a.cpp:703-711 @ mame0289 returns zero with no frame
+    // staged; its "always reads zero on HW" names no measurement. [F] silicon.
     if (rxState_ != kRxGotFrame) return 0;
 
     // [B] Cirrus AN181 REV1 (Jan 2000) p.2, 8-bit mode: RxStatus and RxLength
@@ -666,25 +715,53 @@ uint8_t Cs8900aDevice::readRxBuffer(bool oddAddress)
 
 // ── Register side effects (`cs8900a.cpp:773-1007 @ mame0289`) ────────────────────
 
+void Cs8900aDevice::freeCommittedFrame()
+{
+    if (rxState_ != kRxGotFrame) return;
+    rxState_  = kRxIdle;
+    rxBuffer_ = kPpRxStatus;
+    rxCount_  = 0;
+    rxLength_ = 0;
+    isqStagedFrame_ = false;
+}
+
 void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
 {
-    uint16_t content = ppRead16(ppAddress);
+    const uint16_t content = ppRead16(ppAddress);
 
     switch (ppAddress) {
     case kPpCcRxCfg:
         // Skip_1 frees the committed receive frame (datasheet §4.4.6 and
         // §5.2.5). A frame still waiting in the queue is not committed.
-        if (content & 0x40) {
-            if (rxState_ == kRxGotFrame) {
-                rxState_ = kRxIdle;
-                rxBuffer_ = kPpRxStatus;
-                rxCount_ = 0;
-                rxLength_ = 0;
-                isqStagedFrame_ = false;
+        if (content & kActOnceBit) {
+            freeCommittedFrame();
+            ppWrite16(ppAddress, static_cast<uint16_t>(content & ~kActOnceBit));
+        }
+        break;
+
+    case kPpCcBufCfg:
+        // SWint-X: the host asks for an interrupt. [B] DS271F2 §4.4.12 p. 59
+        // (page image): the chip "sets the SWint (Register C, BufEvent, Bit
+        // 6) bit" at once. Like ResetRxDMA below it acts on the byte that
+        // holds it: a high-byte write carries the cached low byte along.
+        if (content & kActOnceBit) {
+            if (!oddAddress)
+                ppWrite16(kPpSeBufEvent,
+                          static_cast<uint16_t>(ppRead16(kPpSeBufEvent) | kBufEventSwInt));
+            ppWrite16(ppAddress, static_cast<uint16_t>(content & ~kActOnceBit));
+        }
+        break;
+
+    case kPpCcBusCtl:
+        // ResetRxDMA. [B] DS271F2 §4.4.20 p. 66 (page image): "Clears all
+        // internal receive buffers". The DMA it also stops is not on this card.
+        if (content & kActOnceBit) {
+            if (!oddAddress) {
+                freeCommittedFrame();
+                frameQueue_.clear();
+                queueBytes_ = 0;
             }
-            // "Act once" bit — clears itself.
-            content = static_cast<uint16_t>(content & ~0x40);
-            ppWrite16(ppAddress, content);
+            ppWrite16(ppAddress, static_cast<uint16_t>(content & ~kActOnceBit));
         }
         break;
 
@@ -854,7 +931,9 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     }
     if (value == 0) {
         const uint16_t buf = ppRead16(kPpSeBufEvent);
-        if (buf & ppRead16(kPpCcBufCfg) & kEventBitsMask) {
+        // SWint needs no enable: writing SWint-X is the request ([B] DS271F2
+        // §4.4.12 p. 59), and that bit reads back clear.
+        if (buf & (ppRead16(kPpCcBufCfg) | kBufEventSwInt) & kEventBitsMask) {
             value = buf;
             ppWrite16(kPpSeBufEvent, 0x000C);
         }
@@ -932,6 +1011,20 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
         // The word is fetched on the low half and latched for the high one,
         // so the two byte reads of one $C0n8/9 access see one coherent event.
         if (!oddAddress) latchInterruptStatusQueue();
+        break;
+
+    case kPpRxStatus:
+        // [B] DS271F2 §5.2.6 p. 85 (page image): the third way to learn of a
+        // frame is to "Read the RxStatus register (PacketPage base + 0400h)".
+        // It shows the next one when none is committed, and the RxEvent read
+        // after it answers for the same frame, as after an ISQ read. [F] that
+        // this read commits the frame: §5.2.5 names RxEvent and the ISQ only.
+        if (rxState_ != kRxGotFrame && !frameQueue_.empty()) {
+            const uint16_t status = receiveFrame();
+            ppWrite16(kPpRxStatus,  status);
+            ppWrite16(kPpSeRxEvent, status);
+            isqStagedFrame_ = true;
+        }
         break;
 
     case kPpSeRxEvent: {
@@ -1025,7 +1118,10 @@ uint16_t Cs8900aDevice::readRegister(uint16_t ppAddress) const
     const uint16_t value = ppRead16(ppAddress);
 
     if (ppAddress < 0x100) {
-        // Reserved bus-interface range reads 0x0300 on real hardware.
+        // Reserved ranges read $0300 here and below: [D] MAME
+        // cs8900a.cpp:1018-1103 @ mame0289, whose "real HW" names no
+        // measurement. [B] DS271F2 p. 42 note 2 (page image): a read there
+        // "provides undefined data".
         if (ppAddress >= 0x0004 && ppAddress < 0x0020) return 0x0300;
     } else if (ppAddress < 0x120) {
         uint16_t regNum = static_cast<uint16_t>(ppAddress - 0x100);

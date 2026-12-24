@@ -256,16 +256,22 @@ published — and a bus reset resets it.
   below the beam it still shows the previous frame; sample it at a fixed point
   of the frame (after the guest's VBlank wait) for comparable captures.
 - **The access window.** With `siliconStrict` (the default, and what the
-  application runs) a port access the chip has not had time to serve is
-  dropped, as on the part, and counted in `droppedAccesses`;
+  application runs) a data access that comes before the chip has served the
+  last one takes its place, as on the part, and is counted in `droppedAccesses`;
   `resetEzColorDropCount()` zeroes it. The gap is not one fixed figure: it
   comes from openMSX's TMS9918 access-slot tables, so it depends on the mode
   and on where the beam is. Measured over three frames of data writes
   (`ezcolor_card` pins it): **8 cycles apart is never dropped** in any mode;
   7 drops in Graphics I / II, while Multicolor needs 7 and Text 3; in VBlank
-  or with the display off about 2. A program keeping ≥ 18 cycles is well
-  inside. A burst that comes too close keeps only its newest byte, which the
-  chip writes at its slot — at the address current then. Strict mode also
+  or with the display off 2 or 3, except on VBlank's last line, which with
+  sprites (every mode but Text) has the display's window: end a burst about
+  4 490 cycles after F. A program keeping ≥ 18 cycles is well inside. A stream
+  that comes too close loses a few bytes and stays in step: the slot takes the
+  newer byte, the next address is left unwritten, and the pointer advances for
+  both, as measured on real chips (sources at `TMS9918::owedIncrements`); a
+  read that overtakes one not yet about to be served puts the stream one late.
+  A status read never loses F here, where the chip misses about one frame in 25
+  under a 7-cycle poll. Strict mode also
   makes R1 bit 7 select 4 KB / 16 KB addressing, as the silicon does: set it.
 - **Time.** The VDP runs on CPU cycles (it advances with each instruction,
   catching its raster up to the beam at every write), on its own frame of

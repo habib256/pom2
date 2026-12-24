@@ -18,6 +18,7 @@
 //     Line, March 1981 (a Synertek 7720), and N. Westgate, 1995 (an unenhanced
 //     //e, R6502-40); [A] visual6502 wiki, "6502 Opcode 8B": $FF, stable, on a
 //     Rockwell R6502P (8228), but $EE on a MOS 6502 (8402) and 6502B (8207).
+//     So $FF is not a constant of the NMOS 6502: it is those charts' chips'.
 //     LXA: $EE, the value of [D] SingleStepTests/65x02 6502/v1 ab.json, because
 //     the two charts disagree ($FF on the Synertek, $00 on the //e). [F] A given
 //     machine's: settled by running both with a known A and X on it.
@@ -323,12 +324,14 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
 // nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
-// the base). [A] J. Laughton, "My experiments with the 65C02" (part not named):
-// "2 op-codes for LDD Absolute (DC FC)", a read that is discarded; Clark/
-// Laughton, 6502.org "65C02 Opcodes" §9 note i, the same. [B] WDC Table 7-1 gives 3 bytes and 4
-// cycles. [D] SingleStepTests/65x02 @ 2f6980a2 wdc65c02/v1 fc.json
-// re-reads the high operand. [F] The address on Apple's NCR part needs
-// a bus trace with X nonzero. Use the published absolute mode meanwhile.
+// the base). [A] hoglet67/6502Decoder, dormann_d65c11, Rockwell R65C02P2:
+// DC C8 C8 with X=1 reads $60, the byte of BBC OS 1.20 at $C8C8; $C8C9 holds
+// $D0. So X is not added, and the operand ($C8) is not re-read. [A] J. Laughton,
+// "KimKlone: Op-Code Mapping" (part not named): "2 op-codes for LDD Absolute (DC FC)"; Clark/
+// Laughton, 6502.org "65C02 Opcodes" §9 note i, the same. [B] NCR65C02, 1985 NCR
+// data book p. 427, and WDC Table 7-1: 3 bytes, 4 cycles. [D] SingleStepTests/65x02
+// @ 2f6980a2 wdc65c02/v1 fc.json re-reads the high operand. [F] The address on
+// Apple's NCR part needs a bus trace with X nonzero.
 void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC on CMOS)
 {
     const uint16_t ea = vectorRead(programCounter);
@@ -356,8 +359,12 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
 {
     // [A] Sorbus CPU Detection, 65C02 and 65SC02 traces: 5C 15 00
     // fetches both operands, reads $FF15 and then $FFFF four times.
-    // [F] Extend $FF00 | low to other operands and the NCR part. A
-    // capture with nonzero X and a different operand would check both.
+    // [A] hoglet67/6502Decoder, dormann captures, R65C02P2 and 65C12: 5C C8 C8
+    // with X=1 and 5C EA EA return the bytes of $FFC8 and $FFEA, then $FFFF's
+    // four times (addresses inferred from the data: no address lines). The high
+    // operand and X play no part. [A] 8 cycles on a W65C02S6TQG-14 (S. Cadot,
+    // SingleStepTests/65x02 issue #12, 2024-12-15). [B] NCR65C02, 1985 NCR data
+    // book p. 427: 3 bytes, 8 cycles. [F] The addresses on the NCR part.
     const uint16_t operand = vectorRead(programCounter);
     programCounter += 2;
     (void)memory->memRead(0xFF00 | (operand & 0xFF));
@@ -368,7 +375,9 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
     }
 }
 // The 65C02's one-byte, one-cycle NOPs ($x3, $xB; on an NCR part $x7, $xF, $CB
-// and $DB too). The fetch is the whole of it, and it seeds `cycles` to 1.
+// and $DB too: [B] 1985 NCR data book p. 427; [A] a BBC 65C12 runs the 32 $x7/$xF
+// so, hoglet67/6502Decoder dormann_d65c10). The fetch is the whole of it, and it
+// seeds `cycles` to 1.
 //
 // No interrupt sequence begins right after one: it "attaches or merges" with
 // the next instruction, a string of them too, and an IRQ or NMI waits for the

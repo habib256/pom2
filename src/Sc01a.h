@@ -13,7 +13,8 @@
 //     sides of the board (ReactiveMicro downloads, Mockingboard_Sound-
 //     Speech_I/Pics) show pins 15 and 16 (MCX, MCRC) joined, going to C10
 //     and the trimmer R14.
-// [B] p. 3 Table 1, AH = 250 ms: 244 ms here.
+// [B] p. 3 Table 1, durations: all 64 phones within 7 ms here (the longest,
+//     AH and AW, 244 ms for 250).
 // [F] Where the trimmer of a given card stood. Settled by: a frequency
 //     counter on pin 16. 720 kHz is the maker's nominal, the same on an
 //     NTSC and a PAL machine. [D] MAME a2mockingboard.cpp:186 @ mame0289

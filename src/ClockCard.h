@@ -218,7 +218,7 @@ public:
     bool takesC800() const override { return expansionRomLoaded_; }
     /// The enable latch lets go on ANY $CC00-$CFFF access, and RESET clears
     /// it; the EPROM answers $C800-$CBFF only (its A10 is grounded).
-    /// [B] Schematic of a rev 880-02 board traced by a third party (M.
+    /// [A] Schematic of a rev 880-02 board traced by a third party (M.
     ///     Aikens, 2024-11-03; not Thunderware's drawing; page image,
     ///     markadev/AppleII-RevEng @ c98d14e8): latch U5C/U5D, set by /IOSEL,
     ///     reset by U4C = /RES AND U5B, U5B = NAND(/IOSTB active, A10).

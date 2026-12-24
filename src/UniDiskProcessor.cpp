@@ -12,7 +12,11 @@
 namespace pom2 {
 
 // [B] UniDisk TN #5: CPU just below 2 MHz. [C] ROM $E58A/$EBFD:
-// IWM in 8 MHz mode. [F] Model nominal clocks with a 4:1 divider.
+// IWM in 8 MHz mode. [F] Model nominal clocks with a 4:1 divider. Probably
+// 7.8336 MHz (a Mac's), 2 % less: inferred from [A] the bits per turn a real
+// UniDisk wrote (Sony35Drive.cpp, kSonyCellNumerator), 2.0425 us a cell
+// against 2.000 at 8 MHz, and TN #5's "slightly under 2 MHz". The writer's own
+// spindle was not measured. Settled by: the marking of the board's crystal.
 // IWMDevice accepts groups of seven ticks. Convert absolute timestamps
 // so the fractional remainder carries across sparse register accesses.
 static constexpr double kDriveIwmHz = 8'000'000.0;

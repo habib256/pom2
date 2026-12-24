@@ -85,11 +85,13 @@
 //    a2cpmcard.zip`, r29623.u26, CRC32 7b010a70 (their README: 15 reads, all
 //    identical). The PROM also maps Z80 $E000-$EFFF to Apple $7000-$7FFF.
 //    [F] It does not settle where the window ENDS, which is the LOCAL gate's
-//    doing: [B] the Guide's Fig. 5-1 p. 28 (page image) gives $E000, used
-//    here; [B] sheet 2 draws LOCAL as NAND(BNK0, /A15) (U21), an end at $7FFF
-//    which [C] 3.01C contradicts (started from ProDOS, it reads Apple memory
-//    at Z80 $A000); [D] the mildstorm port takes $F000. ALS's boots never
-//    touch bank-0 $E000-$EFFF. Settled by: a real card.
+//    doing. $E000 is used: [B] the Guide's Fig. 5-1 p. 28 (page image), and
+//    [C] 3.01C started from ProDOS holds it as its common memory base (System
+//    Control Block + 5DH: CP/M Plus Programmer's Guide p. A-6, text layer).
+//    [B] Sheet 2 draws LOCAL as NAND(BNK0, /A15) (U21), an end at $7FFF: that
+//    start fails with it (it loads bank-0 $A780-$DFFF), the 3.01C and 3.01B2
+//    floppies (common base $6000) boot with either. [D] the mildstorm port
+//    takes $F000: all three run too. Settled by: a real card.
 //  - **Bank 1** is card RAM $0000-$DFFF (56 KB of TPA); **$E000-$FFFF**
 //    is card RAM common to both banks ([C] 3.01C's resident BDOS/BIOS at
 //    $F200; [B] the 1982 Guide's Fig. 5-1 p. 28 shows BDOS part 1 at F900H
@@ -117,11 +119,18 @@
 //    (edge pin 36, U30, U29 pins 4-6), not the 12 MHz crystal, with U22's K
 //    = BNK1 OR phase 1 (U14): 2 T-states per bus cycle by our count, ~2 MHz,
 //    card RAM included. Here card RAM runs at 6 MHz in both banks. [D] The
-//    mildstorm port gates the 12 MHz clock instead (3 MHz on average),
-//    removes one 12 MHz pulse per opcode fetch in bank 1, and WAITs the Z80
-//    only when it touches the Apple while the 6502 owns the bus, running on
-//    from its own RAM meanwhile (here it stops). [F] U6 and the WAIT/REFRESH
-//    box were not traced. Settled by: tracing them, or a real card.
+//    mildstorm port gates the 12 MHz clock instead (3 MHz on average).
+//    [B] Opcode fetches in bank 1, same drawing: /RAS OR /M1 (U14), through
+//    U18, clocks U6, which masks a 12 MHz pulse ahead of the divide by two
+//    (U22): each lasts AT LEAST 4.5 T, the value used (kM1StretchT). [F] The
+//    exact count: U18's /RFSH input may mask a second pulse (5 T). Settled
+//    by: a scope on the masked clock, or a timed NOP loop on a card.
+//    [B] While the 6502 owns the bus the Z80 stops, card RAM included: U22
+//    pin 8, a toggle clocked by a write to $CnXX (U28, U30), is the Z80's
+//    /WAIT with no address or bank term. [D] The mildstorm port lets it run
+//    on from its own RAM. LEAD, by reading: the Apple address and write path
+//    has no /MREQ term, so an OUT or IN with A15 = 0 in bank 0 may also run a
+//    cycle on the Apple's bus. ALS's BIOS never does one.
 
 #ifndef POM2_ALS_CPM_CARD_H
 #define POM2_ALS_CPM_CARD_H
@@ -139,6 +148,9 @@ class AlsCpmCard : public SlotPeripheral, private pom2::Z80Bus
 {
 public:
     static constexpr double kZ80Hz = 6'000'000.0;
+    /// [B] at least this much, [F] exactly: T-states U6 adds to each opcode
+    /// fetch in bank 1 (header, Speed).
+    static constexpr double kM1StretchT = 0.5;
     /// [B] The tick: Q14 of a CD4020 counting phase 1 (header).
     static constexpr uint64_t kTickDivider = 16384;
     /// [B] The byte the card drives in the interrupt acknowledge: D3 low,

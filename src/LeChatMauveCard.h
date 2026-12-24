@@ -175,6 +175,7 @@ public:
         FgBg,       // Video-7 F/B: colours from aux at the same address (hi = fg)
         Cp280,      // Eve CP280: AN3 off, 80COL OFF, HR1+HR2+HR3 — fg/bg from aux (hi = bg)
         RvbGraph,   // RVB Graph: C0-C3 / B0-B3 by dot position, S options (rvbGraph())
+        Blank,      // Eve: AN3 off, 80COL OFF, HR1+HR2 — black, as with 80COL on (DhgrMode::Blank)
     };
 
     /// The Eve's three changes to the LcmColor rule, one per switch and

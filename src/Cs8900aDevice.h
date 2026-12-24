@@ -134,7 +134,7 @@ public:
     /// $0158. Zero until the driver writes one.
     const std::array<uint8_t, 6>& macAddress() const { return mac_; }
     /// Pre-seed the IA so a card has a plausible MAC before any driver
-    /// runs (the real card reads one from its EEPROM at power-on).
+    /// runs. The real card has no EEPROM to read one from (UthernetCard.h).
     void setMacAddress(const std::array<uint8_t, 6>& mac);
 
     // ── Debug / UI introspection ──────────────────────────────────────
@@ -203,6 +203,12 @@ private:
     /// The chip had nowhere to put an arriving frame: count it in RxMISS and
     /// flag it in BufEvent ([B] DS271F5 §4.4.14 p.61 / §4.4.13 p.60).
     void     noteMissedFrame();
+    /// Filter and queue one frame arriving at the decoder.
+    void     acceptArrival(const uint8_t* buf, int len);
+    /// Drop the frame being read, if any (Skip_1, ResetRxDMA).
+    void     freeCommittedFrame();
+    /// The staged transmit frame, padded, without its FCS.
+    std::vector<uint8_t> outgoingFrame() const;
     /// Decode CC_RXCTL into the filter booleans (`cs8900a.cpp:802-814 @ mame0289`).
     /// Shared by the register write and by reset(), which used to leave them
     /// carrying the PREVIOUS configuration.

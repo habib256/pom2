@@ -68,8 +68,12 @@
 //                entry points from `$Cn14` (each `LDY #cmd` then a branch to
 //                the common body at `$Cn36`), the node address at `$CnF0`,
 //                and **`ATLK` at `$CnF9-$CnFC`** — the signature guest
-//                software identifies the card by. It is not a Pascal 1.1
-//                device ($Cn0B = $2A), but the page does open with the
+//                software identified the card by. This page, as the boot
+//                leaves it, carries no Pascal 1.1 ID ($Cn0B = $2A); [B]
+//                Apple II Technical Note AppleTalk #6 (July 1989) does
+//                speak of the card's Pascal STATUS and WRITE calls, so the
+//                printing firmware has such entry points ([F] where;
+//                settled by: the page after ATINIT). It opens with the
 //                ProDOS / autostart boot signature in the `LDY #` idiom
 //                (`A0 20 A0 00 A0 03 A0 3C`: $Cn01 = $20, $Cn03 = $00,
 //                $Cn05 = $03, $Cn07 = $3C), so the //e scan and ProDOS see
@@ -104,7 +108,9 @@
 // `deviceSelectWrite`; it is the difference between finishing the card and
 // guessing at it.
 //
-//   * **Detection.** Guest software scans slots for `ATLK` at `$CnF9-$CnFC`
+//   * **Detection.** [B] AppleTalk Technical Note #1 (rev. March 1990): "the
+//     ATLK ROM signature is no longer used"; programs issue MLI call $42,
+//     GetInfo. [C] Older ones scan slots for `ATLK` at `$CnF9-$CnFC`
 //     and then reads `$CnFD` as a version byte — $01 or $02. `ATINIT` does
 //     exactly that at its `$31B4`. POM2's card passes.
 //   * **The driver entry is `$Cn14`**, called ProDOS-MLI style:

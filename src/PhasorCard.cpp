@@ -486,7 +486,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
             else if (gainRamp > gainTarget)
                 gainRamp = std::max(gainTarget, gainRamp - gainStep);
             // Echo+ mirrors the second VIA's pair to both speakers.
-            // AppleWin 6c579da5bd94 Mockingboard.cpp:576-584.
+            // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:576-584.
             const float l = dcL.process((liveEchoStereo ? side[1] : side[0]) * (1.0f / 6.0f) + 0.5f * speechScratch[0][i]) * gainRamp;
             const float r = dcR.process(side[1] * (1.0f / 6.0f) + 0.5f * speechScratch[1][i]) * gainRamp;
             if (right) { left[i] = l; right[i] = r; }
@@ -903,7 +903,7 @@ void PhasorCard::syncToCpuCycleAt(uint64_t now)
 // Full-page VIA selection. Caller holds mtx_.
 int PhasorCard::viaSelect(uint8_t low8) const
 {
-    // AppleWin 6c579da5bd94 Mockingboard.cpp:683-692,780-790.
+    // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:683-692,780-790.
     // Decode the address bits over the whole page, without MAME's range
     // gate. Echo+ maps the second VIA into every 16-byte window.
     if (mode_ == PH_Mockingboard) return (low8 & 0x80) ? 0x2 : 0x1;
@@ -923,7 +923,7 @@ uint8_t PhasorCard::slotRomRead(uint8_t low8)
     if (viaSel & 0x1) out |= via_[0]->read(low8 & 0x0F);
     if (viaSel & 0x2) out |= via_[1]->read(low8 & 0x0F);
     if (!viaSel) out = openBus();
-    // AppleWin 6c579da5bd94 Mockingboard.cpp:698-711. Read selects require
+    // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:698-711. Read selects require
     // A7=A4=0. At $60 both select: follow reference secondary precedence.
     if (mode_ == PH_Phasor && !(low8 & 0x90) && (low8 & 0x60)) {
         if (low8 & 0x40) out = (out & 0x7F) | ssi_[0].read(low8 & 7);
@@ -947,7 +947,7 @@ void PhasorCard::slotRomWrite(uint8_t low8, uint8_t v)
         if (events & 0x03) onViaPortBChange(chip);
     }
     // Write selects are A6/A5 alone, including aliases sharing a VIA.
-    // AppleWin 6c579da5bd94 Mockingboard.cpp:800-819.
+    // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:800-819.
     if (mode_ == PH_Mockingboard || mode_ == PH_Phasor) {
         for (int i = 0; i < 2; ++i) {
             if (!(low8 & (i == 0 ? 0x40 : 0x20))) continue;
@@ -1082,8 +1082,9 @@ void PhasorCard::onViaPortBChange(int viaIdx)
         // stays silent on MB-mode software).
         targetMask = 0b01;
     } else {
-        // Hardware-confirmed primary=PB4, secondary=PB3, active low.
-        // AppleWin 6c579da5bd94 Mockingboard.cpp:237-262,285-286.
+        // Primary = PB4, secondary = PB3, active low; an undriven pin reads
+        // high, so it selects no chip ([F]: a GAL sits between).
+        // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:237-262,285-286.
         targetMask = ((pb & 0x10) ? 0 : 1) | ((pb & 0x08) ? 0 : 2);
     }
 

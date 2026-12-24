@@ -936,11 +936,11 @@ void SuperSerialCard::applyProgrammedReset()
 {
     // [B] Rockwell R6551 (Jan 1981) p. 3 (page image): Programmed Reset "is used
     // to clear Bits 0 through 4 in the Command Register and Bit 2 in the Status
-    // Register"; [B] //c TRM 2nd ed. Fig. 11-43 p. 389 (Synertek's table), the same
-    // command bits. [D] MAME mos6551.cpp:316-323 @ mame0289 also drops a pending
-    // DCD/DSR interrupt, as here; the R6551 table marks bit 7 unchanged.
+    // Register"; [B] Synertek SY6551, 1983 Data Book pp. 3-183, 3-184, Figs 7-8
+    // (page images): the same bits, the control register unchanged. Both tables
+    // leave status bit 7 alone, so a DCD/DSR interrupt already pending waits for
+    // the status read. [D] MAME mos6551.cpp:316-323 @ mame0289 drops it.
     statusErrors_ &= ~uint8_t{SR_OVERRUN};
-    irqState_ &= ~uint8_t{IRQ_DCD | IRQ_DSR};
     applyCommandReg(cmdReg & ~uint8_t{0x1F});
 }
 

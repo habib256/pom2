@@ -79,8 +79,8 @@ public:
     // through a phosphor tint: White is a reference monitor, Green is a
     // green look with an afterglow (the Monitor II's tube is P31, [B]; the
     // tint and decay painted are NOT P31's — the sourced values and the gap
-    // are graded at kPhosphorGreen in Apple2Display.cpp), Amber adds long
-    // persistence (history-buffer lerp) on top of an amber tint ([E]).
+    // are graded at kPhosphorGreen in Apple2Display.cpp), Amber's tint
+    // and long afterglow are a chosen look too ([E], kPhosphorAmber).
     enum class HiResMode {
         // [D] MAME apple2video.cpp:417 composite_color_mode @ mame0289
         // (selection :545-561).
@@ -207,6 +207,9 @@ public:
         if (useCardPicture_) return cardPictureW_;
         return useFrame80_ ? kWidth80 : kWidth;
     }
+    /// The dot clock of a card's picture, 0 when it is not known or the
+    /// picture is the Apple's (width() dots of a 560-dot 14.31818 MHz line).
+    double cardDotClockHz() const { return useCardPicture_ ? cardDotHz_ : 0.0; }
     /// 192 for every Apple picture; a card picture has its own height (the
     /// Videx Videoterm's is 216 — 24 rows of 9 rasters).
     int             height() const { return useCardPicture_ ? cardPictureH_ : kHeight; }
@@ -590,6 +593,7 @@ private:
     bool useCardPicture_ = false;
     std::vector<uint32_t> frameCard_;   // cardPictureW_ × cardPictureH_
     int  cardPictureW_ = 0;
+    double cardDotHz_ = 0.0;            // its dot clock (CardVideoSource::dotClockHz)
     int  cardPictureH_ = 0;
     pom2::CardVideoSource* cardVideo_ = nullptr;   // non-owning, owned by SlotBus
     pom2::CardVideoSource* cardVideoAlt_ = nullptr;   // the second taker, same ownership
@@ -757,6 +761,7 @@ private:
         }
         cardOnScreen_ = src;
         cardPictureW_ = src->pictureWidth();
+        cardDotHz_ = src->dotClockHz();
         cardPictureH_ = src->pictureHeight();
         frameCard_.resize(static_cast<std::size_t>(cardPictureW_) *
                           static_cast<std::size_t>(cardPictureH_));
@@ -1019,6 +1024,13 @@ private:
     // renderHiRes reads its rows from here while non-null (192 × 40 bytes):
     // the 7M LORES path hands it the bytes the shift register sees.
     const uint8_t* hgrRowsOverride_ = nullptr;
+    // ][ / ][+ hi-res, left edge (_Beam.cpp): the dot a delayed first byte
+    // extends, and the lines whose last HBL fetch was not in the mode of
+    // their column 0 (0 = it was, 1 / 2 = that hi-res page, 3 = not hi-res).
+    unsigned hblDot(const Memory& mem, const Memory::DisplayState& state, int y) const;
+    void noteHblFetch(Memory& mem, const std::vector<Memory::VideoEvent>& events);
+    std::array<uint8_t, 192> hblFetch_{};
+    bool hblFetchNoted_ = false;
     std::array<uint8_t, 192 * 40> sevenMRows_{};
     /// Publishes this frame's candidate key. Called on every exit from
     /// render() (RAII), so a future early return cannot leave the previous
@@ -1081,7 +1093,8 @@ private:
     static constexpr uint32_t kFlashHalfPeriodFrames = 16;
     // ][ / ][+: seconds a phase of the 555 at B3. [B] TI SLFS022K § 6.3.2 (text layer):
     // 0.693 (RA + RB) C = 229.5 ms high, 0.693 RB C = 228.7 ms low (parts: textFlashPhase).
-    // Nominal: the parts' tolerance is not on the drawing.
+    // Nominal: the parts' tolerance is not on the drawing, and no ][+ was timed. [A] (by report,
+    // applefritter node/33642) an Apple-1 replica's cursor 555: 544 ms measured, 457 ms by its parts.
     static constexpr double kFlash555HalfPeriod = 0.2291;
     /// Set each render(): the //e from frameCounter, the ][/][+ from its
     /// 555 timer (2.18 Hz in emulated time).
@@ -1344,7 +1357,7 @@ private:
     static uint16_t hgrRowAddress(int y, bool page2);
 
     // Apple II lo-res palette (16 colours) — [D] MAME apple2_palette[] @
-    // mame0289, from the "Apple II Video Display Theory" spreadsheet.
+    // mame0289; its formula is at the definition.
     static const uint32_t kLoResPalette[16];
     /// The composite palette of the machine rendered: kLoResPalette, or on
     /// a PAL //e the colours of its own encoder (PalColourEncoder.h).

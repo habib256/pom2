@@ -57,8 +57,9 @@
 // 2 = usage / I/O error; 77 = corpus absent, nothing was verified.
 //
 // 77 is ctest's SKIP_RETURN_CODE (wired in tests/CMakeLists.txt), NOT 0.
-// An absent corpus must never read as a pass: this gate is the only
-// cycle-level CPU oracle POM2 has, and a green line saying "Passed 0.00s"
+// An absent corpus must never read as a pass: this gate is the widest
+// cycle-count CPU check POM2 has ([D], an emulator's vectors: real-chip captures
+// outrank them, DEV.md), and a green line saying "Passed 0.00s"
 // for a suite that ran zero vectors is the exact failure shape TODO.md
 // names as the lesson of the 2026-08-28 pass — a mechanism that reports
 // success while doing nothing.

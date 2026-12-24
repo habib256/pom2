@@ -26,10 +26,9 @@
 // returns WITHOUT reaching an3_w, so the mouse firmware walking that switch
 // protocol must not flip the display into double-hi-res.
 //
-// IOUDIS SET — $C05E/$C05F are SETDHIRES / CLRDHIRES again. The IIc Technical
-// Reference reserves only $C058-$C05D in that state (MAME quotes it in the
-// fall-through), which is why 80-column software keeps working at the reset
-// default.
+// IOUDIS SET — $C05E/$C05F are SETDHIRES / CLRDHIRES again. Both editions of
+// the IIc Technical Reference call $C058-$C05D "reserved" in that state; the
+// hardware decodes A0 alone there, so they set and clear DHIRES too.
 //
 // RDIOUDIS ($C078/$C07A/$C07C/$C07E) — the READ side of the same decode, and
 // the second thing pinned here. MAME answers it in `c000_iic_r` ONLY
@@ -157,6 +156,61 @@ int main()
         (void)mem.memRead(0xC05F);
         expect(!mem.getDisplayState().dhgr,
                rom + ": $C05F with IOUDIS set did not clear DHGR");
+
+        // ── IOUDIS set: $C058-$C05D move DHIRES too, by A0 alone ──
+        // [B] Apple //c schematic 050-0093-A sheet 4: the GLU, which holds
+        // DHIRES, gets A0 and A3-A7. GLU fuse map 342-0243-A (//c Plus part).
+        for (uint16_t a = 0xC058; a <= 0xC05D; ++a) {
+            const bool on = (a & 1) == 0;
+            (void)mem.memRead(on ? 0xC05F : 0xC05E);
+            (void)mem.memRead(a);
+            expect(mem.getDisplayState().dhgr == on && mem.getDisplayState().an3 == !on,
+                   rom + ": reading $C058-$C05D did not move DHIRES by A0");
+            (void)mem.memRead(on ? 0xC05F : 0xC05E);
+            mem.memWrite(a, 0);
+            expect(mem.getDisplayState().dhgr == on,
+                   rom + ": writing $C058-$C05D did not move DHIRES by A0");
+            mem.memWrite(0xC07F, 0);      // IOUDIS off: they are the IOU's again
+            (void)mem.memRead(a ^ 1);
+            expect(mem.getDisplayState().dhgr == on,
+                   rom + ": $C058-$C05D moved DHIRES with IOUDIS clear");
+            mem.memWrite(0xC05A, 0);      // DisVBL, whatever the loop armed
+            mem.memWrite(0xC07E, 0);
+        }
+        (void)mem.memRead(0xC05F);
+
+        // ── $C070-$C077: the GLU drives bit 7, even = 1, odd = GR ──
+        for (const uint8_t fill : { uint8_t{0x00}, uint8_t{0xFF} }) {
+            for (uint16_t a = 0x0400; a < 0x0800; ++a) mem.memWrite(a, fill);
+            for (uint16_t a = 0x2000; a < 0x4000; ++a) mem.memWrite(a, fill);
+            for (const bool text : { true, false }) {
+                (void)mem.memRead(text ? 0xC051 : 0xC050);
+                for (uint16_t a = 0xC070; a <= 0xC077; ++a)
+                    expect((mem.memRead(a) >> 7) == ((a & 1) == 0 || !text),
+                           rom + ": $C070-$C077 bit 7 is not the GLU's");
+            }
+        }
+        // MIXED: the line's own mode. Line 100 is graphics, line 170 text.
+        (void)mem.memRead(0xC050); (void)mem.memRead(0xC053);
+        {
+            const uint64_t frame = (mem.videoNow() / 17030 + 2) * 17030;
+            const auto to = [&](uint64_t c) {
+                while (mem.videoNow() < c) mem.advanceCycles(1);
+            };
+            to(frame + 100 * 65 + 30);
+            expect((mem.memRead(0xC071) & 0x80) != 0, rom + ": MIXED line 100 is not graphics");
+            to(frame + 170 * 65 + 30);
+            expect((mem.memRead(0xC071) & 0x80) == 0, rom + ": MIXED line 170 is not text");
+        }
+        (void)mem.memRead(0xC052); (void)mem.memRead(0xC051);
+
+        // ── $C068 is $C060: the 80/40 switch (none on a //c Plus) ──
+        mem.setIic40ColumnSwitch(true);
+        expect((mem.memRead(0xC060) ^ mem.memRead(0xC068)) < 0x80,
+               rom + ": $C068 does not mirror the 80/40 switch");
+        expect(((mem.memRead(0xC068) & 0x80) != 0) == (candidate != "roms/apple2cp.rom"),
+               rom + ": $C068 does not read the 80/40 switch");
+        mem.setIic40ColumnSwitch(false);
 
         // ── RDIOUDIS on a //c: bit 7 = state, bits 0-6 = floating bus ──
         // Park the scanner where it fetches a byte we planted, so "bits 0-6

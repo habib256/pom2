@@ -68,8 +68,10 @@ void Z80::reset()
     State fresh;
     // [B] Zilog UM008011-0816 p. 6, RESET pin (text layer): resets the
     // interrupt enable flip-flop, clears PC, I and R, sets interrupt mode 0.
-    // [F] It says nothing of AF, SP and the other registers, which take
-    // State's defaults here; a documented RESET test on a chip would settle it.
+    // [B] Young, "The Undocumented Z80 Documented" v0.91 § 2.4 p. 9 (page
+    // image), reporting a tester he calls Matt: "AF and SP are always set to
+    // FFFFh after a reset, and all other registers are undefined".
+    // [F] Those others take State's defaults here, POM2's choice.
     fresh.irqLine = st.irqLine;   // the INT line level survives a reset pulse
     fresh.irqData = st.irqData;
     st = fresh;
@@ -373,7 +375,9 @@ void Z80::serviceIrq()
     case 2: {
         // [B] Zilog UM008011-0816 p. 20 (text layer): 19 clocks, "seven to fetch
         // the lower eight bits …, six to save the program counter, and six to
-        // obtain the jump address".
+        // obtain the jump address". Bit 0 of the vector is not forced to 0:
+        // [B] Young v0.91 § 5.2 p. 20 (text layer) tested Zilog's "always 0"
+        // and found it "not correct".
         push16(st.pc);
         uint16_t vec = uint16_t((st.i << 8) | data);
         st.pc = rd16(vec);
@@ -435,6 +439,7 @@ int Z80::step()
 {
     cyc = 0;
     busT_ = 0;
+    m1_ = 0;
     int mode = MODE_HL;
     if (st.pendingPrefix) {
         // Resuming a DD/FD chain: no interrupt sampling between a prefix
@@ -473,6 +478,7 @@ int Z80::step()
             // access even though the CPU ignores the opcode (Z80.h).
             (void)rd(st.pc);
             ++busT_;                   // M1 takes four T-states
+            ++m1_;
             bumpR();
             st.lastOp = State::kWroteNoF;
             cyc = 4;

@@ -792,6 +792,67 @@ int main()
         for (int x = 28; x < 42; ++x) assert(*pixelAt(display, x, 0) == pack(0xFF, 0xF6, 0x7B));
     }
 
+    // ─── 10b. Every row of table IX-1, 80COL on and off ([B] p. 118) ─────
+    {
+        using Sw = LeChatMauveCard::EveSwitch;
+        using DM = LeChatMauveCard::DhgrMode;
+        using HM = LeChatMauveCard::HgrMode;
+        LeChatMauveCard eve(7, LeChatMauveCard::Variant::Eve);
+        eve.setEveSwitch(Sw::ENHRCPREG, true);     // the table, not the latch, at HR 000
+        auto hr = [&](int bits) {                  // HR1 HR2 HR3, as the table prints them
+            eve.setEveSwitch(Sw::HR1, (bits & 4) != 0);
+            eve.setEveSwitch(Sw::HR2, (bits & 2) != 0);
+            eve.setEveSwitch(Sw::HR3, (bits & 1) != 0);
+        };
+        // AN3 on: standard HGR refined by each switch, or HRBW.
+        for (int bits : { 0b000, 0b100, 0b010, 0b001 }) {
+            hr(bits);
+            const auto r = eve.eveHgrRules();
+            assert(eve.hgrMode(true) == HM::LcmColor);
+            assert(r.whiteBg == (bits == 0b100) && r.blackBg == (bits == 0b010) && r.dash == (bits == 0b001));
+        }
+        hr(0b011); assert(eve.hgrMode(true) == HM::Mono);
+        // AN3 off, 80COL on (Note 1, or Note 2 only for the last two).
+        struct Row { int bits; DM mode; };
+        for (const Row& row : { Row{ 0b000, DM::COL140 }, Row{ 0b100, DM::COL280A }, Row{ 0b010, DM::COL280B },
+                                Row{ 0b011, DM::BW560 }, Row{ 0b110, DM::Blank }, Row{ 0b111, DM::CP280 } }) {
+            hr(row.bits);
+            assert(eve.dhgrMode() == row.mode);
+        }
+        // AN3 off, 80COL off: the two rows with Note 2 only hold there too.
+        hr(0b110); assert(eve.hgrMode(false) == HM::Blank);
+        hr(0b111); assert(eve.hgrMode(false) == HM::Cp280);
+        hr(0b110); assert(eve.hgrMode(true) == HM::LcmColor);   // AN3 on: HRSPEC2
+
+        // The picture of the black row with 80COL off.
+        Memory mem;
+        mem.setIIEMode(true);
+        Apple2Display display;
+        display.setAuxMemory(mem.auxData());
+        auto card = std::make_unique<LeChatMauveCard>(7, LeChatMauveCard::Variant::Eve);
+        LeChatMauveCard* raw = card.get();
+        raw->setMemory(&mem);
+        mem.slotBus().plug(7, std::move(card));
+        display.setChatMauveCard(raw);
+        display.setHiResMode(Apple2Display::HiResMode::ChatMauveRGB);
+        (void)mem.memRead(0xC050); (void)mem.memRead(0xC057); (void)mem.memRead(0xC054);
+        mem.memWrite(0xC00C, 0);          // 80COL off
+        (void)mem.memRead(0xC05E);        // AN3 off
+        for (int y = 0; y < 192; ++y) writeHgrByte(mem, y, 0, 0x7F);
+        const auto litDots = [&] {
+            display.render(mem);
+            int n = 0;
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < 560; ++x) n += *pixelAt(display, x, y) != kBlack;
+            return n;
+        };
+        assert(litDots() > 0);
+        raw->setEveSwitch(Sw::HR1, true); raw->setEveSwitch(Sw::HR2, true);
+        assert(litDots() == 0);
+        (void)mem.memRead(0xC05F);        // AN3 on: HRSPEC2, a picture again
+        assert(litDots() > 0);
+    }
+
     // ─── 11. AN3 off in single HGR: Féline mono, Video-7 F/B, Eve keeps LCM ─
     {
         auto run = [](LeChatMauveCard::Variant v, uint32_t& dot0, uint32_t& dot14) {

@@ -207,7 +207,7 @@ void testSnapshot()
     CHECK(c.sessionBusPos() == 0.375 && c.sessionBusCarry() == 0.625);
 }
 
-// Speed: 6 MHz on the card's RAM; an Apple access waits for a bus-cycle
+// Speed: 6 MHz on the card's RAM (bank 0 here, no stretch); an Apple access waits for a bus-cycle
 // edge and takes the whole cycle. In 1200 Apple cycles, NOPs (4 T) from
 // common card RAM run 1200 / (4 × 1.0227/6) ≈ 1760 times; from Apple memory
 // every fetch is a DMA cycle and the refresh T-state then misses the next
@@ -233,6 +233,37 @@ void testTiming()
     const int fast = nopsIn(false, 1200);
     const int slow = nopsIn(true, 1200);
     CHECK(fast >= 1755 && fast <= 1765);
+    // [B] In bank 1 an opcode fetch lasts at least 4.5 T (AlsCpmCard.h, Speed;
+    // [F] the exact count): kM1StretchT pins POM2's choice. Per M1, not per
+    // instruction or byte: a CB opcode has two, an immediate operand none.
+    // 6000 T of the card's clock = 1022.727 bus cycles.
+    auto bank1 = [](std::initializer_list<uint8_t> body, double t) {
+        Memory mem;
+        AlsCpmCard card;
+        card.setMemory(&mem);
+        card.setStandardClock(1022727.0);
+        card.slotRomWrite(0, 0);
+        const uint8_t select[] = { 0x3E, 0x01, 0xD3, 0x00 };   // LD A,1 / OUT (0),A
+        for (int i = 0; i < 4; ++i) card.pokeCardRam(uint16_t(0xE000 + i), select[i]);
+        uint16_t a = 0x0000;
+        while (a < 0x2000) for (uint8_t b : body) card.pokeCardRam(a++, b);
+        pom2::Z80::State st = card.z80().getState();
+        st.pc = 0xE000;
+        card.z80().setState(st);
+        card.dmaStepOne(); card.dmaStepOne();
+        CHECK(card.bank() == 1);
+        st = card.z80().getState();
+        st.pc = 0;
+        card.z80().setState(st);
+        card.setSessionBusPhase(0.0, 0.0);
+        card.dmaRun(1022);
+        const double n = double(card.z80().getState().pc) / double(body.size());
+        CHECK(std::fabs(n - 6000.0 / t) <= 2.0);
+    };
+    bank1({ 0x00 }, 4.5);              // NOP
+    bank1({ 0x3E, 0x12 }, 7.5);        // LD A,n: one M1 and a read
+    bank1({ 0xCB, 0x07 }, 9.0);        // RLC A: two M1
+    bank1({ 0xDD, 0x23 }, 11.0);       // INC IX: prefix 4.5 + 6.5
     CHECK(slow >= 599 && slow <= 601);
 }
 

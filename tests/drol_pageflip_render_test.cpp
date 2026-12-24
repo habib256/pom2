@@ -228,6 +228,43 @@ int main()
         assert(!same(29, 33) && "a store at hpos 25+c reaches column c+1");
     }
 
+    // The left edge of a ][ (Apple2Display::hblDot): line 100's column 0 is
+    // delayed and extends bit 6 of $xx27, the last byte scanned at hpos 24 of
+    // that line, which is line 36's column 39. A store or a page flip counts
+    // up to hpos 23; at 24 it is too late for this line.
+    for (const int hpos : {23, 24}) {
+        const bool inTime = hpos == 23;
+        constexpr int kLine = 100;
+        const auto rowOf = [](int y) {
+            return static_cast<uint16_t>(0x2000 + (y & 7) * 0x400 +
+                                         ((y >> 3) & 7) * 0x80 + (y >> 6) * 0x28);
+        };
+        for (const bool flip : {false, true}) {
+            Memory mem; hgrMode(mem); mem.memRead(SET_PAGE1);
+            for (uint32_t a = 0x2000; a < 0x6000; ++a) mem.memWrite(static_cast<uint16_t>(a), 0);
+            for (int y = 64; y < 128; ++y)
+                for (const uint16_t page : {0, 0x2000})
+                    mem.memWrite(static_cast<uint16_t>(rowOf(y) + page), 0x80);
+            for (int y = 0; y < 64; ++y)                       // page 2 only
+                mem.memWrite(static_cast<uint16_t>(rowOf(y) + 0x2000 + 39), 0x40);
+            mem.setCycleCounter(0);
+            advanceTo(mem, 50 * 65);
+            mem.memRead(SET_PAGE2); mem.memRead(SET_PAGE1);
+            advanceTo(mem, kFrame);
+            advanceTo(mem, kFrame + 10 * 65);
+            mem.memRead(SET_PAGE1);                            // keep it armed
+            advanceTo(mem, kFrame + kLine * 65 + hpos);
+            if (flip) mem.memRead(SET_PAGE2);
+            else mem.memWrite(static_cast<uint16_t>(rowOf(kLine - 64) + 39), 0x40);
+            advanceTo(mem, 2 * kFrame);
+            const auto f = frameOf(mem);
+            const auto lit = [&](int y) { return f[static_cast<size_t>(y) * W] != 0xFF000000u; };
+            assert(!lit(kLine - 1) && "before the store or the flip");
+            assert(lit(kLine) == inTime && "the byte fetched at hpos 24 of this line");
+            assert(lit(kLine + 1) == flip && "page 2 stays; the store hit one line's byte");
+        }
+    }
+
     // Stopped machine: a debugger poke (or a stepped store) is stamped after
     // the published frame. Rewound away, it stayed invisible until the
     // machine ran a whole frame again (bug hunt 2026-10-23).

@@ -122,6 +122,11 @@ constexpr uint8_t kBitLSTRB = 0x08;
 // sizes the pregap as `cellsRev - 6208 * sectors`: a cells/rev that is not
 // MAME's puts every sector of that zone at a different angle than the
 // formatter MAME's own images came out of.
+// [A] A disk written by a UniDisk 3.5 (robertrico/a2m2053_controller @
+// 9eb1d0f, docs/captures/m3 scan7_driveA_caps and scan5_drive2; bits counted
+// 2026-12-24): 74691, 68565, 62258, 55975 and 49809 cells on tracks 0, 20,
+// 40, 60 and 79, side 0 — the ERS rate within 0.2 %. This numerator gives 3 %
+// more; kept, since the sector pitch and the pregap are MAME's with it.
 constexpr int kSonyCellNumerator = 30318342;
 constexpr int kRpm[5]         = {   394,   429,   472,   525,   590 };
 constexpr int kCellsPerRev[5] = {

@@ -183,10 +183,11 @@ void testPowerOnDefaults()
     assert(readPpWord(card, kPpProductId) == 0x630E);
     assert(readPpWord(card, kPpProductId + 2) == 0x0900);
 
-    // INITD (bit 7) must be set or drivers wait forever for the chip.
+    // INITD (bit 7) must be set or drivers wait forever for the chip; bit B,
+    // ELpresent, from the module's open ELCS pin (Cs8900aDevice::reset).
     assert(readPpWord(card, kPpSeSelfSt) == 0x0896);
 
-    // Reserved bus-interface range reads 0x0300 on real hardware.
+    // Reserved ranges: [D] MAME's $0300 ([B] DS271F2 p. 42: undefined data).
     assert(readPpWord(card, 0x0010) == 0x0300);
     // Reserved control register (0x11).
     assert(readPpWord(card, 0x0110) == 0x0300);
@@ -1736,6 +1737,116 @@ void testResetClearsTheMulticastHashMask()
     std::printf("  reset clears the multicast hash mask\n");
 }
 
+// [B] DS271F2 Table 26 p. 89: an individual address that passes the hash
+// filter reports the hash form, IndividualA or not.
+void testOwnAddressThroughTheHashFilter()
+{
+    for (const bool matches : { true, false }) {
+        pom2::UthernetCard card(3);
+        auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+        auto* raw = backend.get();
+        card.setBackend(std::move(backend));
+        programMac(card, kOurMac);
+        enableTxRx(card);
+        for (uint16_t a = 0x0150; a < 0x0158; a = static_cast<uint16_t>(a + 2))
+            writePpWord(card, a, matches ? 0xFFFF : 0x0000);
+        writePpWord(card, kPpCcRxCtl, 0x0545);      // RxOKA, IndividualA, IAHashA
+        const auto f = makeFrame(kOurMac, kOurMac, 64, 0x11);
+        raw->transmit(f.data(), static_cast<int>(f.size()));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+        const uint16_t ev = readPpWord(card, kPpSeRxEvent);
+        if (matches) assert((ev & 0x03FF) == 0x0344);   // Hashed, RxOK, IAHash
+        else         assert(ev == 0x0504);              // IndividualAdr, RxOK
+    }
+    std::printf("  own address through the hash filter OK\n");
+}
+
+// [B] DS271F2 §4.4.3.1 p. 50: act-once bits read as clear.
+void testActOnceBits()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+
+    // SWint-X: BufEvent.SWint, by itself and through the ISQ.
+    writePpWord(card, 0x010A, 0x004B);
+    assert(readPpWord(card, 0x010A) == 0x000B);
+    assert(readPpWord(card, 0x012C) == 0x004C);
+    assert(readPpWord(card, 0x012C) == 0x000C);
+    writePpWord(card, 0x010A, 0x004B);
+    assert(readPpWord(card, kPpSeIsq) == 0x004C && readPpWord(card, kPpSeIsq) == 0);
+
+    // ResetRxDMA: every receive buffer, the committed frame's included.
+    const auto f = makeFrame(kOurMac, kOurMac, 64, 0x11);
+    for (int i = 0; i < 3; ++i) raw->transmit(f.data(), static_cast<int>(f.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0504 && card.chip().queuedFrames() == 2);
+    writePpWord(card, 0x0116, 0x0057);
+    assert(readPpWord(card, 0x0116) == 0x0017);
+    assert(card.chip().queuedFrames() == 0 && card.chip().rxState() == 0);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0004);
+    std::printf("  act-once bits OK\n");
+}
+
+// [B] DS271F2 §4.4.22 p. 67, Table 37 p. 107: ENDECloop keeps the frame inside.
+void testInternalLoopback()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+    const auto f = makeFrame(kOurMac, kOurMac, 64, 0x33);
+    uint8_t out[pom2::kMaxEthFrame];
+
+    writePpWord(card, 0x0118, 0x4219);                          // FDX + ENDECloop
+    transmitFrame(card, f);
+    assert(raw->receive(out, sizeof out) <= 0 && "a test frame reached the network");
+    assert(readPpWord(card, kPpSeTxEvent) == 0x0108);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0504);
+    assert(std::memcmp(card.chip().packetPage() + 0x404, f.data(), f.size()) == 0);
+
+    writePpWord(card, 0x0118, 0x0219);                          // the collision test
+    transmitFrame(card, f);
+    assert(raw->receive(out, sizeof out) <= 0);
+    assert(readPpWord(card, kPpSeTxEvent) == 0x8008);           // 16coll
+    assert(card.chip().queuedFrames() == 0);
+
+    writePpWord(card, 0x0118, 0x0019);                          // normal operation
+    transmitFrame(card, f);
+    assert(raw->receive(out, sizeof out) == 64);
+    std::printf("  internal loopback OK\n");
+}
+
+// [B] DS271F2 §5.2.6 p. 85: RxStatus is a third way to learn of a frame.
+void testRxStatusRevealsAFrame()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+    for (uint8_t seed = 1; seed <= 2; ++seed) {
+        const auto f = makeFrame(kOurMac, kOurMac, 60u + seed, seed);
+        raw->transmit(f.data(), static_cast<int>(f.size()));
+    }
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, 0x0400) == 0x0504 && readPpWord(card, 0x0402) == 61);
+    assert(readPpWord(card, 0x0400) == 0x0504 && card.chip().queuedFrames() == 1);
+    // RxEvent answers for the same frame, then moves on.
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0504 && readPpWord(card, 0x0402) == 61);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0504 && readPpWord(card, 0x0402) == 62);
+    std::printf("  RxStatus reveals a waiting frame\n");
+}
+
 } // namespace
 
 int main()
@@ -1779,6 +1890,10 @@ int main()
     testTxOkWithoutBackend();
     testResetClearsTheDecodedFilter();
     testResetClearsTheMulticastHashMask();
+    testOwnAddressThroughTheHashFilter();
+    testActOnceBits();
+    testInternalLoopback();
+    testRxStatusRevealsAFrame();
     std::printf("PASS\n");
     return 0;
 }

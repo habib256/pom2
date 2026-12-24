@@ -56,7 +56,10 @@ bool IIcClassProfile::romBankToggle()
     // Second Edition (© 1989, for the IIc Plus) App. D p. 462: "Apple IIc
     // versions with 32 KB of ROM—including the Apple IIc Plus—use $C028 to
     // switch in or out the extra 16 KB of ROM".
-    // [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
+    // Any $C02x does it, [B] by inference: IOU pin 7 RA14 is "derived from
+    // Cassette Out signal (CASSO)" (Second Edition Table 11-11 p. 322, page
+    // image), and all of $C02X is one CASSO toggle (Sather UtA IIe Table 2.1
+    // p. 2-13). [D] MAME `apple2e.cpp:1895-1912` @ mame0289: the same.
     romBank_ = !romBank_;
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared

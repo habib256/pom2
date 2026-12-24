@@ -124,6 +124,12 @@ int main()
         expect(px(p, 1, 0) == kBlack, "'A' raster 0 dot 1 dark");
         expect(px(p, 7, 0) == kWhite, "'A' raster 0 dot 7 (bit 0) lit");
         expect(px(p, 8, 0) == kWhite, "'A' raster 0 dot 8 = bit 0 replicated");
+        // R8 bits 5-4 = 11: DISPEN never comes, the picture is blank.
+        crtcWrite(mem, 8, 0x30);
+        const auto off = paint(*card);
+        expect(off == std::vector<uint32_t>(off.size(), kBlack), "R8 = $30 blanks the picture");
+        crtcWrite(mem, 8, 0x00);
+        expect(paint(*card) == p, "R8 = 0 brings it back");
         expect(px(p, 0, 1) == kWhite && px(p, 8, 1) == kBlack,
                "'A' raster 1: bit 0 clear -> no ninth dot");
         expect(px(p, 7, 8) == kWhite && px(p, 8, 8) == kWhite,

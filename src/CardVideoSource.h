@@ -65,6 +65,9 @@ public:
     /// 0 = nothing to show.
     virtual int pictureWidth()  const = 0;
     virtual int pictureHeight() const = 0;
+    /// The dot clock of that picture, Hz (the glass pass's cable bandwidth);
+    /// 0 = not known, taken as the Apple's.
+    virtual double dotClockHz() const { return 0.0; }
 
     /// Paint the whole picture into `dst` (pictureWidth() × pictureHeight(),
     /// row-major, 0xAABBGGRR like every Apple2Display buffer). `lit` is the

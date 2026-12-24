@@ -22,10 +22,16 @@
 // From the FASTChip IIe User's Guide v0.06 (a2heaven.com, 18 July 2017),
 // "Programmer's Reference", pp. 22-25:
 //
-//   $C06A  W  $6A four times in a row unlocks; $A6 locks. "While unlocked,
-//             any write other than $A6 or $6A will initiate an indefinite
-//             synchronous sequence" — not modelled: it locks, as izapple2
-//             does (cardFastChip.go).
+//   $C06A  W  $6A four times in a row unlocks; $A6 locks. [B] p. 22 (text
+//             layer): "While unlocked, any write other than $A6 or $6A will
+//             initiate an indefinate syncronous sequence" (sic). The Guide
+//             does not say what that is. [F] Inferred from Zip's manual, which
+//             has the same sentence for $C05A and adds "(turns off the High
+//             Speed Mode) setting the system to normal Apple speed": POM2 runs
+//             at the stock clock, still unlocked, the registers closed, until
+//             $C06B is written or a RESET. The speed register keeps its value
+//             and $A6 only locks. [D] izapple2 cardFastChip.go: it just locks.
+//             Settled by: $00 to $C06A unlocked, then a timed loop.
 //   $C06B  W  any byte enables the registers (once unlocked)
 //          R  bit 7 = the FASTChip is there and enabled
 //   $C06C  RW slot speeds, bit n = slot n fast (1) or normal (0)
@@ -46,7 +52,8 @@
 // "a 1 ms delay is added to the timing loop". [F] The others have none, and
 // that one may not mean a 1 ms stretch at 1 MHz, so POM2 uses
 // the Zip Chip's (MAME apple2e.cpp: 52 ms after a slot access, 5 ms after a
-// speaker or paddle one) for every setting other than NONE, FAST included.
+// speaker or paddle one) for every setting other than NONE, FAST included,
+// and its rule that a shorter window does not end a longer one.
 //
 // Machines: a //e only (the CpuSocketAccelerator default, fitsAppleII false).
 // [B] User's Guide v0.06 p. 26 (page image), FAQ: "you can use FASTChip //e
@@ -116,6 +123,7 @@ public:
     uint8_t speed() const { return config_[0]; }
     uint8_t slotMask() const { return config_[1]; }
     bool    delayActive(uint64_t now) const { return now < slowUntil_; }
+    bool    forcedNormal() const { return forcedNormal_; }
 
 private:
     void slowFor(int ms, uint64_t now);
@@ -126,6 +134,7 @@ private:
     bool     unlocked_ = false;
     int      unlockCount_ = 0;
     bool     enabled_ = false;
+    bool     forcedNormal_ = false;         // the $C06A "synchronous sequence"
     uint8_t  index_ = 0;                    // $C06E
     std::array<uint8_t, 8> config_{};       // [0] speed, [1] slot mask, [2] speaker, [3] joystick, …
     uint64_t slowUntil_ = 0;

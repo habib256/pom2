@@ -101,7 +101,10 @@ public:
     /// read pressed — the //e put its pull-downs on the motherboard ([D] MAME
     /// `apple2.cpp` flags_r cases 1-2, L441-445 @ b2a182f0b7, "polls high if
     /// not connected, unlike IIe" — not in mame0289; `apple2e.cpp` case $C064
-    /// L2162-2165 @ mame0289, `!is_device_connected()`). Default
+    /// L2162-2165 @ mame0289, `!is_device_connected()`).
+    /// On a //c the two inputs rest at 3.2 V and 2.9 V, inside the "0" band
+    /// ([B] IIc Technical Reference, © 1984, 1986, Fig. 11-42 p. 289), and the
+    /// pots "may remain high indefinitely" (p. 200; page images). Default
     /// connected: a ][+ with nothing plugged in looks like a fire button
     /// held down to most games.
     void setConnected(bool on) { connected_.store(on, std::memory_order_relaxed); }

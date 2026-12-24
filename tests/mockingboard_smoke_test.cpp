@@ -35,6 +35,7 @@
 // `clock_card_smoke_test.cpp`.
 
 #include "Mockingboard.h"
+#include "Sc01a.h"
 
 #include <algorithm>
 #include <cassert>
@@ -822,6 +823,27 @@ void testSoundIOwnClock()
         }
 }
 
+// [B] Votrax SC-01 data sheet (1980) p. 3 Table 1 (page image): the printed
+// duration in ms of phones $00-$3F. The largest gap measured is 6.0 ms (AW).
+void testSc01aDurationTable()
+{
+    const char* rom = std::getenv("POM2_TEST_SC01A");
+    if (!rom) { std::printf("  SC-01A duration table: skipped, POM2_TEST_SC01A not set\n"); return; }
+    static constexpr int kMs[64] = {
+         59, 71,121, 47, 47, 71,103, 90, 71, 55, 80,121,103, 80, 71, 71,
+         71,121, 71,146,121,146,103,185,103, 80, 47, 71, 71,103, 55, 90,
+        185, 65, 80, 47,250,103,185,185,185,103, 71, 90,185, 80,185,103,
+         90, 71,103,185, 80,121, 59, 90, 80, 71,146,185,121,250,185, 47};
+    pom2::Sc01a chip;
+    assert(chip.load(rom));
+    for (int phone = 0; phone < 64; ++phone) {
+        chip.reset();
+        chip.write(uint8_t(phone));
+        while (chip.advancingCommit()) chip.advance(1);
+        assert(std::fabs(chip.remaining / 720.0 - kMs[phone]) < 7.0);
+    }
+}
+
 // Ctrl-Reset leaves the phone going; removing power does not.
 void testSoundIReset()
 {
@@ -887,6 +909,7 @@ int main()
 {
     testSoundI();
     testSoundIOwnClock();
+    testSc01aDurationTable();
     testSoundIReset();
     testSoundIOneAy();          std::printf("Sound/Speech I ........ OK\n");
     testAddressDecode();        std::printf("address decode ........ OK\n");

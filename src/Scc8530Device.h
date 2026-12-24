@@ -408,7 +408,8 @@ private:
     void setRts(int index, int state);                ///< z80scc.cpp:1345 @ mame0289
     void setDtr(int index, int state);                ///< z80scc.cpp:2960 @ mame0289
     void traComplete(int index);                      ///< z80scc.cpp:1217 @ mame0289
-    /// [D] MAME `receive_allowed` / `transmit_allowed` / `resume_transmit`,
+    /// [B] Zilog 1992 p. 5-7 (page image); [D] MAME `receive_allowed` /
+    /// `transmit_allowed` / `resume_transmit`,
     /// z80scc.cpp:2706-2728 @ `c80d0854`. WR3 Auto Enables qualifies the
     /// software enables with the active-low modem pins — Zilog: "/CTS becomes
     /// the transmitter enable and /DCD becomes the receiver enable when this

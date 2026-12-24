@@ -59,7 +59,9 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
     // side now, on the CPU thread, as a guest OPEN would (W5100Device.h).
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
     uint8_t value = 0xFF;
-    switch (low4 & kRegisterMask) {
+    // IND clear: the direct bus, see directBus().
+    if (directBus()) value = chip_.readValueAt(low4 & kRegisterMask);
+    else switch (low4 & kRegisterMask) {
     case kRegMode:   value = chip_.modeRegister(); break;
     case kRegAddrHi: value = static_cast<uint8_t>((chip_.dataAddress() >> 8) & 0xFF); break;
     case kRegAddrLo: value = static_cast<uint8_t>(chip_.dataAddress() & 0xFF); break;
@@ -74,7 +76,8 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
 void UthernetIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
-    switch (low4 & kRegisterMask) {
+    if (directBus()) chip_.writeValueAt(low4 & kRegisterMask, v);
+    else switch (low4 & kRegisterMask) {
     case kRegMode:   chip_.setModeRegister(v);      break;
     case kRegAddrHi: chip_.setDataAddressHigh(v);   break;
     case kRegAddrLo: chip_.setDataAddressLow(v);    break;

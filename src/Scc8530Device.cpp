@@ -808,14 +808,13 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         break;
     }
 
-    // Of the codes in D7/D6 (all "not implemented" in MAME, z80scc.cpp:1841-1856
-    // @ mame0289) only "Reset Tx Underrun/EOM Latch" shows at a byte seam: issued
-    // after a frame's first byte, it makes the underrun at the END mean End Of
-    // Message. Without it no frame would ever close.
+    // Of the codes in D7/D6 (all "not implemented" in MAME, z80scc.cpp:1841-1856 @
+    // mame0289) only "Reset Tx Underrun/EOM Latch" shows at a byte seam: issued after a
+    // frame's first byte, it makes the underrun at the END close the frame.
     // [B] Zilog 1992 p. 5-3, 00-2057-03 p. 7-2 (page images): "If the transmitter
-    // is disabled, this command does not reset the latch." [F] The interrupt they
-    // then promise "with the Tx Underrun/EOM bit reset in RR0" contradicts that
-    // and is not modelled. Settled by: a Z8530 on a bench.
+    // is disabled, this command does not reset the latch." The interrupt p. 5-3 then
+    // promises is not modelled: [B] 1992 p. 2-31 (page image), "this transition does
+    // not cause an interrupt"; p. 5-21 (page image), "Only the 0-to-1 transition".
     if ((data & 0xC0) == 0xC0 && (c.wr5 & WR5_TX_ENABLE))
         c.rr0 &= static_cast<uint8_t>(~RR0_TX_UNDERRUN);
 
@@ -885,7 +884,7 @@ void Scc8530Device::doWr3(int index, uint8_t data)
 
     updateSerial(index);
     // No receive_register_reset() (MAME): a byte-granular receiver has no partial state.
-    resumeTransmit(index);  // [D] z80scc.cpp:2016 @ `c80d0854`
+    resumeTransmit(index);  // [B] transmitAllowed; [D] z80scc.cpp:2016 @ `c80d0854`
 }
 
 /// MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289), without
@@ -926,7 +925,7 @@ void Scc8530Device::doWr5(int index, uint8_t data)
         }
     }
     updateRts(index);       // also updates DTR
-    resumeTransmit(index);  // [D] z80scc.cpp:2067 @ `c80d0854`
+    resumeTransmit(index);  // [B] transmitAllowed; [D] z80scc.cpp:2067 @ `c80d0854`
     checkDmaRequest(index);
 }
 
@@ -980,8 +979,8 @@ void Scc8530Device::doWr14(int index, uint8_t data)
 
     c.wr14 = data;
     updateSerial(index);
-    // [D] z80scc.cpp:2345-2347 @ `c80d0854`: WR14 carries Local Loopback and
-    // Auto Echo, so it can itself unblock a transmitter held by Auto Enables.
+    // [B] transmitAllowed, [D] z80scc.cpp:2345-2347 @ `c80d0854`: Local Loopback or
+    // Auto Echo can itself unblock a transmitter held by Auto Enables.
     resumeTransmit(index);
     if (brgChange)
         updateBaudTimer(index);
@@ -1104,9 +1103,8 @@ void Scc8530Device::dataWrite(int channel, uint8_t data)
 
     c.txIntDisarm = 0;      // a byte is loaded: "Reset Tx Int Pending" is over
 
-    // [D] z80scc.cpp:2623 @ `c80d0854`: `transmit_allowed()`, not WR5 D3
-    // alone — under Auto Enables an inactive /CTS holds the byte in the
-    // buffer until `resumeTransmit` picks it up.
+    // [B] transmitAllowed, [D] z80scc.cpp:2623 @ `c80d0854`: not WR5 D3 alone; an
+    // inactive /CTS holds the byte in the buffer until `resumeTransmit`.
     if (transmitAllowed(index)) {
         if (c.txHalfBits == 0) {    // is_transmit_register_empty()
             loadShifter(index);
@@ -1264,9 +1262,8 @@ void Scc8530Device::checkDmaRequest(int index)
 // ─────────────────────────────────────────────────────────────────────────
 
 /// [D] MAME `z80scc_channel::receive_allowed`, z80scc.cpp:2710-2714
-/// @ `c80d0854`. [B] Zilog 00-2057-03 § 7.1.4 p. 7-6 (WR3 D5, OCR): Auto
-/// Enables makes DCD the RX enable, CTS the TX enable; "DCD is ignored in the
-/// Local Loopback mode", "CTS ... in both Auto Echo and Local Loopback".
+/// @ `c80d0854`. [B] Zilog 1992 p. 5-7 (page image), WR3 D5: /DCD enables the
+/// receiver, except in Local Loopback; /CTS the transmitter, except there and in Auto Echo.
 bool Scc8530Device::receiveAllowed(int index) const
 {
     const Channel& c = ch_[index];
@@ -1276,7 +1273,8 @@ bool Scc8530Device::receiveAllowed(int index) const
 }
 
 /// [D] MAME `z80scc_channel::transmit_allowed`, z80scc.cpp:2716-2720
-/// @ `c80d0854`. [B] WR3 D5, as above.
+/// @ `c80d0854`. [B] Zilog 1992 pp. 4-5, 4-11 (page images): "if Auto Enables is
+/// on and the /CTS pin is High, the transmitter is disabled"; p. 5-7 as above.
 bool Scc8530Device::transmitAllowed(int index) const
 {
     const Channel& c = ch_[index];
@@ -1286,7 +1284,7 @@ bool Scc8530Device::transmitAllowed(int index) const
 }
 
 /// [D] MAME `z80scc_channel::resume_transmit`, z80scc.cpp:2723-2728
-/// @ `c80d0854`: start sending queued data once the transmitter is enabled
+/// @ `c80d0854`, [B] transmitAllowed: send queued data once the transmitter is enabled
 /// and idle (`txHalfBits == 0`). It does NOT call `traComplete` as upstream
 /// does: that also EMITS `txShiftData`, a stale byte from an idle shifter.
 void Scc8530Device::resumeTransmit(int index)
@@ -1314,9 +1312,9 @@ void Scc8530Device::ctsW(int channel, bool state)
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_CTS);
         else       c.rr0 |= RR0_CTS;
 
-        // [D] z80scc.cpp:2740-2744 @ `c80d0854`: in Auto Enables mode /CTS
-        // GATES the transmitter instead of setting WR5 D3. A character
-        // already in the shift register finishes; the next one is held back.
+        // [B] Zilog 1992 p. 4-11 (page image), [D] z80scc.cpp:2740-2744 @ `c80d0854`:
+        // under Auto Enables /CTS gates the transmitter; the character in it "is sent
+        // completely", the next one is held back.
         resumeTransmit(index);
 
         raiseExtStatus(index, WR15_CTS);
@@ -1330,11 +1328,9 @@ void Scc8530Device::dcdW(int channel, bool state)
     Channel& c = ch_[index];
 
     if ((c.rr0 & RR0_DCD) != (state ? 0 : RR0_DCD)) {
-        // [D] z80scc.cpp:2770-2776 @ `c80d0854`: /DCD GATES the receiver in
-        // Auto Enables mode instead of setting WR3 D0. Upstream also drops
-        // the character being assembled; POM2 receives whole bytes
-        // (`receiveByte` is the seam), so there is no partial character to
-        // lose — the FIFO is kept either way, as upstream keeps it.
+        // [B] Zilog 1992 p. 4-16 (page image): under Auto Enables, /DCD inactive stops
+        // the receiver and "the character being assembled is lost"; [D] z80scc.cpp:
+        // 2770-2776 @ `c80d0854`. POM2 receives whole bytes: none to lose, FIFO kept.
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_DCD);
         else       c.rr0 |= RR0_DCD;
 
@@ -1592,9 +1588,8 @@ void Scc8530Device::traComplete(int index)
     }
 
     if ((c.rr0 & RR0_TX_BUFFER_EMPTY) == 0 || c.txFifoRp != c.txFifoWp) {
-        // [D] z80scc.cpp:1244-1252 @ `c80d0854`: under Auto Enables an
-        // inactive /CTS holds back the NEXT character. Nested: a held-back
-        // transmitter must not fall through to the underrun branch below.
+        // [B] ctsW, [D] z80scc.cpp:1244-1252 @ `c80d0854`: /CTS holds back the NEXT
+        // character. Nested: it must not fall through to the underrun branch below.
         if (transmitAllowed(index)) {
             loadShifter(index);
             c.rr0 |= RR0_TX_BUFFER_EMPTY;
@@ -1741,10 +1736,7 @@ void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
         ((data[0] ^ c.syncPattern) & addrMask) != 0 && data[0] != 0xFF)
         return;
 
-    // The opening flag clears Sync/Hunt, until the receiver is disabled or Enter
-    // Hunt is commanded: [B] AMD Am8530H/Am85C30 Technical Manual 1992 p. 6-32. [F] Its
-    // p. 4-20 (both text layer) has an abort set it too, and every LLAP frame ends in one ([B]
-    // Inside AppleTalk 2nd ed. p. 1-9, image). Settled by: RR0 on a chip after a frame.
+    // The opening flag clears Sync/Hunt; the closing abort sets it (pumpRxPending).
     if (c.rr0 & RR0_SYNC_HUNT) {
         c.rr0 &= static_cast<uint8_t>(~RR0_SYNC_HUNT);
         raiseExtStatus(index, WR15_SYNC);
@@ -1791,6 +1783,14 @@ void Scc8530Device::pumpRxPending(int index)
             if (c.rxPendingCrc)
                 c.rxError[slot] |= RR1_CRC_FRAMING_ERROR;
             c.rxPendingCrc = false;
+            // Every LLAP frame ends in an abort ([B] Inside AppleTalk p. 1-9, image),
+            // which forces Hunt: [B] Zilog 1992 pp. 2-31, 4-27, 5-7 (images). Against:
+            // p. 5-22 (image), "only" Enter Hunt or disabling the receiver sets it, as
+            // AMD p. 6-32. [F] The chip: read RR0 after a frame. RR0 D7's pulse: absent.
+            if (!(c.rr0 & RR0_SYNC_HUNT)) {
+                c.rr0 |= RR0_SYNC_HUNT;
+                raiseExtStatus(index, WR15_SYNC);
+            }
         }
     }
 }

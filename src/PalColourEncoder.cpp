@@ -163,7 +163,9 @@ Yuv encodeNibble(unsigned nibble)
 std::uint32_t rgbOf(const Yuv& c)
 {
     // The OE demod's YUV->RGB (Apple2Display_OeDemod.cpp), so a palette entry
-    // and a demodulated pixel of the same word agree.
+    // and a demodulated pixel of the same word agree. [B] ITU-R BT.470-6
+    // Table 2 items 2.4-2.5 (text layer): U = 0.493 (B - Y), V = 0.877 (R - Y);
+    // these digits are its inverse within 0.2 %.
     const float r = c.y + 1.139883f * c.v;
     const float g = c.y - 0.394642f * c.u - 0.580622f * c.v;
     const float b = c.y + 2.032062f * c.u;

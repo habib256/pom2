@@ -37,9 +37,9 @@ enum Tms9918SlotTableId : uint8_t {
 
 struct Tms9918DropDiagnostics {
     // A "drop" here is an openMSX too-fast event: an access arrived while a
-    // VRAM access was still pending. For a data write that means newest-wins
-    // (the pending byte was overwritten); for a read the prefetch was
-    // overwritten; for a control write the gated byte was discarded.
+    // VRAM access was still pending. The waiting slot then serves the newer
+    // access (TMS9918.h, owedIncrements): for a data write the waiting byte is
+    // lost; for a read the prefetch was overwritten. Control writes: never.
     uint64_t total       = 0;          // == droppedWrites (all too-fast events)
     uint64_t writeData   = 0;          // $CC00 data-port writes (newest-wins overwrite)
     uint64_t readData    = 0;          // $CC00 data-port reads (prefetch overwritten)

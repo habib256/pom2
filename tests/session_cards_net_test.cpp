@@ -155,7 +155,9 @@ private:
 // The guest's view of a W5100 in slot 3: the indirect window at $C0B4-$C0B7.
 struct W5 {
     Memory& m;
-    void at(uint16_t a) { m.memWrite(0xC0B5, uint8_t(a >> 8)); m.memWrite(0xC0B6, uint8_t(a)); }
+    void at(uint16_t a) {
+        if (!(m.memRead(0xC0B4) & kW5100MrInd)) m.memWrite(0xC0B4, kW5100MrInd);
+        m.memWrite(0xC0B5, uint8_t(a >> 8)); m.memWrite(0xC0B6, uint8_t(a)); }
     void w(uint16_t a, uint8_t v) { at(a); m.memWrite(0xC0B7, v); }
     uint8_t r(uint16_t a) { at(a); return m.memRead(0xC0B7); }
     void w16(uint16_t a, uint16_t v) { w(a, uint8_t(v >> 8)); w(uint16_t(a + 1), uint8_t(v)); }

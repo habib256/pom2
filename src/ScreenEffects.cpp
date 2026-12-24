@@ -62,6 +62,7 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
             if (decoded) colour = {decoded, ntsc->outputWidth(), ntsc->outputHeight()};
         }
     }
+    const double cardDotHz = display.cardDotClockHz();
     lock.unlock();
 
     // All modes share this pass, including the CPU-patched mixed-mode text
@@ -72,6 +73,7 @@ ScreenFrame processScreen(Apple2Display& display, std::unique_ptr<NtscPostProces
     if (!crt->initialize()) return result;
     crt->setParams(route.glassParams(ntsc ? ntsc->getParams() : NtscParams{}));
     crt->notePassFrame(target.frame);
+    crt->setSourceDotClock(cardDotHz);
     crt->setFramePacing(target.deltaSeconds, target.refreshHz);
     const auto out = crt->process(colour.id, colour.width, colour.height, target.width, target.height);
     if (out) result.flat = out;

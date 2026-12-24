@@ -47,13 +47,15 @@ double FastChip::speedMHz(uint8_t value)
 // stock clock, and the table scales from it.
 double FastChip::multiplier() const
 {
+    if (forcedNormal_) return 1.0;
     const uint8_t v = config_[0];
     return v == kSpeedOff ? 1.0 : speedMHz(v) / speedMHz(kSpeed1MHz);
 }
 
 void FastChip::slowFor(int ms, uint64_t now)
 {
-    slowUntil_ = now + static_cast<uint64_t>(ms * stockHz_ / 1000.0);
+    // [F] The later end wins, as on the Zip Chip (ZipChip::tempDelay).
+    slowUntil_ = std::max(slowUntil_, now + static_cast<uint64_t>(ms * stockHz_ / 1000.0));
 }
 
 double FastChip::cpuSpeedMultiplier(uint64_t now) const
@@ -81,8 +83,11 @@ void FastChip::onReset(uint64_t /*now*/)
     unlocked_ = false;
     unlockCount_ = 0;
     enabled_ = false;
+    forcedNormal_ = false;
     index_ = 0;
     config_.fill(0);
+    // [B] Guide p. 11 (text layer): the saved speed is the default "each time
+    // the Apple //e is switched on". [F] That Ctrl-Reset reloads it too.
     config_[0] = powerOnSpeed_;
     // [F] The slot mask, left at 0 (every slot normal): the manual gives no default.
     config_[2] = 2;          // speaker delay NORMAL
@@ -129,13 +134,16 @@ void FastChip::ioWrite(uint8_t low, uint8_t value, uint64_t now)
             if (value == 0x6A) {
                 if (unlockCount_ < 4) ++unlockCount_;   // saturates: a guest loop cannot overflow it
                 if (unlockCount_ >= 4) unlocked_ = true;
-            } else {                     // $A6 locks; anything else too (see the header)
+            } else if (unlocked_ && value != 0xA6) {   // see the header
+                forcedNormal_ = true;
+                enabled_ = false;
+            } else {                     // $A6 locks; another value restarts the count
                 unlockCount_ = 0;
                 unlocked_ = false;
                 enabled_ = false;
             }
             break;
-        case 0x6B: if (unlocked_) enabled_ = true; break;
+        case 0x6B: if (unlocked_) { enabled_ = true; forcedNormal_ = false; } break;
         case 0x6C: if (enabled_) config_[1] = value; break;
         case 0x6D: if (enabled_) config_[0] = std::min<uint8_t>(value, kSpeedMax); break;
         case 0x6E: if (enabled_) index_ = value; break;
@@ -158,7 +166,7 @@ void FastChip::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(powerOnSpeed_);
     out.insert(out.end(), config_.begin(), config_.end());
     byteio::putU64(out, slowUntil_);
-    out.push_back(0);                    // reserved
+    out.push_back(forcedNormal_ ? 1 : 0);   // 0 in every older state; 1.3.3 ignores it
 }
 
 bool FastChip::validateSnapshotState(const uint8_t* data, std::size_t len) const
@@ -167,7 +175,7 @@ bool FastChip::validateSnapshotState(const uint8_t* data, std::size_t len) const
     byteio::Reader r(data, len);
     return r.u32() == kSnapMagic && r.u16() == kSnapVersion &&
            data[6] <= 1 && data[7] <= 4 && data[8] <= 1 && data[10] <= kSpeedMax &&
-           data[11] <= kSpeedMax;
+           data[11] <= kSpeedMax && data[27] <= 1;
 }
 
 bool FastChip::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -185,6 +193,7 @@ bool FastChip::loadSnapshotState(const uint8_t* data, std::size_t len)
     std::copy_n(data + 11, config_.size(), config_.begin());
     byteio::Reader r(data + 19, len - 19);
     slowUntil_ = r.u64();
+    forcedNormal_ = r.u8() != 0;
     return true;
 }
 

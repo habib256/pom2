@@ -71,7 +71,9 @@ uint8_t Hd6845Crtc::registerRead() const
 
 void Hd6845Crtc::registerWrite(uint8_t v)
 {
-    // [D] MAME mc6845.cpp:218-280 @ dc524e15. R16/R17 are read-only, R18/R19 (transparent
+    // [B] The two high bits of R12, R14 and R16 are always 0: UMC Data Book
+    //     1986 p. 5-23 (UM6845, listed with the HD6845S; text layer).
+    // [D] The other masks: MAME mc6845.cpp:218-280 @ dc524e15. R16/R17 are read-only, R18/R19 (transparent
     // update address) do not exist on the HD6845S, R20-R31 decode nothing.
     if (latch_ >= kRegisters) return;
     const uint8_t mask = writeMask(latch_);

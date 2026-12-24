@@ -346,7 +346,7 @@ uint8_t ClockCard::deviceSelectRead(uint8_t low4)
 {
     // Bit 7 = DATA OUT, bit 6 = TP, bit 5 = the interrupt request; the other
     // bits read 0. No offset decode but A3.
-    // [B] Schematic traced from a real rev. 880-02 board (M. Aikens, markadev/
+    // [A] Schematic traced from a real rev. 880-02 board (M. Aikens, markadev/
     //     AppleII-RevEng @ c98d14e8), page image: each status read latches A3.
     //     A3 = 1 clears the request and holds it clear; A3 = 0 re-arms the
     //     card and clears nothing. One person's trace, one board revision.
@@ -367,7 +367,7 @@ uint8_t ClockCard::deviceSelectRead(uint8_t low4)
 
 void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // [B] Same schematic: a write lands at any $C0nX, loads the enable from
+    // [A] Same schematic: a write lands at any $C0nX, loads the enable from
     // D6 and never clears a pending request — disabling only stops new ones.
     (void)low4;
 

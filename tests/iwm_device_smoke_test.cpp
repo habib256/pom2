@@ -126,15 +126,11 @@ void testSyncNoCrashWhenInactive()
 
 void testDataWLatchedMode()
 {
-    // MAME `iwm.cpp:311-318 @ mame0289 data_w`. The IWM clears WHD bit 7 ("no data
-    // loaded") on a CPU data write ONLY when mode bit 0 is set (the
-    // latched-handshake mode). Without mode bit 0, the bit stays set
-    // and the FSM eventually fires an underrun if it tries to write.
-    //
-    // Pre-port POM2 cleared bit 7 on every sync+write data_w regardless
-    // of mode bit 0, which silently bypassed the handshake gate. Two
-    // fresh IWMs so the whd cold value (0xBF, bit 7 = 1) is the same
-    // starting point on each branch.
+    // SYNCHRONOUS modes only: whether a store clears WHD bit 7 there is [F],
+    // undocumented; POM2 follows [D] MAME iwm.cpp:311-318 @ mame0289, latch
+    // bit set only. Asynchronous modes clear it whatever the latch bit says:
+    // testAsyncHandshakeWithoutLatch. Two fresh IWMs, so the cold value
+    // (0xBF, bit 7 = 1) starts each branch.
 
     // --- Non-latched path (mode bit 0 = 0): whd bit 7 must survive. ---
     {
@@ -178,7 +174,7 @@ void testDataWLatchedMode()
         assert(iwm.data() == 0xAA);
     }
 
-    std::printf("  ok: data_w handshake gated on mode bit 0 (MAME iwm.cpp:311-318 @ mame0289)\n");
+    std::printf("  ok: synchronous data_w handshake follows the latch bit (MAME iwm.cpp:311-318 @ mame0289)\n");
 }
 
 void testDevselFiresOnReset()
@@ -327,13 +323,14 @@ void testAsyncClearOnlyAfterDataRead()
     std::printf("  ok: async data latch clears 14 FCLK after a data read only\n");
 }
 
-// ─── Asynchronous write: the first load, seven CLK periods in ─────────────
+// ─── Asynchronous write: the first load, half a cell in ───────────────────
 // [B] IWM spec rev 19 p. 2 (page image): "In asynchronous mode the write shift
 // register is loaded every 8 bit cell times starting seven CLK periods after
 // the write state begins"; CLK is FCLK in fast mode and FCLK / 2 in slow mode.
 // The load empties the latched buffer (WHD bit 7 set): 7 FCLK ticks after the
-// write state begins in fast mode, 14 in slow. [D] MAME iwm.cpp:483 @ mame0289
-// waits 7 in both; POM2 did until 2026-12-22.
+// write state begins in fast mode, 14 in slow. [B] Bailey (Apple), IWM notes, 29
+// Nov 1983, sheet 2 (page image): "Eight +/- 1/2 FCLOCKS after set L7".
+// [D] MAME iwm.cpp:483 @ mame0289 waits 7 in both.
 void testAsyncWriteLoadDelay()
 {
     struct Row { uint8_t mode; uint64_t ticks; };
@@ -368,11 +365,14 @@ void testAsyncWriteLoadDelay()
 }
 
 // ─── Asynchronous write: the bit cells after the load ─────────────────────
-// [F] Inferred, not from the document: the load-to-first-flux and the
-// end-of-byte-to-load delays are the same seven CLK periods, so the first flux
-// lands half a window after the write state begins and two bytes run on with
-// evenly spaced cells, in slow mode as in fast. (Until 2026-12-23 the slow
-// load waited 14 ticks and its two companions 7.)
+// [B] Bailey, 29 Nov 1983, sheet 2 (page image): the first load ends eight
+// periods after L7 is set, "After 8 more FCLOCKS the MSB of the byte to be
+// written (which is 1) will cause the WRDATA output to toggle", and each later
+// load ends eight cells after the last. So the first flux is a whole cell after
+// the write state begins, and the cells of two bytes run on evenly. [A] A real
+// Liron, mode $07: 3.95 us, 28 FCLK, from /WRREQ to the first WRDATA edge
+// (robertrico/a2m2053_controller @ 9eb1d0f, docs/captures/m6/
+// 2026-10-12_pr5_packet-start_20us.png). [D] MAME has half of that.
 void testAsyncWriteCellSpacing()
 {
     struct Row { uint8_t mode; uint64_t half; };
@@ -391,7 +391,7 @@ void testAsyncWriteCellSpacing()
         iwm.tick(c0 + 4);
         assert((iwm.whd() & 0x80) && "the first byte is loaded by then");
         iwm.write(0xF, 0xFF);            // the second byte
-        iwm.tick(c0 + 31 * row.half / 7 + 1);   // past the sixteenth flux, before the underrun
+        iwm.tick(c0 + 32 * row.half / 7 + 1);   // past the sixteenth flux, before the underrun
         std::vector<uint8_t> blob;
         iwm.appendSnapshotState(blob);
         auto get = [&](size_t at, int bytes) {
@@ -403,17 +403,169 @@ void testAsyncWriteCellSpacing()
         const uint64_t count = get(68, 4);
         bool ok = count == 16;
         for (uint64_t i = 0; ok && i < count; ++i)
-            ok = get(72 + size_t(i) * 8, 8) == c0 * 7 + row.half * (1 + 2 * i);
+            ok = get(72 + size_t(i) * 8, 8) == c0 * 7 + row.half * (2 + 2 * i);
         if (!ok) {
             std::fprintf(stderr, "FAIL: mode $%02X: %llu fluxes, first at +%lld ticks, expected "
                 "16 from +%llu every %llu\n", row.mode, static_cast<unsigned long long>(count),
                 static_cast<long long>(count ? get(72, 8) - c0 * 7 : 0),
-                static_cast<unsigned long long>(row.half),
+                static_cast<unsigned long long>(2 * row.half),
                 static_cast<unsigned long long>(2 * row.half));
             std::abort();
         }
     }
     std::printf("  ok: async write cells are evenly spaced across a load, slow and fast\n");
+}
+
+namespace {
+uint64_t blobGet(const std::vector<uint8_t>& blob, size_t at, int bytes)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < bytes; ++i) v |= uint64_t(blob[at + size_t(i)]) << (8 * i);
+    return v;
+}
+void blobPut(std::vector<uint8_t>& blob, size_t at, int bytes, uint64_t v)
+{
+    for (int i = 0; i < bytes; ++i) blob[at + size_t(i)] = uint8_t(v >> (8 * i));
+}
+void setMode(IWMDevice& iwm, uint8_t mode)   // while idle; leaves Q6 = Q7 = 0
+{
+    iwm.write(0xD, 0);
+    iwm.write(0xF, mode);
+    iwm.write(0xE, 0);
+    iwm.write(0xC, 0);
+}
+}  // namespace
+
+// ─── The asynchronous handshake does not need the latch bit ───────────────
+// [B] Bailey, 29 Nov 1983, sheet 2 (page image): the handshake bit is "set by
+// the end of the parallel load and reset by the write data command"; US patent
+// 4,742,448 col. 10: the same. No latch condition in either. [D] MAME
+// iwm.cpp:311-318 @ mame0289 has one, and underruns at the first load.
+void testAsyncHandshakeWithoutLatch()
+{
+    for (const uint8_t mode : { uint8_t(0x0E), uint8_t(0x0A) }) {
+        IWMDevice iwm;
+        setMode(iwm, mode);
+        iwm.tick(100);
+        iwm.write(0x9, 0);
+        iwm.write(0xD, 0);
+        iwm.write(0xF, 0xFF);
+        assert(!(iwm.whd() & 0x80) && "an async store must reset the handshake bit");
+        iwm.tick(110);                   // 70 ticks: loaded, five cells in
+        assert((iwm.whd() & 0xC0) == 0xC0 && "loaded, and no underrun");
+        std::vector<uint8_t> blob;
+        iwm.appendSnapshotState(blob);
+        assert(blobGet(blob, 68, 4) == 5 && "the byte's fluxes are written");
+    }
+    std::printf("  ok: async handshake works with the latch bit clear\n");
+}
+
+// ─── The drive-disable timer with the latch bit set ───────────────────────
+// [B] US 4,742,448 col. 6 (page image): one second "if LATCH is reset", "a
+// one-half millisecond timer ... if LATCH is set". One source, no exact count.
+void testLatchModeDisableDelay()
+{
+    struct Row { uint8_t mode; uint64_t on, off; };
+    static const Row rows[] = {          // still enabled at `on`, off at `off`
+        { 0x00, 1'000'000, 1'300'000 }, { 0x02, 1'000'000, 1'300'000 },
+        { 0x01, 400, 700 }, { 0x03, 400, 700 } };
+    for (const Row& row : rows) {
+        IWMDevice iwm;
+        setMode(iwm, row.mode);
+        iwm.tick(100);
+        iwm.write(0x9, 0);
+        iwm.tick(200);
+        iwm.write(0x8, 0);
+        iwm.tick(200 + row.on);
+        assert((iwm.status() & 0x20) && "the enable stays low while the timer runs");
+        iwm.tick(200 + row.off);
+        assert(!(iwm.status() & 0x20) && "the timer has run out");
+    }
+    std::printf("  ok: the disable timer is 1 s, half a millisecond with the latch bit\n");
+}
+
+// ─── L7 while the timer still holds the enable low ────────────────────────
+// [B] IWM spec rev 19 p. 7 (page image): "The combination of L7 and Motor-On
+// and /underrun enables /WRREQ low"; p. 8: Motor-On is "either /ENBL1 or /ENBL2
+// being low", which the timer prolongs.
+void testWriteStateWhileCoasting()
+{
+    IWMDevice iwm;
+    setMode(iwm, 0x0A);                  // async, fast, one-second timer
+    iwm.tick(100);
+    iwm.write(0x9, 0);
+    iwm.tick(200);
+    iwm.write(0x8, 0);                   // motor latch off, enable still low
+    iwm.tick(300);
+    iwm.write(0xD, 0);
+    iwm.write(0xF, 0xFF);
+    iwm.tick(310);
+    std::vector<uint8_t> blob;
+    iwm.appendSnapshotState(blob);
+    assert(blobGet(blob, 68, 4) == 5 && "a write begun while coasting writes");
+    iwm.write(0xE, 0);                   // L7 clear: back to reading
+    blob.clear();
+    iwm.appendSnapshotState(blob);
+    assert(blobGet(blob, 52, 8) == 0 && "clearing L7 ends the write");
+    std::printf("  ok: L7 starts and ends a write while the drive coasts\n");
+}
+
+// ─── A 1.3.3 session caught between two bytes of a write ──────────────────
+// 1.3.3 loaded each byte 7 ticks after the end of the one before and put its
+// first flux half a cell less 7 ticks later. A blob saved with that load
+// pending must go on with evenly spaced cells: byte A's last flux at F, byte
+// B's first at F + one cell.
+void testOldPendingLoadResumes()
+{
+    struct Row { uint8_t mode; uint64_t half; };
+    static const Row rows[] = { { 0x0F, 7 }, { 0x1F, 8 }, { 0x07, 14 }, { 0x17, 16 } };
+    for (const Row& row : rows) {
+        IWMDevice iwm;
+        setMode(iwm, row.mode);
+        iwm.tick(100);
+        iwm.write(0x9, 0);
+        iwm.write(0xD, 0);
+        iwm.write(0xF, 0xFF);
+        iwm.tick(100 + 3 * row.half / 7);
+        iwm.write(0xF, 0xFF);            // the second byte waits in the buffer
+        iwm.tick(100 + 4 * row.half / 7);
+        std::vector<uint8_t> blob;
+        iwm.appendSnapshotState(blob);
+
+        // Rewrite it as 1.3.3 left it: the last flux of byte A at F, its cell
+        // ended at F + half, the load due 7 ticks after that.
+        const uint64_t cycle = 1000;
+        const uint64_t end = cycle * 7 - 1, flux = end - row.half;
+        blobPut(blob, 4, 8, cycle);              // now_
+        blobPut(blob, 20, 8, cycle * 7);         // lastSync_
+        blobPut(blob, 28, 8, end + 7);           // nextStateChange_
+        const size_t n = size_t(blobGet(blob, 68, 4));
+        assert(n >= 1);
+        for (size_t i = 0; i < n; ++i)
+            blobPut(blob, 72 + 8 * i, 8, flux - 2 * row.half * (n - 1 - i));
+        const size_t tail = 72 + 8 * n;          // q3, q3Active, qt, active, rw, rwState
+        blobPut(blob, tail + 17, 4, 3);          // SW_WINDOW_LOAD
+        blob[tail + 22] = 0x7F;                  // whd_: byte stored, no underrun
+        blob[tail + 26] = 8;                     // rwBitCount_
+        blob[tail + 21] = 0xFF;                  // data_
+        blobPut(blob, tail + 32, 8, cycle);      // lastCpu_
+
+        IWMDevice back;
+        assert(back.loadSnapshotState(blob.data(), blob.size()));
+        back.tick(cycle + 4 * row.half / 7 + 1);
+        std::vector<uint8_t> out;
+        back.appendSnapshotState(out);
+        const uint64_t count = blobGet(out, 68, 4);
+        const uint64_t next = count > n ? blobGet(out, 72 + 8 * n, 8) : 0;
+        if (next != flux + 2 * row.half) {
+            std::fprintf(stderr, "FAIL: mode $%02X: the resumed byte's first flux is %lld ticks "
+                "after the last one, expected %llu\n", row.mode,
+                static_cast<long long>(next - flux),
+                static_cast<unsigned long long>(2 * row.half));
+            std::abort();
+        }
+    }
+    std::printf("  ok: a 1.3.3 blob with a pending byte resumes on the cell grid\n");
 }
 
 // ─── An odd read drives nothing, but still moves its state bit ────────────
@@ -665,6 +817,10 @@ int main()
     testAsyncClearOnlyAfterDataRead();
     testAsyncWriteLoadDelay();
     testAsyncWriteCellSpacing();
+    testAsyncHandshakeWithoutLatch();
+    testLatchModeDisableDelay();
+    testWriteStateWhileCoasting();
+    testOldPendingLoadResumes();
     testOddReadDrivesNothing();
     testSnapshotTimelineRejected();
     testSyncCatchUpIsBounded();

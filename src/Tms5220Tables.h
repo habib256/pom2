@@ -19,6 +19,10 @@ struct tms5100_coeffs
  int16_t chirptable[52];
  int8_t interp_coeff[8];
 };
+// Pitch and K1-K10: [B] TI TMS5220 VSP Data Manual (preliminary, June 1981),
+// last page, "TMS 5220 CODING TABLE" (page image): the 64 pitch codes are
+// equal, the 168 K values within 1/512. Energy (printed there in another
+// unit), chirp and interpolation shifts: [D] MAME, as above.
 static const struct tms5100_coeffs tms5220_coeff =
 {
  128,

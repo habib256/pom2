@@ -29,12 +29,14 @@
 // across the 16-byte $C0nX window. The canonical addresses are the
 // $C0n4-$C0n7 group:
 //
-//   $C0n4  MODE     RW  W5100 mode register (bit 1 = address
-//                       auto-increment, bit 7 = soft reset)
+//   $C0n4  MODE     RW  W5100 mode register (bit 0 = indirect mode, bit 1
+//                       = address auto-increment, bit 7 = soft reset)
 //   $C0n5  ADDR_HI  RW  high byte of the 15-bit indirect address
 //   $C0n6  ADDR_LO  RW  low byte
 //   $C0n7  DATA     RW  the byte at that address; auto-increments when
 //                       MODE bit 1 is set
+//
+// The last three exist only with MODE bit 0 set: see directBus().
 //
 // Because only two address lines are decoded, $C0n0 aliases MODE, $C0n1
 // aliases ADDR_HI and so on. That is real hardware behaviour and some
@@ -77,6 +79,16 @@ public:
     /// [D] AppleWin `W5100.h:6` @ d3c98bae — only A0/A1 are decoded; [B]
     /// Uthernet II manual p. 47 schematic (only A0/A1 buffered; page image).
     static constexpr uint8_t kRegisterMask = 0x03;
+    /// MR's IND bit is clear, as after every reset: the four ports are chip
+    /// addresses $0000-$0003 (MR, GAR0-GAR2) and the address and data ports
+    /// do not exist. [B] W5100 data sheet v1.2.8 § 6.1 p. 60 (page image):
+    /// direct mode decodes the whole address bus; Uthernet II manual p. 48
+    /// (page image) grounds ADDR2-14, and p. 11 (text) says IND "must always
+    /// be set". Inferred from the three, not read on a card. [D] The same in
+    /// sbabcoc/Uthernet2 W5100.java busRead @ e03f9f5; AppleWin
+    /// Uthernet2.cpp ignores IND. [C] IP65, Contiki, ADTPro, A2osX and the
+    /// card maker's demo/tcp.s all set it before touching another port.
+    bool directBus() const { return (chip_.modeRegister() & kW5100MrInd) == 0; }
     static constexpr uint8_t kRegMode    = 0x04 & kRegisterMask;   // 0
     static constexpr uint8_t kRegAddrHi  = 0x05 & kRegisterMask;   // 1
     static constexpr uint8_t kRegAddrLo  = 0x06 & kRegisterMask;   // 2

@@ -16,8 +16,10 @@
 
 // Decimal-mode SBC pin — the NMOS/CMOS split in `M6502::SBC`.
 //
-// The WDC 65C02 lets the low nibble's `-6` decimal adjustment BORROW INTO the
-// high nibble; MAME names this in `w65c02.cpp:28-46` (do_sbc_cd): "SBC allows
+// The 65C02 lets the low nibble's `-6` decimal adjustment BORROW INTO the high
+// nibble. [A] hoglet67/6502Decoder, clark_bcd_full: a Rockwell R65C02P2 and a BBC
+// 65C12 agree with POM2 for all 131072 (A, operand, carry). [D] MAME names this
+// in `w65c02.cpp:28-46` (do_sbc_cd): "SBC allows
 // interdigit carry from decimal adjustment on 65C02". The NMOS part corrects
 // each nibble in isolation and never propagates that borrow, so the two CPUs
 // return DIFFERENT accumulators for the same operands. POM2 modelled only the
@@ -25,7 +27,7 @@
 // Tom Harte `wdc65c02/v1/{e1,e5,e9,ed,f1,f2,f5,f9,fd}`.
 //
 // Vectors below are lifted verbatim from that corpus (`e9.json`, SBC #imm,
-// D=1) so this file pins the real silicon contract without needing the 1.4 GB
+// D=1; [D], an emulator's) so this file pins the rule without needing the 1.4 GB
 // download that `tomharte_65c02` is gated behind:
 //
 //   * kInterdigit — cases the pre-fix nibble-isolated code got wrong. Each

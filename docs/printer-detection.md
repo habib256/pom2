@@ -225,7 +225,7 @@ as `ssc_cable_slotN`: `auto` (POM2's historical model — lines active while a
 telnet peer is connected, or while the printer tap is armed and the ImageWriter holds its DTR up (it drops it when its buffer fills or it is off line, with the handshake on), CTS always active),
 `none`, `printer`, `printer-offline`, `modem` (carrier = the telnet
 connection), `null-modem`. A line change raises the DCD/DSR interrupt only when DTR is
-asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 13,
+asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 10,
 Rockwell R6551 and R65C51. Command `$0B`, which the Apple 341-0065-A
 firmware and the //c ROM both write, sets IRD: in POM2 a slot card then takes no
 line interrupt at all. A real one may: [B] the Synertek SY6551 sheet

@@ -94,6 +94,7 @@ const char* hgrName(LeChatMauveCard::HgrMode m)
     switch (m) {
         case H::LcmColor: return "LCM"; case H::Mono: return "Mono"; case H::FgBg: return "FgBg";
         case H::Cp280: return "CP280"; case H::RvbGraph: return "RvbGraph";
+        case H::Blank: return "Blank";
     }
     return "?";
 }

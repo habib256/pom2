@@ -12,6 +12,50 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-25 — A fourth round, on what the code said it did not know
+
+Ten passes that started from the [D], [E] and [F] notes, the last one against
+the day's own corrections. No defect found stops a known program. Report:
+[docs/audits/bug-hunt-2026-12-25.md](docs/audits/bug-hunt-2026-12-25.md).
+
+- **65C02 against real chips**: 328 million bus cycles recorded on two NMOS
+  6502s, a Rockwell 65C02 and a BBC Master's 65C12, replayed through POM2's core.
+  One difference: the discarded read of `JMP (abs,X)` is at PC+2
+  (`m6502_undoc_access_timing`). Decimal ADC and SBC agree on all 131,072 cases.
+- **E-Z Color**: a data access that comes too soon spoils a few bytes and stays
+  in step, as measured on real chips; every byte after it landed one address
+  low, which sheared the picture (`ezcolor_card`).
+- **][ and ][+ hi-res**: the first dot of a line can come from the byte the
+  scanner read just before it, as Sather describes (`hgr_render_smoke`;
+  the seven ][+ references of `display_golden_hash` move for this dot only).
+- **//c**: with IOUDIS on, `$C058`-`$C05D` switch DHIRES too, by the address
+  bits Apple's GLU decodes; bit 7 of `$C070`-`$C077` and `$C068` answer as the
+  chips do. The fuse map read carries the //c Plus part name.
+- **//c Plus, Zip Chip, FASTChip**: a speaker click or a paddle read no longer
+  cuts short the slow period that follows a slot access. The FASTChip runs at the
+  stock clock when `$C06A` gets another value while unlocked.
+- **3.5" controller (IWM)**: asynchronous writes without the latch bit reach the
+  disk, start a whole cell after the load, and the latch-mode motor timer is
+  half a millisecond; a write can start while the drive coasts
+  (`iwm_device_smoke`).
+- **ALS CP/M Card**: the Z80 waits half a clock at each opcode, the least its
+  schematic allows (`als_cpm_card`). **Videoterm**: R8 can blank the picture
+  (`videx_videoterm_render`).
+- **Uthernet I and II**: the indirect-mode bit is required, IP fragments are
+  dropped, the CS8900A's test loopback stays off the network
+  (`uthernet_cs8900_smoke`, `uthernet2_w5100_smoke`).
+- **Serial**: a programmed reset of a 6551 keeps a pending DCD or DSR interrupt
+  until the status is read (`ssc_acia_smoke`). The Workstation Card's SCC goes
+  back to hunting after each received frame; Zilog's own pages disagree, so this
+  one stays [F] (`scc8530_smoke`).
+- **RGB cable bandwidth**: the setting follows the dot clock of the picture shown,
+  a card's as well as the Apple's (`crt_glass_resample`).
+- **Le Chat Mauve Eve**: HR1 and HR2 together without AN3 are black, as the
+  manual's table says (`chatmauve_dot_rules`).
+- **Sources**: about sixty claims have a better one, among them the MEA8000,
+  TMS5220 and SC-01A tables. Forty of the citations written on 24 December were
+  drawn at random and opened: 35 right, 3 imprecise, 2 wrong, all corrected.
+
 ## 2026-12-24 — Twenty more passes against the documents
 
 Two more rounds of ten, the third one also trying to refute the second.
@@ -24,7 +68,11 @@ Disks and files:
   the track kept its old length (`iicplus_format35`, `unidisk_control`).
 - **CP/M**: POM2 writes only the 48 directory entries CP/M reads, not 64. A
   file past them was invisible to CP/M, which could write over it; such files
-  are now pointed out in `ls` and the Disk Commander (`cpm_disk_fs`).
+  are now pointed out in `ls` and the Disk Commander, listed apart from a
+  visible file of the same name, and reached with `--unseen` (`cpm_disk_fs`).
+- **3.5" sessions**: a damaged one can no longer write outside the track; one
+  saved just before a whole-turn write completes keeps it
+  (`session_writable_media`).
 - **Recover deleted**: ProDOS 1.3 and later exchange the halves of an index
   block when they delete. Both layouts are read, and a file that fits both is
   offered as doubtful (`disk_file_import`).

@@ -96,6 +96,10 @@ constexpr uint8_t kData   = 0x7;
 
 void setAddress(UthernetIICard& card, uint16_t addr)
 {
+    // Every driver sets IND first; without it there is no address port.
+    const uint8_t mode = card.deviceSelectRead(kMode);
+    if ((mode & pom2::kW5100MrInd) == 0)
+        card.deviceSelectWrite(kMode, static_cast<uint8_t>(mode | pom2::kW5100MrInd));
     card.deviceSelectWrite(kAddrHi, static_cast<uint8_t>((addr >> 8) & 0xFF));
     card.deviceSelectWrite(kAddrLo, static_cast<uint8_t>(addr & 0xFF));
 }
@@ -329,6 +333,31 @@ void testIndirectWindowDecode()
     assert(card.chip().dataAddress() == 0);
 
     std::printf("  indirect window decode OK\n");
+}
+
+// With IND clear the ports are chip addresses $0000-$0003 (UthernetIICard.h,
+// directBus): the address and data ports appear only once MR bit 0 is set.
+void testDirectBusWithoutInd()
+{
+    UthernetIICard card(3);
+    setAddress(card, pom2::kW5100Rtr0);
+    card.deviceSelectWrite(kMode, pom2::kW5100MrRst);
+    card.deviceSelectWrite(kAddrHi, 0x12);                      // GAR0
+    card.deviceSelectWrite(kAddrLo, 0x34);                      // GAR1
+    card.deviceSelectWrite(kData,   0x56);                      // GAR2
+    assert(card.chip().dataAddress() == pom2::kW5100Rtr0);      // untouched
+    assert(card.deviceSelectRead(kAddrHi) == 0x12 && card.deviceSelectRead(kData) == 0x56);
+    card.deviceSelectWrite(kMode, pom2::kW5100MrInd | pom2::kW5100MrAi);
+    assert(card.deviceSelectRead(kMode) == 0x03);
+    assert(card.deviceSelectRead(kData) == 0x07);               // RTR0, at the kept address
+    assert(readAt(card, 0x0001) == 0x12 && readAt(card, 0x0002) == 0x34 &&
+           readAt(card, 0x0003) == 0x56);
+    for (int reset = 0; reset < 2; ++reset) {                   // both resets clear IND
+        if (reset == 0) card.onReset(); else card.onPowerCycle();
+        assert(card.deviceSelectRead(kMode) == 0 && card.deviceSelectRead(kAddrLo) == 0);
+        assert(readAt(card, pom2::kW5100Rtr0) == 0x07);
+    }
+    std::printf("  IND clear: the ports are MR and GAR0-GAR2\n");
 }
 
 void testSoftResetPreservesAddress()
@@ -679,6 +708,39 @@ void testIpRawAnswersArpForSipr()
     assert(std::memcmp(frame + 32, asker, 6) == 0 &&
            std::memcmp(frame + 38, req + 28, 4) == 0);
     std::printf("  IPRAW: ARP for SIPR is answered\n");
+}
+
+// [B] W5100 data sheet v1.2.8 p. 5: no IP fragmentation. A fragment, first,
+// middle or last, is not handed over as a whole datagram (dropping it is
+// inferred); Don't Fragment alone is an ordinary datagram.
+void testIpRawTakesNoFragment()
+{
+    UthernetIICard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    const uint16_t base = socketBase(1);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMr), pom2::kW5100SnMrIpRaw);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnProto), 1);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+    const uint16_t rsr = static_cast<uint16_t>(base + pom2::kW5100SnRxRsr0);
+
+    uint8_t f[60]{};
+    std::memcpy(f, UthernetIICard::kDefaultMac.data(), 6);
+    f[12] = 0x08; f[14] = 0x45; f[17] = 46; f[22] = 64; f[23] = 1;   // 26 bytes of ICMP
+    f[26] = 10; f[29] = 2; f[30] = 10; f[33] = 15;
+    const auto arrives = [&](uint16_t flagsFragment) {
+        f[20] = static_cast<uint8_t>(flagsFragment >> 8);
+        f[21] = static_cast<uint8_t>(flagsFragment);
+        raw->transmit(f, sizeof f);
+        (void)readAt(card, rsr);
+        return readWordAt(card, rsr);
+    };
+    assert(arrives(0x2000) == 0 && "first fragment");
+    assert(arrives(0x20B9) == 0 && "middle fragment");
+    assert(arrives(0x00B9) == 0 && "last fragment");
+    assert(arrives(0x4000) == 6 + 26 && "DF is not a fragment");
+    std::printf("  IPRAW: a fragment is not a datagram\n");
 }
 
 void testSnapshotRoundTrip()
@@ -1595,6 +1657,7 @@ int main()
     std::printf("Uthernet II / W5100 smoke test\n");
     testPowerOnDefaults();
     testIndirectWindowDecode();
+    testDirectBusWithoutInd();
     testSoftResetPreservesAddress();
     testBufferCarve();
     testTcpSession();
@@ -1602,6 +1665,7 @@ int main()
     testMacRawOnlyOnSocketZero();
     testIpRawUsesBroadcastMacForSubnetBroadcast();
     testIpRawAnswersArpForSipr();
+    testIpRawTakesNoFragment();
     testSnapshotRoundTrip();
     testHalfCloseWait();
     testSendAfterPeerResetSurvives();

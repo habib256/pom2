@@ -31,7 +31,8 @@ $C050-$C057  Display mode pairs (text/gfx, mixed, page 1/2, lo/hi-res)
 $C058/$C059  AN0 off/on (`DisplayState::an0`) — with TEXT on, a Videx
              Videoterm's 80 columns replace the Apple's picture
 $C05E/$C05F  IIe DHGR enable/disable (AN3 pulses → Le Chat Mauve FIFO)
-$C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead
+$C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead;
+             with IOUDIS on, all eight move DHGR (even on, odd off)
 $C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
 $C061-$C063  Push-buttons (negative when pressed; $C063 floats high with
              no third button fitted)

@@ -64,6 +64,15 @@ inline float crtRetention(float p, float dtSeconds, float refreshHz)
     return std::pow(std::min(p, 0.98f), dtSeconds * refreshHz);
 }
 
+/// The cable's cutoff in cycles per sample of a picture `srcW` dots wide. An
+/// Apple line is 560 dots at 14.31818 MHz, or `srcW` of them doubled or paired;
+/// a card's picture has its own clock (`dotClockHz`, 0 = the Apple's).
+inline float crtBandwidthCutoff(float mhz, int srcW, double dotClockHz)
+{
+    const double fs = dotClockHz > 0.0 ? dotClockHz / 1e6 : srcW * (14.31818 / 560.0);
+    return static_cast<float>(mhz / fs);
+}
+
 class CrtEffectStack
 {
 public:
@@ -93,6 +102,8 @@ public:
         if (lastPassFrame_ >= 0 && frame - lastPassFrame_ > 1) firstFrame = true;
         lastPassFrame_ = frame;
     }
+    /// The next source's dot clock (crtBandwidthCutoff), 0 = the Apple's.
+    void setSourceDotClock(double hz) { srcDotHz_ = hz; }
     void setFramePacing(float dtSeconds, float refreshHz)
     {
         dtSeconds_ = std::clamp(dtSeconds, 0.0f, 0.1f);
@@ -210,6 +221,7 @@ private:
     int  lastPassFrame_ = -1;   ///< notePassFrame
 
     NtscParams params{};
+    double srcDotHz_ = 0.0;
     float dtSeconds_ = 1.0f / 60.0f;
     float refreshHz_ = 60.0f;
 

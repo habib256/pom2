@@ -18,6 +18,9 @@
 // ][+ (1980), catalog key `videoterm`. A port of MAME
 // `a2bus_videx80_device` (src/devices/bus/a2bus/a2videoterm.cpp).
 //
+// [B] The CRTC is a "Hitachi HD46505SP": Videoterm manual p. 5-1 (page image);
+// its parts list, p. A-3, allows "Hitachi HD46505SP/Motorola MCM6845". [B] That
+// is the old number of the HD6845SP (Hitachi HLN062, 1981, p. 4, page image).
 // The card: an HD6845S CRTC (Hd6845Crtc.h) clocked at 17.43 MHz / 9, 2 KB of
 // video RAM, a 2 KB firmware EPROM of which the Apple sees 1 KB, and two 2 KB
 // character generators (a "normal" set and an alternate one — inverse video
@@ -54,7 +57,8 @@
 // wherever it sits.
 //
 // Glyphs (crtc_update_row, :473-500 @ dc524e15): 16 bytes per glyph, 128 glyphs per
-// set, the byte index is the 6845 raster address; 9 dots per cell, bits 7..0
+// set, the byte index is the 6845 raster address (RA0-RA3; [B] schematic
+// V8010: RA4 is not connected); 9 dots per cell, bits 7..0
 // MSB first and then bit 0 AGAIN as the ninth dot ([B] schematic
 // V8010, above; manual p. 6-2, text layer: "cell 1 contents are copied into
 // cell 0" — said of "the graphics characters", done by the wire for every
@@ -174,6 +178,7 @@ public:
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     bool ownsScreen(bool textMode, bool an0) const override { return textMode && an0; }
     int  pictureWidth()  const override { return kPictureWidth; }
+    double dotClockHz()  const override { return kCharClockHz * 9.0; }
     int  pictureHeight() const override { return kPictureHeight; }
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,
                       uint64_t emuCycles, double cpuHz) const override;

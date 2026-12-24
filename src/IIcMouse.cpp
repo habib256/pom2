@@ -84,6 +84,13 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     case 0x40: bit = enabled_; break;
     case 0x42: bit = xEdge_; break;
     case 0x43: bit = yEdge_; break;
+    // Active low: [B] IIc Technical Reference (© 1984, 1986) p. 200 and Fig.
+    // 11-37 p. 285; 2nd ed. Table 9-6 p. 264 (page images).
+    // [B] AGAINST [B]: the same p. 200, and 2nd ed. pp. 264-265, say the button
+    // sets $C061 too. The circuit says no (Fig. 11-37; schematic 050-0093-A
+    // sheet 3): the mouse grounds pin 7, which lights only the opto-coupler LED
+    // that pulls $C063 low; $C061 rises for a joystick's +5 V. POM2 follows the
+    // circuit. Settled by: PEEK(49249) on a //c, mouse button held.
     case 0x63: case 0x6B: bit = !button_; break;
     case 0x66: case 0x6E: bit = x1_; break;
     case 0x67: case 0x6F: bit = y1_; break;

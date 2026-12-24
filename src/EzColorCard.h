@@ -45,11 +45,13 @@
 // The VDP is POM1's TMS9918 (TMS9918.h, imported as-is): sprites with the
 // 4/5th-sprite and collision flags, the four modes, the access window, the
 // progressive raster. The access window is ENFORCED — silicon-strict mode,
-// on from construction: a port access the chip has not had time to serve is
-// dropped, as on the real part, and counted (`vdp().droppedWriteCount()`).
+// on from construction: a data access that comes before the chip has served the
+// last one takes its place, so a byte or two are lost and the rest stay in step,
+// as measured on the real part (TMS9918.h, owedIncrements), and it is counted
+// (`vdp().droppedWriteCount()`).
 // The slots come from openMSX's TMS9918 tables, so the gap needed depends on
-// the mode and the beam (~2 cycles in VBlank or with the display off, more
-// during the active lines) rather than a fixed figure. Strict mode also
+// the mode and the beam (~2 cycles in VBlank but its last line, or with the
+// display off; more during the active lines) rather than a fixed figure. Strict mode also
 // makes R1 bit 7 select the 4K / 16K DRAM mapping: all 16 KB stay reachable in
 // both, only rearranged ([B] TMS9918A Data Manual, R1; [D] openMSX
 // VDPVRAM.cc:290-355 @ a0a4f24199 — its two branch comments are swapped,

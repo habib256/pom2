@@ -841,11 +841,8 @@ bool CrtEffectStack::createTextures(int w, int h)
     return true;
 }
 
-// The Apple II's 560-dot line is clocked at 14.31818 MHz; a 280-dot line at
-// half that. So the sample rate of the framebuffer we are handed follows its
-// width, and one MHz figure means a different fraction of Nyquist per video
-// mode — exactly as one physical cable behaves.
-static constexpr float kDotClockMHz560 = 14.31818f;
+// One MHz figure means a different fraction of Nyquist per video mode, as one
+// physical cable behaves: the sample rate follows the picture (crtBandwidthCutoff).
 
 unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
                                             int srcW, int srcH)
@@ -853,8 +850,7 @@ unsigned int CrtEffectStack::applyBandwidth(unsigned int srcTex,
     if (bwProgram == 0 || params.rgbBandwidthMHz <= 0.0f || srcW <= 0)
         return 0;
 
-    const float fsMHz  = float(srcW) * (kDotClockMHz560 / 560.0f);
-    const float cutoff = params.rgbBandwidthMHz / fsMHz;   // cycles/sample
+    const float cutoff = crtBandwidthCutoff(params.rgbBandwidthMHz, srcW, srcDotHz_);
     // At or above Nyquist the filter is transparent: skip the pass entirely
     // instead of burning a draw on an identity. This is what makes a 5 MHz
     // cable a no-op on the 280-wide modes without a special case anywhere.

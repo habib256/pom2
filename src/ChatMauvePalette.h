@@ -23,6 +23,17 @@ namespace pom2::video {
 // grays); we follow AppleWin instead because the whole point of
 // modelling Le Chat Mauve is the two-grays trademark.
 //
+// [B] Support, inferred: the capture lies within 11.5 / 14.8 / 4.6 counts RMS
+// (R / G / B, computed) of the resistor adder in the RVB Graph's patent
+// (FR 2 509 560, Apple2Display::kRvbGraphPalette) — probably the same kind.
+//
+// [F] The Video-7 variant borrows this table: a stand-in, that card has no
+// palette of its own. It sends four digital lines and the monitor makes the
+// colours: [B] US 4,631,692 (Google text), the sixteen colours are
+// "programmed" by the monitor's manufacturer; [B] AppleColor Monitor 100
+// User's Manual, Specifications B.4 (text layer), "16 color semi-analog
+// input". Settled by: a photograph, or the input circuit, of a Monitor 100.
+//
 // Stored as ABGR-in-uint32 (R = lowest byte) to match `kLoResPalette`.
 inline constexpr uint32_t kChatMauveLoResPalette[16] = {
     0xFF000000, //  0 Black

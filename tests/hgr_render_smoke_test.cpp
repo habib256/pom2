@@ -319,6 +319,85 @@ int main()
         for (int x = 0; x < 280; ++x) assert(*pixelAt(d2, x, 0) == kWhite);
     }
 
+    // ── Right edge of a //e ──────────────────────────────────────────────
+    //    [B] Sather, Understanding the Apple IIe, p. 8-34 (page image): "A
+    //    delayed pattern at the far right always has its final dot position
+    //    cut in half": a last orange dot is dark brown (8), a last white pair
+    //    light blue-green (14). With the cut-off gone they are 9 and 15.
+    {
+        Memory m3;
+        m3.setIIEMode(true);
+        Apple2Display d3;
+        d3.setAuxMemory(m3.auxData());
+        (void)m3.memRead(0xC050); (void)m3.memRead(0xC057); (void)m3.memRead(0xC054);
+        writeHgrByte(m3, 0, 39, 0xC0);
+        writeHgrByte(m3, 1, 39, 0xE0);
+        writeHgrByte(m3, 2, 39, 0x40);   // undelayed: the whole dot, light green
+        d3.render(m3);
+        assert(*pixelAt(d3, 279, 0) == pack(0x40, 0x63, 0x00));
+        assert(*pixelAt(d3, 279, 1) == pack(0x58, 0xf4, 0xbf));
+        assert(*pixelAt(d3, 279, 2) == kLightGreen);
+    }
+
+    // ── Left edge of a ][ / ][+ ──────────────────────────────────────────
+    //    [B] Sather, Understanding the Apple II (1983), pp. 8-21, 8-22 (page
+    //    images): a delayed first byte extends bit 6 of the last byte the
+    //    scanner read in HBL. $2000:80 with $207F:40 is dark magenta (1),
+    //    with $2000:81 light blue (7); an orange line at x = 279 on lines
+    //    0-127 draws a magenta one at x = 0, 64 lines lower. A //e: black.
+    for (const bool iie : {false, true}) {
+        using Mode = Apple2Display::HiResMode;
+        const auto setUp = [&](Memory& m) {
+            m.setIIEMode(iie);
+            (void)m.memRead(0xC050); (void)m.memRead(0xC057);
+            (void)m.memRead(0xC054); (void)m.memRead(0xC052);
+            for (uint32_t a = 0x2000; a < 0x6000; ++a) m.memWrite(static_cast<uint16_t>(a), 0);
+        };
+        Memory book, line;
+        setUp(book); setUp(line);
+        book.memWrite(0x2000, 0x80); book.memWrite(0x207F, 0x40);
+        book.memWrite(0x2400, 0x81); book.memWrite(0x247F, 0x40);
+        book.memWrite(0x2800, 0x00); book.memWrite(0x287F, 0x40);   // not delayed: nothing
+        book.memWrite(0x2C00, 0x80); book.memWrite(0x2C7F, 0xBF);   // bit 6 clear: nothing
+        for (int y = 0; y < 192; ++y) {
+            writeHgrByte(line, y, 0, 0x80);
+            if (y < 128) writeHgrByte(line, y, 39, 0xC0);
+        }
+        for (const Mode mode : {Mode::ColorNTSC, Mode::ColorCompMedium, Mode::ColorComp4Bit}) {
+            Apple2Display d;
+            if (iie) d.setAuxMemory(book.auxData());
+            d.setHiResMode(mode);
+            d.render(book);
+            const uint32_t magenta = pack(0xa7, 0x0b, 0x40);
+            if (mode != Mode::ColorComp4Bit) {
+                assert(*pixelAt(d, 0, 0) == (iie ? kBlack : magenta));
+                assert((*pixelAt(d, 0, 1) == pack(0xbf, 0x9c, 0xff)) == !iie);
+            } else {
+                assert((*pixelAt(d, 0, 0) == kBlack) == iie);
+            }
+            assert(*pixelAt(d, 0, 2) == kBlack && *pixelAt(d, 0, 3) == kBlack);
+            const uint32_t extended = *pixelAt(d, 0, 0);
+            if (iie) d.setAuxMemory(line.auxData());
+            d.render(line);
+            for (int y = 0; y < 192; ++y)
+                assert(*pixelAt(d, 0, y) == (y < 64 ? kBlack : extended));
+        }
+        {
+            Apple2Display d;
+            if (iie) d.setAuxMemory(line.auxData());
+            d.setHiResMode(Mode::MonoWhite);
+            d.render(line);
+            for (int y = 0; y < 192; ++y) {
+                assert(d.pixels()[y * d.width()] == (iie || y < 64 ? kBlack : kWhite));
+                assert(d.pixels()[y * d.width() + 1] == kBlack);
+            }
+            d.setHiResMode(Mode::ColorCompositeOE);   // the composite waveform
+            d.render(line);
+            for (int y = 0; y < 192; ++y)
+                assert((d.signal()[y * d.signalWidth()] != 0) == (!iie && y >= 64));
+        }
+    }
+
     std::printf("HGR render smoke: OK (sliding window NTSC, mono phosphors, persistence)\n");
     return 0;
 }

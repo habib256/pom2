@@ -681,6 +681,56 @@ bool Apple2Display::patchMixedTextByCuts(Memory& mem, const Memory::DisplayState
     return true;
 }
 
+// The left edge of a ][ / ][+ hi-res line. [B] Sather, Understanding the Apple
+// II (1983), p. 8-21 text and Figure 8.10, p. 8-22 (page images): "a delayed
+// pattern in the first video cycle of a display period extends bit D6 of the
+// last byte of HBL scanned memory into the display". That byte ends the
+// 128-byte group the line is in: $xx7F for lines 0-63, else the last byte
+// SHOWN 64 lines higher ("Dot (279,0) is extended to dot (0,64)"). A //e
+// "pulls the black margin to itself" ([B] Understanding the Apple IIe p. 8-34,
+// page image).
+// The RIGHT edge, column 39 delayed, has two readings for a ][, both [B] and
+// page images: the 1983 book p. 8-21, always cut by VIDEO BLANKING, "it is
+// predictable"; the //e book pp. 8-24 and 8-34, cut or not by the MSB of the
+// first byte of HBL. POM2 cuts it always, as on a //e. Settled by: a ][
+// photographed with $2027 = $C0 and that byte at $00, then $80.
+unsigned Apple2Display::hblDot(const Memory& mem, const Memory::DisplayState& state, int y) const
+{
+    if (mem.isIIE()) return 0;
+    const uint8_t fetched = hblFetch_[static_cast<size_t>(y)];
+    if (fetched == 3) return 0;
+    const uint16_t row = hgrRowAddress(y, fetched ? fetched == 2 : videoHgrPage2(state));
+    return (mem.data()[(row & 0xFF80) | ((row - 1) & 0x7F)] >> 6) & 1u;
+}
+
+// That byte is fetched at hpos 24, one cycle before column 0. A PAGE2 or HIRES
+// access AT hpos 24 is seen by column 0 and too late for it (beamColForEvent);
+// any other access is on the same side of both.
+// [F] When that fetch was not hi-res the delay flip-flop holds a dot of a TEXT
+// or LORES byte: taken as dark. Settled by: `STA $C057` at hpos 24 on a ][.
+void Apple2Display::noteHblFetch(Memory& mem, const std::vector<Memory::VideoEvent>& events)
+{
+    if (hblFetchNoted_) { hblFetch_.fill(0); hblFetchNoted_ = false; }
+    if (mem.isIIE() || events.empty()) return;
+    // Without beam-time RAM a one-way page flip shows on the whole frame.
+    bool on = false, off = false;
+    for (const auto& e : events)
+        if (e.kind == Memory::VideoEventKind::Page2) (e.value ? on : off) = true;
+    const bool pinned = on != off && !bandHook_;
+    Memory::DisplayState s = mem.getDisplayStateAtFrameStart();
+    applyIdleSwitchOverride(s, mem);
+    for (const auto& e : events) {
+        if (e.kind == Memory::VideoEventKind::Cut) continue;
+        const bool page = e.kind == Memory::VideoEventKind::Page2 && !pinned;
+        if ((page || e.kind == Memory::VideoEventKind::HiRes) && e.scanline < kHeight &&
+            e.emuCycle % 65 == static_cast<uint64_t>(kVideoAccessColumnOffset)) {
+            hblFetch_[e.scanline] = !s.hiRes ? 3 : (pinned ? on : s.page2) ? 2 : 1;
+            hblFetchNoted_ = true;
+        }
+        applyVideoEvent(s, e.kind, e.value);
+    }
+}
+
 void Apple2Display::renderInternalBeamTime(Memory& mem, const Memory::DisplayState& state)
 {
     // renderInternal, in bands: RAM moves to each band's fetch time first.

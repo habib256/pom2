@@ -59,12 +59,17 @@ double ZipChip::speedHzFor(uint8_t c05d)
 void ZipChip::tempDelay(int ms, bool condition, uint64_t now)
 {
     if (disableDelay_ || !condition) return;
-    // RE-ARMED from now, as MAME's `m_acceltimer->adjust(from_msec(ms))`
-    // does: the last event wins, so a 5 ms speaker click inside a 52 ms slot
-    // window shortens it. POM2 kept the max — the comment above cited the very
-    // line that re-arms. (No Zip documentation settles it; MAME is the
-    // project's reference.)
-    slowUntil_ = now + static_cast<uint64_t>(ms * stockHz_ / 1000.0);
+    // The later end wins: a 5 ms speaker click inside a 52 ms slot window
+    // does not shorten it. Not measured on either part.
+    // [B] //c Plus: Apple IIc Technical Reference, 2nd ed., p. 330 (page
+    //     image), no return to 4 MHz until "approximately 50 ms after the
+    //     last access to $C0nx (or 5 ms after the last access to the speaker
+    //     or game paddle)".
+    // [B] Zip Chip: ZIP.MANUAL (text file), $C05B bit 3: a slot access "begins
+    //     a 52 to 54 millisecond period during which all Reads come from the
+    //     Apple". Neither text names a click inside that period.
+    // [D] MAME @ mame0289 re-arms its one timer instead: the last event wins.
+    slowUntil_ = std::max(slowUntil_, now + static_cast<uint64_t>(ms * stockHz_ / 1000.0));
 }
 
 // accel_update_speed (:1481-1491), at the $C05D speed rather than MAME's
@@ -210,7 +215,10 @@ void ZipChip::ioWrite(uint8_t low, uint8_t value, uint64_t now)
         case 0x5E:                                              // :2576-2590
             if (unlocked_) {
                 disableDelay_ = (value & 0x80) != 0;
-                if (disableDelay_) slowUntil_ = 0;              // accel_stop_delay
+                // accel_stop_delay. [B] ZIP.MANUAL (text file): "If this bit is
+                // set to one while a delay is active then the delay is
+                // terminated immediately." [A by report] MAME PR #15387.
+                if (disableDelay_) slowUntil_ = 0;
             }
             break;
         case 0x5F: if (unlocked_) gameIo_ = value; break;       // :2592-2598

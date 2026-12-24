@@ -231,8 +231,9 @@ int main()
         mem.memWrite(0x0302, 0x33);
         mem.memWrite(0x3400, 0x78);
         mem.memWrite(0x3401, 0x56);
+        // [A] R65C02P2 and 65C12 captures: the HIGH operand byte twice (IndAbsX).
         check("CMOS indexed JMP", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
-                                      {0x0301,3},{0x3400,4},{0x3401,5}});
+                                      {0x0302,3},{0x3400,4},{0x3401,5}});
         if (cpu.getProgramCounter() != 0x5678) ++failures;
 
         // Sorbus CPU detection, 65C02 and 65SC02 bus captures.

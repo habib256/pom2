@@ -324,6 +324,9 @@ void getIpPayload(const uint8_t* frame, int lengthOfFrame,
 
     if (eth.type != pom2::hostToNet16(0x0800)) return;
     if ((ip.ihlVersion >> 4) != 4) return;
+    // MF or an offset: a fragment, never a whole datagram. [B] W5100 v1.2.8 p. 5
+    // (page image) "Not support IP Fragmentation"; that the chip drops it is inferred.
+    if ((pom2::netToHost16(ip.flagsFragment) & 0x3FFF) != 0) return;
 
     const uint16_t ipv4HeaderSize = static_cast<uint16_t>((ip.ihlVersion & 0x0F) * 4);
     const uint16_t ipPacketSize   = pom2::netToHost16(ip.len);
@@ -1153,12 +1156,9 @@ void W5100Device::receiveOnePacketRaw()
     }
     if (len <= 0) return;
     pom2::noteHostExchange();   // a frame taken for the guest: no replay across it (W5100Device.h)
-    // ARP for SIPR. The real chip answers it in hardware; this model invents
-    // destination MACs and never spoke ARP, so a peer that has to LEARN the
-    // guest's MAC — libslirp does, from ARP only, and drops its queued reply
-    // after a second — could never answer: an IPRAW ping got 100 % loss (bug
-    // hunt 2026-10-23). Not while socket 0 is in MACRAW: that guest runs its
-    // own stack (IP65) and answers its own ARP.
+    // ARP for SIPR, answered in hardware by the real chip: libslirp learns the
+    // guest's MAC from it alone. Not while socket 0 is in MACRAW: that guest
+    // runs its own stack (IP65) and answers its own ARP.
     if (macRawSocket < 0 && answerArp(buffer, len)) return;
 
     const uint8_t* payload = nullptr;

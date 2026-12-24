@@ -120,9 +120,12 @@ public:
     // "Hostile frame-flag" model — worst-case TMS9918/9928/9929 silicon where
     // the status-register frame flag (F, bit 7) NEVER registers to the CPU.
     // [B] TI Data Manual § 2.3 p. 2-11 (page image): "asynchronous reads will
-    // cause the frame flag (F) bit to be reset and therefore missed". POM2's
-    // reads never lose it: [F] the width of that race. Settled by: a count of
-    // the frames a polling loop loses on a real card. A program that
+    // cause the frame flag (F) bit to be reset and therefore missed". Its width: [A]
+    // second-hand, araubi, `flagtest.asm`, Toshiba HX-10D (TMS9918A), published 2026-12-09
+    // (openMSX doc/internal/vdp-status-race/msx1/README.md @ 8580ee336583; photo read): polls
+    // 39 to 134 Z80 T-states apart lose 22 to 6 frames in 1000, a window of ~1 T = 0.28 us
+    // (~0.5 us on an HX-21's TMS9928A). A 7-cycle BIT / BPL loop misses about one frame in 25 on
+    // the chip; POM2's reads NEVER lose F. [F] Where the window lies around F. A program that
     // spins on F with an UNBOUNDED poll (`BIT $CC01 / BPL`) then freezes: this
     // is why TMS_Rogue was black on Claudio's Replica-1 yet fine in POM1 (which
     // sets F deterministically every frame). Turning this ON makes any naked
@@ -171,7 +174,7 @@ public:
     //   Zone          Detection                              Slot table   min gap
     //   ----          ---------                              ----------   -------
     //   Blanked       display OFF (any line)                 ScreenOff    ~2 c
-    //   VBlank        display ON, in vertical retrace        ScreenOff    ~2 c
+    //   VBlank        display ON, retrace but its last line  ScreenOff    ~2 c
     //   ActiveGfx12   display ON, visible, Graphics I/II     Gfx12        slot-derived
     //   ActiveText    display ON, visible, Text (M1)         Text         slot-derived
     //   ActiveMulti   display ON, visible, Multicolor (M2)   Gfx3         slot-derived
@@ -305,7 +308,7 @@ public:
             statusReg, controlLatch, latchIsSecond ? 1u : 0u, vramAddr, readAheadBuffer,
             static_cast<uint32_t>(frameCycleCounter),
             pending ? static_cast<uint32_t>(pendingDrainCycles) : 0u,
-            pending ? static_cast<uint32_t>(pendingKind) : 0u,
+            pending ? static_cast<uint32_t>(pendingKind) | static_cast<uint32_t>(owedIncrements) << 8 : 0u,
             static_cast<uint32_t>(lastScanlineProcessed),
             siliconStrictMode ? 1u : 0u, irqStrapped ? 1u : 0u, static_cast<uint32_t>(chipType) };
         for (const uint32_t f : fields)
@@ -437,6 +440,14 @@ public:
     // VBlank: the expression floors where the line boundary ceils, so the two
     // differ by one. Pinned by tms9918_per_scanline.
     static constexpr int kActiveDisplayCycles = (kCyclesPerFrame * kScreenHeight) / kTotalScanlines;
+    // The first cycle of line 261, where the free window ends when there are sprites. INFERRED,
+    // not measured, from two [B] that agree: US 4,243,984 claim 2 (text) has the chip fetch the sprites of row Y + 1
+    // during row Y for 1 <= Y + 1 <= N, so line 0's during the line before it; TI Data Manual
+    // § 2.1.5 p. 2-4 (page image) promises no wait for only 4.3 ms after the interrupt, 67.5
+    // lines of the 70. [F] How many CPU slots that line has: the active lines' are used, the only
+    // other case of TI's Table 2-2; without pattern fetches the chip may grant more.
+    // Settled by: a burst 4 cycles apart on line 261 of a real card.
+    static constexpr int kSpritePickCycles = (kCyclesPerFrame * (kTotalScanlines - 1) + kTotalScanlines - 1) / kTotalScanlines;
 
 private:
     // Display mode helpers — write into pixel buffer
@@ -543,9 +554,8 @@ private:
     // table publishes the absolute tick positions where the chip grants the
     // CPU a VRAM slot. A scheduled access fires `pendingDrainCycles` 6502
     // cycles later (nextSlotDelayCycles); a fresh access arriving before then
-    // is "too fast" — it overwrites the pending request (newest-wins, openMSX
-    // scheduleCpuVramAccess) and is tallied by the dropped-write counter
-    // exposed via droppedWriteCount().
+    // is "too fast": it takes over the pending request (owedIncrements, below) and
+    // is tallied by the dropped-write counter exposed via droppedWriteCount().
     //
     // Time conversion: 1 line = 63.7 µs = 1368 ticks (NTSC TMS9918, openMSX
     // `TICKS_PER_LINE`). 1 cycle 6502 ≈ 21 ticks at 1.022727 MHz. Position in
@@ -613,13 +623,26 @@ private:
     // executed immediately: it is scheduled to the next VRAM access slot and
     // run later by executeCpuVramAccess(). `pendingCpuAccess` mirrors openMSX's
     // flag; `pendingKind` records what the scheduled slot will do. If a new
-    // access arrives while one is still pending it is "too fast": the newer
-    // request OVERWRITES the pending one (newest-wins — `cpuVramData` is shared)
-    // and the slot fires once, exactly as openMSX with allowTooFastAccess=off.
+    // access arrives while one is still pending it is "too fast": the slot
+    // fires once, for the newer request (owedIncrements below).
     // `pendingDrainCycles` counts down to the scheduled slot. It outlasts
     // the instruction, so a snapshot carries it (`appendState`).
     bool        pendingCpuAccess = false;
     PendingKind pendingKind      = PendingKind::None;
+    // Accesses the waiting slot has absorbed: the pointer advances for them too, so a too-fast
+    // stream loses bytes but stays in step. [A] second-hand, araubi's runs on real machines, Graphics II,
+    // display on (openMSX doc/internal/tms99x8-too-fast-writes/README.md @ 8580ee336583, published
+    // 2026-12-19; two photos read):
+    //   writes, `vramtest4.asm`, HX-21 (TMS9928A), 2026-11-21: 108 / 97 bytes wrong in 1024 at 24
+    //     T-states, 89 / 78 at 25, none at 27, the later bytes in place (`00 01 03 EE 04 05`);
+    //   reads, `vramtest5.asm`, HX-10D (TMS9918A): 26 to 32 wrong at 25 T, in step again after each;
+    //     nearly all wrong, out of step, at 18 and 23 T; none at 26. So a read that overtakes one
+    //     not yet about to be served replaces it, else both count. "About to be": his fit is 20
+    //     VDP ticks before the slot; here, the last cycle (21 ticks).
+    // [F] A write and a read mixed; the write that lands just after the slot and still changes the
+    // previous byte (a third of a cycle: below this model's step) is not modelled.
+    int  owedIncrements = 0;
+    void oweIncrement() { if (owedIncrements < 31) ++owedIncrements; }   // 5 bits in appendState
     int  pendingDrainCycles = 0;   // cycles until the pending access fires (0 = none)
 
     // Per-scanline sprite-scan progress. -1 = nothing scanned this frame;
@@ -698,8 +721,10 @@ private:
     // set-up is CPU_28 = 1.30 µs, an MSX1 measurement tuned on Chase HQ
     // (VDP.cc:985-1013 @ a0a4f24199). So 8 cycles is safe in openMSX's model;
     // a program for the real card leaves 9 (8.8 µs; 8 = 7.8 µs, under TI's
-    // 2 + 5.95 µs worst case). [F] Settled
-    // by a burst at 8 cycles on a real E-Z Color in Graphics II.
+    // 2 + 5.95 µs worst case). [A] second-hand, araubi's vramtest4 / vramtest5 (source and dates
+    // at owedIncrements): in Graphics II writes fail at 25 T-states, not at 27 (TMS9928A); reads at
+    // 25, not at 26 and 28 (TMS9918A). 8 cycles = 28.0 T are safe, 7 = 24.5 T are not. An ML-FX1
+    // lost 2 to 5 reads in 1024 at 26 T.
     static constexpr int kMinActiveDrainCycles = 9;   // unused — see note above
 
 };

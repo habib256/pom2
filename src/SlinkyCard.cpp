@@ -114,12 +114,18 @@ uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
 // that only means something if an address byte left unwritten keeps its
 // CURRENT value. MAME's `m_wptr` latch (present since 2012) reloaded the
 // other two bytes from the START of the last transfer instead (audit
-// parite-a2memexp-2026-11-01 constat 1). NOT modelled, stated as unknown:
+// parite-a2memexp-2026-11-01 constat 1). NOT modelled, [F] for the 670-0024:
 // the RamFactor manual's ripple carry on an address WRITE whose bit 7 falls
 // ("Whenever the lower or middle address byte changes from a value with
 // bit 7 = 1 to one with bit 7 = 0, the next higher byte is automatically
 // incremented") — that page describes AE's clone, not the 670-0024, and the
-// 341-0344A firmware formats identically either way (audit probe [1]).
+// 341-0344A firmware formats identically either way (audit probe [1]). Two
+// hints that Apple's part does it too: [B] the IIc card's Reference Manual
+// p. 7 (page image), the pointer "must be loaded in the following order: low
+// byte, middle byte, high byte", and [B] Apple IIc Technical Note #5 (1988,
+// text), that card "is functionally identical to the card for the IIe".
+// [D] GR8RAM.v @ 7e8b5ad (a clone) carries. Settled by, on a real card:
+// $C0n0 = $80, $C0n1 = 0, $C0n2 = 0, $C0n0 = 0, then $C0n1 reads 1 or 0.
 void SlinkyCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (!regsEnabled_) return;

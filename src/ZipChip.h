@@ -300,8 +300,8 @@ public:
     // [B] manual p. 21 — a slot $C0nX access: "a 52 to 54 millisecond
     // period" at Apple speed; speaker or paddle: "a delay of 5 milliseconds".
     // [A by report] ZIPTEST: 51-55 ms and 5-7 ms; none on $Cnxx or $C800.
-    // [B] The //c Plus: Apple IIc Technical Reference, 2nd ed., p. 330 (text
-    // layer): about 50 ms at 1.023 MHz after the last access to $C0nX of port 1,
+    // [B] The //c Plus: Apple IIc Technical Reference, 2nd ed., p. 330 (page
+    // image): about 50 ms at 1.023 MHz after the last access to $C0nX of port 1,
     // 2, 5 or 6, about 5 ms after the speaker or a paddle.
     static constexpr int     kSlotDelayMs   = 52;          // :1534
     static constexpr int     kShortDelayMs  = 5;           // :1880, :2010

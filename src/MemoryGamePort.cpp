@@ -36,9 +36,14 @@ uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
             // Fenced off the //c the same way the literal $C060
             // branch above is — the mirror must not be the back
             // door into a deck the machine does not have.
-            return (cassette && !iicProfile_)
-                ? static_cast<uint8_t>(cassette->readTapeInput() & 0x80)
-                : static_cast<uint8_t>(iicProfile_ ? 0x00 : 0x80);
+            // There $C068 reads the 80/40 switch, as $C060 does: only A0-A2
+            // reach the 74LS251 ([B] Apple //c schematic 050-0093-A sheet 3,
+            // page image; so $C06B/$C06E/$C06F mirror too). The manual calls
+            // $C068-$C06F "reserved".
+            if (iicProfile_)
+                return iic40ColSwitch_ && !iicProfile_->isIIcPlus() ? 0x80 : 0x00;
+            return cassette ? static_cast<uint8_t>(cassette->readTapeInput() & 0x80)
+                            : uint8_t{0x80};
         default: return 0;  // unreachable: mirrored ∈ $60-$67
     }
 }

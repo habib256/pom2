@@ -236,7 +236,7 @@ void Apple2Display::renderInternalBandImpl(Memory& mem, const Memory::DisplaySta
     // HGR), and AN3 off with 80COL off — where the Féline goes monochrome
     // ([B] Féline manual p. 38, `POKE -16290,0`), the Video-7 shows its
     // foreground/background mode ([D] MAME `hgr_update` @ e1479b7a:
-    // rgb_monitor && m_dhires && !m_80col) and the Eve keeps decoding ([F]
+    // rgb_monitor && m_dhires && !m_80col) and the Eve keeps decoding but for HR 110 and 111 ([F]
     // settled by: an Eve owner). AN3 off WITH 80COL on is DHGR: it takes
     // the IIe path below and renderDhgr asks the card again
     // (LeChatMauveCard::dhgrMode).
@@ -638,6 +638,7 @@ void Apple2Display::render(Memory& mem)
     publishCardBorderRows(mem, /*cardPicture=*/false);
     CardModeScope cardModes(*this, mem, events);   // a card's rules for the Apple's modes
     BeamTimeRam beamRam(*this, mem, events);   // after the card: see _Beam.cpp
+    noteHblFetch(mem, events);                 // a ][: hblDot (_Beam.cpp)
     computeBurstResponse(mem, events);         // per-line colour burst (_Burst.cpp)
     // Whether the 32-row text band needs patching is NOT a property of the
     // frame's final state, and it is not "any band was mixed graphics"
@@ -1150,13 +1151,13 @@ namespace {
 //     0.1 % in 32 ms (peak 530 nm) — a factor of about 0.03 per 60 Hz frame.
 //     POM2's 0.85 per frame takes 42.5 frames (~0.7 s at 60 Hz) to reach
 //     0.1 %: some twenty times P31's afterglow, a look and not the tube.
-// [E] The amber tint and its 0.96 decay have no source: the Monitor II
-//     manual offers "amber or green" but names only P31, and no Apple
-//     document naming an amber phosphor type was found.
+// [E] The amber tint and its 0.96 decay are a chosen LOOK too: no document
+//     names the phosphor of an Apple amber tube. [B] US 4,405,880 (Google text):
+//     a display orange, x 0.550 y 0.440, falls to 10 % in "at least 35" ms; 0.96 takes 0.94 s.
 struct Phosphor { uint8_t r, g, b; float decay; };
 inline constexpr Phosphor kPhosphorWhite = { 0xFF, 0xFF, 0xFF, 0.00f };
 inline constexpr Phosphor kPhosphorGreen = { 0x33, 0xFF, 0x33, 0.85f }; // a look; P31 is above
-inline constexpr Phosphor kPhosphorAmber = { 0xFF, 0xB0, 0x00, 0.96f }; // long persistence [E]
+inline constexpr Phosphor kPhosphorAmber = { 0xFF, 0xB0, 0x00, 0.96f }; // a look [E]
 
 inline Phosphor phosphorFor(Apple2Display::HiResMode m)
 {
@@ -1300,14 +1301,13 @@ void Apple2Display::renderTextChatMauveFgBg(Memory& mem,
 
 // ─── Lo-res mode ──────────────────────────────────────────────────────────
 
-// [D] MAME `apple2video.cpp:980-1002` @ mame0289 (`apple2_palette[]`) —
-// values identical. MAME's own source line is the "Apple II Video Display
-// Theory" spreadsheet (a derivation from the NTSC signal), NOT a
-// calibration against hardware as this comment used to say; POM2 has not
-// opened the spreadsheet. Settled by: a colorimeter on a real composite
-// monitor, or the spreadsheet's own method. Same
-// 16 indices drive both lo-res blocks and the artefact LUT in
-// renderHiRes() (the LUT looks up these very entries).
+// [D] MAME `apple2video.cpp:980-1002` @ mame0289 (`apple2_palette[]`), from the
+// "Apple II Video Display Theory" spreadsheet (read 2026-12-24), a derivation, not
+// a measurement. p0-p3 = the nibble's bits: Y = lit / 4, V = (p0 - p2) / (4 sqrt 2),
+// U = (p1 - p3) / (4 sqrt 2), R = Y + V / 0.877, B = Y + U / 0.492: all 16 entries exactly.
+// Its author marks these "Linear?" beside a "Gamma-Corrected?" set. [B] Hue order and equal
+// greys: Sather, Understanding the Apple IIe, p. 8-28 (page image). Settled by: a colorimeter
+// on a composite monitor. The same 16 indices drive the artefact LUT in renderHiRes().
 const uint32_t Apple2Display::kLoResPalette[16] = {
     0xFF000000, //  0 Black
     0xFF400BA7, //  1 Dark Red       rgb(0xa7, 0x0b, 0x40)
@@ -1353,9 +1353,9 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
         renderSevenMLores(mem, state, firstRow, lastRow, col0, col1, clipY0, clipY1);
         return;
     }
-    // Lo-res draws 40 columns × 48 rows of 7×4 colour blocks. Each text
-    // byte stores TWO blocks: low nibble is the upper block, high nibble
-    // the lower one.
+    // 40 columns × 48 rows of 7×4 FLAT blocks, as [D] MAME's default @ mame0289. A
+    // simplification: [B] on a composite monitor different colours meet in a fringe (UtAIIe
+    // p. 8-28, page image: 7 then 8 "produces a violet border"); OE and AppleWin modes show it.
     // Lo-res always displays MAIN page 1 — the scanner only reads aux in
     // 80-column/double modes (see renderText). page2 base via
     // videoTextPage2(). (Reading aux under 80STORE+PAGE2 was a bug.)
@@ -1376,8 +1376,8 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
         const uint16_t rowAddr = textRowAddress(textRow, videoTextPage2(state));
         for (int col = col0; col < col1; ++col) {
             const uint8_t b = ram[rowAddr + col];
-            // [B] Apple Extended 80-Column Text/AppleColor Adaptor Card manual ch. 5 p. 47 (page
-            // image): the low-order nibble "is positioned above the high-order nibble". [C] PLOT ($F800) too.
+            // [B] Apple Extended 80-Column Text/AppleColor Adaptor Card manual ch. 5 p. 47: the low-order
+            // nibble "is positioned above"; UtAIIe p. 8-27: VID3-0 "the upper block" (page images). [C] PLOT too.
             const uint8_t nibble = upperHalf ? (b & 0x0F) : (b >> 4);
             const uint32_t rgb = palette[nibble];
             const int x0 = col * 7;
@@ -1394,9 +1394,9 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
 
 // ─── Double lo-res (DLGR) ─────────────────────────────────────────────────
 //
-// 80-column lo-res: aux RAM supplies the EVEN 7-dot half of each column (its
-// nibble rotated left 1) and main RAM the ODD half — MAME apple2video.cpp:692-704
-// @ mame0289, `lores_update<Double>` (`rotl4(NIBBLE(aux),1)` then `NIBBLE(main)`). Output
+// 80-column lo-res: aux RAM supplies the EVEN 7-dot half of each column (its nibble
+// rotated left 1), main RAM the ODD half — [B] Sather, Understanding the Apple IIe, Table
+// 8.11 p. 8-31 (page image), all 16 rows; [D] MAME `lores_update<Double>` @ mame0289. Output
 // is the 560-wide frame80. Marginal //e mode (rare demos/utilities); without
 // this the //e fell back to a plausible 40-col lo-res from main RAM only.
 void Apple2Display::renderLoResDouble(Memory& mem,
@@ -1480,8 +1480,8 @@ void Apple2Display::renderLoResDouble(Memory& mem,
 
 // ─── Hi-res mode ──────────────────────────────────────────────────────────
 //
-// Colour decode follows MAME's `apple2video.cpp` (PR #10773 by benrg) —
-// the gold-standard algorithm calibrated against real Apple II hardware.
+// Colour decode: [D] MAME `apple2video.cpp:433-473` @ mame0289 (PR #10773, benrg), a
+// scheme by run length and symmetry, four cases "somewhat arbitrarily" — not a measurement.
 // Three building blocks:
 //
 //   1. **Bit doubler.** Each of the 7 visible HGR bits is duplicated to
@@ -1489,11 +1489,11 @@ void Apple2Display::renderLoResDouble(Memory& mem,
 //      scanline at the master 14.32 MHz cadence).
 //   2. **Half-dot delay (MSB).** When a byte's bit 7 is set, the entire
 //      14-bit word is shifted left by 1 sub-pixel, with the *top* bit
-//      of the previous byte's word feeding bit 0. That single-cell
-//      shift is the 74LS74 flip-flop delay (~70 ns / 90° chroma phase)
-//      that real silicon implements. Because the delay lives in the
-//      stream, fringing at MSB-toggle byte boundaries falls out for
-//      free.
+//      of the previous byte's word feeding bit 0. [B] On a //e the
+//      timing HAL loads the byte one 14M late (UtAIIe p. 8-22 notes 6
+//      and 9; ~70 ns, 90° of chroma): "delayed extends undelayed, and
+//      undelayed cuts off delayed" (p. 8-34; page images), so the
+//      fringes at byte boundaries fall out for free.
 //   3. **7-bit sliding window + 4-phase rotation.** A 7-bit window walks
 //      the 14-bit-per-byte stream with 3 bits of left context. For each
 //      sub-pixel position the window indexes a 128-entry static LUT
@@ -1547,10 +1547,10 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     // base via videoHgrPage2(). MAME hgr_update reads only m_ram_ptr (:849 @ mame0289).
     const uint8_t* ram = mem.data();
 
-    // IIe DHIRES annunciator on + 80COL off = rev-0 emulation: mask
-    // bit 7 of every HGR byte so no half-dot delay / no orange-blue
-    // palette. MAME `apple2video.cpp:827 @ mame0289`: `bit7_mask = m_dhires ? 0 :
-    // 0x80`. POM2's DHGR path is gated on `eightyCol`, so when this
+    // IIe, AN3 low + 80COL off: no half-dot delay, no orange-blue, as on a
+    // rev-0 board. [B] UtAIIe p. 8-22 note 5 (page image): "FRCTXT' low
+    // forces undelayed processing of HIRES40"; [D] MAME :827 @ mame0289 the
+    // same. POM2's DHGR path is gated on `eightyCol`, so when this
     // function runs with `state.dhgr` true we are necessarily in
     // standard-HGR rev-0 territory (II+ always has `state.dhgr=false`).
     const uint8_t bit7Mask = state.dhgr ? uint8_t{0x7F} : uint8_t{0xFF};
@@ -1639,7 +1639,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
         for (int y = firstScanline; y < lastScanline; ++y) {
             const uint16_t rowAddr = hgrRowAddress(y, videoHgrPage2(state));
             if (hgrRowsOverride_) buildHgrWordRow(hgrRowsOverride_ + y * 40, 0, words, bit7Mask);
-            else                  buildHgrWordRow(ram, rowAddr, words, bit7Mask);
+            else buildHgrWordRow(ram, rowAddr, words, bit7Mask, hblDot(mem, state, y));
 
             uint32_t* outRow = frame.data() + static_cast<size_t>(y) * kWidth;
             HgrRowCache& rc = hgrRowCache_[static_cast<size_t>(y)];
@@ -1652,7 +1652,9 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
 
             // Scanline's 560 sub-pixels via incremental window. `w`
             // accumulates up to (3 + 14 + 14) = 31 bits — fits in a
-            // uint32_t. Each iteration consumes one bit (`>>= 1`).
+            // uint32_t. Each iteration consumes one bit (`>>= 1`). Nothing follows column 39: [B]
+            // a //e cuts a delayed last dot in half, orange → dark brown (UtAIIe p. 8-34, page image).
+            // A ][: hblDot (_Beam.cpp) has the two readings.
             uint32_t w = static_cast<uint32_t>(words[0]) << kContextBits;
             if (squareFilter) {
                 // 4-bit square filter — literal port of MAME
@@ -1691,8 +1693,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
 
             // Downsample 560 sub-pixels → 280 framebuffer pixels by
             // pair averaging. This is the optical chroma-bandwidth-limit
-            // a real CRT applies — without it, the 14 MHz bit pattern
-            // would alias against the 7 MHz pixel grid. The full row is
+            // a real CRT applies (no 14 MHz alias). The full row is
             // decoded (the cache holds whole rows); only the write-back
             // below is clipped to [px0, px1).
             for (int x = 0; x < kWidth; ++x)
@@ -1712,16 +1713,16 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
 void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& state,
                                        int firstScanline, int lastScanline)
 {
-    // MAME apple2video.cpp:520-542, 814-880 @ mame0289: keep all
-    // 14 dots per byte, including the bit-7 delay, before monitor effects.
-    // https://github.com/mamedev/mame/blob/mame0289/src/mame/apple/apple2video.cpp
+    // All 14 dots a byte, the bit-7 delay included, before monitor effects. [B] Lo-res:
+    // the nibble repeated, turned two dots in odd columns, so its phase is absolute (UtAIIe
+    // p. 8-27, Table 8.10, page image). [D] MAME apple2video.cpp:520-542, 814-880 @ mame0289.
     uint8_t stream[kStreamLen];
     const Phosphor phos = phosphorFor(hiResMode);
     phosphorAlive_ = true;
     for (int y = firstScanline; y < lastScanline; ++y) {
         if (state.hiRes) {
             buildBitStream(mem.data(), hgrRowAddress(y, videoHgrPage2(state)), stream,
-                           state.dhgr ? uint8_t{0x7F} : uint8_t{0xFF});
+                           state.dhgr ? uint8_t{0x7F} : uint8_t{0xFF}, hblDot(mem, state, y));
         } else if (sevenMLores(mem, state)) {
             sevenMLoresStream(mem, state, y, stream);
         } else {
@@ -2248,10 +2249,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // bit stream builder (which already applies the per-byte half-dot
     // delay from bit 7).
     auto paintHgr = [&](int first, int last, int col0, int col1) {
-        // IIe rev-0 DHIRES quirk, same as renderHiRes: AN3 on suppresses the
-        // half-dot delay in plain HGR (MAME apple2video.cpp:827 @ mame0289,
-        // `bit7_mask = m_dhires ? 0 : 0x80`). Was hardcoded 0xFF here, so the composite
-        // paths disagreed with the LUT framebuffer on the same frame.
+        // AN3 low suppresses the half-dot delay in plain HGR, as in renderHiRes ([B] there).
         const uint8_t bit7Mask = state.dhgr ? uint8_t{0x7F} : uint8_t{0xFF};
         uint8_t stream[kStreamLen];
         // Each byte column is 14 signal samples (40 × 14 = 560). The stream is
@@ -2261,7 +2259,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
         const int s1 = col1 * 14;
         for (int y = first; y < last; ++y) {
             const uint16_t rowAddr = hgrRowAddress(y, videoHgrPage2(state));
-            buildBitStream(ram, rowAddr, stream, bit7Mask);
+            buildBitStream(ram, rowAddr, stream, bit7Mask, hblDot(mem, state, y));
             uint8_t* dst = signalBuf.data()
                          + static_cast<size_t>(y) * kSignalWidth;
             // A delayed byte starts with the last dot actually sent,

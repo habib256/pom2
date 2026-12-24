@@ -1511,7 +1511,9 @@ private:
 
     // RamWorks III backing store. The four `aux*` arrays above are the
     // bank the CPU selected — kept at fixed addresses (the scanner reads
-    // bank 0 through videoAuxData(), re-read every render). Switching banks memcpys the
+    // bank 0 through videoAuxData(), re-read every render; [B] RamWorks III
+    // manual v1.4.1 p. 45, "Only Bank 0 contains the video information", and
+    // US patent 4,601,018, FIGS. 5A/5B). Switching banks memcpys the
     // visible buffers into `ramWorksBacking_[prev]` and the new bank out
     // of `ramWorksBacking_[curr]`. Stride per bank = 64K + 4K + 4K + 8K =
     // 80K. `ramWorksBanks_ == 1` disables the swap path entirely (stock
@@ -1840,18 +1842,14 @@ private:
     /// edge falls between the last video tick and the current access cycle
     /// with the interrupt armed (MemoryVideoLog.cpp; DEV § Soft switches, "VBLINT is read as of the access cycle").
     bool vblintEdgeInFlight() const;
+    bool graphicsLine() const;            // the IOU's GR output, MemoryVideoLog.cpp
+    void setDhiresSwitch(uint8_t low);    // AN3 / DHIRES by A0, same file
     void latchVblEdge();            ///< the //c VBLINT latch at the edge (MemoryVideoLog.cpp)
     void latchVblEdgeInFlight();    ///< ...resolved inside the instruction, before an ack or a mask change
 
-    // IOUDIS — MAME `apple2e.cpp:1234` @ mame0289 (machine_reset) initialises to `true`. Only IIc
-    // and IIc+ honour SET/CLR writes ($C07E/$C07F per MAME `:2621-2639 @ mame0289`,
-    // plus their mirrors at $C078-$C07D: even = SET, odd = CLR). Read of $C07E
-    // returns bit 7 = `ioudis ? 0x80 : 0` OR'd with the floating bus's
-    // bits 0-6, on //c-class only (MAME `c000_iic_r`). On a //e the writes
-    // are no-ops and a $C07E read is the bare floating bus (its IOU has no
-    // IOUDIS switch: [A] by report, Memory.cpp at the $C078-$C07F read),
-    // whatever the shared reset state. POM2 used to leave this
-    // unmodelled (C-1-3/D-1-2/D-3-2/D-4-1/E-4-3).
+    // IOUDIS — on at every reset; only a IIc / IIc+ honours SET/CLR (writes to
+    // $C078-$C07F, even = SET, odd = CLR) and reads it back at the even ones;
+    // a //e reads the bare floating bus there. Sources: Memory.cpp, the $C07x block.
     bool ioudis = true;
 
     // Annunciator output state. AN0..AN3 are toggled by paired soft

@@ -167,8 +167,8 @@ void M6502::handleIRQ(void)
     stackPointer--;
     cycles++;
     statusRegister |= M6502::Status::I;
-    // 65C02 clears D on interrupt entry ([B] W65C02S data sheet Table 7-1 p. 30; [D] MAME ow65c02.lst:280 @ mame0289:
-    // `m_P = (m_P | F_I) & ~F_D;`). NMOS leaves D untouched.
+    // 65C02 clears D on interrupt entry. [B] NCR65C02, 1985 NCR Microelectronics Data Book p. 427 (page image):
+    // "Initialized to binary mode (D=0) after reset and interrupts". NMOS leaves D untouched.
     if (cpuMode == CpuMode::CMOS) statusRegister &= ~M6502::Status::D;
     memory->noteInterruptEntry();
     programCounter = sequenceVector(Sequence::Irq);
@@ -381,11 +381,11 @@ void M6502::IndAbsX(void)
     const uint16_t operand = programCounter;
     const uint16_t base = vectorRead(operand);
     programCounter += 2;
-    // [D] SingleStepTests/65x02, 7c.json: Rockwell/WDC vectors re-read
-    // the low operand byte at T3. [A] hoglet67/6502Decoder, master/reset:
-    // 54 BBC 65C12 traces carry the high operand byte instead. Neither
-    // supplies the NCR bus address. Keep its extra cycle without an MMIO read.
-    if (!ncrDispatch()) discard(operand);
+    // [A] hoglet67/6502Decoder, captures of a Rockwell R65C02P2 and a BBC 65C12:
+    // T3 re-reads the HIGH operand byte ([D] SingleStepTests/65x02 7c.json has
+    // the low one). [F] The NCR part: neither capture is one. Its extra cycle
+    // passes without a read that could reach MMIO.
+    if (!ncrDispatch()) discard(static_cast<uint16_t>(operand + 1));
     ++cycles;
     op = vectorRead(static_cast<uint16_t>(base + xRegister));
 }
@@ -439,6 +439,7 @@ void M6502::WAbsX(void)
 // the fixed-max WAbsX path. [A] Timed on real chips (6502.org forum t=243: GTE and
 // Rockwell 2004, WDC W65C02S and R65C02P4 2015). [B] WDC Table 7-1, GTE, NCR and
 // Apple's //c and //e Tech. Ref. Table A-1 print 6 for INC/DEC: the measurement wins.
+// [A] hoglet67/6502Decoder: 3932 INC on a 65C12, 3849 INC and 17 DEC on an R65C02P2, 7 each.
 // [F] The NCR part is unmeasured; settled by INC against ROL abs,X under a 6522 T1.
 void M6502::RmwAbsX(void)
 {
@@ -584,19 +585,15 @@ void M6502::adcValue(uint8_t Op2)
             statusRegister &= ~M6502::Status::C;
 
         accumulator = tmp & 0xFF;
-        // 65C02 decimal mode: recompute N and Z from the final BCD-
-        // adjusted accumulator + add 1 extra cycle (MAME
-        // [D] `ow65c02.lst:11-14` @ mame0289 `adc_c_aba`: `if(P & F_D) { read_pc();
-        // set_nz(m_A); }`). NMOS leaves N/Z from the intermediate
-        // binary sum (which is what the code above set).
+        // NMOS leaves N/Z from the intermediate binary sum set above.
         if (cpuMode == CpuMode::CMOS) {
             // 65C02 decimal ADC recomputes N and Z from the final adjusted
-            // accumulator and burns 1 extra cycle. V, however, is the
-            // high-nibble-sum overflow already latched above (line `((Op1 ^
-            // tmp)...`) — NOT the binary overflow. Tom Harte `wdc65c02/v1/69`
-            // invalid-BCD vectors disagree with the binary-overflow V that an
-            // earlier revision forced here, so we leave the high-sum V in place
-            // (it is bit-identical for valid BCD).
+            // accumulator and burns 1 extra cycle. V is the high-nibble-sum
+            // overflow already latched above, NOT the binary one.
+            // [A] hoglet67/6502Decoder, clark_bcd_full captures of a Rockwell
+            // R65C02P2 and a BBC Master's 65C12, replayed through this core:
+            // A, N, V, Z, C and the extra cycle agree for all 131072 (A,
+            // operand, carry), here and in SBC. [F] The //e's NCR part.
             setStatusRegisterNZ(accumulator);
             (void)carryIn;
             cycles++;
@@ -634,9 +631,10 @@ uint8_t Op1 = accumulator;
     {
         const int borrow = (statusRegister & M6502::Status::C) ? 0 : 1;
         if (cpuMode == CpuMode::CMOS) {
-            // WDC 65C02 decimal SBC — MAME `w65c02.cpp:28-46 @ mame0289` (do_sbc_cd),
-            // whose own comment names the difference: "SBC allows interdigit
-            // carry from decimal adjustment on 65C02". The CMOS part packs
+            // 65C02 decimal SBC. [A] The captures adcValue names: Rockwell's part
+            // and the 65C12 both do it. [D] MAME `w65c02.cpp:28-46 @ mame0289`
+            // (do_sbc_cd): "SBC allows interdigit carry from decimal
+            // adjustment on 65C02". The CMOS part packs
             // BOTH nibble differences first and only then applies the `-6` /
             // `-$60` decimal adjustments to the whole byte, so a low-nibble
             // `-6` can borrow up into the high nibble. The NMOS part corrects
@@ -678,9 +676,8 @@ uint8_t Op1 = accumulator;
             // V on CMOS SBC is the binary-difference overflow (valid in decimal
             // mode just as in binary) — same expression MAME's do_sbc_cd uses,
             // and identical to the C it derives from `diff & 0xff00`. The
-            // decimal *result* now follows the WDC interdigit-carry rule (see
-            // the CMOS branch above), so `wdc65c02/v1/e9` is silicon-exact
-            // like `6502/v1/e9`. See DEV.md § Tom Harte.
+            // decimal *result* follows the interdigit-carry rule (the CMOS
+            // branch above). See DEV.md § Tom Harte.
             if (((Op1 ^ Op2) & (Op1 ^ (uint8_t)tmp)) & 0x80)
                 statusRegister |= M6502::Status::V;
             else
@@ -2088,8 +2085,8 @@ void M6502::softReset(void)
     oneCycleNopEnd_ = kNoCycle;
     irqPoll_ = IrqPoll::Live;
     statusRegister |= M6502::Status::I;
-    // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
-    // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
+    // 65C02 reset also clears D: [B] the NCR sheet quoted in handleIRQ, and W65C02S
+    // data sheet § 3.11 p. 10. NMOS leaves D undefined; the safer
     // behaviour is to NOT touch D in NMOS mode.
     if (cpuMode == CpuMode::CMOS) {
         statusRegister &= ~M6502::Status::D;
@@ -2098,10 +2095,12 @@ void M6502::softReset(void)
     // Same interrupt-latch policy as hardReset: RESET drops a pending NMI
     // edge and leaves the IRQ line to the devices that drive it (CPU-2).
     NMI = 0;
-    // Real 6502 reset sequence is a faked BRK that pushes PC + P
-    // WITHOUT writing to the stack page (the read/write line stays
-    // high), but decrements SP by 3. POM2 used to snap SP=$FF which
-    // matched a power-on but diverged from Ctrl-Reset (B-1-3).
+    // The reset sequence is a faked BRK: SP falls by 3. [A] Sorbus "CPU Detection"
+    // traces: a 6502 and a 65C02 READ $01xx three times, then $FFFC/D. [A] A 65SC02
+    // (same page) and a BBC 65C12 (hoglet67/6502Decoder, master) WRITE PCH, PCL and
+    // P there, as [B] GTE Microcircuits Data Book 1987 p. 1-11 says of the G65SCXXX.
+    // [F] The //e's NCR part; POM2 writes nothing. Settled by: fill $0100-$01FF,
+    // Ctrl-Reset, dump page 1 from the Monitor.
     stackPointer = static_cast<uint8_t>(stackPointer - 3);
     programCounter = memReadAbsolute(0xFFFC);
 }
@@ -2147,8 +2146,8 @@ void M6502::setIRQ(int state)
 // [A] 65C02: gfoot, 6502.org forum f=8 t=1797, 2023-12-06, bus logs of a WDC part
 //     driven by an Arduino: "followed by an immediate NMI sequence"; a pulse
 //     in the cycle before a SYNC is "too soon" for it. [B] W65C02S data sheet
-//     Table 7-1 p. 30: "BRK is executed, and then interrupt is executed".
-//     [F] The //e's NCR part: the same, not measured.
+//     Table 7-1 p. 30, and [B] NCR65C02, 1985 NCR data book p. 427: "BRK is
+//     executed, then interrupt is executed". [F] The NCR part's bus cycles.
 void M6502::setNMI(int cyclesAgo)
 {
     if (NMI) return;

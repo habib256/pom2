@@ -95,14 +95,20 @@ inline constexpr unsigned rotl4b(unsigned n, unsigned count)
 
 // Decode 40 HGR bytes into a 40-element array of 14-bit doubled words,
 // applying the half-dot delay when the source byte's MSB is set.
-// `bit7Mask` honours the IIe DHIRES annunciator's rev-0 emulation: pass
-// `0x7F` to force-mask the MSB (no half-dot delay, no orange/blue
-// palette) when DHIRES=on + 80COL=off, mirroring MAME `apple2video.cpp:827`
-// @ mame0289, `bit7_mask = m_dhires ? 0 : 0x80`. Default 0xFF = transparent.
+// [B] Sather, Understanding the Apple IIe, p. 8-34 (page image): "a delayed
+// HIRES40 pattern extends the trailing dot or black space of a preceding
+// undelayed pattern by half of a dot width", and an undelayed one cuts the
+// trailing dot of a delayed one to half.
+// `bit7Mask`: 0x7F on a //e with AN3 low and 80COL off, no delay and no
+// orange/blue ([B] ibid. p. 8-22 note 5, page image; [D] MAME
+// `apple2video.cpp:827` @ mame0289). Default 0xFF = transparent.
+// `before`: the dot sent before column 0, which a delayed first byte extends
+// onto the screen: 0 on a //e, Apple2Display::hblDot on a ][ / ][+.
 inline void buildHgrWordRow(const uint8_t* ram, uint16_t rowAddr,
-                            uint16_t (&words)[40], uint8_t bit7Mask = 0xFFu)
+                            uint16_t (&words)[40], uint8_t bit7Mask = 0xFFu,
+                            unsigned before = 0)
 {
-    unsigned last_output_bit = 0;
+    unsigned last_output_bit = before;
     for (int col = 0; col < 40; ++col) {
         const uint8_t b = ram[rowAddr + col] & bit7Mask;
         uint16_t word = kBitDoubler[b & 0x7Fu];
@@ -118,10 +124,11 @@ inline void buildHgrWordRow(const uint8_t* ram, uint16_t rowAddr,
 // 0/1. Used by the monochrome paths (which don't need the windowed
 // LUT). Equivalent to laying buildHgrWordRow's output end-to-end.
 inline void buildBitStream(const uint8_t* ram, uint16_t rowAddr,
-                           uint8_t (&stream)[kStreamLen], uint8_t bit7Mask = 0xFFu)
+                           uint8_t (&stream)[kStreamLen], uint8_t bit7Mask = 0xFFu,
+                           unsigned before = 0)
 {
     uint16_t words[40];
-    buildHgrWordRow(ram, rowAddr, words, bit7Mask);
+    buildHgrWordRow(ram, rowAddr, words, bit7Mask, before);
     int out = 0;
     for (int col = 0; col < 40; ++col) {
         const uint16_t w = words[col];

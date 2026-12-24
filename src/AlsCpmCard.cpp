@@ -284,7 +284,9 @@ int AlsCpmCard::runInstruction()
         // instruction; the acknowledge cycle clears the tick (z80IntAck).
         driveInt();
         syncExtra_ = 0.0;
-        const int t = z80_.step();
+        const bool stretched = bank_ == 1;   // the bank the opcode is fetched from
+        double t = z80_.step();
+        if (stretched) t += z80_.opcodeFetches() * kM1StretchT;
         const double bus = busPos_ + t * busPerT_ + syncExtra_;
         int whole = static_cast<int>(bus);
         busPos_ = bus - whole;

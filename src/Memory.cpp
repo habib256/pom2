@@ -778,9 +778,9 @@ void Memory::resetSoftSwitches(bool warm)
     // (`apple2e.cpp:1234` @ tag `mame0289`): `reset_w`, the Ctrl-Reset
     // path, leaves it alone (1404-1476 @ mame0289, and still on master). POM2
     // applies it on EVERY reset — the //c's end state: [B] IIc Technical Ref.
-    // 2nd ed. p. 50 (reset turns IOUDis on, "the same for any type of reset");
-    // [C] //c ROM $FA62 -> $C41C, STA $C078 at $C467. The FIRMWARE sets it; [F]
-    // whether the IOU itself presets it is unknown (probe a //c's IOU at reset).
+    // 2nd ed. p. 50 (reset turns IOUDis on, "the same for any type of reset").
+    // [B] The chip does it: IOUDIS lives in the GLU, whose fuse map (342-0243-A,
+    // JEDEC, ReactiveMicro; the //c Plus part name) forces it high on RESET*.
     // It gates the IOU/mouse softswitches off until the firmware clears
     // it via $C07F. Shared by IIe, IIc, IIc+; a plain //e ignores SET/CLR
     // and its $C07E read is the floating bus (RDIOUDIS is //c-class only).
@@ -794,7 +794,8 @@ void Memory::resetSoftSwitches(bool warm)
     // path (coldBoot / bootFromSlot / profile switch) returns to bank 0;
     // Ctrl-Reset and F12 keep the bank software selected. Data in all
     // banks is preserved either way. [B] AE RamWorks III manual v1.41 ch. 7
-    // p. 45: the bank register is zero "on a power-up, but not after a reset".
+    // p. 45: the bank register is zero "on a power-up, but not after a reset";
+    // US patent 4,601,018 FIG. 5A (page image): its CLR is on +5 V only.
     if (!warm && iieMode && ramWorksBanks_ > 1) {
         ramWorksSwapToBank(0);
     }
@@ -906,16 +907,18 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     //     Engineering), ch. 6 Table 6-1: each bank number belongs to one
     //     block of chips ($00-$03 block A … $0C-$0F block D, $10-$17 the
     //     512K expander) and "the bank numbers are not necessarily linear"
-    //     (ch. 7 p. 47). Its own FindBanks routine (p. 47) writes N / ~N at
-    //     $00/$01 of every bank from $7F DOWN, then reads them back going up:
-    //     that only counts right if a bank that is not there answers neither
-    //     with another bank's bytes nor with what was just written to it
-    //     under another number.
+    //     (ch. 7 p. 47). Its FindBanks routine (p. 47, page image) writes N /
+    //     ~N from $7F DOWN, so it counts right with aliases as well as with
+    //     absent banks: it does not settle which.
+    // [F] So "absent, not an alias" is our reading of Table 6-1. The earlier
+    //     board of US patent 4,601,018 (AE's, by report) aliases when it
+    //     carries 64K chips: its decoder takes the low two register bits.
     // [D] AppleWin Memory.cpp:2553-2560 (MemSetPaging, $C071/$C073) @ d3c98bae: ignores the
     //     write (the previous bank stays selected). MAME a2eramworks3.cpp
     //     always has all 8 MB. Three emulators, three answers.
-    // [F] What the absent bank READS: no chip drives the bus; $FF here, not
-    //     the floating bus. A write followed by a read under the SAME select
+    // [F] What the absent bank READS: $FF here. On the patent's FIG. 5A (page
+    //     image) the card's buffer still drives the bus, from data lines no
+    //     chip drives, so the Apple's floating bus does not follow either. A write followed by a read under the SAME select
     //     reads back (the scratch below) — on the card it would not. A
     //     snapshot, a rewind frame or a session does not carry the scratch
     //     (a restore refills it with $FF), so that read-back does not survive
@@ -1211,29 +1214,11 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             // The interrupt is a //c feature and is never raised here; the
             // flag only travels in the snapshot.
             //
-            // //c-class is EXCLUDED (`!iicProfile_`): there the VBL mask
-            // is reachable only through the real IOU decode above. MAME
-            // `apple2e.cpp:1808-1874 @ mame0289` splits the same way — the
-            // `(m_isiic || m_isace500) && !m_ioudis` branch (:1811 @ mame0289) owns
-            // DisVBL/EnVBL (:1823-1830 @ mame0289) and `return`s (:1849 @ mame0289); the else
-            // branch is commented "IIe does not have IOUDIS" (:1851 @ mame0289),
-            // handles only SETDHIRES/CLRDHIRES and falls through to the
-            // plain AN0/AN1/AN2 cases (:1965-1993 @ mame0289), which touch `m_an1`
-            // and the gameio pin and NOTHING else. MAME quotes the IIc
-            // Technical Reference in that fall-through (:1868-1869 @ mame0289): "if
-            // the IOUDis switch is on, both reading from and writing to
-            // addresses C058 through C05D are reserved".
-            //
-            // IOUDIS resets to TRUE (`resetSoftSwitches`, MAME
-            // `apple2e.cpp:1234 @ mame0289`), so without this gate the reset default
-            // on a //c sent a plain `LDA $C05B` (the legacy AN1 idiom)
-            // into the overlay, arming vblIrqMask — and unlike IIe, the
-            // //c-class edge in advanceCycles DOES drive the CPU IRQ
-            // line, so the guest took an unhandled 50/60 Hz IRQ storm
-            // through $FFFE. The mirror case was as bad: `LDA $C05A`
-            // silently ACKed a VBL interrupt the guest had legitimately
-            // armed with IOUDIS clear, costing a //c PAL demo its frame
-            // sync.
+            // //c-class is EXCLUDED: there the mask is reachable only through
+            // the IOU decode above, or a plain `LDA $C05B` at the reset default
+            // (IOUDIS on) would arm an interrupt no handler takes, and `LDA
+            // $C05A` acknowledge one the guest wants ([D] MAME apple2e.cpp:
+            // 1808-1874 @ mame0289 splits the same way).
             if (low == 0x5A) {
                 vblIrqMask = false;
                 if (vblIrqPending) {
@@ -1244,6 +1229,15 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
                 vblIrqMask = true;
             }
         }
+        // //c-class, IOUDIS on (off returned above): these six move DHIRES like
+        // $C05E/$C05F, even = on, odd = off. DHIRES lives in the GLU, which gets
+        // A0 and A3-A7, never A1/A2: [B] Apple //c schematic 050-0093-A sheet 4
+        // (page image). [B] GLU fuse map 342-0243-A (JEDEC, ReactiveMicro): the
+        // same, read or write; it carries the //c PLUS part name, so for a plain
+        // //c the levels are inferred. Both Technical Reference editions say only
+        // "reserved" (p. 355, © 1984, 1986; p. 463, © 1989; page images), and the
+        // //c ROMs touch these with IOUDIS on in the Plus's accelerator code alone.
+        if (iicProfile_) setDhiresSwitch(low);
         // Annunciators don't drive the data bus: a READ returns the floating
         // bus (video scanner byte), like the paddle/catch-all paths below —
         // not a hard 0. RNG / copy-protection code samples these expecting
@@ -1360,14 +1354,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // Mauve hook below still fires on every access so its FIFO continues
     // to clock on a IIe with the card plugged.
     if (low == 0x5E || low == 0x5F) {
-        {
-            std::lock_guard<std::mutex> lk(stateMutex);
-            display.an3 = (low == 0x5F);
-            if (iieMode) display.dhgr = (low == 0x5E);
-            pushVideoEventLocked(VideoEventKind::An3, low == 0x5F);
-            if (iieMode) pushVideoEventLocked(VideoEventKind::Dhgr, low == 0x5E);
-        }
-        slots.broadcastVideoSwitch(addr);
+        setDhiresSwitch(low);
         return isWrite ? 0 : floatingBus();
     }
 
@@ -1389,8 +1376,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     }
 
     // Apple //c ROMBANK ($C020-$C02F): on every //c-class machine the
-    // $C02x range toggles `IIcClassProfile::romBank_` (matches MAME `apple2e.cpp:
-    // 1907-1923` `if (m_isiic) m_romswitch = !m_romswitch`). Gating on
+    // $C02x range toggles `IIcClassProfile::romBank_`. [B] by inference: IOU pin 7
+    // RA14 is "derived from Cassette Out signal (CASSO)", IIc Tech. Ref. 2nd ed.
+    // Table 11-11 p. 322 (page image), and all of $C02X is one CASSO toggle. Gating on
     // `isIIcClass` (not `hasAltBank_`) keeps 16 KB rev-255 //c users
     // out of the cassette-toggle path — the //c has no cassette port.
     // On 16 KB dumps the alt-firmware read paths stay inert because
@@ -1502,6 +1490,11 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             vblIrqPending = false;
             if (cpu) cpu->setIrqLine(M6502::IRQ_SRC_VBL, false);
         }
+        // [B] US patent 4,601,018 (15 Jul 1986), FIG. 5A (page image) and text:
+        // the bank register loads on a $C07X write with A0 = 1 and A3 = 0,
+        // $C071/3/5/7. An earlier design than the RamWorks III (AE's, by
+        // report), whose manual p. 45 names $C073 only. [D] MAME
+        // a2eramworks3.cpp:108-115 @ mame0289, the same four.
         if (isWrite && iieMode && ramWorksBanks_ > 1
             && (low & 0x09) == 0x01) {
             ramWorksSwapToBank(static_cast<uint8_t>(writeVal & 0x7F));
@@ -1510,14 +1503,16 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // 1986) Table 5-8 p. 103 (page image): $C07E On, $C07F Off. [D] MAME
         // `apple2e.cpp:2621-2640` @ mame0289. //c-class only; a //e falls
         // through. Every even $C078-$C07E sets, every odd one clears ($C078/
-        // $C079 are the mouse firmware's). The paddle side effect still fires.
+        // $C079 are the mouse firmware's), writes only: [B] GLU fuse map
+        // 342-0243-A (//c Plus part name). The paddle side effect still fires.
         // A Premium SoftCard in the aux slot decodes $C07E (PremiumSoftCard.h).
         if (isWrite && low == 0x7E && auxPort_ && iieMode && !iicProfile_)
             auxPort_->c07eWrite(writeVal);
         if (isWrite && iicProfile_ && low >= 0x78) ioudis = !(low & 1);
         // RDIOUDIS ($C078/A/C/E) and RDDHIRES ($C079/B/D/F): //c-class only,
-        // bit 7 = state, bits 0-6 = floating bus. [D] MAME `c000_iic_r`
-        // (`apple2e.cpp:2286-2292 @ mame0289`). A //e has an IOU but no IOUDIS:
+        // bit 7 = state, bits 0-6 = floating bus. [B] GLU fuse map 342-0243-A (//c
+        // Plus part name): MD7 is driven on ANY $C07x read, $C070-$C077 included
+        // (even = 1, odd = GR, the IOU's graphics line). A //e has an IOU but no IOUDIS:
         // both addresses are the bare bus. [A] (by report) real unenhanced and
         // enhanced //e: AppleWin GH#636 (tomcw 2019-04-06, arekkusu42 2025-10-11).
         // [B] says OTHERWISE: IIe Technical Reference (1985) Table 2-10 p. 29
@@ -1548,6 +1543,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             return static_cast<uint8_t>((dh ? 0x00 : 0x80) |
                                         (floatingBus() & 0x7F));
         }
+        if (!isWrite && iicProfile_)      // $C070-$C077
+            return static_cast<uint8_t>((!(low & 1) || graphicsLine() ? 0x80 : 0x00) |
+                                        (floatingBus() & 0x7F));
         return isWrite ? 0 : floatingBus();
     }
 

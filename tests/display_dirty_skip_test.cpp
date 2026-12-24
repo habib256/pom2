@@ -444,6 +444,7 @@ void runSkipStillEngages()
 // (Apple2Display::kFlash555HalfPeriod), the //e from the frame count (MAME
 // apple2video.cpp:1170-1178). On PAL the two part at once: 229.1 ms is 11.5
 // frames, so the ][+ text first changes at frame 12, the //e's at frame 16.
+// The ][+ figures are the nominal parts', not a measured machine's.
 int firstFlashFrame(bool iie)
 {
     Memory mem;

@@ -69,7 +69,7 @@ const std::vector<CharRomEntry>& catalogStorage()
         { CharRomLocale::AppleIIeUK_Unenhanced,
           "//e — UK Unenhanced (341-0160-A)",      "roms/apple2e_char_uk_unenh.rom",    true },
         { CharRomLocale::AppleIIeGerman,
-          "//e/c — German (341-0161-A)",           "roms/apple2e_char_de.rom",          true },
+          "//e — German (341-0161-A)",             "roms/apple2e_char_de.rom",          true },
         { CharRomLocale::AppleIIeGermanImproved,
           "//e/c — German Improved",               "roms/apple2e_char_de_improved.rom", true },
 

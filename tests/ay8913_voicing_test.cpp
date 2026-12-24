@@ -26,6 +26,7 @@
 //    written at different moments line up ([A] tomcw, AppleWin #1330).
 // 4. What it does NOT change: a period RAISED (same as the 8910), the
 //    socket type and the amplitude of a held channel.
+// 5. The volume table against the measured voltages.
 
 #include "Ay3_8910.h"
 #include "AyPsgSynth.h"
@@ -438,10 +439,30 @@ void testShapeWriteRestartsThePeriod()
     std::printf("  ok: an R13 write restarts the envelope's period on both chips\n");
 }
 
+/// The volume table is Westcott's measurement. [A] M. Westcott, "AY output
+/// measurements", comp.sys.sinclair, 2001-12-22 (thread -zCR2kxMryY, text):
+/// volts at levels 0-15, on an 8912 (AyPsgSynth.h). Not taken from the header.
+/// The table keeps four decimals; one millivolt is 0.0007 of the range.
+void testVolumeTableIsTheMeasurement()
+{
+    static constexpr double kVolts[16] = {
+        1.147, 1.162, 1.169, 1.178, 1.192, 1.213, 1.238, 1.299,
+        1.336, 1.457, 1.573, 1.707, 1.882, 2.06,  2.32,  2.58 };
+    for (int i = 0; i < 16; ++i) {
+        const double want = (kVolts[i] - kVolts[0]) / (kVolts[15] - kVolts[0]);
+        const double got  = pom2::ay::kVolumeTable[i];
+        if (got - want > 0.0002 || want - got > 0.0002)
+            std::fprintf(stderr, "level %d: table %.4f, measured %.4f\n", i, got, want);
+        CHECK(got - want <= 0.0002 && want - got <= 0.0002);
+    }
+    std::printf("  ok: the volume table is the measured voltages\n");
+}
+
 int main()
 {
     std::printf("ay8913_voicing:\n");
     CHECK(pom2::ay::voicing() == Voicing::Ay8910);      // the default
+    testVolumeTableIsTheMeasurement();
     testIdentity();
     testShapeWriteRestartsThePeriod();
     testToneLoweredBelowCount();

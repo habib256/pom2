@@ -175,6 +175,10 @@ a judgement, the owner's to confirm or move.
 **Acceptance criterion:** each line either raised from F with its source in
 the code comment, or kept with the reason it cannot be.
 
+Test idea, `cpu_real_chip_trace`: replay a cut of real 6502 / 65C12 / R65C02 bus captures through the core, a grade A gate.
+Origin: [hoglet67/6502Decoder](https://github.com/hoglet67/6502Decoder) @ `c32dd600`, `test/*/reset.bin.gz` and release `test_data`, `extended_tests.zip`.
+Open first: the licence of the captures. They hold BBC ROM bytes, so fetch them, never commit them.
+
 <a id="validation-009"></a>
 
 ## VALIDATION-009 — Additional WOZ fixtures

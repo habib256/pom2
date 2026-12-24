@@ -69,7 +69,7 @@
 //     strobes into the PIA's chip-select path. We dispatch directly via
 //     the SlotBus → PIA bridge, which is functionally equivalent for
 //     all firmware-visible behaviour but the sync latch, which
-//     beamOnSyncLine answers by the ROM's contract, not the PAL's logic.
+//     beamOnSyncLine answers by the ROM's contract, not the PAL's known logic.
 //   * Mouse motion clamping ranges from `ClampMouse`. The MCU firmware
 //     handles all clamping; POM2 just feeds raw host pixel deltas.
 
@@ -278,8 +278,16 @@ private:
     ///     191, columns 0 and 16), shows it, and polls PB0 until two reads
     ///     16 cycles apart are both 0: the 6805's 60 Hz timer starts there,
     ///     next to VBL. A //e polls $C019 instead.
-    /// [F] What the PAL latches from D0 / D1 (its inputs), so PB0 with any
-    ///     other picture or outside that loop. Settled by: a dump of U2A.
+    /// [B] The PAL itself does something else (U2A fuse map, "Mouse - PAL16R4",
+    ///     JEDEC, ReactiveMicro; pins on Apple 050-0101-A, page image): PB0 =
+    ///     NOT D0 of the bus at the last $C800-$CFFF access, sampled as Q3
+    ///     falls. The ROM's `LDA $CFFF` samples the scanner's byte, a $01.
+    /// NOT followed, on purpose: a model of the 44-cycle loop locks from every
+    ///     start in 262 lines (line 191, column 0, 0.6 s at worst) but from 6 %
+    ///     of the starts in 312, the rest waiting 2.8 s for the ROM's give-up
+    ///     and leaving the timer at a chance phase. This rule gives the ROM its
+    ///     intent on both. [F] What a real PAL ][+ does: the phase of the VBL
+    ///     interrupt after INITMOUSE on one.
     bool beamOnSyncLine() const;
     void onPiaPortAOut(uint8_t v);
     void onPiaPortBOut(uint8_t v);

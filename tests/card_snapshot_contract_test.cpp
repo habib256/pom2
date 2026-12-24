@@ -956,10 +956,11 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
             break;
         }
         case OutOfSight::Uthernet2: {
-            // LDA $C0B0 / LDX #$40 / STX $C0C5 / LDX #$00 / STX $C0C6
+            // IND set; LDA $C0B0 / LDX #$40 / STX $C0C5 / LDX #$00 / STX $C0C6
             // (address $4000, the TX buffer) / STA $C0C7 / LDA #0.
             auto card = std::make_unique<UthernetIICard>(4);
             const UthernetIICard* nic = card.get();
+            card->chip().setModeRegister(kW5100MrInd);   // or there is no address port
             mem.slotBus().plug(4, std::move(card));
             program = {0xAD,0xB0,0xC0, 0xA2,0x40, 0x8E,0xC5,0xC0, 0xA2,0x00, 0x8E,0xC6,0xC0,
                        0x8D,0xC7,0xC0, 0xA9,0x00};

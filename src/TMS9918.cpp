@@ -194,7 +194,7 @@ void TMS9918::resetPin()
     readAheadBuffer = 0;
     frameCycleCounter = 0;
     frameFlagEarly    = false;
-    pendingDrainCycles = 0;
+    pendingDrainCycles = owedIncrements = 0;
     pendingCpuAccess   = false;
     pendingKind        = PendingKind::None;
     lastScanlineProcessed = -1;
@@ -215,7 +215,7 @@ void TMS9918::resetPin()
 void TMS9918::setSiliconStrictMode(bool enabled)
 {
     siliconStrictMode = enabled;
-    pendingDrainCycles = 0;         // chip frais — first access always lands
+    pendingDrainCycles = owedIncrements = 0;   // chip frais — first access always lands
     pendingCpuAccess   = false;
     pendingKind        = PendingKind::None;
     droppedWrites = 0;
@@ -268,20 +268,14 @@ uint16_t TMS9918::liveVramMask() const
 // A data-port access ($CC00), or a $CC01 read-address-setup prefetch, is NOT
 // executed immediately: it is DEFERRED to the next free VRAM slot of the
 // active transmission zone (D28 prep + slot-table lookup) and run later by
-// executeCpuVramAccess(). If another access arrives while one is still
-// pending it is "too fast": the newer request OVERWRITES the pending one
-// (newest-wins — `readAheadBuffer`/cpuVramData is shared) and the single
-// scheduled slot fires once with that newer byte — exactly openMSX with
-// allowTooFastAccess=off (its `tooFastCallback` is only a notification hook).
-// POM1 additionally counts every too-fast event as a "drop" for diagnostics.
-//
-// Timing is PURE slot-table + D28, no active-display floor.
+// executeCpuVramAccess(). An access that arrives while one still waits is "too
+// fast" and counted as a drop: the slot fires once, for the newer request
+// (`readAheadBuffer` is shared). What the pointer then does: TMS9918.h, owedIncrements.
 //
 // Sprites on or off, one table: [D] openMSX, and the TI chart draws one fixed CPU line. [F] TI's
 // patent US 4,243,984 (text) frees "a substantial number" of accesses for the CPU after the stop
 // code $D0. Settled by: a fast burst in Graphics I with a short SAT on a real chip.
 //
-// Reference: src/video/VDPAccessSlots.cc in the openMSX repository.
 // --------------------------------------------------------------------------
 // Precise transmission-zone detection — the single source of truth for which
 // CPU→VRAM access window is open. selectSlotTable / activeSlotTableId /
@@ -290,11 +284,9 @@ uint16_t TMS9918::liveVramMask() const
 //
 // Detection inputs (see TMS9918.h::TransmissionZone for the full table):
 //   • display-enable = R1 bit 6      -> Blanked when 0, regardless of line.
-//   • vertical retrace = frameCycleCounter >= kActiveDisplayCycles. This is
-//     the SAME threshold that sets the F-flag in advanceCycles, so the zone
-//     boundary and the status-bit edge are bit-for-bit consistent. During
-//     retrace the pixel + sprite scans don't fetch VRAM, so the bus is free
-//     even with the display enabled.
+//   • vertical retrace = from kActiveDisplayCycles, the threshold that sets F,
+//     to kSpritePickCycles: the last line fetches line 0's sprites (TMS9918.h),
+//     so with sprites (all modes but Text) it has the active lines' window.
 //   • while visible: M1 (R1 bit 4) = Text, else M2 (R1 bit 3) = Multicolor,
 //     else Graphics I/II. (Same priority openMSX uses; mode bits decoded off
 //     R1 only — R0.M3 doesn't change the access-slot family.)
@@ -302,7 +294,8 @@ TMS9918::TransmissionZone TMS9918::transmissionZone() const
 {
     if ((regs[1] & 0x40) == 0)                          // display OFF
         return TransmissionZone::Blanked;
-    if (frameCycleCounter >= kActiveDisplayCycles)      // vertical retrace
+    if (frameCycleCounter >= kActiveDisplayCycles       // vertical retrace
+        && (frameCycleCounter < kSpritePickCycles || (regs[1] & 0x10)))
         return TransmissionZone::VBlank;
     if (regs[1] & 0x10) return TransmissionZone::ActiveText;   // M1
     if (regs[1] & 0x08) return TransmissionZone::ActiveMulti;  // M2
@@ -504,21 +497,23 @@ void TMS9918::fireDueAccess(int inFlight)
 void TMS9918::executeCpuVramAccess()
 {
     const uint16_t mask = liveVramMask();
-    switch (pendingKind) {
+    const uint16_t last = (vramAddr + owedIncrements) & mask;   // the pointer advances for every
+    switch (pendingKind) {                                      // access this slot serves
         case PendingKind::Write:
             vram[vramAddr & mask] = readAheadBuffer;   // readAheadBuffer == cpuVramData
-            vramAddr = (vramAddr + 1) & mask;
+            vramAddr = (last + 1) & mask;
             snapshotDirty = true;
             break;
         case PendingKind::Read:
-            readAheadBuffer = vram[vramAddr & mask];
-            vramAddr = (vramAddr + 1) & mask;
+            readAheadBuffer = vram[last];
+            vramAddr = (last + 1) & mask;
             break;
         case PendingKind::None:
             break;
     }
     pendingKind      = PendingKind::None;
     pendingCpuAccess = false;
+    owedIncrements   = 0;
 }
 
 // --------------------------------------------------------------------------
@@ -537,10 +532,10 @@ void TMS9918::writeData(uint8_t value, int inFlightCycles)
         snapshotDirty = true;
         return;
     }
-    if (pendingCpuAccess) {                    // too fast: newest data wins,
-        noteDroppedAccess('D', value);        //   the still-pending slot fires
-        if (pendingKind == PendingKind::Read) // once with this newer byte.
-            pendingKind = PendingKind::Write; //   (read→write retarget, as openMSX)
+    if (pendingCpuAccess) {                    // too fast: the waiting slot
+        noteDroppedAccess('D', value);        //   takes this newer byte
+        if (pendingKind == PendingKind::Write) oweIncrement();
+        pendingKind = PendingKind::Write;     // (over a read: retargeted)
         return;
     }
     beginPendingAccess(PendingKind::Write, inFlightCycles);   // execute at the next VRAM slot
@@ -560,6 +555,8 @@ uint8_t TMS9918::readData(int inFlightCycles)
     }
     if (pendingCpuAccess) {                    // too fast — old request overwritten
         noteDroppedAccess('r', 0);
+        if (pendingKind == PendingKind::Read && pendingDrainCycles - std::max(inFlightCycles, 0) <= 1)
+            oweIncrement();                   // about to be served: both count
         pendingKind = PendingKind::Read;
         return result;
     }
@@ -596,6 +593,7 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
 
     // Second byte — decode command
     latchIsSecond = false;
+    owedIncrements = 0;   // it loads the address counter. [F] unmeasured after a too-fast access
 
     if (value & 0x80) {
         // Register write. The TMS99x8 decodes bit 7 ONLY — $C0-$FF (bits 7+6
@@ -675,7 +673,7 @@ void TMS9918::advanceCycles(int cycles)
     //
     //     @wait_vbl: BIT $CC01      ; clear stale F + N := bit 7
     //                BPL @wait_vbl  ; spin until fresh F set
-    //     ; ... 4554c of free 2c-gate VRAM bandwidth before active display ...
+    //     ; ... ~4495c of free 2c-gate VRAM bandwidth before active display ...
     //
     // Per-scanline sprite scan (Bug N°5/N°6/N°10) AND per-scanline progressive
     // rendering: walk every active scanline the simulated raster has just
@@ -1654,11 +1652,12 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 // scanSpritesForLine — per-scanline sprite scan, in two passes. `picking`: 5S and the number,
 // as the beam ends the line BEFORE the one displayed; else: collision, as it ends that line.
 // [B] US 4,243,984 (text): each row "preprocesses" the sprites "to be displayed on the following
-// row"; [D] openMSX fillSprites1 @ a0a4f24199, checked one line up. [F] The clock 5S rises at,
-// and line 192: TI § 2.3.3 p. 2-11 says "lines 0 to 192", no second source, so not scanned.
+// row"; [D] openMSX fillSprites1 @ a0a4f24199, one line up. [F] That 5S rises with the fetch is
+// inferred, no chip timed; line 192 (TI § 2.3.3 p. 2-11, "lines 0 to 192", alone) is not scanned.
 //   bit 5 ($20) — sprite-sprite collision (ANY two opaque pattern bits
-//                 overlap, color 0 included), in [0, 256) only (openMSX /
-//                 meisei; the [-32, 288) model retired May 2026; below).
+//                 overlap), in [0, 256) only (below). Color 0 included: [B] TI § 2.3.2
+//                 p. 2-11 (page image), "Transparent colored sprites ... are also considered"; [A]
+//                 second-hand, p_gimeno, openMSX issue 1198 (Dec. 2019): a Philips VG-8020/40 and a T6950.
 //   bit 6 ($40) — 5th-sprite-on-scanline overflow.
 //   bits 0..4   — when bit 6 is latched, the SAT index of the 5th sprite.
 //                 Otherwise the last sprite walked on this line (the Y=$D0
@@ -1946,9 +1945,9 @@ void TMS9918::appendState(std::vector<uint8_t>& w) const
     put32(w, static_cast<uint32_t>(pendingDrainCycles));
     put32(w, static_cast<uint32_t>(lastScanlineProcessed));
     put32(w, static_cast<uint32_t>(lastScanlineRendered));
-    // Bits 1-2: a pending access (it outlasts the instruction). Old blobs: 0/1.
+    // Bits 1-2: a pending access (it outlasts the instruction), 3-7 its owed increments.
     w.push_back(static_cast<uint8_t>((siliconStrictMode ? 1 : 0)
-                | (pendingCpuAccess ? static_cast<uint8_t>(pendingKind) << 1 : 0)));
+                | (pendingCpuAccess ? (static_cast<uint8_t>(pendingKind) << 1) | (owedIncrements << 3) : 0)));
     w.push_back(irqStrapped ? 1 : 0);
     w.push_back(static_cast<uint8_t>(chipType));
 }
@@ -1974,6 +1973,7 @@ bool TMS9918::loadState(const uint8_t* p, std::size_t len)
         siliconStrictMode = (v & 1) != 0;
         pendingCpuAccess  = (k == 1 || k == 2) && pendingDrainCycles > 0 && pendingDrainCycles < 4096;
         pendingKind = pendingCpuAccess ? static_cast<PendingKind>(k) : PendingKind::None;
+        owedIncrements = pendingCpuAccess ? v >> 3 : 0;
         if (!pendingCpuAccess) pendingDrainCycles = 0; }
     irqStrapped           = *p++ != 0;
     { const uint8_t v = *p++; chipType = (v <= 6) ? static_cast<ChipType>(v) : ChipType::TMS9918A; }

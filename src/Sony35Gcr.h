@@ -81,6 +81,11 @@ constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 //     400K) $02 on all 800 sectors, SimCity 1.2 (800K) $22 on all 1600, both
 //     2:1; Apple IIgs System Disk 3.1 (800K) $24 on all 1600, 4:1 — each in
 //     sectorInSlot's order in all five zones.
+// [A] A disk written by a UniDisk 3.5 (robertrico/a2m2053_controller @
+//     9eb1d0f, docs/captures/m3 scan7_driveA_caps, scan5_drive2; decoded
+//     2026-12-24): $24, and sectorInSlot's 4:1 order in all five zones.
+//     Sectors about 6120 cells apart (6208 here, MAME's), one gap of 6950 to
+//     7460 at the seam; address mark to data mark 160 cells (136 here).
 // [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 141,
 //     SetInterleave: "sets the sector interleave to be layed down on the disk
 //     by the Format call", $01 to $0C; p. 148, WriteTrk: "Interleave ($62): set

@@ -173,10 +173,103 @@ void testAccessAtItsCycle()
     CHECK(oldWouldDiffer > 0 && "the instruction's first cycle gives other drops (the test discriminates)");
 }
 
+// 9. Streams faster than the window, against araubi's runs on real chips in
+//    Graphics II with the display on ([A] second-hand; dates and links at
+//    TMS9918::owedIncrements). Wrong bytes in 1024: writes 108 / 97 at 24
+//    T-states, 89 / 78 at 25 (TMS9928A); reads 26-32 at 25 T (TMS9918A), every
+//    failure leaving the stream in step; nearly all wrong at 18 T. One cycle
+//    is 3.5 T, so 7 cycles = 24.5 T and 8 = 28 T. The CPU's phase against the
+//    slots was not measured: bounds over nine phases, not one count.
+void testTooFastStreams()
+{
+    struct Out { int wrong; int shift; };
+    auto run = [](int gap, bool write, int phase) {
+        auto set = [](TMS9918& v, int r, uint8_t x) { vreg(v, r, x); v.advanceCycles(20); };
+        auto at0 = [](TMS9918& v, bool w) { v.writeControl(0x00); v.writeControl(w ? 0x40 : 0x00); v.advanceCycles(20); };
+        TMS9918 v;
+        v.setSiliconStrictMode(true);
+        set(v, 1, 0x80); set(v, 0, 0x02);                 // Graphics II, display off
+        at0(v, true);
+        for (int i = 0; i < 1100; ++i) { v.writeData(write ? 0xEE : uint8_t(i)); v.advanceCycles(20); }
+        set(v, 1, 0xC0);                                  // display on
+        v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kActiveDisplayCycles - v.cyclesSinceFrameFlag()
+                        + 2500 + phase);                  // about line 38
+        at0(v, write);
+        std::vector<uint8_t> got;
+        for (int i = 0; i < 1024; ++i) {
+            if (write) v.writeData(uint8_t(i)); else got.push_back(v.readData());
+            v.advanceCycles(gap);
+        }
+        v.advanceCycles(100);
+        int wrong = 0;
+        for (int i = 0; i < 1024; ++i) wrong += (write ? v.vramData()[i] : got[std::size_t(i)]) != uint8_t(i);
+        return Out{ wrong, v.vramAddress() - 1024 - (write ? 0 : 1) };
+    };
+    for (int phase = 0; phase < 65; phase += 8) {
+        const Out w7 = run(7, true, phase), r7 = run(7, false, phase);
+        CHECK(w7.shift == 0 && w7.wrong >= 50 && w7.wrong <= 130 && "writes at 24.5 T: some lost, the rest in place");
+        CHECK(r7.shift == 0 && r7.wrong >= 15 && r7.wrong <= 60 && "reads at 24.5 T: the same");
+        const Out r5 = run(5, false, phase);
+        CHECK(r5.shift < 0 && r5.wrong > 900 && "reads at 17.5 T: out of step");
+        const Out w8 = run(8, true, phase), r8 = run(8, false, phase);
+        CHECK(w8.wrong == 0 && w8.shift == 0 && r8.wrong == 0 && r8.shift == 0 && "28 T: every byte");
+    }
+
+    // VBlank's last line fetches line 0's sprites: the display's window, except
+    // in Text (TMS9918::kSpritePickCycles). 4 cycles is the closest two STA
+    // $C0n0 can come; the free window itself needs up to 3 (28 ticks, then a
+    // slot every 16 at most, 21 ticks a cycle), so 2 may lose a byte anywhere.
+    using Zone = TMS9918::TransmissionZone;
+    auto zone = [](uint8_t r1, int line) {
+        TMS9918 v;
+        vreg(v, 1, r1);
+        v.advanceCycles(line * TMS9918::kCyclesPerFrame / TMS9918::kTotalScanlines + 2);
+        return v.transmissionZone();
+    };
+    auto burst = [](uint8_t r1, int line) {
+        TMS9918 v;
+        v.setSiliconStrictMode(true);
+        vreg(v, 1, r1);
+        v.advanceCycles(line * TMS9918::kCyclesPerFrame / TMS9918::kTotalScanlines + 2);
+        for (int i = 0; i < 14; ++i) { v.writeData(uint8_t(i)); v.advanceCycles(4); }
+        return v.droppedWriteCount();
+    };
+    CHECK(burst(0xC0, 260) == 0 && "4 cycles apart on line 260: free");
+    CHECK(burst(0xC0, 261) > 0 && "on line 261: the display's window");
+    CHECK(burst(0xD0, 261) == 0 && burst(0x80, 261) == 0 && "but not in Text, nor blanked");
+    CHECK(zone(0xD0, 261) == Zone::VBlank && zone(0x80, 261) == Zone::Blanked && zone(0xD0, 1) == Zone::ActiveText);
+    CHECK(zone(0xC0, 260) == Zone::VBlank && zone(0xC0, 261) == Zone::ActiveGfx12 && zone(0xC8, 261) == Zone::ActiveMulti);
+
+    // A session or a rewind between the overtaking write and its slot.
+    EzColorCard c;
+    TMS9918& v = c.vdp();
+    vreg(v, 1, 0xC0); c.advanceCycles(650);
+    v.writeControl(0x00); v.writeControl(0x44); c.advanceCycles(40);
+    v.writeData(0x11);
+    std::vector<uint8_t> one, two, w1, w2, again;
+    c.appendSnapshotState(one); c.appendReplayWitness(w1);
+    v.writeData(0x22);
+    c.appendSnapshotState(two); c.appendReplayWitness(w2);
+    const std::size_t pendingByte = 4 + TMS9918::kStateBytes - 3;
+    CHECK(one[pendingByte] == 0x05 && "no overtaken access: the 1.3.3 form");
+    CHECK(two[pendingByte] == (0x05 | 1 << 3) && w1 != w2);
+    EzColorCard r;
+    r.loadSnapshotState(two.data(), two.size());
+    r.appendSnapshotState(again);
+    CHECK(again == two && "canonical");
+    r.advanceCycles(40); c.advanceCycles(40);
+    CHECK(r.vdp().vramAddress() == 0x0402 && v.vramAddress() == 0x0402 && r.vdp().vramData()[0x0400] == 0x22);
+    r.loadSnapshotState(two.data(), two.size());
+    r.onReset();                                          // /RESET forgets it
+    r.vdp().writeData(0x33); r.advanceCycles(40);
+    CHECK(r.vdp().vramAddress() == 0x0001);
+}
+
 int main()
 {
     testTableMasks();
     testAccessAtItsCycle();
+    testTooFastStreams();
     Memory mem;
     auto owned = std::make_unique<EzColorCard>();
     EzColorCard* card = owned.get();
@@ -287,7 +380,7 @@ int main()
     for (int i = 0; i < 4; ++i) mem.memWrite(kData, uint8_t(0xA0 + i));   // no time between
     CHECK(card->vdp().droppedWriteCount() > before && "back to back: dropped and counted");
     card->advanceCycles(40);                            // the one pending access lands…
-    CHECK(card->vdp().vramData()[0x0400] == 0xA3 && "…and it is the newest (openMSX)");
+    CHECK(card->vdp().vramData()[0x0400] == 0xA3 && "…and it is the newest");
     writeAddr(mem, 0x0500);
     card->advanceCycles(40);
     const uint64_t spaced = card->vdp().droppedWriteCount();

@@ -226,9 +226,9 @@ void testUninstalledBankIsAbsent()
 
 // Applied Engineering's own FindBanks (manual p. 47): N and ~N at $00/$01 of
 // every bank from $7F DOWN, read back going up. It must count exactly the
-// banks installed — and so must the same routine writing UPWARD, which the
-// modulo aliasing got wrong (each installed bank ended up holding the number
-// of its highest alias).
+// banks installed. The same routine writing UPWARD pins POM2's own reading,
+// absent and not aliased: [F], the manual's order tolerates aliases
+// (Memory::ramWorksSwapToBank).
 void testFindBanksCountsTheInstalledBanks()
 {
     for (const bool descending : { true, false }) {

@@ -120,8 +120,29 @@ int main()
         m.memWrite(0xC06E, 0x02); m.memWrite(0xC06F, 0x00);
         expect(m.memRead(0xC06F) == 0x00, "config 2: speaker delay NONE");
 
+        // Another value while unlocked: the "indefinite synchronous
+        // sequence" (User's Guide p. 22; FastChip.h for what is inferred).
+        m.memWrite(0xC06A, 0x00);
+        expect(m.cpuSpeedMultiplier() == 1.0 && fc.speed() == 21, "$00 to $C06A: the stock clock, the speed kept");
+        {
+            std::vector<uint8_t> blob;
+            fc.appendSnapshotState(blob);
+            pom2::FastChip g;
+            expect(g.loadSnapshotState(blob.data(), blob.size()) && g.forcedNormal(), "a session keeps it");
+            blob[27] = 0;                                // every state written before
+            expect(g.loadSnapshotState(blob.data(), blob.size()) && !g.forcedNormal(), "an older one is fast");
+            blob[27] = 2;
+            expect(!g.validateSnapshotState(blob.data(), blob.size()), "a hand-made flag is refused");
+        }
+        m.memWrite(0xC06A, 0xA6);
+        expect(!fc.unlocked() && m.cpuSpeedMultiplier() == 1.0, "$A6 locks and stays at the stock clock");
+        for (int i = 0; i < 4; ++i) m.memWrite(0xC06A, 0x6A);
+        expect(m.cpuSpeedMultiplier() == 1.0, "unlocking alone does not end it");
+        m.memWrite(0xC06B, 0x00);
+        expect(std::fabs(m.cpuSpeedMultiplier() - 2.2) < 1e-9, "$C06B brings the speed back");
         m.memWrite(0xC06A, 0xA6);
         expect(!fc.enabled() && !fc.unlocked() && fc.speed() == 21, "$A6 locks; the speed stays");
+        expect(std::fabs(m.cpuSpeedMultiplier() - 2.2) < 1e-9, "and so does the pace");
         expect(fc.slotMask() == 0x40, "and the slot speeds");
     }
 

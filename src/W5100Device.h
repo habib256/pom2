@@ -44,6 +44,11 @@
 //   IPRAW  — the guest supplies an IP payload and a protocol number and
 //            the chip frames it (this is how W5100 software does ICMP).
 //
+// Known limits: no ping is ever answered, whatever MR's Ping Block bit says
+// ([B] data sheet v1.2.8 p. 20: only PB = 1 silences the chip), and an IPRAW
+// SEND above 1480 bytes leaves as one oversized frame ([F] on the chip, which
+// does not fragment: p. 5).
+//
 // Memory map (`W5100.h`, datasheet v1.2.8 § 2 "Memory Map" p. 14)
 // ------------------------------------
 //   $0000-$002F  common registers (mode, gateway, subnet, MAC, our IP,
@@ -121,6 +126,7 @@ inline constexpr uint16_t kW5100MemMax   = 0x7FFF;
 inline constexpr uint32_t kW5100MemSize  = 0x8000;
 
 // Mode register bits.
+inline constexpr uint8_t kW5100MrInd = 0x01;   // indirect bus mode
 inline constexpr uint8_t kW5100MrAi  = 0x02;   // address auto-increment
 inline constexpr uint8_t kW5100MrRst = 0x80;   // soft reset
 

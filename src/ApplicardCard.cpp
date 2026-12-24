@@ -45,7 +45,10 @@ bool ApplicardCard::loadRom(const std::vector<uint8_t>& bytes)
     return true;
 }
 
-// izapple2 reset(): RAM kept, ROM on, both latches empty.
+// [B] PCPI schematic DWG 7039012 rev A (2-28-83, page image): $C0n5 (U29 Y5)
+// goes through U17, U20, U21 and U19 to RESET(L), which clears both handshake
+// flip-flops (U30, through U32) and presets the shadow-ROM one (U22): latches
+// empty, ROM on. It does not reach the RAM.
 void ApplicardCard::resetZ80()
 {
     z80_.reset();

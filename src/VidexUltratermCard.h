@@ -91,6 +91,11 @@
 //     the firmware there, [C] the card's own SHUTUP routine ($CB1E, listing
 //     p. F.19) is STA $CFFF, and a picture brought back by every other card's
 //     release would not be usable. Settled by: the PAL equations or a card.
+// LEAD, not followed: [C] two fuse dumps exist, ult_2a313.jed and ult_251c.jed
+//     (MAME's a2ulttrm / a2ultrme sets, RetroBIOS @ 441d4129). Read as a
+//     PAL14L8 with U4's pin names, they decode video RAM at $CC00-$CDFF only
+//     and the release over $CFE0-$CFFF. [F] The reading: some outputs would be
+//     stuck low, and pins 7-10 have no name. Settled by: U4 on a card.
 // [B] Schematic: the page latch U11 has no clear, so RESET leaves the
 //     window's block; [F] a clock from the PAL U5 during RESET.
 //
@@ -251,6 +256,7 @@ public:
     /// The card's own video switch (header) — no AN0, unlike the Videoterm.
     bool ownsScreen(bool, bool) const override { return videoSwitch_; }
     int  pictureWidth()  const override;
+    double dotClockHz()  const override { return (ctrl1_ & kClkSel) ? kHighClockHz : kLowClockHz; }
     int  pictureHeight() const override;
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,
                       uint64_t emuCycles, double cpuHz) const override;

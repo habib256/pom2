@@ -24,7 +24,8 @@
 //
 //   * "Echo+"    [A] markadev, AppleII-RevEng (schematic, photos): 2×
 //                AY-3-8913 + TMS5220. See `EchoPlusTMS5220Card`.
-//   * "Echo IIb" [A] same source: one TMS5220, no SSI263.
+//   * "Echo IIb" [A] same source: one TSP5220, "should just be a relabeled
+//                TMS5220", no SSI263.
 //   * "Cricket"  a SERIAL box, not a slot card: [C] Street's own FIND.ECHO
 //                (Echo+ Sound Program disk, $0304-$0339) looks for it behind a
 //                6551 in slot 2: sends $00, expects $C3, a byte, $8D.

@@ -118,6 +118,11 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
         renderHiResRvbGraph(mem, state, firstScanline, lastScanline);
         return;
     }
+    if (hm == HgrMode::Blank) {
+        for (int y = firstScanline; y < lastScanline; ++y)
+            std::fill_n(frame80.data() + static_cast<size_t>(y) * kWidth80, kWidth80, 0xFF000000u);
+        return;
+    }
     // Single hi-res displays MAIN page 1/2; aux HGR is only shown via DHGR.
     const uint8_t* ram = mem.data();
 

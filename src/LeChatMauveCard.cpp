@@ -459,7 +459,7 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
 
     case Variant::Eve: {
         // [B] Table IX-1 (Eve manual p. 118), AN3 off rows (all but CP280
-        // need 80COL on — CP280 has Note 2 only — and 80COL on is the DHGR
+        // and black need 80COL on — these have Note 2 only — and 80COL on is the DHGR
         // condition that brought us here). HR = (HR1, HR2, HR3).
         // [C] Purplesoft's own `& GR 6..10` switch tables (PURPLESOFT* rev B,
         // $E06F-$E0A0: AN3, ENHRCPREG, HR1, HR2, HR3 per mode) are the
@@ -567,14 +567,17 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // modes 6, 7, 8, 10 and leaves it for 9 — off after `& TEXT 1`; [B]
         // p. 118: CP280 has Note 2 only, no 80COL requirement — the Eve IS
         // the aux memory and has the attribute byte whatever 80COL says).
-        // [F] The other HR values with AN3 off and 80COL off are not in the
-        // table: POM2 keeps the HGR decoder running — settled by: an Eve
-        // owner's capture in that state. [A] (by report) fenarinarsa,
-        // AppleWin #764, comment 590543603 (2020-02-24), an Eve running the
-        // Apple RGB demo disk: AN3 off makes HGR monochrome on the Féline, "It
-        // doesn't activate that way on EVE" (the HR switches not stated).
+        // HR1+HR2 is the table's other row with Note 2 only (page image):
+        // «écran bloqué au noir», black without 80COL too.
+        // [F] The other HR values with AN3 off and 80COL off: the table asks
+        // for 80COL (Note 1) or does not list them. POM2 keeps the HGR
+        // decoder running — settled by: an Eve owner's capture in that state.
+        // [A] (by report) fenarinarsa, AppleWin #764, comments 590133459 and
+        // 590543603 (2020-02-24), an Eve with the Apple RGB demo disk: the
+        // F/B mode does not come on with AN3 and 80COL off alone. It says
+        // nothing of monochrome.
         const bool hr1 = eveSwitch(HR1), hr2 = eveSwitch(HR2), hr3 = eveSwitch(HR3);
-        if (!an3On && hr1 && hr2 && hr3) return HgrMode::Cp280;
+        if (!an3On && hr1 && hr2) return hr3 ? HgrMode::Cp280 : HgrMode::Blank;
         if (!hr1 &&  hr2 &&  hr3) return HgrMode::Mono;
         return HgrMode::LcmColor;
     }

@@ -132,8 +132,10 @@ struct Registers {
     /// "the period ... is twice the value of the period register".
     /// [D] MAME @ mame0289 :356-358 (`m_period[c] = 0x400` for 0 on the TI
     /// chips: "All the TI-made PSG chips act as if the frequency was set to
-    /// 0x400 if 0 is written", :35). [F] No TI measurement is named for it;
-    /// settled by a scope on a real SN76489N given divider 0. A.L.F.'s own
+    /// 0x400 if 0 is written", :35). [A, by report] On "a real SN76489" a 0
+    /// "gives the lowest pitched note" (sigMate, gendev.spritesmind.net
+    /// p=15270, 2012-05-05; heard, not scoped). [F] The exact count; settled
+    /// by a scope on a real SN76489N given divider 0. A.L.F.'s own
     /// software never writes 0 (its range is 1-1023, manual § 7).
     uint16_t period(int ch) const
     {

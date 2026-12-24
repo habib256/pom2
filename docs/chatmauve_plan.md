@@ -437,7 +437,7 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 | off | off | off | off | **COL140** — 140/line, 16 colours | needs 80COL on |
 | off | on | off | off | **COL280A** — 280/line, 4 colours (black, orange, green, white) | needs 80COL on |
 | off | off | on | off | **COL280B** — 280/line, 4 colours (black, light blue, pink, yellow) | needs 80COL on |
-| off | on | on | off | screen blanked to black | CPREG keeps working (LOCKCPREG off, ENHRCPREG on); [C] Purplesoft selects it at `$E009-$E011`, then clears `$2000-$3FFF` with CPREG = 0 at `$E016-$E03A` — the card clears aux |
+| off | on | on | off | screen blanked to black | Note 2 only [B] p. 118 (page image): 80COL on or off; CPREG keeps working (LOCKCPREG off, ENHRCPREG on); [C] Purplesoft selects it at `$E009-$E011`, then clears `$2000-$3FFF` with CPREG = 0 at `$E016-$E03A` — the card clears aux |
 | off | off | on | on | **BW560** — 560/line, black and white | needs 80COL on |
 | off | on | on | on | **CP280** — 280/line, fg/bg per 7 dots, 16 colours | Note 2 only [B] p. 118 — no 80COL requirement; CPREG active iff LOCKCPREG off and ENHRCPREG on |
 | off | · | · | — | 001 (HR3 alone), 101 (HR1+HR3) | not in table IX-1 [B], unused by Purplesoft [C]; black: the PLA drives no colour ([B] § 3.5.1) |

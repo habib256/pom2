@@ -183,7 +183,7 @@ public:
 
     explicit Z80(Z80Bus& bus);
 
-    /// Power-on / RESET pin: PC=0, I=R=0, IFF=0, IM0, SP=AF=$FFFF.
+    /// Power-on / RESET pin: PC=0, I=R=0, IFF=0, IM0, SP=AF=$FFFF (grades: reset()).
     void reset();
 
     /// Execute one instruction (or service a pending interrupt, burn a
@@ -205,6 +205,9 @@ public:
     /// T-states from the start of the current step() to the access in
     /// progress — valid inside a Z80Bus callback (see the header note).
     int  busT() const { return busT_; }
+    /// Opcode fetches (M1 with MREQ, a halted one too) of the last step(): a
+    /// card that stretches them reads it. Not the interrupt acknowledge.
+    int  opcodeFetches() const { return m1_; }
 
     void setObserver(Z80Observer* o) { observer_ = o; }
     Z80Observer* observer() const { return observer_; }
@@ -237,6 +240,7 @@ private:
     State   st;
     int     cyc = 0;   // T-states consumed by the in-flight step()
     int     busT_ = 0; // T-state of the next bus access in this step()
+    int     m1_ = 0;   // opcode fetches in this step()
 
     static uint8_t szpTable[256];   // S,Z,X,Y,parity lookup
     static bool    tablesReady;
@@ -255,7 +259,7 @@ private:
     // ── bus helpers ──────────────────────────────────────────────────
     uint8_t  rd (uint16_t a) { const uint8_t v = bus.z80MemRead(a); busT_ += 3; return v; }
     void     wr (uint16_t a, uint8_t v) { bus.z80MemWrite(a, v); busT_ += 3; }
-    uint8_t  fetchOp() { const uint8_t v = rd(st.pc++); ++busT_; return v; }   // M1: 4 T
+    uint8_t  fetchOp() { const uint8_t v = rd(st.pc++); ++busT_; ++m1_; return v; }   // M1: 4 T
     // Low byte first, as the silicon does (M2 then M3): the two reads are
     // sequenced on purpose. Written as `rd(a) | rd(a+1) << 8` their order was
     // unspecified, and GCC at -O2 read the high byte first. Plain RAM cannot

@@ -44,17 +44,12 @@ bool Apple2Display::sevenMLores(const Memory& mem, const Memory::DisplayState& s
 {
     // state.dhgr = AN3 low (DHIRES on). On a ][ / ][+ the same switch is a
     // bare annunciator: no 80COL, no FRCTXT', no 7M LORES.
-    // [F] isIIE() includes the //c and //c+: Sather describes the //e's
-    // timing HAL; the //c is assumed to keep its VID7M equations. [B] Apple
-    // IIc Technical Reference (© 1984, 1986; printing of March 1987) Table
-    // 11-9 p. 245 (text layer) = Second Edition (© 1989) Table 11-12 p. 323
-    // (text layer): the //c's VID7M ("Video dot clock enable, 7 MHz or
-    // continuous") comes from
-    // a custom TMG chip whose inputs are 14M, 7M, CREF, H0, VIDD7, SEGB,
-    // TEXT, CASEN', 80COL', TMGEN' — no AN3 input listed; the GLU holds the
-    // "double high-resolution" switches. Whether the //c drives the TMG's
-    // TEXT / 80COL' so that DHIRES + LORES40 gives 7M is not stated. Settled
-    // by: the same 7M LORES screen photographed on a real //c.
+    // isIIE() includes the //c and //c+. [B] There the GLU drives the TMG's TEXT
+    // input with NOT(DHIRES* AND GR) (fuse map 342-0243-A, JEDEC; it carries the
+    // //c Plus part name), and with TEXT and 80COL' high the TMG gives /VID7M =
+    // 7M (341-0170-A, ABEL equations): DHIRES + LORES40 is 7 MHz. Both files
+    // from ReactiveMicro. [B] IIc Tech. Ref. 2nd ed. p. 323 (text layer): TEXT is
+    // "inverse of GR, except in Double Hi-Res mode". Not photographed on a //c.
     return mem.isIIE() && !state.textMode && !state.hiRes && state.dhgr &&
            !state.eightyCol;
 }

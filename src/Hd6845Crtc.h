@@ -30,7 +30,8 @@
 // (master, re-pinned 2026-11-28; the line numbers here before named no
 // revision and matched neither mame0287 nor master) —
 //   address_w            146-149
-//   register_r           195-215 (R12/R13 readable on the HD6845S)
+//   register_r           195-215. [B] R12/R13 read back on the HD6845S, not on
+//                        the HD6845R: Hitachi U70-A (1987) p. 179 (page image)
 //   register_w           218-280 (the masks)
 //   HD check_cursor_visible 568-591 — NOT followed for the wrap: MAME's HD
 //                        cursor never wraps; POM2 compares the 14-bit
@@ -56,7 +57,8 @@ class Hd6845Crtc
 {
 public:
     /// R0-R17. R16/R17 are the light-pen latch (read-only, never strobed
-    /// here — no Apple II card wires LPSTB).
+    /// here: no light pen is modelled. [B] The Videoterm does wire LPSTB, to
+    /// pin 5 of its light pen connector: schematic V8010, page image).
     static constexpr int kRegisters = 18;
 
     /// RES: R0-R17 untouched (Hitachi HD6845S, U70 p. 451/463 — the cursor
@@ -114,7 +116,7 @@ public:
     /// [A] Logon System, Amstrad CPC CRTC Compendium V1.11 § 19.2.1 p. 194
     /// (text layer; its CRTC 0 is an HD6845S or a UM6845): 001100xx turns the
     /// display off, as Table 1. The 1- and 2-character skews are NOT modelled:
-    /// no Videx table programs them. The Videoterm's painter does not ask.
+    /// no Videx table programs them.
     bool displayOff()    const { return (r_[8] & 0x30) == 0x30; }
     /// R8 bits 7-6 == 11: CUDISP non-output, no cursor ([B] same tables).
     bool cursorOff()     const { return (r_[8] & 0xC0) == 0xC0; }
