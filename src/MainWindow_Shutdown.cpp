@@ -65,12 +65,14 @@ void MainWindow::saveForSessionEnd()
 
 void MainWindow::saveTakesForSessionEnd()
 {
-    // A real Apple II's VSDrive volumes: the server's stop lands its last
-    // writes, or rescues them (AdtEngine::close).
-    if (adtProServer_) adtProServer_->stop();
     saveAudioTakesAtQuit();
     saveMidiTakeAtQuit();
     finishPrinterAtQuit();
+    // The VSDrive volumes, a real Apple II's and the emulated one's: a server's
+    // stop lands its last writes, or rescues them (AdtEngine::close). Last: a
+    // network worker beside it may take seconds to join.
+    if (adtProServer_) adtProServer_->stop();
+    stopSlotNetworkWorkers();
 }
 
 // main() destroys MainWindow while the GL context is still current.
