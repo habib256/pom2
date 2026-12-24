@@ -339,6 +339,8 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
         files_.clear();
         cachedName_.clear();
         cachedImage_.clear();
+        putDone_ = false;
+        forgetTrackEndLocked();
         status_ = Status{};
         divertedSeen_ = {};
         status_.activity = "Waiting for the Apple II";
@@ -462,15 +464,15 @@ void AdtEngine::runWorker()
                                      " could not be written to the image (retrying every second)");
             commitFailing_ = true;
             if (stop_) {
-                std::array<bool, 2> owed{};
-                for (const Pending& q : writes_)
-                    if (q.drive < owed.size()) owed[q.drive] = true;
-                writes_.clear();
+                // This drive's volume goes whole to a copy, its queued
+                // writes included. The other drive's stay queued: its image
+                // may well take them (both were rescued until 2026-12-24).
+                writes_.erase(std::remove_if(writes_.begin(), writes_.end(),
+                                             [&p](const Pending& q) { return q.drive == p.drive; }),
+                              writes_.end());
                 lk.unlock();
-                for (std::size_t d = 0; d < owed.size(); ++d)
-                    if (owed[d])
-                        vs_.rescueUnsaved(d, "the ADTPro server stopped while its writes still "
-                                             "could not be saved");
+                vs_.rescueUnsaved(p.drive, "the ADTPro server stopped while its writes still "
+                                           "could not be saved");
                 lk.lock();
                 // Not `break`: the jobs still queued run first (the save of
                 // a disk that arrived whole was dropped here).
@@ -850,6 +852,7 @@ void AdtEngine::cancelLocked(const std::string& why)
     image_.clear();
     image_.shrink_to_fit();
     trackBytes_.clear();
+    forgetTrackEndLocked();
     status_.activity = "Waiting for the Apple II";
     status_.done = status_.total = 0;
     status_.unit = Status::Unit::None;
@@ -857,7 +860,10 @@ void AdtEngine::cancelLocked(const std::string& why)
 
 void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& payload)
 {
-    if (command != kCmdSummary) putDone_ = false;
+    if (command != kCmdSummary) {
+        putDone_ = false;
+        forgetTrackEndLocked();
+    }
     if (command == kCmdAck) { ackLocked(payload); return; }
     if (command == kCmdHome) {
         // [D] `dispatchCommand` 'X': the client is back at its menu. [B]
@@ -1326,6 +1332,45 @@ bool AdtEngine::saveReceived(std::string& target, const std::vector<uint8_t>& di
     return false;
 }
 
+// ── nibble: the last packet of a track, sent again ──────────────────────
+//
+// The client goes on only once it has read an ACK for its packet, then the
+// track's own answer: ACK, or ENQ for "read it again" ([C] nibble.asm:101-168
+// @ ADTPro 3580637b). If that first ACK does not reach it, it sends the packet
+// again — over serial because the next byte it reads is not an ACK
+// (serproto.asm:423-444), over Ethernet after a timeout, three times at most
+// (ethproto.asm:575-600) — while this server already expects the next track.
+// [D] ADTPro's own server ACKs any packet with another number than the one it
+// expects, and counts this one's bytes into the next track
+// (CommsThread.receivePacketWide, receiveNibbleTrackWide). POM2 answered NAK
+// until 2026-12-24.
+
+void AdtEngine::trackEndedLocked(std::vector<uint8_t> replyToRepeat)
+{
+    lastBlock_ = dataBlock_;
+    lastBytes_ = std::move(dataBytes_);
+    lastReply_ = std::move(replyToRepeat);
+}
+
+void AdtEngine::forgetTrackEndLocked()
+{
+    lastBytes_ = {};
+    lastReply_.clear();
+}
+
+/// The packet just read (its CRC is good) is that one again: same number,
+/// same bytes — the bytes, not the CRC alone, which another packet shares
+/// once in 65 536. Only before anything of the next track is in.
+/// [F] Sent 26 blocks at once, two successive tracks read as the same 13 312
+/// bytes would pass for a repeat: nothing in the packet tells them apart.
+/// A formatted track carries its number in its address fields. Settled by: a
+/// client that numbers its tracks, which ADTPro's does not.
+bool AdtEngine::repeatsTrackEndLocked() const
+{
+    return !lastReply_.empty() && trackBytes_.empty() && dataBlock_ == lastBlock_ &&
+           dataBytes_ == lastBytes_;
+}
+
 void AdtEngine::dataPacketLocked()
 {
     const uint16_t got = static_cast<uint16_t>(crcBytes_[0] | (crcBytes_[1] << 8));
@@ -1387,6 +1432,10 @@ void AdtEngine::dataPacketLocked()
     if (ctx_ == Context::Nibble) {
         // [D] `receiveNibbleTrackWide`: a track's packets number their
         // blocks from 0; 13 312 bytes make the track.
+        if (good && repeatsTrackEndLocked()) {
+            sendLocked(lastReply_);
+            return;
+        }
         const uint32_t expected = static_cast<uint32_t>(trackBytes_.size() / kBlock);
         if (good && dataBlock_ == expected && trackBytes_.size() + dataBytes_.size() <= adt::kNibbleCaptureBytes) {
             trackBytes_.insert(trackBytes_.end(), dataBytes_.begin(), dataBytes_.end());
@@ -1413,9 +1462,19 @@ void AdtEngine::dataPacketLocked()
         if (!trackRetry_ && t.accuracy < 0.9) {
             trackRetry_ = true;
             sendByteLocked(kEnq);
+            // The client still waits for the ENQ, which it took for a refusal
+            // of its packet: both again. A track in ONE packet (26 blocks at
+            // once) is not remembered: the same bytes are then the second
+            // read, whichever way they came.
+            if (dataBlock_ == 0) forgetTrackEndLocked();
+            else trackEndedLocked({kAck, kEnq});
             return;
         }
         sendByteLocked(kAck);
+        // The ACK alone: a client that asks again after this answer has read,
+        // or will read, one of the two bytes; a third would be taken for the
+        // ACK of its next packet.
+        trackEndedLocked({kAck});
         image_.insert(image_.end(), bestTrack_.begin(), bestTrack_.end());
         if (!bestFound_) ++badTracks_;     // twice without a repeat: saved empty
         ++track_;
@@ -1449,7 +1508,9 @@ void AdtEngine::dataPacketLocked()
     // A data packet with nothing in hand: the last one of a Put whose ACK was
     // lost, sent again for ever if nobody answers ([D] ADTPro's server does
     // not), or a client out of step, which ADTPro ignores; so does this.
+    // The last packet of a nibble copy's last track is answered as well.
     if (good && putDone_ && dataBlock_ < blocks_) sendByteLocked(kAck);
+    else if (good && repeatsTrackEndLocked()) sendLocked(lastReply_);
 }
 
 } // namespace pom2

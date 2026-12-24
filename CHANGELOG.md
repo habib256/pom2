@@ -12,6 +12,19 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — ADTPro Server: a lost ACK, and one unsavable volume
+
+- **Nibble copy: the last packet of a track sent again is answered.** When its
+  ACK was lost the client repeated it, the server expected the next track and
+  answered NAK, and the fourth repeat cancelled the copy; sent 26 blocks at a
+  time, the repeat was even stored as the next track. The repeat is now
+  recognised by its number and its bytes, answered as the first time and
+  dropped; another packet is still refused. Pinned by `adt_engine`.
+- **Stopping with one VSDrive volume that cannot be saved** no longer drops the
+  other drive's queued writes into a rescue copy: they land in its image.
+  `adt_volumes` pins what a stop leaves: every queued write in the images, or
+  one whole copy of the volume that cannot take them.
+
 ## 2026-12-24 — Windows: hard disk images are saved again
 
 - **No hard disk image could be saved on Windows** (v1.3.3 too): the save read

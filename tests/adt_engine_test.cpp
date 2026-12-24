@@ -512,6 +512,64 @@ int main()
         CHECK(slurp(dir / "SET0002.nib").size() == 35 * 6656);
         CHECK(!fs::exists(dir / "SET.nib"));
     }
+    // ── Nibble: the ACK of a track's LAST packet is lost, and the client
+    //    sends that packet again while the server expects the next track. It
+    //    was NAKed, and the fourth repeat cancelled the copy; sent 26 blocks
+    //    at a time, the repeat was stored as the next track. [C] SENDBLKS,
+    //    serproto.asm:423-444 and ethproto.asm:575-600 @ 3580637b. ───────
+    {
+        // One revolution per track, all different, read twice, from a field.
+        const auto capture = [](uint32_t track, bool noise) {
+            Bytes rev, out;
+            uint32_t x = 0x1234567u + track * 7919u;
+            const std::size_t length = noise ? pom2::adt::kNibbleCaptureBytes : 6400;
+            while (rev.size() < length) {
+                if (rev.size() % 400 >= 390) { rev.push_back(0xFF); continue; }
+                x = x * 1103515245u + 12345u;
+                rev.push_back(static_cast<uint8_t>(0x96 + ((x >> 16) % 0x60)));
+            }
+            while (out.size() < pom2::adt::kNibbleCaptureBytes) out.insert(out.end(), rev.begin(), rev.end());
+            out.resize(pom2::adt::kNibbleCaptureBytes);
+            return out;
+        };
+        const Bytes ok{0x06}, trackOk{0x06, 0x06}, again{0x06, 0x05}, nak{0x15};
+        // `per` blocks a packet; `repeats` of each track's last packet. Track
+        // 3 cannot be analysed: the server asks for it a second time.
+        const auto copyDisk = [&](const char* name, uint32_t per, int repeats) {
+            CHECK((talk(e, request(0xCE, name, {0, 0})) == Bytes{0x00}));
+            for (uint32_t t = 0; t < 35; ++t) {
+                const Bytes data = capture(t, t == 3);
+                for (int pass = 0; pass < (t == 3 ? 2 : 1); ++pass) {
+                    const Bytes& answer = t == 3 && pass == 0 ? again : trackOk;
+                    Bytes last;
+                    for (uint32_t b = 0; b < 26; b += per) {
+                        last = dataPacket(data.data() + b * 512, std::size_t(per) * 512, b);
+                        CHECK(talk(e, last) == (b + per < 26 ? ok : answer));
+                    }
+                    if (per == 26 && answer == again) continue;   // its repeat IS the second read
+                    // Another packet under that number is no repeat: refused.
+                    if (repeats && per < 26 && t == 5) {
+                        const Bytes other = capture(6, false);
+                        CHECK(talk(e, dataPacket(other.data() + (26 - per) * 512, std::size_t(per) * 512, 26 - per)) == nak);
+                    }
+                    // Asked for again: the client that lost the ACK still
+                    // waits for the ENQ. Accepted: the ACK alone.
+                    for (int r = 0; r < repeats; ++r) CHECK(talk(e, last) == (answer == again ? again : ok));
+                    CHECK(e.status().done == (t == 34 ? 0 : answer == again ? t : t + 1));
+                }
+            }
+            talk(e, summary(0));
+            return slurp(dir / (std::string(name) + ".nib"));
+        };
+        const Bytes clean = copyDisk("ACKKEPT", 2, 0);
+        CHECK(clean.size() == 35 * 6656);
+        CHECK(copyDisk("ACKLOST", 2, 6) == clean);
+        CHECK(copyDisk("ACKLOST26", 26, 6) == clean);
+        // The copy is over: a new command, and the packet is nobody's.
+        CHECK(!talk(e, request(0xDA, "BIG.PO")).empty());
+        const Bytes data = capture(34, false);
+        CHECK(talk(e, dataPacket(data.data() + 24 * 512, 1024, 24)).empty());
+    }
     // ── A write-protected file of that name is refused at the request,
     //    as ADTPro's server does (it opens the output first), and keeps
     //    its notch and its bytes ──────────────────────────────────────────
