@@ -43,6 +43,7 @@ public:
 
     SmartPort35Unit();
     ~SmartPort35Unit() override;
+    void rescueUnsavedMedia() override;
 
     std::string_view kindKey()   const override { return kKindKey; }
     std::string_view kindLabel() const override { return kKindLabel; }

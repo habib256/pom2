@@ -132,6 +132,7 @@ public:
     /// blocks died with the object and the remount read the untouched file
     /// back, reverting everything the guest had written since the mount.
     ~LironCard() override;
+    void rescueUnsavedMedia() override;
 
     // ── SlotPeripheral ───────────────────────────────────────────────────
     std::string_view name() const override { return "UniDisk 3.5 interface card (Liron)"; }

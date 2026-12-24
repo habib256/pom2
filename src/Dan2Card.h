@@ -57,6 +57,7 @@ public:
     static constexpr const char* kEpromPath = "roms/dan2_eprom.bin";
 
     explicit Dan2Card(int slot);
+    void rescueUnsavedMedia() override { disks_.rescueUnsavedMedia(); }   // its destructor does too
 
     /// The Dan ][ EPROM (512 bytes). False, keeping POM2's page, otherwise.
     bool loadEprom(const std::vector<uint8_t>& bytes);

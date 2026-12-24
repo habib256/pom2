@@ -78,7 +78,9 @@ ProDOSHardDiskCard::ProDOSHardDiskCard(int slotNum)
     buildRom();
 }
 
-ProDOSHardDiskCard::~ProDOSHardDiskCard()
+ProDOSHardDiskCard::~ProDOSHardDiskCard() { ProDOSHardDiskCard::rescueUnsavedMedia(); }
+
+void ProDOSHardDiskCard::rescueUnsavedMedia()
 {
     for (auto& backing : backings_) (void)backing.rescueUnsaved("HDV");
 }

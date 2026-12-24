@@ -17729,9 +17729,18 @@ as soon as the second returns, so the quit saves run INSIDE it:
 settings), the ImGui layout, then the recordings and the printer's last page
 (`saveAtSessionEnd`, `main.cpp`). They are the functions of the ordinary quit;
 nothing is destroyed, no frame is drawn after them, and a process left alive
-closes normally. The same script sends both messages and reads `state.cfg` when
-the second returns. Not covered: a real sign-out, and an image whose last save
-fails there (the rescue copy is made by the ordinary quit only).
+closes normally. A disk whose last save fails goes to a rescue copy there too:
+`EmulationController::rescueUnsavedMedia` asks every card
+(`SlotPeripheral::rescueUnsavedMedia`, which each card's destructor also calls)
+and the //c+ drives; a disk once rescued is not rescued again, so a process
+left alive makes no second copy (`media_rescue`, case 4c).
+
+The same script sends both messages and reads `state.cfg` when the second
+returns. It then has a 6502 program write to a hard disk and a floppy, through
+`--ai-control`, and ends the session before the autosave: both files must carry
+the writes, or a copy of each when another program holds the files. Last, the
+Restart Manager has Windows close POM2 itself. Not covered: signing out for
+real, which would end the CI job with the session.
 
 ### Theme + UI scaling (`Pom2Theme`)
 

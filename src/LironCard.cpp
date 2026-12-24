@@ -109,7 +109,9 @@ LironCard::LironCard(int slot)
         std::to_string(slot_) + ", firmware-driven IWM");
 }
 
-LironCard::~LironCard()
+LironCard::~LironCard() { LironCard::rescueUnsavedMedia(); }
+
+void LironCard::rescueUnsavedMedia()
 {
     // Same contract as `~DiskIICard`: the card is the last owner of the
     // guest's writes, and `SlotBus` destroys it on every slot rebuild /

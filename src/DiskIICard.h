@@ -110,6 +110,7 @@ public:
     /// so tearing the card down — process exit, profile switch — can't
     /// drop writes the user opted in to.
     ~DiskIICard();
+    void rescueUnsavedMedia() override;
 
     int getSlot() const { return slot_; }
 

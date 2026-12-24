@@ -16,7 +16,14 @@
 #      that is gone (WindowFit.h).
 #   3. at the end of a Windows session, what a quit saves is on disk when
 #      WM_ENDSESSION returns: the process may be killed right after
-#      (SessionEndHost.h). A refused end (wParam 0) changes nothing.
+#      (SessionEndHost.h). A refused end (wParam 0) changes nothing;
+#   4. the same for the disks: a 6502 program writes to a hard disk and to a
+#      floppy, and before the autosave (1 s) has run the session ends. Both
+#      files carry the writes when the message returns; with both files held
+#      by another program, a rescue copy of each does (MediaRescue.h);
+#   5. the same with Windows itself ending the program, through the Restart
+#      Manager. Signing the runner out would end the job with it: that is the
+#      one step not made here.
 # It says nothing about a vendor's graphics driver, nor about sound.
 #
 #   pwsh tests/windows_launch_test.ps1 -PackageDir dist\POM2-Windows -MesaDir mesa\x64 -ShotDir shots
@@ -29,6 +36,25 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public class Rm {   // Restart Manager: what an installer uses to close a program
+  [StructLayout(LayoutKind.Sequential)] public struct Proc { public int Pid; public System.Runtime.InteropServices.ComTypes.FILETIME Start; }
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmStartSession(out uint s, int flags, StringBuilder key);
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmRegisterResources(uint s, uint nf, string[] f, uint np, Proc[] p, uint ns, string[] sv);
+  [DllImport("rstrtmgr.dll")] static extern int RmShutdown(uint s, uint flags, IntPtr cb);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint s);
+  public static int Count(byte[] b, byte v) { int n = 0; foreach (var x in b) if (x == v) n++; return n; }
+  // 0, or the Windows error. Never forced: flags 0 only asks.
+  public static int Close(System.Diagnostics.Process p) {
+    long t = p.StartTime.ToFileTimeUtc(); uint s; var one = new Proc { Pid = p.Id };
+    one.Start.dwLowDateTime = (int)(t & 0xFFFFFFFF); one.Start.dwHighDateTime = (int)(t >> 32);
+    int e = RmStartSession(out s, 0, new StringBuilder(64));
+    if (e != 0) return e;
+    try {
+      e = RmRegisterResources(s, 0, null, 1, new[] { one }, 0, null);
+      return e != 0 ? e : RmShutdown(s, 0, IntPtr.Zero);
+    } finally { RmEndSession(s); }
+  }
+}
 public class Win {
   public delegate bool Cb(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
@@ -73,8 +99,10 @@ function Shot([string] $name) {
 }
 # No redirection: it is what a double-click does, and a redirected stream
 # would hide a console POM2 failed to let go of.
-function Start-Pom2([string] $dir) {
-    $p = Start-Process -FilePath (Join-Path $dir 'POM2.exe') -WorkingDirectory $dir -PassThru
+function Start-Pom2([string] $dir, [string[]] $cli = @()) {
+    $more = @{}
+    if ($cli) { $more.ArgumentList = $cli }
+    $p = Start-Process -FilePath (Join-Path $dir 'POM2.exe') -WorkingDirectory $dir -PassThru @more
     $null = $p.Handle      # keeps ExitCode readable after the exit
     $p
 }
@@ -226,5 +254,103 @@ Start-Sleep 8
 [void](Send-Pom2 0x16 1)
 if (-not $p.WaitForExit(20000)) { Shot '3-stuck'; $p.Kill(); throw 'session end: POM2 did not close' }
 if ($p.ExitCode -ne 0) { throw "session end: exit status $($p.ExitCode)" }
+
+# 4. The disks. Hard disk: block 3 filled with $4C. Floppy (.nib, all $AA):
+# 256 bytes $FF written on the track under the head, 32 cycles each. The block
+# goes last: its autosave may come sooner than the floppy's. No ROM is
+# needed: the program goes in at $0300 through --ai-control and ends on a JMP
+# to itself, $0200 set to 1.
+$media = Join-Path $root 'media'
+$hdv = Join-Path $media 'data.hdv'; $nib = Join-Path $media 'floppy.nib'
+$api = 'http://127.0.0.1:6599'
+$program = '78ADEAC0ADE9C0A000A200CAD0FD88D0FA' +                       # SEI; drive 1, motor on, wait
+    'ADEDC0ADEEC0A9FFA0008DEFC0CDECC0' + '4868EAEAEAEAEAEA8DEDC0CDECC088D0EF' + # write mode, 256 bytes
+    'ADEEC0ADECC0ADE8C0' +                                                # read mode, motor off
+    'A9038DF0C0A9008DF1C0A202A000A94C8DF2C0C8D0FACAD0F7' +                # the block, last
+    'A9018D00024C5903'                                                    # done
+function Post-Pom2([string] $path, $body) {
+    Invoke-RestMethod -Method Post -Uri "$api$path" -ContentType 'application/json' -Body ($body | ConvertTo-Json) -TimeoutSec 10
+}
+function Hdv-Written([string] $f) { $b = [IO.File]::ReadAllBytes($f); $b.Length -eq 1048576 -and $b[1536] -eq 0x4C -and $b[2047] -eq 0x4C }
+function Nib-Written([string] $f) { [Rm]::Count([IO.File]::ReadAllBytes($f), 0xFF) -ge 200 }
+# A running POM2 whose two disks hold writes their files do not have yet.
+# The autosave can win on a slow host: then again, from the start.
+function Start-WithUnsavedDisks {
+    foreach ($try in 1..4) {
+        Remove-Item -Recurse -Force $media -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $media | Out-Null
+        [IO.File]::WriteAllBytes($hdv, (New-Object byte[] 1048576))
+        [IO.File]::WriteAllBytes($nib, [byte[]] (, 0xAA * 232960))
+        $script:p = Start-Pom2 $mesa @('--ai-control=6599', '--slot', '7=hdv',
+            '--mount', "`"s7d1:$hdv`"", '--mount', "`"s6d1:$nib`"")
+        $script:w = Wait-Window $script:p 60 { $_.Title -like 'POM2 v*' }
+        if (-not $script:w) { throw 'disks: no POM2 window' }
+        $ready = $false
+        foreach ($i in 1..60) {
+            try {
+                $st = Invoke-RestMethod "$api/status" -TimeoutSec 5
+                if (@($st.block_storage | Where-Object { $_.slot -eq 7 -and $_.path }).Count -and
+                    @($st.disks | Where-Object { $_.slot -eq 6 -and $_.loaded }).Count) { $ready = $true; break }
+            } catch { }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $ready) { Shot '4-not-mounted'; throw "disks: not mounted: $($st | ConvertTo-Json -Depth 5 -Compress)" }
+        Start-Sleep 2
+        [void](Post-Pom2 '/mem?addr=512&bank=main' @{ data = '00' })
+        [void](Post-Pom2 '/mem?addr=768&bank=main' @{ data = $program })
+        [void](Post-Pom2 '/cpu' @{ pc = 768 })
+        $done = $false
+        foreach ($i in 1..500) {
+            if ((Invoke-RestMethod "$api/mem?addr=512&len=1" -TimeoutSec 5).data -eq '01') { $done = $true; break }
+            Start-Sleep -Milliseconds 10
+        }
+        if (-not $done) { Shot '4-program'; throw 'disks: the 6502 program did not finish' }
+        $early = (Hdv-Written $hdv) -or (Nib-Written $nib)
+        if (-not $early) { return }
+        Write-Host "disks: attempt $($try): the autosave came first"
+        Stop-Process -Id $script:p.Id -Force; $script:p.WaitForExit()
+    }
+    throw 'disks: the autosave came first four times'
+}
+function Copies([string] $stem) { @(Get-ChildItem $media -Filter "$stem.guest-*" -ErrorAction SilentlyContinue) }
+
+Start-WithUnsavedDisks
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+[void](Send-Pom2 0x16 1)
+$ms = $clock.ElapsedMilliseconds
+if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+$p.WaitForExit()
+$h = Hdv-Written $hdv; $f = Nib-Written $nib
+Write-Host "disks: hard disk saved: $h, floppy saved: $f, answered in $ms ms"
+if (-not $h -or -not $f) { throw 'disks: the guest writes were not in the files when WM_ENDSESSION returned' }
+if ((Copies 'data').Count -or (Copies 'floppy').Count) { throw 'disks: a rescue copy was made of a disk that was saved' }
+
+# 4b. Both files held open by another program (no delete sharing): neither can
+# be replaced. The files stay as they were, a copy of each holds the writes.
+Start-WithUnsavedDisks
+$held = @($hdv, $nib) | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'Read') }
+try {
+    $clock.Restart()
+    [void](Send-Pom2 0x16 1)
+    $ms = $clock.ElapsedMilliseconds
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    $p.WaitForExit()
+} finally { $held | ForEach-Object { $_.Dispose() } }
+$ch = Copies 'data'; $cf = Copies 'floppy'
+Write-Host "disks held: copies $(($ch + $cf | ForEach-Object Name) -join ', '), answered in $ms ms"
+if ((Hdv-Written $hdv) -or (Nib-Written $nib)) { throw 'disks held: the files were written: the case tests nothing' }
+if ($ch.Count -ne 1 -or $cf.Count -ne 1) { throw 'disks held: not one rescue copy of each disk' }
+if (-not (Hdv-Written $ch[0].FullName) -or -not (Nib-Written $cf[0].FullName)) { throw 'disks held: a copy lacks the guest writes' }
+if ($ms -gt 5000) { throw "disks held: $ms ms, over Windows' 5 s" }
+
+# 5. Windows closes the program itself: the real messages, in their order.
+Start-WithUnsavedDisks
+$e = [Rm]::Close($p)
+if ($e -ne 0) { Shot '5-restart-manager'; throw "Restart Manager: error $e" }
+if (-not $p.WaitForExit(20000)) { Shot '5-stuck'; $p.Kill(); throw 'Restart Manager: POM2 did not close' }
+$h = Hdv-Written $hdv; $f = Nib-Written $nib
+Write-Host "closed by Windows: hard disk saved: $h, floppy saved: $f, exit status $($p.ExitCode)"
+if (-not $h -or -not $f) { throw 'Restart Manager: the guest writes were lost' }
+if ($p.ExitCode -ne 0) { throw "Restart Manager: exit status $($p.ExitCode)" }
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen, saved geometries included; the end of a session saves'

@@ -7,7 +7,9 @@ namespace pom2 {
 // in GCR mode. The card CPU instead runs at twice the motherboard rate.
 static constexpr double kGcrTickHz = 15667200.0 / (2 * POM2_IWM_TICKS_PER_CPU_CYCLE);
 
-SuperDriveGcrCard::~SuperDriveGcrCard()
+SuperDriveGcrCard::~SuperDriveGcrCard() { SuperDriveGcrCard::rescueUnsavedMedia(); }
+
+void SuperDriveGcrCard::rescueUnsavedMedia()
 {
     for (auto& image : images_)
         if (!image.saveDirty()) image.rescueUnsaved("SuperDrive");

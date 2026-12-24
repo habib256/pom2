@@ -46,7 +46,9 @@
 // frontend's log callback) is their notice.
 //
 // File I/O: called only where a medium is being destroyed — after the CPU
-// worker is joined, or by a host thread that owns the machine outright. The
+// worker is joined, or by a host thread that owns the machine outright — or
+// about to die with the process, the worker stopped: the end of a Windows
+// session (`EmulationController::rescueUnsavedMedia`). The
 // running program never rescues (its saves keep retrying instead).
 //
 // Header-only, like MediaAutosave.h: DiskImage.cpp, Disk35Image.cpp and

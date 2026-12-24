@@ -25,7 +25,9 @@ namespace pom2 {
 
 SmartPortHdvUnit::SmartPortHdvUnit() = default;
 
-SmartPortHdvUnit::~SmartPortHdvUnit()
+SmartPortHdvUnit::~SmartPortHdvUnit() { SmartPortHdvUnit::rescueUnsavedMedia(); }
+
+void SmartPortHdvUnit::rescueUnsavedMedia()
 {
     // Best-effort write-back on destruction (e.g. card unplugged). No-op when
     // write-back is off, the medium is WP, or nothing is dirty.

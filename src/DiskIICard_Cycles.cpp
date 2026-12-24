@@ -32,6 +32,11 @@
 DiskIICard::~DiskIICard()
 {
     (void)flushPendingWrites();
+    DiskIICard::rescueUnsavedMedia();
+}
+
+void DiskIICard::rescueUnsavedMedia()
+{
     // What that last save could not put in a file goes to a rescue copy, and
     // the user is told where (MediaRescue.h). No-op when it saved.
     for (int d = 0; d < kDriveCount; ++d) (void)images[d].rescueUnsaved("Disk II");

@@ -373,3 +373,18 @@ void EmulationController::rescueOnboardDisk35()
     for (auto* image : images)
         if (image) (void)image->rescueUnsaved("Disk35");
 }
+
+void EmulationController::rescueUnsavedMedia()
+{
+    if (getMode() != Mode::Stopped) {
+        pom2::log().error("Storage", "rescueUnsavedMedia called with the CPU worker running");
+        return;
+    }
+    pom2::drainMediaCommits();
+    {
+        auto st = lockState();
+        for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)
+            if (auto* card = st.memory().slotBus().peripheral(slot)) card->rescueUnsavedMedia();
+    }
+    rescueOnboardDisk35();
+}

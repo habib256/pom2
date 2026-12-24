@@ -8,7 +8,8 @@ namespace pom2 {
 class ProFileCard final : public SlotPeripheral {
 public:
     explicit ProFileCard(const std::array<uint8_t, 2048>& rom) : rom_(rom) {}
-    ~ProFileCard() override { if (!disk_.saveDirty()) disk_.rescueUnsaved("ProFile"); }
+    ~ProFileCard() override { ProFileCard::rescueUnsavedMedia(); }
+    void rescueUnsavedMedia() override { if (!disk_.saveDirty()) disk_.rescueUnsaved("ProFile"); }
     // [D] Casso c57c591 ProFileDrive::IsBusy. The disk is present during
     // spin-up, but the drive cannot assert its handshake until it is ready.
     void setReadyDelay(uint64_t cycles) { readyDelay_ = cycles; }

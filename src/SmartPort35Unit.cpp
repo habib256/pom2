@@ -20,7 +20,9 @@ namespace pom2 {
 
 SmartPort35Unit::SmartPort35Unit() = default;
 
-SmartPort35Unit::~SmartPort35Unit()
+SmartPort35Unit::~SmartPort35Unit() { SmartPort35Unit::rescueUnsavedMedia(); }
+
+void SmartPort35Unit::rescueUnsavedMedia()
 {
     // Best-effort write-back on destruction (e.g. card unplugged).
     // No-op when write-back is off or nothing is dirty.

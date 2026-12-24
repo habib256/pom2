@@ -120,6 +120,8 @@ public:
     /// address, soft-switch trampolines). All units start empty;
     /// the host plugs / replaces units via `setUnit`.
     explicit SmartPortCard(int slot);
+    void rescueUnsavedMedia() override   // each unit's destructor does too
+    { for (auto& u : units_) if (u) u->rescueUnsavedMedia(); }
     void setSuperDriveMode(bool enabled);
     bool isSuperDriveMode() const { return superDriveMode_; }
 

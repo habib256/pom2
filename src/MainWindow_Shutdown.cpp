@@ -58,6 +58,7 @@ void MainWindow::saveForSessionEnd()
     controller->drainDeferredWriteBacks();
     captureWindowGeometryNow();
     persistSession(/*flushMedia=*/false);
+    controller->rescueUnsavedMedia();   // what no save could put in its file
     pom2::log().info("Session", "disks and settings saved: the Windows session is ending");
 }
 

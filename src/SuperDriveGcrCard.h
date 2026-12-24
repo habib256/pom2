@@ -14,6 +14,7 @@ namespace pom2 {
 class SuperDriveGcrCard : public SlotPeripheral, private Memory::ForeignBus {
 public:
     ~SuperDriveGcrCard() override;
+    void rescueUnsavedMedia() override;
     explicit SuperDriveGcrCard(const std::array<uint8_t, 32768>& firmware);
     bool mount(unsigned drive, const std::string& path);
     const Disk35Image& image(unsigned drive) const { return images_.at(drive); }

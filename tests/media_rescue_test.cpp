@@ -489,6 +489,45 @@ int main()
         std::printf("media_rescue: 3.5\" SmartPort unit -> diverted sibling, //c+ drive -> user data OK\n");
     }
 
+    // ── 4c. The end of a Windows session: rescued with nothing destroyed ──
+    // A card and a //c+ drive, their folder gone; once rescued, neither a
+    // second call nor the destructors make another copy.
+    {
+        const fs::path folder = root.dir / "case4c";
+        fs::create_directories(folder);
+        const fs::path hdv = folder / "session.hdv", po = folder / "onboard.po";
+        writeFile(hdv, std::vector<uint8_t>(64 * 512, 0));
+        writeFile(po, std::vector<uint8_t>(pom2::Disk35Image::kBytesPerImage, 0));
+        std::vector<uint8_t> block(512, 0x4C);
+        {
+            EmulationController c;
+            c.stop();
+            {
+                auto st = c.lockState();
+                auto card = std::make_unique<ProDOSHardDiskCard>(7);
+                assert(card->loadImage(pom2::utf8(hdv)));
+                card->setWriteBackEnabled(true);
+                assert(card->blockBackings()[0]->writeBlock(3, block.data()));
+                st.memory().slotBus().plug(7, std::move(card));
+                auto& img = c.disk35Internal();
+                img.setWriteBackEnabled(true);
+                assert(img.loadFile(pom2::utf8(po)));
+                assert(img.writeBlock(2, block.data()));
+            }
+            folderBecomesAFile(folder);
+            c.rescueUnsavedMedia();
+            const auto card = rescuesIn(unsaved, "session"), drive = rescuesIn(unsaved, "onboard");
+            assert(card.size() == 1 && readFile(card[0])[3 * 512] == 0x4C);
+            assert(drive.size() == 1 && readFile(drive[0])[2 * 512] == 0x4C);
+            c.rescueUnsavedMedia();
+        }
+        assert(rescuesIn(unsaved, "session").size() == 1 && rescuesIn(unsaved, "onboard").size() == 1);
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 2);
+        fs::remove(rescuesIn(unsaved, "session")[0]);
+        fs::remove(rescuesIn(unsaved, "onboard")[0]);
+        std::printf("media_rescue: end of a session, nothing destroyed -> one copy each OK\n");
+    }
+
     // ── 5. The last save succeeds: no copy, no notice ─────────────────────
     {
         const fs::path folder = root.dir / "case5";

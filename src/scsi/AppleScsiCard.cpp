@@ -6,7 +6,9 @@
 
 namespace pom2::scsi {
 
-AppleScsiCard::~AppleScsiCard()
+AppleScsiCard::~AppleScsiCard() { AppleScsiCard::rescueUnsavedMedia(); }
+
+void AppleScsiCard::rescueUnsavedMedia()
 {
     for (auto& target : targets_)
         if (!target.disk.saveDirty()) target.disk.rescueUnsaved("SCSI");

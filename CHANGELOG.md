@@ -19,6 +19,11 @@ marker and the previous one.
   and a disk write under a second old were lost. They are now written inside
   `WM_ENDSESSION`, media and settings first (`SessionEndHost.h`,
   `MainWindow::saveForSessionEnd`). Pinned by `tests/windows_launch_test.ps1`.
+- **A disk that cannot be saved there leaves a rescue copy**, as at a quit: the
+  copy was made by the cards' destructors, which a killed process never runs
+  (`EmulationController::rescueUnsavedMedia`; `media_rescue`, case 4c). The
+  Windows test now modifies a hard disk and a floppy, blocks their save, and
+  has Windows close POM2 through the Restart Manager.
 
 ## 2026-12-24 — CLAUDE.md is short again
 

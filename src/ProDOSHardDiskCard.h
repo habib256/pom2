@@ -80,6 +80,7 @@ public:
     /// destroying the card could not save goes to a rescue copy
     /// (MediaRescue.h). No save of its own — the host flushes first.
     ~ProDOSHardDiskCard() override;
+    void rescueUnsavedMedia() override;
 
     int getSlot() const override { return slot; }
 

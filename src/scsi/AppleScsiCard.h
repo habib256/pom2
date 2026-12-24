@@ -14,6 +14,7 @@ namespace pom2::scsi {
 class AppleScsiCard : public SlotPeripheral, public MountableMediaCard {
 public:
     ~AppleScsiCard() override;
+    void rescueUnsavedMedia() override;
     static constexpr const char* kRomPath = "roms/341-0437-a.bin";
     explicit AppleScsiCard(const std::array<uint8_t, 16384>& firmware);
     std::string_view name() const override { return "Apple II SCSI Card (Rev C)"; }

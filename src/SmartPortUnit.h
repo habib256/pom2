@@ -55,6 +55,8 @@ public:
     static constexpr size_t kBlockBytes = 512;
 
     virtual ~SmartPortUnit() = default;
+    /// As SlotPeripheral::rescueUnsavedMedia, for this unit's medium.
+    virtual void rescueUnsavedMedia() {}
 
     // ── Access activity ──────────────────────────────────────────────────
     //

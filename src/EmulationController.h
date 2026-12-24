@@ -381,6 +381,11 @@ public:
     /// place a user can tell the difference (the destructor's own drain runs
     /// after that).
     void drainDeferredWriteBacks() { writeBackQueue_.drain(); }
+    /// The destructors' rescue (MediaRescue.h) with nothing destroyed: every
+    /// card's media and the //c+ drives. After the last flush, the CPU worker
+    /// stopped, `stateMutex` not held by the caller; it is held here across
+    /// file I/O, as by the quit's own flush, with no worker to stall.
+    void rescueUnsavedMedia();
 
     struct BlockPersistence {
         int slot = 0, bay = 0;

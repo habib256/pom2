@@ -63,6 +63,13 @@ public:
     // The same service for whole-image media — floppies, 5.25" and 3.5"
     // (MediaAutosave.h). Indices are drives / bays; entries may be null.
     virtual std::vector<pom2::AutosavedMedium*> autosavedMedia() { return {}; }
+    /// What the last save could not put in a file goes to a rescue copy
+    /// (MediaRescue.h); nothing owed, nothing done, and a disk once rescued is
+    /// not rescued again. Each card that owns media calls its own from its
+    /// destructor; the end of a Windows session, which destroys nothing, asks
+    /// every card (EmulationController::rescueUnsavedMedia). File I/O: the CPU
+    /// worker is stopped.
+    virtual void rescueUnsavedMedia() {}
     // The printer on a parallel card's cable (CentronicsPrinter.h): its
     // lines for PrinterPortControl, its paper for the host ImageWriter.
     virtual pom2::CentronicsPrinter* centronicsPrinter() { return nullptr; }
