@@ -462,7 +462,7 @@ int main() {
 
         // A multi-sector READ that crosses the end gives the sectors the medium
         // has, then the error, and the registers name the first one it has not.
-        // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.13-14; ATA-2 rev 4c § 7.25.
+        // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.11, 5.1.13; ATA-2 rev 4c § 7.25.
         a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
         for (const uint8_t op : {AtaBlockDevice::kCmdRead, AtaBlockDevice::kCmdReadMulti}) {
             setLba(a, 2, 5);

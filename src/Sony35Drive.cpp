@@ -1057,8 +1057,8 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             }
             if (moved) rebaseAnchorForStep(from / 2, lastStrobeCycle_);
             // Fire one mechanical-step sound per *actual* track motion
-            // — head bumps at track 0 or 79 don't click on real
-            // hardware. Stamp with the IWM strobe cycle so the
+            // — head bumps at track 0 or 79 make none ([E]; settled by a recording of a drive
+            // stepped against its stop). Stamp with the IWM strobe cycle so the
             // FloppySoundDevice can measure step cadence in emulated
             // time (parity with DiskIICard::seekPhaseW).
             if (moved && sound_) sound_->step(track_, lastStrobeCycle_);
@@ -1241,9 +1241,9 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     the spindle. [A] a2m2053_controller: 1 with a disk in and
             //     the motor off (m1), 0 after MotorOn (m2). [D] MAME's m_ready follows mon_w too.
             // [C] //c+ ROM (roms/apple2cp.rom, bank 1, read 2026-12-10): its
-            //     two /READY waits ($E4C7, no timeout, from $E7C4 and the
-            //     seek at $EA7A) come after $E9C5, which reads /MOTORON
-            //     (reg 2) and strobes MotorOn when it reads 1 — the motor is
+            //     three /READY waits ($E4C7, no timeout, from $E0C1, $E7C4 and the seek at $EA7A)
+            //     come after $E9C5, which reads /MOTORON (reg 2) and strobes MotorOn when it reads
+            //     1 — the motor is
             //     on before any wait. From 2026-09-08 (bug hunt #9) to
             //     2026-12-10 POM2 answered READY on the medium alone, after
             //     a reading that the ROM strobes MotorOff and then waits;

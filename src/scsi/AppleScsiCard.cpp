@@ -32,7 +32,7 @@ void AppleScsiCard::onReset()
 {
     // The slot's RESET clears the bank latch and resets the 5380 alone. No
     // bus RST: a target left in DATA OUT keeps BSY, and the driver's next
-    // call clocks ACK until the bus is free ([C] 341-0437-A $CCC7-$CCDA),
+    // call clocks ACK until the bus is free ([C] 341-0437-A bank 12, $CCC7-$CCDC),
     // which ends the block with the bytes already sent, then filler.
     // [D] MAME a2scsi.cpp reset_from_bus @ mame0289: "CLR on 74LS273 at U3E
     // is connected to RES", then ncr5380->reset() alone.

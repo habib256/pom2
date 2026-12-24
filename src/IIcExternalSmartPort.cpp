@@ -28,7 +28,7 @@ IIcExternalSmartPort::IIcExternalSmartPort(SlotBus* slots, int slot)
 {
     // The phase lines are the bus's control lines here: PH0 is REQ, and
     // PH0 + PH2 together is the bus reset the firmware issues before an
-    // INIT scan ($C9E5 in the Liron dump; the //c's bank 1 is the same
+    // INIT scan ([C] roms/liron.rom $C9E5; the //c's bank 1 is the same
     // code). Nothing mechanical hangs off this IWM, so nothing else needs
     // the callback.
     regs_.setPhasesCallback([this](uint8_t phases) { syncLines(phases); });

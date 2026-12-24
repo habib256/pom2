@@ -41,7 +41,7 @@
 // hi-res is OFF.
 //
 // POLARITY, and why the manual's tables are not followed (2026-12-22):
-// [C] //c ROM 0 (apple2c-32Kv0) and //c Plus self-test, bank 1 $C4EF-$C53E,
+// [C] Self-test, bank 1: //c ROM 0 (apple2c-32Kv0) $C4EF-$C53E, //c Plus $C4DF-$C52E,
 //     tables $C82F-$C865. A walking bit picks, per switch, the write from
 //     $C830+ (bit 0) or $C842+ (bit 1) — `STA $BFFF,X` — then reads the
 //     status with `ASL $C000,X` and fails unless the carry equals the bit:

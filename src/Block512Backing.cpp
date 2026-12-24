@@ -507,6 +507,7 @@ bool Block512Backing::saveDirtyOnce()
     collectWriteBack();
     if (ok) {
         persistenceError_.clear();
+        lastError_.clear();   // a diversion announced by the refused first pass is done
         // The ordered explicit commit supersedes the older background
         // result even if that worker has not published its return value yet.
         backgroundGeneration_ = 0;

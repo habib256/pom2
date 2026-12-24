@@ -32,7 +32,8 @@ void MainWindow::pollRebuiltDisks()
         rebuiltDisks_.reset();
         return;
     }
-    // Twice a poll without a change = finished (RebuiltDiskWatch.h).
+    if (kiosk_.open()) return;   // the menu holds the machine: after it
+    // RebuiltDiskWatch counts its waits in these polls.
     constexpr double kPollSeconds = 0.25;
     if (lastFrameTime < rebuiltDiskNextPoll_) return;
     rebuiltDiskNextPoll_ = lastFrameTime + kPollSeconds;
@@ -40,7 +41,7 @@ void MainWindow::pollRebuiltDisks()
     if (rebuilt.empty() || !romLoaded_) return;
     std::string error;
     const bool ok = pom2::restartOnRebuiltDisks(*controller, *settings, *storageCoordinator_, rebuilt, error);
-    const std::string name = pom2::mediaDisplayName(rebuilt.front().path);
+    const std::string name = pom2::mediaDisplayName(rebuilt.front().image());
     tapeStatusMessage = ok ? "Rebuilt: " + name + " - restarted" : "Rebuilt disk not mounted: " + error;
     tapeStatusUntil = lastFrameTime + (ok ? 3.0 : 10.0);
     if (ok) pom2::log().info("Media", tapeStatusMessage);

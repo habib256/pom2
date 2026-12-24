@@ -110,10 +110,10 @@ public:
     /// patches look — and where NO ProDOS driver looks on a II+: SMT's 1991
     /// `NS.CLOCK.SYSTEM` and a2stuff's rework both scan slot 3's
     /// ROM, then slots 1 to 7 (`LDA $Cn00,Y` key walk, data on `$Cn04`), then
-    /// `$C800` under INTCXROM. On a real II+ the SmartWatch went into the
-    /// 24-pin ROM socket of a peripheral card (Grappler+, Videoterm, SSC),
-    /// which is exactly the case those drivers were written for. `slot`
-    /// names that card; `Memory` intercepts the slot's `$Cn00-$CnFF` reads
+    /// `$C800` under INTCXROM. On a real II+ the SmartWatch goes under a peripheral card's ROM: a
+    /// 28-pin one as it is, a 24-pin one (SSC, Videoterm) with its pins 1, 26, 27 and 28 joined
+    /// ([E] ReActiveMicro wiki, "No-Slot Clock"), which is exactly the case those drivers were
+    /// written for. `slot` names that card; `Memory` intercepts the slot's `$Cn00-$CnFF` reads
     /// and writes only while a card is plugged there. Setting
     /// `nsclock_slot`, default 1 (the fresh-install Grappler+).
     void setSlot(int slot)          { slot_ = (slot >= 1 && slot <= 7) ? slot : -1; }

@@ -61,7 +61,9 @@ bool business(const Bytes& b, std::string& text)
         text += '\n';
         at += n;
     }
-    return at < b.size();
+    // [D] CiderPress II BASIC-notes.md @ 3134148d: "Some files have a stored
+    // file length of zero, and may omit the end-of-file marker."
+    return at < b.size() || word(b, 0) == 0;
 }
 bool awp(const Bytes& b, std::string& text)
 {

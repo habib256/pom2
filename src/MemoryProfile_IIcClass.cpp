@@ -323,8 +323,8 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
     // POM2 decodes $CCxx and $CExx only; settled by probing $CF00-$CF1F in
     // bank 1 on a real //c+). [D] KEGS moremem.c mig_read/mig_write @
     // d8f405ca decode `loc & 0xfe0`; MAME apple2e.cpp:666/719 @ mame0289 tests
-    // single bytes, as POM2 did until 2026-12-22. The shipped ROM uses only
-    // $CC40 and $CEA0.
+    // single bytes, as POM2 did until 2026-12-22. In those two blocks the shipped ROM uses only the
+    // first byte.
     if (migOffset >= 0x40 && migOffset < 0x60) {
         // IWM reset (MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
         // writes here on every boot; without it stale mode/control/whd
@@ -351,8 +351,8 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
         migPage_ = static_cast<uint16_t>((migPage_ + 0x20) & 0x7FF);
         return;
     }
-    // [C] //c+ ROM bank 1 $E4F2-$E506 and $E603-$E63F: STA $CE40 selects the
-    // 3.5" (the external Sony probe), STA $CE60 the 5.25".
+    // [C] //c+ ROM bank 1: STA $CE40 selects the external 3.5" ($E503, $E63F); STA $CE60 releases
+    // it: for the internal 3.5" ($E4F8), between two probes ($E636), for the 5.25" ($F54C).
     // [B] IIc Technical Reference 2nd ed. Table 11-15 p. 328 (page image):
     // pin 18 3.5 DRIVE* is active low.
     // [D] KEGS-universal moremem.c mig_write @ d8f405ca agrees ($CE40 "Set 3.5

@@ -214,8 +214,8 @@ public:
         return dipType_.load(std::memory_order_relaxed);
     }
 
-    /// S1:1 — off means the latch drops bit 7 of every byte. Unlike the
-    /// printer type this one is only set at plug time, before the card
+    /// S1:1 — ON (`on` = false here) drops bit 7 of every byte ([B] Grappler+ manual p. 1, page
+    /// image). Unlike the printer type this one is only set at plug time, before the card
     /// reaches the bus, so it needs no synchronisation.
     void setMsbSoftwareControl(bool on) { dipMsb_ = on; }
     bool msbSoftwareControl() const { return dipMsb_; }

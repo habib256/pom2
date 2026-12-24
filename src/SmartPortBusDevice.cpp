@@ -30,8 +30,8 @@ namespace {
 
 constexpr std::size_t kBlockBytes = 512;
 
-// SmartPort call numbers (Apple II SmartPort spec), and which of them the
-// firmware follows with a data packet — its own table at $CDE3, bit 7.
+// SmartPort call numbers ([B] Apple IIc Technical Reference, 2nd ed., pp. 221-227), and which of
+// them the firmware follows with a data packet ([C] roms/liron.rom $CDE3, bit 7).
 constexpr uint8_t kCmdStatus  = 0x00;
 constexpr uint8_t kCmdRead    = 0x01;
 constexpr uint8_t kCmdWrite   = 0x02;
@@ -110,8 +110,7 @@ bool decodeContents(const uint8_t* p, std::size_t avail, uint8_t oddCount,
 
 /// Append `n` (1..7) bytes as one section: the high-bits marker, then the
 /// bytes with bit 7 forced. The firmware's own tables at $CA27/$CA37/$CA47/
-/// $CA57 hold nothing but $80/$00 masks keyed on the marker's bits — the
-/// same statement in silicon.
+/// $CA57 hold nothing but $80/$00 masks keyed on the marker's bits ([C] roms/liron.rom).
 void appendSection(std::vector<uint8_t>& out, const uint8_t* data, int n)
 {
     uint8_t high = 0x80;
@@ -589,8 +588,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             const int bay = bayForChainNumber(dev);
             blocks = bay >= 0 && (singleSided_ & (1u << bay)) ? 800u : 1600u;
         }
-        // General status byte: block device, read allowed, format allowed;
-        // write allowed unless protected; online iff media (bit 4 — the
+        // General status byte ([B] Apple IIc Technical Reference, 2nd ed., p. 217): block device,
+        // read allowed, format allowed; write allowed unless protected; online iff media (bit 4 —
+        // the
         // firmware's own $CD93 test, which returns $2F without it).
         uint8_t gen = 0x80 | 0x20 | 0x08;
         if (media) gen |= 0x10;
@@ -608,7 +608,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             // Device Information Block: name (Pascal string in 16 bytes),
             // type, subtype, firmware version. The unit says what it is —
             // UniDisk 3.5 #5 (type $01, subtype $00) or a hard disk (type
-            // $02, bit 5 = not removable). Guessing from block count / empty
+            // $02, bit 5 = not removable): [B] Apple IIc Technical Reference, 2nd ed., pp. 218-219,
+            // and SmartPort Technical Note #7. Guessing from block count / empty
             // made an ejected HDV answer as a UniDisk.
             const bool floppy = u->isUnidisk35();
             // "DISK 3.5" is the UniDisk 3.5's own name (TN SmartPort #7:
@@ -705,8 +706,8 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         // Code 0 (reset) is the drive's (driveReset); a hard disk has nothing
         // to reset. Everything else is $21, as the Apple IIc Technical
         // Reference gives it for the UniDisk 3.5: no DCB to set ($01), no
-        // newline ($02, character devices), no interrupts ($03), and [C]
-        // UniDisk ROM $ECC5-$ECCD for the codes from $08 up. Codes $05-$07
+        // newline ($02, character devices), no interrupts ($03): [C] UniDisk ROM $ECEB receives the
+        // list, then $ECCB answers $21; and $ECC5-$ECCD for the codes from $08 up. Codes $05-$07
         // access the intelligent drive processor.
         // [F] What a Liron gets from code 0 on a real UniDisk: the ROM jumps
         // to $E7D9 without receiving the list packet the host sends anyway.

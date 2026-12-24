@@ -204,7 +204,7 @@ public:
     void step(void);  // Exécuter une instruction
     /// Run until at least `maxCycles` 6502 cycles have elapsed (or `stop()`
     /// is called). Per-instruction granularity means we typically overshoot
-    /// by up to about 21 cycles (one step() can be an IRQ entry, on a
+    /// by up to 22 cycles (one step() can be an IRQ entry, on a
     /// 65C02 an NMI entry right after it, and the handler's first instruction); the actual cycle count is returned so callers pacing
     /// against a wallclock budget can deduct what was really consumed
     /// (otherwise the overshoot accumulates and the CPU runs faster than

@@ -365,7 +365,7 @@ record (file offset 0x1b154: `24 EA 4C C0 Cn 38 24 18 4C C0 Cn 01 8B 19 01
 02` — the `$Cn05 = $38` / `$Cn07 = $18` BASIC signature, Pascal 1.1 ID `$01`
 `$8B`, entry offsets) and entries jumping to `$CnC0`, where the card takes
 the bus by DMA ("VidHD uses DMA to greatly speed-up calls to $C311 AUX_MOVE
-and $C314 AUX_XFER", manual p. 5). [C] KansasFest 2022 slides: no direct
+and $C314 AUX_XFER", manual p. 5). [E] KansasFest 2022 slides: no direct
 access to the card's text RAM, positioning through CH/CV is fast, printing
 is slow (~2600 characters/s), one colour pair, the Apple II character set +
 MouseText only. Fonts 24×24, 16×16 and 8×8 are Blue Shift's and are NOT to

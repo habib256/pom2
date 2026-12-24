@@ -2408,8 +2408,8 @@ void DiskImage::nibblizeTrack(int track, const uint8_t* sectors, uint8_t volume,
     uint8_t* dst = buf.data();
 
     for (int physical = 0; physical < kSectorsPerTrack; ++physical) {
-        // Sync gap before each sector. 14 × $FF is plenty for the Disk II
-        // data separator to lock in (real disks vary 5-40).
+        // Gap 3, before each sector. [B] Beneath Apple DOS pp. 3-10, 3-11: 14 to 24 sync bytes;
+        // five are enough to lock.
         for (int i = 0; i < 14; ++i) *dst++ = 0xFF;
 
         writeAddressField(dst, volume, static_cast<uint8_t>(track),

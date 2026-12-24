@@ -227,7 +227,8 @@ Resulting modes, F2 F1 as numbered by the patent's table (= AppleWin's
 | `$C00C`, `$C00D` | 1 0 | **mixed** | **mixed** | (unsupported → 140 colour) |
 | `$C00D`, `$C00C` | 0 1 | 160 chunky | (unsupported → 140 colour) | (→ 140 colour) |
 
-Reference sequences ([C] Arlequin / Extasie, `Extasie Reloaded` annexe 6):
+Reference sequence (`Extasie Reloaded`, annexe 6; [C] Extasie's own code writes
+`$C00C`/`$C00D` between `$C05E` and `$C05F`, which clocks the same bits):
 
 ```
 STA $C050 ; STA $C054 ; STA $C052 ; STA $C057 ; STA $C05D
@@ -422,7 +423,7 @@ so 1 HRAPPLEII = 000, 2 HRSPEC1 = 100, 3 **HRSPEC2 = 110**, 4 HRDASH = 001,
 111, 10 **BW560 = 011** — HR2+HR3 is "black and white" in both AN3 states.
 [B] The scan prints the same (`off off on on`, p. 118): the "HR3 alone"
 of the first reading was our misread of it, not the scan's. [C] The
-`& TEXT n` code at `$E1F6-$E215` (`LDX $E222,Y`→`$C0B8,X` TXT16;
+`& TEXT n` code at `$E1F5-$E210` (`LDX $E222,Y`→`$C0B8,X` TXT16;
 `LDX $E228,Y`→`$C000,X` TXTGREEN; `LDX $E22E,Y`→`$C00C,X` 80COL; Y = n
 counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 5 and 6 — TXT16 and TXTGREEN as read.

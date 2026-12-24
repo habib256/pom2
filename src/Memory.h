@@ -779,7 +779,7 @@ public:
     // j-Plus @ b2a182f0b7). A localized //e does NOT: [B] Apple
     // schematic 050-0054-A (A2E EURO, page image) sheets 2-3 — ALTCHR comes
     // from the "LANGUAGE SWITCH" connector, AN2 goes to the game socket only
-    // (Sather, UTAIIe pp. 7-15, 8-20, OCR, agrees); [D] MAME apple2e.cpp
+    // (Sather, UTAIIe pp. 7-14, 8-19, page images, agrees); [D] MAME apple2e.cpp
     // @ 048fffe1 reads `kbd_lang_select`, not AN2. POM2 loads such a ROM
     // dual-bank (`loadCharRom` with bank < 0) and selects the live 4 KB set
     // here; a plain 4 KB ROM leaves AN2 a no-op, exactly as on a US machine.
@@ -1833,8 +1833,8 @@ private:
     // `vblIrqMask` gates the IRQ — the //c's VBL interrupt ($C05B enable,
     // $C05A disable, decoded while IOUDIS is clear). The pending flag is set
     // when entering VBL with the mask on and cleared by $C070-$C07F or
-    // $C05A — NOT by the $C019 read (Apple IIc Technical Note #9; MAME
-    // c000_iic_r case 0x19). It drives the CPU's IRQ_SRC_VBL line.
+    // $C05A — NOT by the $C019 read ([B] Apple IIc Technical Note #9, Nov 1990: after it the bit
+    // "remains set"; [D] MAME c000_iic_r case 0x19). It drives the CPU's IRQ_SRC_VBL line.
     bool vblIrqMask    = false;
     bool vblIrqPending = false;
     bool vblWasActive  = true;       // tracks transition into VBL window
@@ -1855,9 +1855,9 @@ private:
     // Annunciator output state. AN0..AN3 are toggled by paired soft
     // switches ($C058/9 = AN0, $C05A/B = AN1, $C05C/D = AN2,
     // $C05E/F = AN3 — AN3 lives in `display.an3` because it also
-    // drives Le Chat Mauve's FIFO clock). AN2 is NOT decorative: on an
-    // 8 KB international character generator it is wired to the ROM's
-    // A12, so it selects the live 4 KB font (`charRomBankOffset`).
+    // drives Le Chat Mauve's FIFO clock). AN2 is NOT decorative: on a custom 8 KB character
+    // generator POM2 wires it to the ROM's A12, so it selects the live 4 KB font
+    // (`charRomBankOffset`).
     // AN0 drives a Videx Videoterm's soft video switch (see
     // DisplayState::an0); AN0/AN1 also select the Sirius Joyport jack/axis.
     // All three are cleared by `resetSoftSwitches` (a //e's IOU drops them

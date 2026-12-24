@@ -20,15 +20,35 @@ run. The images in the drives are looked at four times a second; one that
 another program rewrote is read again into its own drive and the machine
 restarts on it (`RebuiltDiskWatch.h`, `rebuilt_disk_watch`).
 
-- A file counts as finished when two looks in a row find the same date and
-  size, so a build is not mounted half written; one that is too short is
-  refused and the old disk stays.
+- A file counts as finished after a second without a change, so a build made of
+  several tools gives one restart; one that is too short is refused and the old
+  disk stays.
+- It restarts from the slot last booted by hand (`lastBootSlot`), so a data disk
+  rebuilt with the program does not take the boot.
 - POM2's own saves are told apart by the date and size it recorded for them,
   without reading the file.
 - What the guest wrote on the old version goes beside the image, by the rule
   that already covered an image changed under a mount.
 - Off by default: a sync client that restores an older copy would otherwise
   restart the machine.
+
+## 2026-12-25 — A fifth round: the documents against the machines
+
+Ten passes on what earlier rounds had not read: the ROM claims ([C]), `DEV.md`
+from end to end, the user documents and the claims with no grade. Report:
+[docs/audits/bug-hunt-2026-12-25-round-5.md](docs/audits/bug-hunt-2026-12-25-round-5.md).
+
+- **ShrinkIt archives**: an empty file no longer makes the whole archive
+  unreadable; a slash inside a file name no longer makes a folder; a "create
+  directory" record keeps its path; of two names or two forks, the first counts
+  (`disk_archive`).
+- **Business BASIC** files that store a length of 0 and no end mark can be
+  previewed (`disk_file_preview`).
+- **Hard disks**: a save that worked no longer leaves the message of the refusal
+  before it (`block512_notch_flush`).
+- About seventy corrections of comments and documents. The ones that said the
+  opposite of the machine: the Grappler+ switch S1:1, the drive that `$CE60`
+  selects on a //c Plus, the reset of `$C021` on a VidHD.
 
 ## 2026-12-25 — A fourth round, on what the code said it did not know
 

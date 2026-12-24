@@ -107,7 +107,8 @@ and RESET keeps the claim — the latch Apple recommends has no RESET input
 off each schematic (`SlotPeripheral::releasesC800At` / `releasesC800OnReset`):
 the Super Serial Card lets go on any `$CFxx` and on RESET, the two Grapplers
 on `$CFF0-$CFFF`, the Liron on `$CFFE-$CFFF` and on RESET, the CFFA 2.0 on
-`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`. A card nobody read keeps the default. Pinned
+`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`, the ThunderClock
+Plus on `$CC00-$CFFF` and on RESET. A card nobody read keeps the default. Pinned
 `c800_release`; table in DEV § Super Serial Card.
 
 In IIe mode the same map applies but most of `$0000-$BFFF` can route to aux 64 KB under paging switches — see table at top of `Memory.h`.

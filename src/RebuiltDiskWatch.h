@@ -18,20 +18,32 @@ class StorageCoordinator;
 ///
 /// Policy only: no thread, no clock, no lock. The caller polls it a few
 /// times a second with `mountedImageLocations`.
-///  - A file is taken as finished when two polls in a row find the same date
-///    and size, so an image still being written is not mounted half made.
+///  - A file is taken as finished after `kQuietPolls` polls without a change:
+///    a build is often several tools, each writing the image in its turn.
 ///  - Several disks written by one build come out together, once.
-///  - A file that is gone or empty is a build in progress: waited for.
+///  - A file that is gone, empty or locked is a build in progress: waited for.
+///    The other disks wait with it for `kMissingPolls` at most.
+///  - The file followed is the image the user mounted, also once the guest's
+///    saves have moved to a copy beside it.
 ///  - POM2's own saves are not a rebuild (`isOwnMediaWrite`).
 ///  - A file rewritten with the same bytes IS one: the build was run again.
+/// Only the date and the size are read: a tool that restores the old date, or
+/// two builds inside one tick of a coarse clock (2 s on FAT), are not seen.
 class RebuiltDiskWatch {
 public:
     using Stamp = std::function<MediaFileStamp(const std::string&)>;
     /// True: this process wrote the file as it stands.
     using Own = std::function<bool(const std::string&, const MediaFileStamp&)>;
 
-    RebuiltDiskWatch();                        ///< the real files
-    RebuiltDiskWatch(Stamp stamp, Own own);    ///< tests
+    /// False: the file cannot be opened now (its writer or a scanner holds it).
+    using Readable = std::function<bool(const std::string&)>;
+
+    static constexpr int kQuietPolls = 4;      ///< at the caller's 4 Hz, a second
+    static constexpr int kMissingPolls = 8;
+    static constexpr int kLockedPolls = 40;    ///< then offered, so that the refusal is shown
+
+    RebuiltDiskWatch();                                          ///< the real files
+    RebuiltDiskWatch(Stamp stamp, Own own, Readable readable);   ///< tests
 
     /// The images to put back in their drives now. A disk seen for the first
     /// time is only noted, as it stands.
@@ -44,18 +56,23 @@ private:
         MountedImageLocation where;
         MediaFileStamp taken;   ///< the version in the drive
         MediaFileStamp seen;    ///< the version of the last poll
+        int quiet = 0;          ///< polls that found `seen` unchanged
+        int missing = 0;        ///< polls in a row without a file
     };
     std::vector<Entry> entries_;
     Stamp stamp_;
     Own own_;
+    Readable readable_;
 };
 
-/// Put each rebuilt image back in its own drive, then restart the machine:
-/// on the first rebuilt disk its controller can boot, else on drive 1 of that
-/// controller, else through the ROM's own scan. What the guest had written to
+/// Put each rebuilt image back in its own drive, then restart the machine as it
+/// was last started: on the slot booted by hand if any, else on the rebuilt disk
+/// in the highest slot (the ROM's order) that its controller can boot, else on
+/// that controller's drive 1, else through the ROM's own scan. What the guest had written to
 /// the old version goes to a copy beside the image, as for any image changed
-/// under a mount (MediaAutosave.h). False, the machine left as it was, when
-/// an image cannot be mounted: `error` says which and why. UI thread only.
+/// under a mount (MediaAutosave.h). False, with no restart, when an image is
+/// refused: `error` says which and why. All are read before the first is
+/// mounted, so an unfinished one changes no drive. UI thread only.
 bool restartOnRebuiltDisks(EmulationController& controller, Settings& settings,
                            StorageCoordinator& storage,
                            const std::vector<MountedImageLocation>& rebuilt,

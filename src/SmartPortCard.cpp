@@ -493,8 +493,8 @@ bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
 }
 
 // WHEN a drive takes its number. [C] UniDisk 3.5 drive ROM (A2M2053; the
-// da65 disassembly based at $E000 of 2026-12-03, read as text): at the head
-// of its main loop ($E799 JSR $E9A4) the drive clears both IDs ($0B/$0C)
+// da65 disassembly based at $E000 of 2026-12-03, read as text): on the way into its main loop, once
+// per reset ($E799 JSR $E9A4) the drive clears both IDs ($0B/$0C)
 // and counts the mechanisms still to number ($3D); the INIT command
 // ($E947-$E96D) gives the packet's DESTINATION ($55) to the next of them;
 // and the receive routine ($EA4A-$EA5D) takes a packet addressed to $0B or
@@ -882,8 +882,8 @@ uint8_t SmartPortCard::readDataByte()
         // carry-set instead of CLC "success" with a $FF buffer. Without
         // this, ProDOS ONLINE on an empty bay 2 got a garbage volume and
         // PR#5 with no media booted 512 bytes of $FF into $0800 and
-        // jumped into it. (Real driver convention: SEC + $28 "no device
-        // connected", ProDOS 8 TRM.)
+        // jumped into it. (Carry set, then $2F for a drive with no disk, $28 for no drive: [C]
+        // roms/liron.rom $CD99, $CDB4-$CDBE.)
         if (u < kMaxUnits) ioError_[u] = true;
         return 0xFF;
     }
@@ -1543,7 +1543,8 @@ uint8_t SmartPortCard::spExecute()
     // (Apple IIc Technical Reference, Protocol Converter error codes); and
     // the caller's parameter count is checked on unit 0 only, FIRST: $04
     // BADPCNT against the table at $CDE3 (low bits: 3 3 3 1 3 1 1 1 3 3),
-    // before BADUNIT ([C] roms/liron.rom; smartport_liron_parity runs the
+    // before BADUNIT ([C] roms/liron.rom; [B] Apple's listing of the //c's version, IIc Technical
+    // Reference Manual, 1987, pp. 495, 498; smartport_liron_parity runs the
     // real EPROM: READ unit 0 with a count of 2 is $04, not $11). For a drive
     // the firmware passes the count on, and the drive checks it (below).
     if (cmd >= kLironParameterCounts.size()) return fail(0x01);
@@ -1613,7 +1614,8 @@ uint8_t SmartPortCard::spExecute()
                 // [B] Apple IIc Technical Reference Manual (Addison-Wesley, 1987)
                 // p. 130 (page image): "Bit 6 clear = interrupt sent"; the UniDisk
                 // 3.5 "cannot generate interrupts". [B] SmartPort Technical Note
-                // #2 (1993 set, text layer): the same, "bit 6 set". [C] CFFA 2.0 firmware $C95F: $40.
+                // #2 (1993 set, text layer): the same, "bit 6 set". [C] CFFA 2.0 firmware ($C95F;
+                // $C96B in the 6502 image): $40.
                 // [C] Liron ROM $CCA0-$CCAD: $00, a deliberate divergence.
                 spResult_ = { static_cast<uint8_t>(numberedLength()),
                               0x40, 0, 0, 0, 0, 0, 0 };
@@ -1630,8 +1632,9 @@ uint8_t SmartPortCard::spExecute()
                                   : loaded ? u->blockCount() : 0u;
             // General status byte: bit7 block dev, bit6 write allowed,
             // bit5 read allowed, bit4 online, bit3 format allowed,
-            // bit2 write-protected, bit1 interrupting, bit0 open. Format
-            // is the device's capability, set with or without a disk, as
+            // bit2 write-protected, bit1 reserved (0), bit0 open ([B] Apple IIc Technical
+            // Reference, 2nd ed., p. 217). Format is the device's capability, set with or without
+            // a disk, as
             // the bus responder (SmartPortBusDevice) answers it.
             uint8_t g = 0xA8;                          // block, read, format
             if (loaded) {
@@ -1809,6 +1812,7 @@ MediaBayInfo SmartPortCard::bayInfo(int bay) const
         info.hostFolder       = b->hostFolder();
         info.folderSync       = b->folderSync();
         if (!b->divertedFrom().empty()) info.divertedTo = b->path();
+        info.divertedFrom = b->divertedFrom();
     } else if (auto* u35 = dynamic_cast<const SmartPort35Unit*>(u)) {
         const auto p = u35->image().persistence();
         if (u35->image().persistedPath() != u35->image().path())

@@ -371,8 +371,10 @@ void LironCard::onReset()
     //     and the IWM; Apple IIc Technical Reference 2nd ed. (1987) Table
     //     11-33 p. 379 (page image), the same port on a //c: no RESET line.
     // [C] Liron ROM $C9E5 (BMOW disasm.asm @ 31488767) — the bus reset is
-    //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms, then off,
-    //     sent only from the boot / INIT path.
+    //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms ("Hard reset for 80 ms", [B]
+    //     Apple's listing of the //c's version, IIc Technical Reference Manual, 1987, p. 487), then
+    //     off, sent only by the INIT scan $CDED: at boot, on an INIT call, when the screen-hole
+    //     signature is lost ($CC1B), after a send nobody acknowledged ($CA72, $CA7D).
     // [F] So, inferred from B + C: the UniDisk 3.5 keeps its number across
     //     the Apple's RESET. Settled by: Ctrl-Reset on a real //e with a
     //     Liron and two UniDisks.
@@ -737,6 +739,7 @@ MediaBayInfo LironCard::bayInfo(int bay) const
         info.kindLabel         = "ProDOS HDV";
         info.path              = blk.path();
         if (!blk.divertedFrom().empty()) info.divertedTo = blk.path();
+        info.divertedFrom      = blk.divertedFrom();
         info.hostFolder        = blk.hostFolder();
         info.folderSync        = blk.folderSync();
         info.lastError         = blk.lastError();

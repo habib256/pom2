@@ -196,6 +196,7 @@ void EmulationController::coldBoot()
 void EmulationController::coldBootLocked()
 {
     pom2::noteMachineRestart();
+    lastBootSlot_.store(0);
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     mem.clearRam();
     mem.resetSoftSwitches();

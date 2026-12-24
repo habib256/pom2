@@ -630,9 +630,9 @@ void W5100Device::connectSocket(size_t i)
 #else
     Socket& s = sockets_[i];
     if (!s.host) return;
-    // CONNECT is only legal from SOCK_INIT (TCP, freshly opened) — the
-    // real chip ignores it elsewhere. Accepting it on a UDP socket used
-    // to connect() the datagram fd, flip the status to ESTABLISHED and
+    // CONNECT is only legal from SOCK_INIT (TCP, freshly opened): [B] W5100 data sheet v1.2, pp.
+    // 29-30. Accepting it on a UDP socket used to connect() the datagram fd, flip the status to
+    // ESTABLISHED and
     // drop the 8-byte UDP RX header the driver still expects.
     if (s.status != kW5100SnSrInit) return;
 
@@ -1098,8 +1098,8 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         raiseSocketIrq(i, kW5100SnIrRecv);
     } else if (got == 0) {
         // Orderly shutdown by the peer — half-close, not a dead socket.
-        // The real chip parks in SOCK_CLOSE_WAIT: the guest may still
-        // SEND its remaining data (the fd stays open for writing) and
+        // The chip parks in SOCK_CLOSE_WAIT ([B] W5100 data sheet v1.2, pp. 29-30): the guest may
+        // still SEND its remaining data (the fd stays open for writing) and
         // ends the session with DISCON/CLOSE. Jumping straight to CLOSED
         // broke every driver that drains-then-disconnects on SR=$1C.
         setSocketStatus(i, kW5100SnSrCloseWait);

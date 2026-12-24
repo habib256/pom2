@@ -137,9 +137,9 @@
 //     part that makes the page make sense. Scanning every absolute write the
 //     card firmware makes into `$02xx`: it writes `$CnBB`/`$CnBC` fourteen
 //     times each — those are the operand bytes of the host's
-//     `$CnBA: JMP $Cn95` — and `$CnC3`/`$CnC4`/`$CnC6`/`$CnC7` four times
-//     each, which are the address operands of the host's block-move loop
-//     `$CnC2: LDA $FFFF,X / STA $FFFF,X` (shipped with `FF FF` placeholders).
+//     `$CnBA: JMP $Cn95` — and `$CnC3`/`$CnC6` four times and `$CnC4`/`$CnC7` twice each, which are
+//     the address operands of the host's block-move loop `$CnC2: LDA $FFFF,X / STA $FFFF,X`
+//     (shipped with `FF FF` placeholders).
 //     So the card decides where the host jumps and what it copies, by
 //     rewriting the instructions before releasing it.
 //   * **Data slots.** The card writes `$CnEA` (the byte the host then hands

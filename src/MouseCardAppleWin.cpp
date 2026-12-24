@@ -49,7 +49,9 @@ constexpr uint8_t BIT5 = 0x20;
 constexpr uint8_t BIT6 = 0x40;
 constexpr uint8_t BIT7 = 0x80;
 
-// Status bits returned to the firmware in MOUSE_READ / MOUSE_SERV.
+// Status bits returned to the firmware in MOUSE_READ / MOUSE_SERV. [B] Apple IIc Technical
+// Reference, 2nd ed., p. 262, Table 9-5 (page image): bits 7, 6, 5, 3, 2, 1; bits 4 and 0 reserved.
+// [D] AppleWin: those two are the second button.
 constexpr uint8_t STAT_PREV_BUTTON1             = 1 << 0;
 constexpr uint8_t STAT_INT_MOVEMENT             = 1 << 1;
 constexpr uint8_t STAT_INT_BUTTON               = 1 << 2;
@@ -234,7 +236,7 @@ void MouseCardAppleWin::advanceCycles(int cycles)
 
 uint64_t MouseCardAppleWin::vblPeriod() const
 {
-    // The MCU interrupts at 60 Hz unless TIMEDATA asked for 50 (TN Mouse #2:
+    // The MCU interrupts at 60 Hz unless TIMEDATA asked for 50 ([B] TN Mouse #2:
     // "If you fail to call TimeData, InitMouse will use a default interrupt
     // rate of 60 Hz", on a European Apple too). A rate that matches the
     // video standard rides the beam; any other runs off the card's own
@@ -514,7 +516,8 @@ void MouseCardAppleWin::onCommand()
         case 0x00:
             nDataLen = 1;
             // TIMEDATA: the firmware sends $90 | A, and A bit 0 picks the
-            // interrupt rate — 1 = 50 Hz, 0 = 60 Hz (TN Mouse #2).
+            // interrupt rate — 1 = 50 Hz, 0 = 60 Hz ([B] TN Mouse #2; [C] mouse_341-0270-c $C453:
+            // AND #$0F, ORA #$90).
             timeDataPending_ = static_cast<int8_t>(byBuff[0] & 0x01);
             break;
         case 0x04: nDataLen = 3; break;

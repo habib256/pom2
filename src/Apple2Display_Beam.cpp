@@ -443,7 +443,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             break;
         }
         default:
-            // An2 (no video effect on a //e) and Cut (a renderer band edge
+            // An2 (only a dual-bank character ROM reads it; [F] its column, PAGE2's here, not
+            // measured) and Cut (a renderer band edge
             // placed by the video write log's own rule) stay on the base.
             break;
     }

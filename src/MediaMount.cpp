@@ -96,7 +96,7 @@ std::vector<MountedImageLocation> mountedImageLocations(EmulationController& ctr
         if (auto* m = dynamic_cast<MountableMediaCard*>(p)) {
             for (int b = 0; b < m->bayLimit(); ++b) {
                 const MediaBayInfo info = m->bayInfo(b);
-                if (info.loaded && !info.path.empty()) out.push_back({s, b, info.path});
+                if (info.loaded && !info.path.empty()) out.push_back({s, b, info.path, info.divertedFrom});
             }
         }
     }

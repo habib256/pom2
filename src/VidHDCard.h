@@ -42,7 +42,7 @@
 //       .text/.rodata file offset is va − 0x400000, a .data one
 //       va − 0x410000. The $C0xx decoder is a 256-entry halfword jump table
 //       at va 0x4133bc (handler = 0x411ecc + 4 × entry).
-//   [C] KansasFest 2022, "Craft: Mouse Text Explorer" slides — the text
+//   [E] KansasFest 2022, "Craft: Mouse Text Explorer" slides — the text
 //       colour is "single color ... without scanline tricks (same as a
 //       stock Apple IIgs)": with them, more.
 //   [D] AppleWin VidHD.cpp @ d3c98bae; SuperDuperDisplay @ b49a4916.
@@ -290,13 +290,12 @@ public:
     /// (type & $87) are 0 runs a reset routine (dispatch va 0x411974 →
     /// 0x411d00 → bl 0x40a370; once per run of such packets, va
     /// 0x40a370-0x40a388; the same routine runs at start-up, va 0x4114b0).
-    /// It (va 0x40a38c-0x40a47c) clears NEWVIDEO's fields (and with them the
-    /// panel's "Monochrome: DHGR"), $C02B's language, the display switch
+    /// It (va 0x40a38c-0x40a47c) clears NEWVIDEO's fields and $C021's flag (va 0x40a3ec: with them
+    /// both of the panel's "Monochrome" choices), $C02B's language, the display switch
     /// images and $C036's; sets the text to GS[15] on GS[0] (the $C022 image
     /// to $F0, so a panel phosphor is lost), the border to black, sixteen
-    /// palette words to $8000; keeps the $C06E pause, $C021's flag, the
-    /// Video Mode, the scan-lines and the 50/60 Hz bit. A paused card
-    /// ignores it (va 0x411960). [B] VidHD Manual 1.2, Firmware History,
+    /// palette words to $8000; keeps the $C06E pause, the Video Mode, the scan-lines and the 50/60
+    /// Hz bit. A paused card ignores it (va 0x411960). [B] VidHD Manual 1.2, Firmware History,
     /// 1.15 item 4: "Fixed a bug which caused Ctrl-Reset on PAL machines to
     /// incorrectly switch VidHD to 60 Hz mode" — the card does act on
     /// Ctrl-Reset, and keeps the rate, as the routine does.

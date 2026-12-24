@@ -739,11 +739,12 @@ and a rolling rate while the panel is visible.
 ### The chatter of the drive
 
 Open **Devices → Drives** for a vertical stack of your configured
-drives. Slot cards appear from slot 7 down to slot 1,
-with each card's drives in numerical order. This matches the //e's slot scan;
-the //c normally tries its internal 5.25-inch drive, then SmartPort, without
-automatically trying the external 5.25-inch drive. The //c+ keeps its internal and
-external 3.5-inch mechanisms at the top. Click an empty drive picture to choose
+drives. The 5.25-inch drives come first, then the other cards from slot 7 down
+to slot 1, each card's drives in numerical order. On a //c+ the internal and
+external 3.5-inch mechanisms follow the 5.25-inch drives. This is not the boot
+order: the //e scans its slots from 7 down, and the //c normally tries its
+internal 5.25-inch drive, then SmartPort, without automatically trying the
+external 5.25-inch drive. Click an empty drive picture to choose
 an image, or drop a file onto it from your computer on desktop or in the
 browser canvas. Disk Library drag-and-drop works inside the application. POM2 inserts it into that drive
 without restarting your game. Eject a mounted disk before inserting another.
@@ -1067,8 +1068,11 @@ controls.
 
 For a mapped gamepad, B/Circle drives game-port button 0 and A/Cross drives
 button 1; PB2 stays released. The D-pad sends Apple II arrow keys, X/Square
-sends Space and Y/Triangle sends Return. Raw joysticks instead use buttons
-0/1/2 as the three game-port buttons. In the browser a pad the
+sends Space and Y/Triangle sends Return. Raw joysticks instead use buttons 0/1/2
+as the three game-port buttons. **Machine → Controller has a third button
+($C063)** (not on a //c; off by default) wires the third one as Apple documents:
+$C063 reads 0 at rest and 1 pressed. Off, a press pulls a floating $C063 to 0.
+In the browser a pad the
 browser reports with its standard mapping works the same way; any other pad is raw. Choosing **(no physical controller)**
 in the Joystick panel disables automatic binding until you choose a device
 again; keyboard and mouse paddle options remain independent.
@@ -1810,18 +1814,24 @@ POM2 --watch-disks demo.dsk
 ```
 
 Each time your assembler rewrites `demo.dsk`, POM2 puts the new version in the
-same drive and restarts on it, less than a second after the file is complete.
+same drive and restarts, about a second after the last change to the file.
 Breakpoints, the Watch list and the machine's settings stay; tick *Reload
 changed files* in the Debugger's Symbols tab to have the labels follow too. The menu choice is remembered;
 `--watch-disks` is for that run only.
 
 - Every drive is watched, not only the first one. A disk rebuilt in drive 2 goes
-  back in drive 2 and the machine restarts from drive 1. When one build writes
-  two disks, there is one restart.
+  back in drive 2. When one build writes two disks, or writes one in several
+  steps, there is one restart.
+- The machine restarts from the slot you last booted by hand. After a power-on
+  that found its disk by itself, it starts from the rebuilt disk if it can boot.
 - An incomplete image is refused with a message and the old disk stays in the
   drive. The next build is taken as usual.
 - What the program had written to the old version is not lost and never lands in
   your build: POM2 saves it beside the image, as `demo.guest-<date-time>.dsk`.
+- POM2 looks at the file's date and size: a copy tool that restores the old date
+  hides the new version.
+- After `--session-load`, a drive that holds the session's own copy of a disk is
+  not watched. Add `--session-reopen-disks` or `--mount`.
 - A disk opened from an archive or a web address is a copy POM2 made; rebuilding
   the original is not seen.
 

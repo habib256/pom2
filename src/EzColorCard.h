@@ -35,9 +35,9 @@
 // card, asked for the schematic's (CARDS-016). The NMI is the bus's /NMI
 // line (SlotPeripheral::assertNmi): edge-triggered, wire-OR'd.
 //
-// A guest handler on NMI gets nothing saved: [C] every ROM POM2 runs vectors
-// $FFFA straight to $03FB. The IRQ path differs by machine — the ][ / ][+
-// Monitor stores A at $45 first ($FA40: STA $45 … JMP ($03FE)); the
+// A guest handler on NMI gets nothing saved: [C] every slotted machine's ROM vectors $FFFA straight
+// to $03FB. The IRQ path differs by machine — the ][ / ][+
+// Monitor stores A at $45 first ($FA40, $FA86 in the 1977 ROM: STA $45 … JMP ($03FE)); the
 // enhanced //e pushes A, X, Y and the memory state and takes the handler's
 // RTI back into the ROM ($C3FA → $C400 … $FC74: JMP ($03FE)). So a handler
 // shared by both vectors starts at $03FB with STA $45 (pom2games' note).

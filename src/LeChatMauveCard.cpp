@@ -563,7 +563,7 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // to the right in HRBW; POM2 draws no shift. Settled by: the
         // board's wiring after F0, or an owner's capture of HRBW.
         // AN3 off with 80COL off: [C] Purplesoft's `& GR 9` runs CP280
-        // exactly so (its 80COL table at $E317-$E32A turns 80COL on for
+        // exactly so (its 80COL code at $E317-$E32B turns 80COL on for
         // modes 6, 7, 8, 10 and leaves it for 9 — off after `& TEXT 1`; [B]
         // p. 118: CP280 has Note 2 only, no 80COL requirement — the Eve IS
         // the aux memory and has the attribute byte whatever 80COL says).

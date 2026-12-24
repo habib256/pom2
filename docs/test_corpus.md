@@ -364,8 +364,8 @@ mechanics, from the physics to the POM2 C++:
 3. **Algorithm.** The program writes a marker pattern (e.g. an isolated `$FF`)
    into a corner of video RAM, then tight-loops reading the floating bus. As
    soon as it reads `$FF` back, it knows the **exact beam position** at that
-   cycle → "locked" sync. VBL is detected because the scanner stops reading
-   structured video RAM.
+   cycle → "locked" sync. VBL is found by counting cycles from that position:
+   the scanner goes on reading video RAM during VBL.
 4. **Emulator trap.** If the duration of `ExecuteCycle()` isn't exact (forgotten
    penalty cycle of a page-crossing `BCC`/`BCS`, etc.), the CPU drifts against
    the scanner and the lock slips after a few scanlines → glitches/crash. The

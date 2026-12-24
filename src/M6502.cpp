@@ -1347,10 +1347,10 @@ void M6502::TRB(void)
 // Templated on the bit index N (0..7). Each generates a distinct
 // member-function instantiation that the dispatch table can target.
 
-// Rockwell zp-bit ops are 5-cycle on real silicon. MAME
-// `ow65c02.lst` rmb_bzp / smb_bzp / bbr_zpb / bbs_zpb all charge 5;
-// BBR/BBS-taken adds +1, +1 more on page cross. Each bus access is issued
-// while `cycles` equals its bus cycle (the opcode fetch is cycle 0), in
+// [A] hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: RMB/SMB 5 cycles, one
+// write, in the last; BBR/BBS 5, 6 when taken. [D] MAME `ow65c02.lst`: +1 more on a page cross,
+// which the capture does not show. Each bus access is issued while `cycles` equals its bus cycle
+// (the opcode fetch is cycle 0), in
 // MAME's order: zp operand, zp read, a second (dummy) zp read, then the
 // write — or, for BBR/BBS, the branch offset AFTER the two zp reads.
 
@@ -1549,9 +1549,9 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0xF2] = kil; // SBC (zp)
 
     // Reserved $x2 column on NMOS = also KIL (halt). The CMOS table
-    // remapped these to 2-byte NOP (the 65C02 reserved them as future
-    // expansion; behaviour observed on real silicon = fetch operand,
-    // discard). For NMOS we restore the documented halt semantics.
+    // remapped these to 2-byte NOP (the 65C02 reserved them as future expansion; [A]
+    // hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: $02, $22 and $42 take 2
+    // cycles and read 2 bytes). For NMOS we restore the documented halt semantics.
     // Klaus's 6502 functional test doesn't exercise these (skip_nop
     // skips them when the CPU == 6502), but tightly-cracked NMOS-only
     // software occasionally embeds $02/$22/$42/$62 to trip 65C02-port
@@ -2260,9 +2260,10 @@ void M6502::step(void)
     }
 
     // ── The entry's 7 bus cycles are published BEFORE the handler runs ───
-    // A 6502 spends those 7 cycles on the bus (push PCH/PCL/P + the two
-    // vector fetches) before the handler's first opcode fetch, so by the time
-    // that instruction executes the peripherals have already seen them. POM2
+    // A 6502 spends those 7 cycles on the bus (push PCH/PCL/P + the two vector fetches; [A]
+    // hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: all 9228 entries) before
+    // the handler's first opcode fetch, so by the time that instruction executes the peripherals
+    // have already seen them. POM2
     // used to fold them into the single epilogue advance, which left every
     // lazily-synced clock 7 cycles behind the bus for the whole of handler[0]:
     // MockingboardCard/PhasorCard `syncToCpuCycle` (a free-running T1 read at

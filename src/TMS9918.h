@@ -43,7 +43,8 @@ public:
     static constexpr int kScreenHeight = 192;
     static constexpr int kVramSize     = 0x4000; // 16 KB
 
-    // TMS9918 NTSC visible region with R7-coloured borders. The active
+    // POM2's display frame, not the chip's: [B] TI Data Manual (Nov 1982) p. 3-8, Table 3-3 gives
+    // borders of 13 / 15 / 27 / 24 pixels (284×243). The active
     // 256×192 image sits centred inside a 288×216 frame (12-line top/bottom,
     // 16-px left/right border bands — half of openMSX's 24/32 overscan to
     // give the active image more prominence in the Hardware → Graphic Card

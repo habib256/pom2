@@ -33,7 +33,7 @@
 //     pin 7 "64KHZ". [B] TI CD4020B data sheet SCHS030D (rev. Dec. 2003)
 //     p. 1, terminal assignments, read on the page image: pin 3 = Q14, pin
 //     7 = Q4, pin 10 = the input (counting on its falling edge), pin 11 =
-//     RESET. So the tick is phase 1 / 16384: 62.42 Hz on an NTSC machine,
+//     RESET. So the tick is phase 1 / 16384: 62.29 Hz on an NTSC machine (62.42 of POM2's seconds),
 //     61.99 Hz on a PAL one. Q14 clocks U27 (74LS74, pins 8-13), D tied to
 //     ground, /CLR to VH: a tick sets the request (Q low), and only /INTAK
 //     clears it, on /PR — U28 (74LS32) ORs /M1 and /IORQ, the interrupt
@@ -100,7 +100,7 @@
 //    Z80, nor is $7000-$7FFF with the window ending at $E000 (ALS keeps its 6502 RWTS at $8800).
 //  - **Real-time clock**: [B] phase 1 / 16384 (above), RST 30 in IM 0. The
 //    BIOS handler at $FB94 counts 60 ticks to the second [C], so CP/M
-//    Plus's clock GAINS about 4 % (62.42 / 60) on a real card, and here: the
+//    Plus's clock GAINS about 4 % (62.29 / 60) on a real card, and here: the
 //    silicon is the reference (until 2026-12-04 this was a 60 Hz tick, the
 //    rate the BIOS counts, so the clock kept true time). The request is
 //    cleared by the acknowledge cycle (z80IntAck), whatever the interrupt

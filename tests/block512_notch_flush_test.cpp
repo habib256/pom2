@@ -388,6 +388,7 @@ int main()
         writeRaw(p, 40, 0x55);   // replaced by something else entirely
         std::vector<uint8_t> blk(kBlk, 0xE1);
         check(b.writeBlock(1, blk.data()) && b.saveDirty(), "the save diverts");
+        check(b.lastError().empty(), "a save that worked leaves no refusal behind");
         const fs::path copy = b.path();
         check(copy.extension() == ".hdv" && fs::file_size(copy) == 8 * kBlk && firstByteOfBlock(copy, 1) == 0xE1,
               "to a bare .hdv volume");

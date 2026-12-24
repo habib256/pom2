@@ -39,10 +39,10 @@ inline constexpr int POM2_MAX_CYCLES_PER_FRAME = 2'000'000;
 // ── The IWM's own clock ─────────────────────────────────────────────────
 //
 // The Integrated Wozniak Machine does not run on the CPU clock. On a //c /
-// //c+ it is wired to A2BUS_7M — 14.31818 MHz / 2 = 7.159 MHz — which is
-// EXACTLY seven times the 6502's 14.31818/14. That factor of seven is why
-// MAME's window constants (28 / 14 / 36 / 18 ticks) can be used verbatim
-// once POM2 counts in the same unit.
+// //c+ it is wired to 7M, 14.31818 MHz / 2 = 7.159 MHz ([B] Apple IIc Technical Reference, 2nd ed.,
+// p. 326, pin 24): seven ticks per CPU cycle, eight in the long cycle that ends each video line (p.
+// 375), so 456 a line. POM2 counts seven everywhere, 0.22 % low, on the drive's side as well.
+// MAME's window constants (28 / 14 / 36 / 18 ticks) are in the same unit.
 //
 // It matters because of the 3.5" Sony drive, and only there. A 5.25" bit
 // cell is 4 µs ≈ 4 CPU cycles, so a state machine clocked in whole CPU

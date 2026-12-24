@@ -63,6 +63,9 @@ struct MountedImageLocation {
     int slot;
     int bay;
     std::string path;
+    /// The image the user mounted, when `path` is the copy its saves moved to.
+    std::string divertedFrom = {};
+    const std::string& image() const { return divertedFrom.empty() ? path : divertedFrom; }
 };
 std::vector<MountedImageLocation> mountedImageLocations(EmulationController& ctrl);
 

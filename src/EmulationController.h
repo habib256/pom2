@@ -515,6 +515,9 @@ public:
     /// report "booted <image>" to the user MUST honour it — the drop / CLI /
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
+    /// The slot the last bootFromSlot() launched, 0 since a cold boot: how the
+    /// user started the machine, to restart it the same way.
+    int lastBootSlot() const { return lastBootSlot_.load(); }
     /// Run the machine after a boot the caller made itself (coldBoot): the
     /// start bootFromSlot gives its own, which a MachineHold or a rebuild in
     /// progress defers. A bare setMode(Running) ignores holds by design.
@@ -1187,6 +1190,7 @@ private:
     bool workerThreadStarted();
     static constexpr uint64_t kNoScrubCycle = UINT64_MAX;
     std::atomic<uint64_t> scrubCycle_{kNoScrubCycle};
+    std::atomic<int>      lastBootSlot_{0};
     // setMode queues a cut without taking stateMtx. A cycle stamp stays
     // valid if a cap change evicts frames and shifts their indices.
     std::atomic<uint64_t> rewindCutCycle_{kNoScrubCycle};

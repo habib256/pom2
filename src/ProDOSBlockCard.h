@@ -118,6 +118,7 @@ public:
             info.persistenceState = backing->persistenceState();
             info.persistenceError = backing->persistenceError();
             info.mountId          = backing->mountId();
+            info.divertedFrom     = backing->divertedFrom();
             info.hostFolder       = backing->hostFolder();
             info.folderSync       = backing->folderSync();
         }

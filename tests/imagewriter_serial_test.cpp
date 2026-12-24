@@ -261,7 +261,7 @@ double linesFed(const std::vector<uint8_t>& stream, ImageWriter::AutoFeed mode,
         auto st = controller.lockState();
         if (grappler) {
             auto g = std::make_unique<GrapplerCard>(1);
-            g->setMsbSoftwareControl(false);              // S1:1 open: bit 7 dropped
+            g->setMsbSoftwareControl(false);              // S1:1 ON: bit 7 dropped
             st.memory().slotBus().plug(1, std::move(g));
         } else {
             auto ssc = std::make_unique<SuperSerialCard>(1);

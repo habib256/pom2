@@ -125,7 +125,7 @@
 //     RESET to U9, U15 and U24 only, and POM2, as MAME, keeps control 2.
 //     Settled by the PAL equations or a card.
 //     [C] Software never meets the bit-6 account: Ctrl-W in both firmware
-//     images (+$E09) keeps bits 0-2 of the first digit and puts two bits of
+//     images (+$E0A) keeps bits 0-2 of the first digit and puts two bits of
 //     the second in 4-5; bit 6 is never written, and bit 2 serves both kinds
 //     of character, as § Y.8 says. [B] Videx UltraTerm Quick Reference Guide,
 //     1983 (page image): bit 0 highlight, bit 1 inverse, bit 2 alternate set.

@@ -34,6 +34,7 @@
 // SlotPeripheral interface directly. Mirrors the structure of
 // `clock_card_smoke_test.cpp`.
 
+#include "ResourcePaths.h"
 #include "Mockingboard.h"
 #include "Sc01a.h"
 
@@ -827,8 +828,10 @@ void testSoundIOwnClock()
 // duration in ms of phones $00-$3F. The largest gap measured is 6.0 ms (AW).
 void testSc01aDurationTable()
 {
-    const char* rom = std::getenv("POM2_TEST_SC01A");
-    if (!rom) { std::printf("  SC-01A duration table: skipped, POM2_TEST_SC01A not set\n"); return; }
+    const char* env = std::getenv("POM2_TEST_SC01A");
+    const std::string found = env ? env : pom2::findResource("roms/sc01a.bin");
+    if (found.empty()) { std::printf("  SC-01A duration table: skipped, no roms/sc01a.bin\n"); return; }
+    const char* rom = found.c_str();
     static constexpr int kMs[64] = {
          59, 71,121, 47, 47, 71,103, 90, 71, 55, 80,121,103, 80, 71, 71,
          71,121, 71,146,121,146,103,185,103, 80, 47, 71, 71,103, 55, 90,

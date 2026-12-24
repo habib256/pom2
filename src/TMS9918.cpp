@@ -173,7 +173,7 @@ void TMS9918::reset()
     regs.fill(0);
     regs[7] = 0x0F;
     snapshotDirty = true;
-    framebuffer.fill(kPalette[15]);            // start with all-white screen (matches Replica-1 silicon)
+    framebuffer.fill(kPalette[15]);            // start with all-white screen ([E] as a Replica-1)
 }
 
 void TMS9918::resetPin()
@@ -1498,10 +1498,10 @@ void TMS9918::renderText(uint32_t* pixels, const Snapshot& s, uint32_t backdrop)
     uint8_t fgIdx = (s.regs[7] >> 4) & 0x0F;
     uint32_t fg = (fgIdx == 0) ? backdrop : kPalette[fgIdx];
 
-    // Text mode: 240 pixels wide with an ASYMMETRIC border — 6-px left, 10-px
-    // right — matching the TMS9918A datasheet and the live renderTextLineRaw
-    // path (see the comment at the top of that helper). A symmetric 8/8 border
-    // here would shift the text two pixels right of what the card displays.
+    // Text mode: 240 pixels wide with an ASYMMETRIC border, 6 px left and 10
+    // right ([B] TI Data Manual, Nov 1982, p. 3-8, Table 3-3: 19 / 25 against
+    // 13 / 15), as in renderTextLineRaw. A symmetric 8/8 border would shift
+    // the text two pixels right of what the card displays.
     for (int row = 0; row < 24; row++) {
         for (int col = 0; col < 40; col++) {
             uint8_t name = s.vram[(nameBase + row * 40 + col) & mask];

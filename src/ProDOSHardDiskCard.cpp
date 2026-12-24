@@ -210,6 +210,7 @@ pom2::MediaBayInfo ProDOSHardDiskCard::bayInfo(int bay) const
     // Already the copy when diverted; said so for the DAN ][, whose bays this
     // reports and whose keys follow `divertedTo` (StorageCoordinator).
     if (!b.divertedFrom().empty()) info.divertedTo = b.path();
+    info.divertedFrom      = b.divertedFrom();
     info.hostFolder        = b.hostFolder();
     info.folderSync        = b.folderSync();
     info.lastError         = b.lastError();

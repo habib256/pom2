@@ -141,8 +141,8 @@ constexpr uint16_t kReal34[96] = {
 // LGPL-3.0, copied by a script like the tables above); [C] Vortex Tracker II
 // trfuncs.pas:566-575 @ 5be961f6 has the same 96 values (a witness only:
 // that repository carries no licence). [F] VT's comment above the table reads
-// "//3041280 //1520640 MHz", which suggests it was tuned for a chip at
-// 1.52064 MHz; what clock a table-4 tune assumes is not settled. Settled by: a
+// "//3041280 //1520640 MHz", and the values agree: 1520640 / (16 × 1728) = 55.000 Hz, an exact A.
+// What clock a table-4 tune assumes is not settled. Settled by: a
 // .vt2 text module using table 4, with its ChipFreq= line.
 constexpr uint16_t kNatural[96] = {
     2880, 2700, 2560, 2400, 2304, 2160, 2025, 1920, 1800, 1728, 1620, 1536,

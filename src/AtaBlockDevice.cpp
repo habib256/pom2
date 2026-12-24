@@ -219,7 +219,7 @@ void AtaBlockDevice::failPastEnd()
 {
     // The transfer ends at the first sector the medium has not. Those before
     // it are done, and the taskfile, which nextSector has stepped, names it:
-    // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.13-14 and Write Sector(s)
+    // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.11, 5.1.13-14 and Write Sector(s)
     // (text layer): "the read terminates at the sector where the error
     // occurred. The Command Block registers contain the cylinder, head and
     // sector number of the sector where the error occurred"; for a write "of

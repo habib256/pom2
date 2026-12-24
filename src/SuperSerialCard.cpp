@@ -76,8 +76,9 @@ constexpr double kSscXtalHz = 1843200.0;
 
 // Command bits 3-2. [B] Rockwell R6551, Controller Products Databook 1987
 // p. 2-116 (page image), TIC: 00 RTS high, transmitter disabled; 01 RTS low,
-// transmit interrupt enabled; 10 RTS low, disabled; 11 RTS low, disabled,
-// break. (Jan 1981 sheet p. 2: 10 "Enabled"; not followed.) [D] MAME
+// transmit interrupt enabled; 10 RTS low, disabled ([B] so says Synertek for the SY6551, 1983 Data
+// Book p. 3-183, page image); 11 RTS low, disabled, break. (Jan 1981 sheet p. 2: 10 "Enabled"; not
+// followed.) [D] MAME
 // `mos6551.cpp:57-64 @ mame0289`: the same. POM2 uses the interrupt column only:
 // TDRE reads 1 while the host ring has room (0 behind an inactive CTS or a
 // ring a paced peer filled), the write that empties TDR raises it, arming it
@@ -981,7 +982,7 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // (1987 p. 1-59, page image); [B] NMOS Rockwell R6551 (1987 databook
     // p. 2-114, page image): any change, no exception named; [B] Apple IIc TRM
     // App. E pp. 338-345 (OCR), $0F, IRD set; [C] //c ROM 0, LDA #$0F / TSB
-    // $C09A (bank 1 $C5B5, $CE2B); [D] MAME mos6551.cpp:534-555 @ mame0289;
+    // $C09A (bank 1 $C5BA, $CE30); [D] MAME mos6551.cpp:534-555 @ mame0289;
     // [D] CMD's SwiftLink notes: "will always generate an interrupt".
     // So (owner, 2026-12-23) a //c's port follows DTR alone. The slot card
     // keeps the masked rule, NOT its chip's: POM2 ships SW2-6 ON (Apple's SSC
@@ -1621,7 +1622,7 @@ void SuperSerialCard::buildRom()
 
     // $Cn00 is BOTH hooks: the Monitor's PR#n stores $Cn00 in CSW and its
     // IN#n stores $Cn00 in KSW, so the $Cn08 entry above is never what IN#n
-    // reaches. The decision is the real firmware's (341-0065-A, $C245-$C25C
+    // reaches. The decision is the real firmware's ([C] 341-0065-A, $C245-$C25C
     // with the card in slot 2):
     //   CSWH == $Cn and CSW not yet bound → bind CSW, output;
     //   else KSWH == $Cn                  → input;

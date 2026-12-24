@@ -329,6 +329,8 @@ void checkPreviewFormats(const std::string& dir)
     require(excluded.rgba.empty() && excluded.animation.empty(), "Brooks outside standard SHR");
     Bytes damaged{4, 0, 10, 0, 'A'};
     require(native(9, 0, damaged).text.empty(), "Truncated Business BASIC");
+    // A stored length of 0 may come without the end marker.
+    require(!native(9, 0, Bytes{0, 0, 5, 10, 0, 'A', 0}).text.empty(), "Business BASIC without its end marker");
     auto utf = previewBytesAs({'c', 'a', 'f', 0xc3, 0xa9}, PreviewInterpretation::Utf8, 0);
     require(utf.text == "caf\xc3\xa9", "UTF-8");
     const Bytes emoji{0xf0, 0x9f, 0x98, 0x80};

@@ -68,8 +68,8 @@
 // ─── RamFactor ───────────────────────────────────────────────────────────
 //
 // The Applied Engineering RamFactor is the SAME register model in MAME (the
-// `a2bus_ramfactor_device` subclass): 8 MB mask, no forced high nibble on
-// $C0n2, and an 8 KB bank-switched ROM selected by $C0nF bit 0. Software
+// `a2bus_ramfactor_device` subclass): 8 MB mask, no forced high nibble (the manual, p. 45, has one
+// up to 1 MB) on $C0n2, and an 8 KB bank-switched ROM selected by $C0nF bit 0. Software
 // written for the Slinky (ProDOS, AppleWorks' RAM-disk support) therefore
 // runs on either. POM2 models only the Apple card: no RamFactor ROM is
 // shipped.

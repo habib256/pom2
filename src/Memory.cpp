@@ -424,8 +424,8 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
         // this way: [B] Apple schematic 050-0054-A (A2E EURO, 1982, page
         // image), sheets 2-3: ALTCHR comes from J19 "LANGUAGE SWITCH" to the
         // keyboard ROM's A10 and the video ROM's pin 2 (A12), pulled down by
-        // R3 1k; AN2 goes only to the game socket. Sather, UTAIIe pp. 7-15
-        // and 8-20, says the same (OCR text); [D] MAME apple2e.cpp
+        // R3 1k; AN2 goes only to the game socket. Sather, UTAIIe pp. 7-14 and 8-19, says the same
+        // (page images); [D] MAME apple2e.cpp
         // @ 048fffe1 reads a `kbd_lang_select` configuration switch. AN2 on
         // A12 ($C05C/$C05D) is POM2's model for a custom 8 KB part, and it
         // is what lets a demo switch its whole font mid-run (French Touch
@@ -730,8 +730,9 @@ void Memory::resetSoftSwitches(bool warm)
     // AN3 off after RESET'; DEV § Soft switches). AN3 low with DHGR off is a pair no
     // switch makes, but it lives a few instructions only: [C] every //e and //c RESET
     // handler throws $C05F (AN3 high, DHIRES off) — enhanced //e $C2B0 via $FA62's
-    // GOTOCX, unenhanced $C234, //c and //c+ $FA75 — the rising edge that clocks Le
-    // Chat Mauve's latch once with 80COL off (LeChatMauveCard::onReset).
+    // GOTOCX, unenhanced $C234, //c and //c+ $FA75 (ROM 255: $FA78; [B] Apple's listing, IIc
+    // Technical Reference Manual, 1987, p. 436: "AN3 = TTL HI") — the rising edge that clocks
+    // Le Chat Mauve's latch once with 80COL off (LeChatMauveCard::onReset).
     if (warm) { display.textMode = kept.textMode; display.mixedMode = kept.mixedMode; }
     // A reset wipes the beam-racing timeline: drop the logged events (stale
     // ones would paint ghost segments) and resync the frame-start snapshots.
@@ -804,9 +805,8 @@ void Memory::resetSoftSwitches(bool warm)
     // a ][ / ][+'s 74LS259 is not cleared by RESET, and its warm path
     // (resetSoftSwitchesWarm) keeps them. AN3 lives in `display` and was already
     // cleared by the `display = DisplayState{}` above; these three were not,
-    // and AN2 is not decorative: on an 8 KB international character
-    // generator it is wired to the ROM's A12, so a stale AN2 left a
-    // freshly-reset machine rendering the second 4 KB font
+    // and AN2 is not decorative: on a custom 8 KB character generator POM2 wires it to the ROM's
+    // A12, so a stale AN2 left a freshly-reset machine rendering the second 4 KB font
     // (`charRomBankOffset`). Same reason they are in the snapshot trailer.
     an1 = false;   // (AN0 and AN2 are in `display`, cleared above)
     // reset_w keeps the latch, so the //c Plus ROM sees Esc held through
@@ -1522,8 +1522,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // 1 while double hi-res is OFF (AN3 high). The manual's tables print
         // RdIOUDis "(1 = off)" (every edition) and RdDHiRes "(1 = on)"
         // (before 1989): ERRATA — do not "fix" POM2 from them.
-        // [C] //c ROM: the self-test (ROM 0 and //c Plus, bank 1 $C4EF-$C53E,
-        // tables $C82F-$C865) expects these senses, and bank 0 $F3CB (`LDA
+        // [C] //c ROM: the self-test (bank 1: ROM 0 $C4EF-$C53E, //c Plus $C4DF-$C52E,
+        // tables $C82F-$C865) expects these senses ([B] Apple's listing, IIc Technical Reference
+        // Manual, 1987, pp. 452 and 457, page images), and bank 0 $F3CB (`LDA
         // $C079 / EOR #$80`) reads DHIRES on as bit 7 clear.
         // [B] IIc Tech. Ref. (© 1984, 1986) Table B-6 p. 318 "Reserved if
         // IOUDis on ($C07E bit 7=1)" agrees; the 1989 Second Edition prints
@@ -1970,8 +1971,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     if (addr >= 0xC0B0 && addr <= 0xC0BF && !chatMauveBlockedBySlot3())
         slots.broadcastVideoSwitch(addr);
     // //c-class: the two 6551 ACIAs ($C098-$C09F printer port, $C0A8-$C0AF
-    // modem port) are soldered to the motherboard, not cards — MAME's
-    // apple2c config instantiates both unconditionally. When the slot-1/2
+    // modem port) are soldered to the motherboard, not cards ([B] Apple IIc Technical Reference,
+    // 2nd ed., ch. 11) — MAME's apple2c config instantiates both unconditionally. When the slot-1/2
     // SSC that models them is missing (a hand-built bench, a profile whose
     // card failed to plug) the read must still come from an ACIA, never the
     // floating bus: the //c ROM polls both status registers on EVERY IRQ,
@@ -2014,7 +2015,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
                 if (!(iieMemMode & MF_INTCXROM)) slots.deactivateExpansion();   // see memWrite's $CFFF
             }
             // INTC8ROM latches on ANY $C3xx access while SLOTC3ROM=off —
-            // INTCXROM state does not gate it (UTAIIe 5-28; MAME
+            // INTCXROM state does not gate it ([B] UTAIIe 5-28; [D] MAME
             // `apple2e.cpp` `c300_int_r`: the $C300 page of the
             // INTCXROM-on view still runs c300_int_r, whose only
             // condition is `!m_slotc3rom`). Missing this: read $C3xx
@@ -2307,7 +2308,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         }
         // INTC8ROM latches on ANY $C3xx ACCESS while SLOTC3ROM=off, and the
         // write half of that access has to latch it too: the flip-flop is
-        // clocked by the address decode, not by R/W (UTAIIe 5-28; the read
+        // clocked by the address decode, not by R/W ([B] UTAIIe 5-28; the read
         // side says the same and does it). This branch used to return
         // before reaching the $C3xx case below, so `STA $C3xx` with INTCXROM
         // on left INTC8ROM clear — and a later CLRCXROM + JMP into

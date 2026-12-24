@@ -208,7 +208,7 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // instantly, so the ACK latch is re-set on the spot.
     if (!(low4 & 0x03)) {
         {
-            // MAME `data_latched` (grappler.cpp:795-808 @ mame0289): S1:1 open drops
+            // MAME `data_latched` (grappler.cpp:795-808 @ mame0289): S1:1 ON drops
             // bit 7 at the latch.
             const uint8_t latched = dipMsb_ ? v : static_cast<uint8_t>(v & 0x7F);
             if (printerAccepts()) {

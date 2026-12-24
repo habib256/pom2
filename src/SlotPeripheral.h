@@ -25,8 +25,8 @@
 //   $C(N)XX          256-byte slot ROM (slots 1-7 only — slot 0 has no
 //                    slot ROM space; $C000-$C0FF is the I/O page).
 //   $C800-$CFFF      2 KB expansion ROM, shared between all slots —
-//                    one slot active at a time, switched by the SlotBus
-//                    based on which slot's ROM was last touched.
+//                    one slot at a time: the first card with takesC800() whose $CnXX is touched
+//                    keeps it until it releases it.
 //
 // All callbacks are invoked from the CPU thread under EmulationController's
 // stateMutex; cards don't need to lock state for those. Lifecycle hooks
@@ -96,8 +96,8 @@ public:
 
     /// $C0(8+N)X — 16-byte device-select range. `low4` is the low nibble
     /// of the address (0..15). Reads and writes are dispatched separately
-    /// so a card can implement asymmetric semantics (e.g. Disk II's $C0nE
-    /// is "read mode" on read, "set Q6" on write — both legal accesses).
+    /// so a card can implement asymmetric semantics (e.g. a 6551's data register: a read takes the
+    /// received byte, a write sends one).
     /// A card that decodes no read here drives nothing: the floating bus,
     /// as MAME's base `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`)
     /// and an empty slot. It used to be a hard $FF (bug hunt 2026-11-01);

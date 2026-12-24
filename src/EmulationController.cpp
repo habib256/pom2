@@ -859,6 +859,7 @@ bool EmulationController::bootFromSlot(int slot)
     std::lock_guard<std::mutex> lk(stateMtx);
     endInputJournalLocked("the machine was booted from a slot");
     pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
+    lastBootSlot_.store(0);
     // Explicit GUI/CLI boot — arm the //c-class on-board SmartPort so its
     // $C500 firmware stub becomes visible for the signature check + boot
     // below (every reset/cold-boot disarms it again). See Memory::
@@ -915,6 +916,7 @@ bool EmulationController::bootFromSlot(int slot)
             "SmartPort bus — booting through the ROM's reset scan");
         mem.setIicSmartPortArmed(false);
         processor.hardReset();
+        lastBootSlot_.store(slot);
         runAfterBoot();
         return true;
     }
@@ -966,6 +968,7 @@ bool EmulationController::bootFromSlot(int slot)
     if (debugger_) { debugger_->setOwnWrites(false); debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
     processor.setProgramCounter(cnxx);
+    lastBootSlot_.store(slot);
     runAfterBoot();
     pom2::log().info("Emul",
         "Boot via slot " + std::to_string(slot) + " ROM ($C" +

@@ -63,6 +63,8 @@ struct MediaBayInfo
     /// both name the copy. `path` stays what the panels show; a remount and
     /// the notch read `remountPath()`, the guest's disk.
     std::string divertedTo;
+    /// A block image moved to its copy: the image the user mounted, else "".
+    std::string divertedFrom;
     /// The file a remount must open — a slot rebuild, a machine switch, the
     /// next launch, a session's reopen. Remounting `path` there put the other
     /// program's file back in the drive and the guest's next saves into it.

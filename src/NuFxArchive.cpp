@@ -319,7 +319,8 @@ bool expandLzw(int format, const uint8_t* data, std::size_t size, std::size_t un
         error = "LZW/1 data fails its CRC";
         return false;
     }
-    // ShrinkIt may leave one stray byte after the last chunk ([D] NufxLib).
+    // ShrinkIt may leave a stray byte or more after the last chunk ([D] NufxLib; NuFX Addendum,
+    // "Extra data in compressed threads").
     return true;
 }
 
@@ -390,6 +391,10 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             return false;
         }
 
+        // [D] NuFX Addendum (A. McFadden, 2025, unofficial): "Applications must
+        //     use the first filename thread"; of two forks of a kind, the first.
+        bool haveName = false, haveData = false, haveResource = false;
+        std::string directoryName;
         std::size_t data = headerEnd;
         for (uint32_t t = 0; t < threads; ++t) {
             const uint8_t* h = b + threadsAt + t * kThreadHeaderBytes;
@@ -401,6 +406,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             data += compEof;
 
             if (cls == kClassFilename) {
+                if (haveName) continue;
+                haveName = true;
                 // The header's own name is capped (kMaxFilename); the thread's
                 // was taken whole, and the directories its slashes imply cost
                 // memory quadratic in its depth: a 32 KB archive took 834 MB.
@@ -409,9 +416,20 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 name.assign(reinterpret_cast<const char*>(payload), nameBytes);
                 continue;
             }
-            if (cls == kClassControl && kind == 0) { rec.isDirectory = true; continue; }
+            if (cls == kClassControl && kind == 0) {
+                // [B] File Type Note $E0/$8002, control threads: the thread's
+                //     data is the path to create, a ProDOS partial pathname.
+                const std::size_t nameBytes = std::min<std::size_t>(eof, compEof);
+                if (nameBytes > kMaxFilename) { error = where + ": damaged file name"; return false; }
+                directoryName.assign(reinterpret_cast<const char*>(payload), nameBytes);
+                rec.isDirectory = true;
+                continue;
+            }
             if (cls == kClassMessage || cls != kClassData) continue;
             if (kind != kKindDataFork && kind != kKindDiskImage && kind != kKindRsrcFork) continue;
+            bool& seen = kind == kKindRsrcFork ? haveResource : haveData;
+            if (seen) continue;
+            seen = true;
 
             // In 64 bits whatever size_t is: on wasm32 and armhf the product
             // and the sum wrapped, passed the limit, and reserve() threw —
@@ -421,9 +439,9 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 rec.isDisk = true;
                 // [D] NufxLib Thread.c: ShrinkIt 3.0.1 stored a wrong EOF for
                 //     disks; the size is blocks x block size, with block
-                //     sizes under 14 meaning 512, and an old GS/ShrinkIt's
+                //     sizes under 16 meaning 512 (NufxLib: under 14), and an old GS/ShrinkIt's
                 //     "256-byte blocks" on a 280-block DOS 3.3 disk too.
-                if (rec.storageType <= 13
+                if (rec.storageType < 16
                         || (rec.storageType == 256 && rec.auxType == 280 && rec.fileSysId == kFileSysDos33))
                     wide = std::uint64_t(rec.auxType) * 512;
                 else
@@ -435,7 +453,13 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             const std::size_t length = static_cast<std::size_t>(wide);
 
             std::vector<uint8_t> expanded;
-            if (format == kFormatStored) {
+            // [D] NufxLib Expand.c Nu_ExpandStream @ 27bcfcc8: a thread with
+            //     both lengths 0 is an empty file, whatever its format; there
+            //     is nothing to expand and its CRC is not checked.
+            const bool emptyFile = eof == 0 && compEof == 0 && length == 0;
+            if (emptyFile) {
+                // `expanded` is the file.
+            } else if (format == kFormatStored) {
                 if (compEof < length) { error = where + ": stored thread truncated"; return false; }
                 expanded.assign(payload, payload + length);
             } else if (format == kFormatLzw1 || format == kFormatLzw2) {
@@ -468,7 +492,7 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             }
             // [B] Apple II File Type Note $E0/$8002, thread header +006:
             // version 3 checks the original data with a CRC seeded at $FFFF.
-            if (version >= 3 && crc16(0xFFFF, expanded.data(), expanded.size()) != crc) {
+            if (!emptyFile && version >= 3 && crc16(0xFFFF, expanded.data(), expanded.size()) != crc) {
                 error = where + ": data fails its CRC";
                 return false;
             }
@@ -490,8 +514,14 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
         // Record.c:1057-1066 (nulib2 @ 27bcfcc8) rewrites its separator so.
         const bool badMacName = rec.fileSysId == kFileSysMacMfs && (fileSysInfo & 0xFF) == '?';
         const char sep = badMacName ? ':' : static_cast<char>(fileSysInfo & 0x7F);
-        if (sep && sep != '/') std::replace(name.begin(), name.end(), sep, '/');
-        rec.path = name;
+        // [D] NuFX Addendum: separator $00 means the name is only a file name,
+        //     and an HFS name may hold any character but ':'. A slash that does
+        //     not separate folders becomes '_', as for AppleSingle.
+        if (sep != '/') {
+            std::replace(name.begin(), name.end(), '/', '_');
+            if (sep) std::replace(name.begin(), name.end(), sep, '/');
+        }
+        rec.path = name.empty() ? directoryName : name;
         if (rec.storageType == kStorageDirectory && !rec.isDisk) rec.isDirectory = true;
         out.push_back(std::move(rec));
     }

@@ -146,7 +146,7 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
         sect.push_back(vblIrqPending ? 1 : 0);
         // Annunciators AN0-AN2, appended 2026-09-06. AN3 already travels
         // inside DisplayState; these three did not travel at all, and AN2
-        // drives A12 of an 8 KB international character generator
+        // drives A12 of a custom 8 KB character generator (POM2's model)
         // (`charRomBankOffset`) — so a snapshot restore or a rewind of a
         // French Touch "Block ASCII" screen came back rendering the other
         // 4 KB font. The section is length-prefixed and grew at the END, so

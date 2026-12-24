@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SmartPort_ImGui — configuration panel for the slot-plugged SmartPortCard
-// (Liron-class). One row per unit (kMaxUnits=2): type selector
+// (Liron-class). One row per unit (up to kMaxUnits, 14): type selector
 // ([empty] / 3.5" 800K / ProDOS HDV), mount + eject buttons, write-back
 // toggle, and an inline path field. The panel is pure data-in / actions-
 // out — MainWindow owns the SmartPortCard pointer and applies the

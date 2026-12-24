@@ -178,7 +178,8 @@ void put32(Bytes& v, uint32_t x) { put16(v, x & 0xFFFF); put16(v, x >> 16); }
 // One version-0 record, one data thread in `format` ([B] File Type Note
 // $E0/$8002; the same layout as exchange_media_test's makeArchive).
 Bytes nufxOneThread(const std::string& name, uint16_t format, uint32_t eof, const Bytes& stored,
-                    uint16_t fileSysId = 1, uint16_t fileSysInfo = '/')
+                    uint16_t fileSysId = 1, uint16_t fileSysInfo = '/',
+                    uint16_t threadClass = 2)
 {
     Bytes a = {0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0};
     put32(a, 1);
@@ -192,7 +193,7 @@ Bytes nufxOneThread(const std::string& name, uint16_t format, uint32_t eof, cons
     h.resize(h.size() + 24, 0);
     put16(h, uint32_t(name.size()));
     h.insert(h.end(), name.begin(), name.end());
-    put16(h, 2); put16(h, format); put16(h, 0); put16(h, 0);
+    put16(h, threadClass); put16(h, format); put16(h, 0); put16(h, 0);
     put32(h, eof); put32(h, uint32_t(stored.size()));
     const uint16_t crc = pom2::nufx::crc16(0, h.data() + 6, h.size() - 6);
     h[4] = uint8_t(crc);
@@ -227,6 +228,31 @@ void testShrinkItBadMacPath()
     // Any other file system keeps its own separator.
     CHECK(pom2::nufx::readArchive(nufxOneThread("A:B", 0, 2, body, 1, '/'), records, error));
     CHECK(records.size() == 1 && records[0].path == "A:B");
+}
+
+// Records a real archiver could write that cost the whole archive, or a name.
+void testShrinkItOddRecords()
+{
+    std::vector<pom2::nufx::Record> records;
+    std::string error;
+    // An empty file, in every format POM2 reads.
+    for (const uint16_t format : {0, 1, 2, 3}) {
+        CHECK(pom2::nufx::readArchive(nufxOneThread("EMPTY", format, 0, {}), records, error));
+        CHECK(records.size() == 1 && records[0].path == "EMPTY" && records[0].data.empty());
+    }
+    // Lost data is still damage.
+    CHECK(!pom2::nufx::readArchive(nufxOneThread("CUT", 3, 5, {}), records, error));
+    // A slash inside a name is not a folder.
+    const Bytes body = {'H', 'I'};
+    CHECK(pom2::nufx::readArchive(nufxOneThread("FOLDER:AC/DC", 0, 2, body, 6, ':'), records, error));
+    CHECK(records.size() == 1 && records[0].path == "FOLDER/AC_DC");
+    CHECK(pom2::nufx::readArchive(nufxOneThread("AC/DC", 0, 2, body, 2, 0), records, error));
+    CHECK(records.size() == 1 && records[0].path == "AC_DC");
+    // "Create directory" (control thread, kind 0): its data is the path.
+    const std::string dir = "SUB/DEEP";
+    CHECK(pom2::nufx::readArchive(nufxOneThread("", 0, uint32_t(dir.size()), Bytes(dir.begin(), dir.end()),
+                                                1, '/', 1), records, error));
+    CHECK(records.size() == 1 && records[0].isDirectory && records[0].path == dir);
 }
 
 // ── Binary II ────────────────────────────────────────────────────────────
@@ -984,6 +1010,7 @@ int main()
     testSqueezeRefusesDamage();
     testShrinkItSqueezeThread();
     testShrinkItBadMacPath();
+    testShrinkItOddRecords();
     testBinaryII();
     testArchiveCatalogs();
     testOpenInsideAVolume();

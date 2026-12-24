@@ -1828,7 +1828,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             // after an ESC character is not a legitimate command identifier,
             // both it and the ESC are ignored by the printer" — a control
             // byte included. [C] The same in the ROM listing (iw2analysis @
-            // d05862c0, 0x2C07: the default handler is a bare RET).
+            // d05862c0, 0x2C07 loads the default handler 0x368B, a bare RET).
             neededParam_ = 0;
             escCmd_      = 0;
             return true;

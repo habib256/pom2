@@ -148,9 +148,10 @@ inline void buildBitStream(const uint8_t* ram, uint16_t rowAddr,
 // (2c + k) & 3. Sather's own checks hold: 0000 black, 1111 white, 0101
 // violet in even columns and green in odd ones, 1010 the other way round,
 // every other pattern fragmented. [D] AppleWin @ 98b72658 NTSC.cpp
-// `updateScreenDoubleLores40` builds the same bytes. [F] The bit order
-// inside the 7 MHz load is derived from the 14 MHz one, not measured;
-// settled by: a capture of Accurapple's multi_mode.s TEST 8 on a real //e.
+// `updateScreenDoubleLores40` builds the same bytes. [B] The bit order inside the 7 MHz load
+// follows from Sather pp. 8-12 (the nibble twice, rotated two bits in odd columns), 8-14 (LSB
+// first) and 8-22 (VID7M = 7M), page images; no capture: confirmed by one of Accurapple's
+// multi_mode.s TEST 8 on a real //e.
 inline uint8_t sevenMLoresByte(uint8_t nibble, int col)
 {
     uint8_t b = 0;
@@ -172,8 +173,8 @@ inline void buildSevenMLoresRow(const uint8_t* ram, uint16_t textRowAddr, int y,
 
 // ── The column in flight at a mid-line change of shift rate ──
 //
-// [B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15 (read from an
-// OCR text layer): every byte
+// [B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15 (page images of 8-12 and 8-14): every
+// byte
 // column reaches the 74LS166 as an 8-bit pattern from the video ROM (the
 // RAM pattern inverted, shifted out inverted again, LSB first), loaded when
 // LDPS' falls near the end of PHASE 1; between loads the register rotates

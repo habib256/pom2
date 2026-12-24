@@ -151,7 +151,7 @@
 // itself to $1000 and runs there, writes $C072 to drop the overlay, reads
 // the Apple ROM through the language-card switches ($C081/$C08B), checks
 // it ($F800 must read 4A 08 20 — v1.3 looked for $DE $ED at $FFF8
-// instead), installs its own IRQ vector at $FFE0 and boots through the
+// instead), points the IRQ vector ($FFFE) at $FFE0 and boots through the
 // Apple's reset vector. A failure prints READ ROM / BANK SWITCH / RAM
 // MEMORY / SLOT TIMEOUT ERR or ROM COPY FAILED (v1.4 only); the banner is
 // "TRANSWARP TEST V1.4". Being 65C02 code, it only runs on a 65C02 — see
@@ -160,9 +160,9 @@
 // copy of the displaced Apple ROM to put back.
 //
 // ROM-GATED: needs `roms/ae_transwarp_1.4.bin` (4096 bytes, CRC32
-// afe37f55 — MAME `ROM_START(warprom)`), which POM2 ships since
-// 2026-09-16. With no ROM — a build whose roms/ was trimmed — the card
-// plugs and accelerates normally and simply never shadows: the machine
+// afe37f55 — MAME `ROM_START(warprom)`), which the ROM catalogue downloads; the repository does not
+// hold it. With no ROM the card plugs and accelerates normally and simply never shadows: the
+// machine
 // boots straight into the Apple ROM, without the card's power-on test.
 
 #ifndef POM2_TRANSWARP_CARD_H
