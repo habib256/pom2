@@ -19849,32 +19849,46 @@ two dialogs `MainWindow_ConfigProfiles.cpp` (moved out of
   personal layouts (`layouts/`), which a directory swap would have dropped,
   and the quit then writes this process's settings and layout there, as for
   any running profile.
-- **The built-in "Basic"** *(owner, 2026-12-16)*, for beginners, is always
-  first in the picker (`kBuiltinBasicKey = "builtin:basic"`, a key no user
-  profile can have). It is created on its first opening in
-  `profiles/builtin-basic` — never in `profile-basic`, so a user's own
-  "Basic" is never touched — with five keys: `hi_res_mode` (composite),
-  `ui_first_dock_layout = basic`, which the first launch's dock seeding
-  reads (`MainWindow::renderDockSpace`: `DockLayout::Basic`, a layout of its
-  own that no menu offers), `monitor_artwork = false` (the Monitor II frame is
-  on by default and takes a quarter of the picture), and
-  `show_keyboard` / `show_slot_config` = false, two panels a fresh install
-  opens. The screen is left with Drives over the Disk Library beside it, both
-  in view *(2026-12-23; until then the Emulation preset put them in one tab
-  group, the Disk Library in front of the drives, and the frame stayed on)*.
-  A profile already opened keeps its layout; **Restore original…** gives the
-  new one. Every machine and
-  card key is absent, so `SlotConfigurationCoordinator`'s map and the ROM
-  fallbacks decide, and the speed, the sound and the media policy are the
-  defaults. ROMs, disks and saves come from `resourceSearchDirs()` /
-  `userDataDir()`, which do not depend on the configuration directory.
-  `--config-profile Basic` (any case) opens a user profile of that name if
-  there is one, else the built-in; the picker restarts with the key.
-  Deleting it (the dialog's **Restore original…**) moves it to
+- **Two built-ins, "Basic //e" and "Basic //c"** *(owner, 2026-12-24)*, for
+  beginners, are always first in the picker (`builtinConfigs()`; their keys,
+  `builtin:basic-iie` and `builtin:basic-iic`, are none a user profile can
+  have). Each is created on its first opening in `profiles/builtin-basic-iie`
+  or `-iic`, never in a `profile-…` folder, so a user's own profile of the
+  same name is never touched. `writeMachine` says each machine outright:
+
+  | | Basic //e | Basic //c |
+  |---|---|---|
+  | `system_profile` | `iie` (Enhanced, NTSC), `ramworks_banks` 1 = 128 KB | `iic-pal` |
+  | Sound | Mockingboard, slot 2 | Mockingboard 4c (`iic_expansion_card`) |
+  | Hard disk | `hdv`, slot 7 | SmartPort unit 2 |
+  | 3.5" | SmartPort slot 5, two drives | SmartPort unit 1 |
+  | 5.25" | Disk II, slot 6 | built in |
+  | Picture | composite | RGB: the PAL //c's built-in Chat Mauve |
+
+  Both add `ui_first_dock_layout = basic`, which the first launch's dock
+  seeding reads (`MainWindow::renderDockSpace`: `DockLayout::Basic`, a layout
+  that no menu offers: the screen, Drives over the Disk Library beside it),
+  `monitor_artwork = false` and `show_keyboard` / `show_slot_config` = false.
+  Speed, sound and media policy are the defaults. ROMs, disks and saves come
+  from `resourceSearchDirs()` / `userDataDir()`, which do not depend on the
+  configuration directory.
+  `--config-profile "Basic //e"` (any case) opens a user profile of that name
+  if there is one, else the built-in; the picker restarts with the key.
+  Deleting one (the dialog's **Restore original…**) moves it to
   `deleted-profiles` like any profile, and the next opening recreates the
   original. A configuration directory where it cannot be created refuses
   the opening, with nothing selected and no stage left. The Welcome window's
-  **Simple setup for beginners** opens the dialog with it selected.
+  **Simple setup for beginners** opens the dialog with the first one selected.
+- **The one "Basic" of 1.3.3** (`profiles/builtin-basic`, the fresh-install
+  machine) is not created any more. Where a user opened it, it stays in the
+  list as "Basic  (from POM2 1.3.3)" with their changes, `--config-profile
+  Basic` still opens it, and deleting it is final; elsewhere `Basic` is
+  "Basic //e".
+- **Starting a disk keeps the card's drives** *(2026-12-24)*. A disk to start
+  goes into the SmartPort card's first bay, which takes its kind. The empty
+  drive that stood there now moves to an empty bay of that kind
+  (`mountSmartPortUnitAs`, StorageCoordinator_Routed.cpp): a //c with a 3.5"
+  drive and a hard disk ended with two of the same. Pinned by `hdv_free_bay`.
 
 ## Profile switching internals
 

@@ -132,6 +132,36 @@ int main()
                liron->bayInfo(1).path == d35.string() &&
                !liron->blockBackings()[1]->isLoaded());
     }
+    // A 3.5" drive and a hard disk, both empty: the disk to start goes in the
+    // first bay, and the drive that stood there moves to the other one. The
+    // card ended with two hard disks (or two 3.5" drives) and the settings
+    // kept it (2026-12-24, the built-in //c).
+    {
+        EmulationController c4;
+        pom2::Settings own;
+        own.setReadOnly(true);
+        pom2::SmartPortCard* port = nullptr;
+        {
+            auto st = c4.lockState();
+            auto sp = std::make_unique<pom2::SmartPortCard>(5);
+            sp->setUnitCount(2);
+            sp->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+            sp->setUnit(1, std::make_unique<pom2::SmartPortHdvUnit>());
+            port = sp.get();
+            st.memory().slotBus().plug(5, std::move(sp));
+        }
+        const auto hd = storage.mountHdv(c4, own, imgs[0], false);
+        if (!hd.ok) std::printf("hard disk to start: %s\n", hd.error.c_str());
+        assert(hd.ok && hd.bootSlot == 5);
+        assert(port->unit(0)->kindKey() == "hdv" && port->unit(0)->isLoaded());
+        assert(port->unit(1)->kindKey() == "35" && !port->unit(1)->isLoaded());
+        assert(own.getString("smartport_slot5_unit0_type") == "hdv" &&
+               own.getString("smartport_slot5_unit1_type") == "35");
+        // A drive that holds a disk never moves.
+        const auto second = storage.mountHdv(c4, own, imgs[1], false);
+        assert(second.ok && port->unit(1)->kindKey() == "35" && !port->unit(1)->isLoaded());
+        std::printf("  ok: starting a disk keeps the card's two kinds of drive\n");
+    }
     fs::remove_all(dir, ec);
     std::puts("hdv_free_bay OK");
     return 0;

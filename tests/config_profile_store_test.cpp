@@ -21,12 +21,12 @@
 //      files replace the old ones, the rest of the directory (a running
 //      profile's layouts/) stays, and a failure half-way leaves the old
 //      profile whole.
-//   2. The built-in "Basic": offered first on a fresh install, created on
-//      its first opening with only its own keys (the machine and its cards
-//      left to the defaults), a user's own "Basic" never touched and still
-//      the one `--config-profile Basic` opens, a changed built-in deleted and
-//      given back as the original, a read-only configuration directory
-//      refused cleanly.
+//   2. The two built-ins, "Basic //e" and "Basic //c": offered first on a
+//      fresh install, created on their first opening with the machine each
+//      promises, a user's own "Basic" never touched and still the one
+//      `--config-profile Basic` opens, a changed built-in deleted and given
+//      back as the original, a read-only configuration directory refused
+//      cleanly; the one "Basic" of 1.3.3 kept where a user has it.
 
 #include "ConfigProfileStore.h"
 #include "ResourcePaths.h"
@@ -163,10 +163,13 @@ void testBuiltin(const fs::path& base)
             std::printf("  (permissions not enforced here: read-only case skipped)\n");
         }
         ::chmod((root / "profiles").string().c_str(), 0755);
-        if (enforced && fs::exists(root / "profiles" / "builtin-basic"))
+        if (enforced && !fs::is_empty(root / "profiles"))
             fail("a refused opening left a Basic folder");
     }
 #endif
+
+    const pom2::BuiltinConfig& iie = pom2::builtinConfigs()[0];
+    const pom2::BuiltinConfig& iic = pom2::builtinConfigs()[1];
 
     // A fresh install: offered first, nothing created until it is opened.
     const fs::path root = base / "root";
@@ -174,10 +177,11 @@ void testBuiltin(const fs::path& base)
     setConfigRoot(root);
     {
         const auto entries = pom2::configProfileEntries();
-        if (entries.empty() || !entries[0].builtIn || entries[0].key != pom2::kBuiltinBasicKey ||
-            entries[0].label.find("Basic") == std::string::npos)
-            fail("the built-in Basic is not first in the picker on a fresh install");
-        if (pom2::builtinConfigCreated() || fs::exists(root / "profiles" / "builtin-basic"))
+        if (entries.size() != 2 || !entries[0].builtIn || !entries[1].builtIn ||
+            entries[0].label.find("Basic //e") == std::string::npos ||
+            entries[1].label.find("Basic //c") == std::string::npos)
+            fail("the two built-ins are not the picker's list on a fresh install");
+        if (pom2::builtinConfigCreated(iie) || pom2::builtinConfigCreated(iic) || fs::exists(root / "profiles"))
             fail("listing the profiles created the built-in");
         std::string error;
         if (pom2::openConfigProfile("Nonesuch", error)) fail("an unknown profile opened");
@@ -193,8 +197,8 @@ void testBuiltin(const fs::path& base)
         const auto entries = pom2::configProfileEntries();
         int builtins = 0, users = 0;
         for (const auto& e : entries) (e.builtIn ? builtins : users) += e.key == "Basic" || e.builtIn;
-        if (entries.empty() || !entries[0].builtIn || builtins != 1 || users != 1)
-            fail("the built-in and the user's own Basic are not both offered, built-in first");
+        if (entries.empty() || !entries[0].builtIn || !entries[1].builtIn || builtins != 2 || users != 1)
+            fail("the built-ins and the user's own Basic are not all offered, built-ins first");
     }
 
     // `--config-profile BASIC`: theirs.
@@ -202,12 +206,11 @@ void testBuiltin(const fs::path& base)
     if (!pom2::openConfigProfile("BASIC", error) ||
         pom2::userConfigDir() != root / "profiles" / "profile-basic")
         fail("--config-profile Basic did not open the user's own Basic: " + error);
-    if (fs::exists(root / "profiles" / "builtin-basic"))
-        fail("opening the user's Basic created the built-in");
+    if (pom2::builtinConfigCreated(iie)) fail("opening the user's Basic created the built-in");
 
     // The picker's key: the built-in, created now with only its own keys.
-    if (!pom2::openConfigProfile(pom2::kBuiltinBasicKey, error) ||
-        pom2::userConfigDir() != pom2::builtinConfigDir())
+    if (!pom2::openConfigProfile(iie.key, error) ||
+        pom2::userConfigDir() != pom2::builtinConfigDir(iie) || !pom2::usingBuiltinConfig())
         fail("the picker's key did not open the built-in: " + error);
     {
         pom2::Settings s;
@@ -217,28 +220,44 @@ void testBuiltin(const fs::path& base)
             s.getBool("monitor_artwork", true) ||
             s.getBool("show_keyboard", true) || s.getBool("show_slot_config", true))
             fail("the built-in does not start composite, unframed, with its own layout");
-        for (const char* absent : {"system_profile", "slot_6_card", "slot_7_card",
-                                   "profile_cycles_per_frame", "ui_dock_seeded"})
+        if (s.getString("system_profile") != "iie" || s.getInt("ramworks_banks", 0) != 1 ||
+            s.getString("slot_2_card") != "mockingboard" || s.getString("slot_5_card") != "smartport35" ||
+            s.getString("slot_6_card") != "diskii" || s.getString("slot_7_card") != "hdv" ||
+            s.getString("smartport_slot5_unit0_type") != "35")
+            fail("Basic //e is not the NTSC 128 KB //e with its sound card, hard disk and 3.5\" drives");
+        for (const char* absent : {"profile_cycles_per_frame", "ui_dock_seeded"})
             if (s.has(absent)) fail(std::string("the built-in sets ") + absent);
     }
+    // The second one, by its name in any case.
+    if (!pom2::openConfigProfile("basic //C", error) || pom2::userConfigDir() != pom2::builtinConfigDir(iic))
+        fail("--config-profile \"Basic //c\" did not open the //c built-in: " + error);
+    {
+        pom2::Settings s;
+        s.load();
+        const std::string a = s.getString("smartport_slot5_unit0_type"), b = s.getString("smartport_slot5_unit1_type");
+        if (s.getString("system_profile") != "iic-pal" || s.getString("iic_expansion_card") != "mockingboard" ||
+            !((a == "hdv" && b == "35") || (a == "35" && b == "hdv")) || s.has("slot_7_card"))
+            fail("Basic //c is not the PAL //c with the Mockingboard 4c, a hard disk and a 3.5\" drive");
+    }
+    if (!pom2::openConfigProfile(iie.key, error)) fail("cannot go back to Basic //e: " + error);
     if (read(root / "profiles" / "profile-basic" / "state.cfg") != userBasic)
         fail("the built-in touched the user's own Basic");
 
     // Changed by its user, then deleted: the original comes back.
-    write(pom2::builtinConfigDir() / "state.cfg", "changed=1\n");
-    if (pom2::deleteConfigProfile(pom2::kBuiltinBasicKey, error))
+    write(pom2::builtinConfigDir(iie) / "state.cfg", "changed=1\n");
+    if (pom2::deleteConfigProfile(iie.key, error))
         fail("the built-in in use was deleted");
     if (!pom2::openConfigProfile("Other", error)) fail("cannot switch to another profile: " + error);
-    if (!pom2::deleteConfigProfile(pom2::kBuiltinBasicKey, error))
+    if (!pom2::deleteConfigProfile(iie.key, error))
         fail("the changed built-in could not be deleted: " + error);
-    if (pom2::builtinConfigCreated()) fail("the deleted built-in is still there");
-    if (!fs::exists(root / "deleted-profiles" / "builtin-basic"))
+    if (pom2::builtinConfigCreated(iie)) fail("the deleted built-in is still there");
+    if (!fs::exists(root / "deleted-profiles" / "builtin-basic-iie"))
         fail("the deleted built-in did not go to deleted-profiles");
-    if (pom2::deleteConfigProfile(pom2::kBuiltinBasicKey, error))
+    if (pom2::deleteConfigProfile(iie.key, error))
         fail("an original built-in could be deleted");
-    if (!pom2::openConfigProfile(pom2::kBuiltinBasicKey, error))
+    if (!pom2::openConfigProfile(iie.key, error))
         fail("the built-in did not come back: " + error);
-    if (read(pom2::builtinConfigDir() / "state.cfg").find("changed") != std::string::npos)
+    if (read(pom2::builtinConfigDir(iie) / "state.cfg").find("changed") != std::string::npos)
         fail("the built-in came back with the deleted changes");
     if (read(root / "profiles" / "profile-basic" / "state.cfg") != userBasic)
         fail("deleting the built-in touched the user's own Basic");
@@ -247,9 +266,24 @@ void testBuiltin(const fs::path& base)
     const fs::path root2 = base / "root2";
     fs::create_directories(root2);
     setConfigRoot(root2);
-    if (!pom2::openConfigProfile("basic", error) || pom2::userConfigDir() != pom2::builtinConfigDir() ||
-        pom2::builtinConfigDir().parent_path().parent_path() != root2)
+    if (!pom2::openConfigProfile("basic", error) || pom2::userConfigDir() != pom2::builtinConfigDir(iie) ||
+        pom2::builtinConfigDir(iie).parent_path().parent_path() != root2)
         fail("--config-profile basic did not open the built-in on a fresh install: " + error);
+    // The one Basic of v1.3.3, with its user's changes: still listed, still
+    // what "Basic" opens, and gone for good once deleted.
+    const fs::path former = root2 / "profiles" / "builtin-basic";
+    makeProfile(former, "former");
+    const std::string formerCfg = read(former / "state.cfg");
+    const auto listed = pom2::configProfileEntries();
+    if (listed.size() != 3 || listed[2].builtIn || pom2::configProfileDir(listed[2].key) != former)
+        fail("the former Basic is not in the list");
+    if (!pom2::openConfigProfile("Basic", error) || pom2::userConfigDir() != former || !pom2::usingBuiltinConfig())
+        fail("--config-profile Basic left the former Basic aside: " + error);
+    if (read(former / "state.cfg") != formerCfg) fail("opening the former Basic changed it");
+    if (!pom2::openConfigProfile("Basic //e", error)) fail("cannot leave the former Basic: " + error);
+    if (!pom2::deleteConfigProfile("builtin:basic", error) || fs::exists(former) ||
+        pom2::configProfileEntries().size() != 2)
+        fail("the former Basic could not be deleted: " + error);
     if (leftovers(root2 / "profiles", "builtin-stage")) fail("creating the built-in left its stage");
 }
 

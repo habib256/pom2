@@ -54,8 +54,8 @@ void MainWindow::renderDockSpace()
     if (!dockSeeded_) {
         dockSeeded_          = true;
         dockLayoutRequested_ = true;
-        // A profile may name its first layout: the built-in "Basic" opens
-        // on its own, the screen with Drives over the Disk Library
+        // A profile may name its first layout: the built-in Basic ones open
+        // on their own, the screen with Drives over the Disk Library
         // (ConfigProfileStore.h). "emulation": the same profile created
         // before 2026-12-23 and not launched since.
         const std::string first = settings->getString("ui_first_dock_layout", "");

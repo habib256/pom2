@@ -12,6 +12,18 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Two Basic profiles, the 5.25" drives first
+
+- **"Basic //e" and "Basic //c" replace the built-in "Basic"**, which had no
+  hard disk and an empty 3.5" card. The first is an NTSC //e Enhanced, 128 KB,
+  composite, the second a PAL //c with the Mockingboard 4c; both have a sound
+  card, a hard disk and 3.5" drives (`ConfigProfileStore`,
+  `config_profile_store`). A "Basic" already opened stays in the list.
+- **The Drives window lists the 5.25" drives first**, in every profile; a hard
+  disk or a 3.5" drive in a higher slot came before them (`drive_rack_mount`).
+- **Starting a disk no longer costs the SmartPort card a drive.** The first bay
+  took the disk's kind, so a card with a 3.5" drive and a hard disk ended with
+  two of the same (`hdv_free_bay`).
 ## 2026-12-24 — Windows: hard disk images are saved again
 
 - **No hard disk image could be saved on Windows** (v1.3.3 too): the save read

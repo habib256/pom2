@@ -51,54 +51,67 @@ bool commitConfigProfileStage(const std::filesystem::path& stage,
                               const std::filesystem::path& destination,
                               std::string& error);
 
-// ── The built-in profile "Basic" ────────────────────────────────────────
+// ── The built-in profiles ───────────────────────────────────────────────
 //
-// For beginners (owner, 2026-12-16): the fresh-install machine with its
-// default cards (no profile or slot key: SlotConfigurationCoordinator's
-// map and the ROM fallbacks decide), the composite display, normal speed,
-// sound on, media as usual, and a dock layout of its own — the Apple II
-// screen large with no monitor frame, the drives over the Disk Library
-// beside it, no developer tool open.
+// Two machines ready to use, for beginners (owner, 2026-12-24; one profile
+// with the fresh-install machine from 2026-12-16 to then):
+//   * "Basic //e": //e Enhanced, 128 KB, NTSC, composite; Mockingboard,
+//     3.5" drives in slot 5, 5.25" in slot 6, hard disk in slot 7.
+//   * "Basic //c": //c PAL with the Mockingboard 4c, a hard disk and a 3.5"
+//     drive on its SmartPort; its built-in Chat Mauve gives the RGB picture.
+// Both: normal speed, sound on, media as usual, and a dock layout of their
+// own — the Apple II screen large with no monitor frame, the drives over the
+// Disk Library beside it, no developer tool open.
 //
-// It lives in <root>/profiles/builtin-basic, created the first time it is
-// opened, so a user's own profile called "Basic" (profiles/profile-basic)
-// is never touched. Once open it is a profile like any other: changes
-// persist in it. Deleting it (to deleted-profiles, like any profile) gives
-// back the original at the next opening. ROMs, disks and saves are found
-// exactly as in the normal configuration: none of their search paths
-// depends on the configuration directory.
+// Each lives in its folder of <root>/profiles/, created the first time it is
+// opened, so a user's own profile of the same name (profiles/profile-…) is
+// never touched. Once open it is a profile like any other: changes persist
+// in it. Deleting it (to deleted-profiles, like any profile) gives back the
+// original at the next opening. ROMs, disks and saves are found exactly as
+// in the normal configuration: none of their search paths depends on the
+// configuration directory.
+//
+// The former "Basic" (profiles/builtin-basic) is not created any more. One
+// that a user opened, and may have changed, stays in the list until deleted.
 
-/// The name shown, and the key the picker and a restart use for it — a key
-/// no user profile can have (`namedConfigDir` refuses ':').
-inline constexpr char kBuiltinBasicName[] = "Basic";
-inline constexpr char kBuiltinBasicKey[]  = "builtin:basic";
-
-/// `name` designates the built-in: its key, or "Basic" in any case.
-bool namesBuiltinConfig(const std::string& name);
-/// <root>/profiles/builtin-basic; empty when there is no config root.
-std::filesystem::path builtinConfigDir();
-/// The built-in has been opened (its directory exists, complete).
-bool builtinConfigCreated();
+struct BuiltinConfig {
+    const char* key;      ///< what the picker and a restart use: no user profile can have ':'
+    const char* name;     ///< shown, and taken by --config-profile in any case
+    const char* folder;   ///< under <root>/profiles/
+    const char* summary;  ///< one or two lines for the Open dialog
+};
+/// The two above, in the picker's order.
+const std::vector<BuiltinConfig>& builtinConfigs();
+/// The built-in `name` designates, by key or name in any case; null: none.
+/// Plain "Basic" (the name documented until 1.3.3) is the //e one.
+const BuiltinConfig* findBuiltinConfig(const std::string& name);
+std::filesystem::path builtinConfigDir(const BuiltinConfig& config);
+/// It has been opened (its directory exists, complete).
+bool builtinConfigCreated(const BuiltinConfig& config);
+/// The running configuration is one of them, the former one included.
+bool usingBuiltinConfig();
 
 struct ConfigProfileEntry {
     std::string key;     ///< what openConfigProfile / deleteConfigProfile take
     std::string label;   ///< what the picker shows
-    bool builtIn = false;
+    bool builtIn = false;   ///< one of builtinConfigs(): its original can be restored
 };
-/// The picker's list: the built-in first, then the user's profiles.
+/// The picker's list: the built-ins first, the former Basic where a user
+/// has one, then the user's profiles.
 std::vector<ConfigProfileEntry> configProfileEntries();
-/// The directory a picker key designates (may not exist yet: the built-in).
+/// The directory a picker key designates (may not exist yet: a built-in).
 std::filesystem::path configProfileDir(const std::string& key);
 
 /// Select a profile before settings and ImGui load (`--config-profile`, a
 /// restart from the picker). A user profile of that name first — theirs,
-/// "Basic" included — else the built-in, created on its first opening.
+/// "Basic" included — else the built-in, created on its first opening. Plain
+/// "Basic" opens the former built-in where there is one.
 /// False, with nothing selected and nothing left behind, when the profile
-/// does not exist or the built-in cannot be created (a read-only
+/// does not exist or a built-in cannot be created (a read-only
 /// configuration directory).
 bool openConfigProfile(const std::string& name, std::string& error);
 
-/// Delete (move to deleted-profiles) a profile by picker key. For the
+/// Delete (move to deleted-profiles) a profile by picker key. For a
 /// built-in this discards the user's changes: the original comes back the
 /// next time it is opened. Never the profile in use.
 bool deleteConfigProfile(const std::string& key, std::string& error);

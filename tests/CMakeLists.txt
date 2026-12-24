@@ -2031,11 +2031,12 @@ target_include_directories(test_settings_roundtrip PRIVATE ${CMAKE_SOURCE_DIR}/s
 add_test(NAME settings_roundtrip COMMAND test_settings_roundtrip)
 set_tests_properties(settings_roundtrip PROPERTIES TIMEOUT 5)
 
-# ─── Configuration profiles: replace a saved one, the built-in "Basic" ────
+# ─── Configuration profiles: replace a saved one, the built-in ones ──────────
 add_executable(test_config_profile_store
     config_profile_store_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ConfigProfileStore.cpp
     ${CMAKE_SOURCE_DIR}/src/Settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
 )
 target_include_directories(test_config_profile_store PRIVATE ${CMAKE_SOURCE_DIR}/src)

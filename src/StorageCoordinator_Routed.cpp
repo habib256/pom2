@@ -93,7 +93,20 @@ bool mountSmartPortUnitAs(
         error = unit->lastError();
         return false;
     }
-    if (replacement) card.setUnit(index, std::move(replacement));
+    if (replacement) {
+        // A boot goes through the first bay and gives it the disk's kind. The
+        // empty drive that stood there takes the place of an empty one of the
+        // new kind, when there is one: a machine with a 3.5" drive and a hard
+        // disk keeps both (it ended with two of the same, 2026-12-24).
+        auto outgoing = card.setUnit(index, std::move(replacement));
+        for (int other = 0; outgoing && !outgoing->isLoaded() && other < card.unitCount(); ++other) {
+            const auto* spare = card.unit(static_cast<std::size_t>(other));
+            if (other == bay || !spare || spare->isLoaded() || spare->kindKey() != kind) continue;
+            (void)card.setUnit(static_cast<std::size_t>(other), std::move(outgoing));
+            (void)appendMediaBaySettingUpdates(
+                updates, card, card.getSlot(), other, -1, autoSmartPortSlot);
+        }
+    }
     (void)appendMediaBaySettingUpdates(
         updates, card, card.getSlot(), bay, -1, autoSmartPortSlot);
     return true;

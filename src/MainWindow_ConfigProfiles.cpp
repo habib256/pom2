@@ -16,7 +16,7 @@
 
 // MainWindow_ConfigProfiles — Machine ▸ Open / Save configuration profile:
 // the two modal dialogs. What a profile's files are, how one is replaced
-// and the built-in "Basic" are ConfigProfileStore's (tested without a
+// and the built-in ones are ConfigProfileStore's (tested without a
 // window, `config_profile_store`); saving the running machine into a stage
 // is MainWindow::saveConfigProfile (MainWindow_Session.cpp). Moved out of
 // MainWindow_Chrome.cpp on 2026-12-16, when it grew the built-in profile
@@ -44,10 +44,10 @@ void MainWindow::renderConfigProfileDialog()
         configProfileEntries_ = pom2::configProfileEntries();
         configProfileName_[0] = '\0';
         // The Welcome panel's "Simple setup for beginners" opens this
-        // dialog with the built-in Basic already chosen.
+        // dialog with the first built-in already chosen.
         if (std::exchange(configProfilePickBasic_, false))
             std::snprintf(configProfileName_, sizeof(configProfileName_), "%s",
-                          pom2::kBuiltinBasicKey);
+                          pom2::builtinConfigs().front().key);
         configProfileError_.clear();
         ImGui::OpenPopup(openTitle);
     }
@@ -75,10 +75,12 @@ void MainWindow::renderConfigProfileDialog()
             ImGui::EndListBox();
         }
         const std::string selected = configProfileName_;
-        const bool basic = selected == pom2::kBuiltinBasicKey;
-        if (basic)
-            ImGui::TextDisabled("For beginners: the standard machine, the screen large, the drives\n"
-                                "beside it. Your changes stay in it; delete it to get the original back.");
+        const pom2::BuiltinConfig* builtin = nullptr;
+        for (const auto& b : pom2::builtinConfigs())
+            if (selected == b.key) builtin = &b;
+        if (builtin)
+            ImGui::TextDisabled("%s\nYour changes stay in it; restore the original at any time.",
+                                builtin->summary);
         ImGui::BeginDisabled(selected.empty() && !pom2::usingNamedConfig());
         if (ImGui::Button("Restart and open")) {
             const auto entries = pom2::configProfileEntries();
@@ -100,8 +102,8 @@ void MainWindow::renderConfigProfileDialog()
         // the user's changes); deleting it gives the original back.
         ImGui::BeginDisabled(selected.empty() || settingsReadOnly() ||
                              pom2::configProfileDir(selected) == active ||
-                             (basic && !pom2::builtinConfigCreated()));
-        if (ImGui::Button(basic ? "Restore original..." : "Delete...")) ImGui::OpenPopup(deleteTitle);
+                             (builtin && !pom2::builtinConfigCreated(*builtin)));
+        if (ImGui::Button(builtin ? "Restore original..." : "Delete...")) ImGui::OpenPopup(deleteTitle);
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || (!ImGui::IsPopupOpen(deleteTitle) &&
@@ -110,10 +112,10 @@ void MainWindow::renderConfigProfileDialog()
         if (!configProfileError_.empty()) ImGui::TextWrapped("%s", configProfileError_.c_str());
         if (ImGui::BeginPopupModal(deleteTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
                                                         ImGuiWindowFlags_NoSavedSettings)) {
-            if (basic) {
-                ImGui::TextUnformatted("Delete your changes to the built-in Basic profile?");
+            if (builtin) {
+                ImGui::Text("Delete your changes to the built-in %s profile?", builtin->name);
                 ImGui::TextUnformatted("POM2 moves them to deleted-profiles; the next opening\n"
-                                       "starts from the original Basic again.");
+                                       "starts from the original again.");
             } else {
                 ImGui::Text("Delete \"%s\"?", selected.c_str());
                 ImGui::TextUnformatted("POM2 moves the profile to deleted-profiles.");
@@ -122,10 +124,10 @@ void MainWindow::renderConfigProfileDialog()
                 ImGui::CloseCurrentPopup();
             ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
-            if (ImGui::Button(basic ? "Delete changes" : "Delete profile")) {
+            if (ImGui::Button(builtin ? "Delete changes" : "Delete profile")) {
                 if (pom2::deleteConfigProfile(selected, configProfileError_)) {
                     configProfileEntries_ = pom2::configProfileEntries();
-                    if (!basic) configProfileName_[0] = '\0';
+                    if (!builtin) configProfileName_[0] = '\0';
                     configProfileError_.clear();
                 }
                 ImGui::CloseCurrentPopup();
