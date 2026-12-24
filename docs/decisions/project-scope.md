@@ -1,7 +1,8 @@
 # Project scope and standing decisions
 
-Maintained decisions moved from TODO on 2026-10-05. Revisit only with new
-evidence or an explicit change of scope. Historical implementation claims
+Maintained decisions moved from TODO on 2026-10-05. Revisit one with new
+evidence, or when the owner asks: **the owner's explicit request overrides a
+bucket, a ruling or a skip below**. Historical implementation claims
 inside the original rationale are dated; the [backlog](../../TODO.md) tracks
 work and [DEV.md](../../DEV.md) describes the current implementation.
 File counts and line counts in the rationale are dated measurements, not
@@ -25,13 +26,15 @@ verbatim-from-MAME, being pinned, being in the README, and having been expensive
 to write are **not** arguments for core: they are arguments that the thing
 works, which is what *supported* means.
 
-**What each bucket obliges.** **Core** — kept at oracle parity, carries goldens
+**What each bucket obliges.** **Core** — kept at the silicon (CLAUDE.md § Conventions: the higher grade is
+presumed right, MAME is [D]), carries goldens
 (hashes, not smoke assertions); a regression blocks a release. **Supported** —
 it works and is pinned; bugs are fixed on report; **no proactive fidelity work,
-no gap-closing, no backlog grooming**. **Frozen** — present and shipped,
+no gap-closing, no backlog grooming**, except in an audit or hunt the owner
+asked for. **Frozen** — present and shipped,
 documented as frozen in this scope reference and the domain backlog; no
-promise; its open backlog items are closed as *won't do* unless somebody
-arrives with a need.
+promise; its open backlog items are closed as *won't do* until a named need or an
+explicit request.
 The card picker shows abstraction levels where available; scope labels were
 removed from its rows on 2026-09-12. `SlotCardCatalog::CardScope` retains
 the classification in code.
@@ -44,17 +47,17 @@ the classification in code.
 |---|---|---|
 | **6502 / 65C02 / Rockwell / WDC** | 100 % Tom Harte on 178 NMOS opcodes + both Klaus suites; Crazy Cycles II uses `JMP (IND)` 5-vs-6 as a CPU *identifier* | A timing change needs a Harte diff, not a smoke test |
 | **Memory / IIe paging / aux / LC / floating bus** | `floatingBus()` is what makes vapor lock possible; DIX needs 128 K aux | `bus_fastpath` is the differential oracle for any `memRead` change |
-| **Video standard + frame timing** | DIX is PAL-only; `DEFAULT_SYNC_TIMER=7479` places its effects vertically | `pal_timing` + `video_event_publish` are goldens; every `emuCycles` device must take `setCpuClock` (see G5-3) |
-| **Display — beam-raced reconstruction** | 14 211 mode events over 2 500 DIX frames; MODPAGE ~1 switch/scanline | `display_golden_hash` (164 pins) may only grow; a re-hash needs a stated reason |
+| **Video standard + frame timing** | DIX is PAL-only; `DEFAULT_SYNC_TIMER=7479` places its effects vertically | `pal_timing` + `video_event_publish` are goldens; every `emuCycles` device must take `setCpuClock` (pinned `device_clock_fanout`) |
+| **Display — beam-raced reconstruction** | 14 211 mode events over 2 500 DIX frames; MODPAGE ~1 switch/scanline | `display_golden_hash` (248 pins on 2026-12-24) may only grow; a re-hash needs a stated reason |
 | **Composite NTSC (OpenEmulator)** | The fresh-install pipeline — the first thing every user sees | `oe_demod_gpu_cpu_parity` + `text_oecpu_crisp` block a release |
 | **Speaker** | The only audio a default machine has before any card | MAME-derived reconstruction with Blackman filtering (2026-10-05); `speaker_smoke`, `speaker_overflow` and `speaker_audio_quality` block a release |
 | **Mockingboard A/C (6522 + AY)** | DIX's whole frame sync is the T1 IRQ; the OLDSKOOL crash and the "DIX raster offset" were both 6522 timing | `via_t1_*`, `via_t2_timing`, `mockingboard_t1_irq_phase` are goldens. **A Mockingboard test is credible only once shown to FAIL against the reverted fix** |
 | **SlotBus + wire-OR IRQ** | One aggregation bug silences the whole corpus | `slot_bus_smoke`, `irq_aggregator_smoke` block a release |
-| **DiskImage / WOZ / Disk II LSS** | Real P6 PROM + flux model; the boot path of every 5.25" corpus title | Keep the MAME port verbatim; `mame_lss_parity_smoke` is the oracle |
+| **DiskImage / WOZ / Disk II LSS** | Real P6 PROM + flux model; the boot path of every 5.25" corpus title | A MAME port with documented divergences (DEV § Storage). Another divergence needs a better-graded source, in the comment, and `mame_lss_parity_smoke` green or its change explained |
 | **SmartPort card, Liron-class HLE (`smartport35`)** | DIX's actual boot path (`disks_3.5/DIX-fix.po` at slot 5) | The `$Cn0A`/`$Cn0D` entry convention is frozen contract |
 | **Media write-back + durability** | Criterion (3) — the only defect class that destroys what a user cannot regenerate; three paths drifted in one day | **Pinned by `media_contract`** (the three leaves, both SmartPort wrappers, Disk II / HDV cards; `Block512Backing` does not fold write-back, on purpose) |
-| **Host-side storage policy** | Both causes of the 2026-09-04 HDV report, and the G2 eject defect, live here | **G5-4 is a core obligation.** The pure half must test without linking the emulator |
-| **System profiles + reset architecture** | Everything above is selected by it; an ordering bug presents as a defect in whatever card loaded last | `system_profile_smoke` + `slot_config_smoke` block a release; G5-6 closes the gap |
+| **Host-side storage policy** | Both causes of the 2026-09-04 HDV report, and the G2 eject defect, live here | The pure half must test without linking the emulator |
+| **System profiles + reset architecture** | Everything above is selected by it; an ordering bug presents as a defect in whatever card loaded last | `system_profile_smoke` + `slot_config_smoke` block a release |
 | **Le Chat Mauve — Féline + Eve variants only** | The one non-DIX admission, made deliberately: the project's differentiator, two golden suites, its own corpus section | Keep both suites frozen. **Scope is the two variants** — `rvb` and the //c-adapter quirk are frozen |
 
 ### Supported — works, pinned, fixed on report, no proactive work
@@ -93,8 +96,7 @@ under the loopback opt-in; LAN/interface mapping remains open)* · FujiNet relay
 upstream bugs POM2 has nothing to fix; the native device's phases 2-4 are
 unscheduled)* · TNFS media · Grappler+, parallel PrinterCard, ImageWriter II +
 PDF, screen dump, print history *(`printer_plan_2`'s remaining phases are
-unscheduled; the `ImageWriter.cpp` file-size debt is still owed as a **ratchet**
-obligation)* · ThunderClock+ and No-Slot Clock · Mouse Card, both models ·
+unscheduled)* · ThunderClock+ and No-Slot Clock · Mouse Card, both models ·
 Joystick / paddles / 4play *(complete register contract)* · SNES MAX
 *(two standard SNES joypads)* · TransWarp ·
 **Memory Expansion "Slinky"**, **Zip Chip** and **S.A.M. DAC** *(2026-10-16,
@@ -117,28 +119,27 @@ registry, theme, docking, palette · WASM build · Packaging.
 |---|---|
 | 🧊 **Apple II Workstation Card** | Steps 2 and 3 are ❌ with no network on the other end; it buys an alternative transport for PostScript the SSC already carries, and doubles emulation cost while plugged. **Close items 2 and 3** |
 | 🧊 **Zilog Z8530 SCC** | Its only consumer is the card above; SDLC is datasheet-derived with no MAME oracle. `scc8530_smoke` stays as a build guard |
-| 🧊 **Uthernet I + libslirp backend** | No Windows transport (vcpkg's port drags glib into CI), none on WASM, and absent from the .dmg and the x86_64 AppImage. (Since 2026-11-05 the built-in NAT serves it on every desktop; still none on WASM.) Uthernet II covers the need everywhere with no dependency. **Close both transport items** |
+| 🧊 **Uthernet I + libslirp backend** | The built-in NAT serves the card on every desktop since 2026-11-05, so libslirp needs no further packaging; no transport on WASM. Uthernet II covers the need with no dependency |
 | 🧊 **Le Chat Mauve `rvb` variant + the //c-adapter quirk (P4, P5)** | `rvb` (P4) is modelled from its manual since 2026-10-20 (`3c091891`: `$C0F0+S+U+K` control register, `$C70F/$C71F/$C72F/$C73F − Bn` colour registers) and is unverified on hardware — frozen as *no further work*, not as unmodelled. The //c-adapter quirk (P5) stays frozen: its only source sits behind a proof-of-work wall `WebFetch` cannot pass. Triage: [2026-10-28](../audits/backlog-triage-2026-10-28.md) |
 | 🧊 **3D voxel view** | A framebuffer effect with a math test and no other pin, no corpus, no reports. 431 lines that work (513 in `Voxel3DRenderer.cpp` on 2026-10-06). Close the heightfield-mesh option |
-| 🧊 **HGR/DHGR paint + sprite editors** | **Unreachable by ctest by construction**, which is how three OOB accesses survived four weeks green — *and* duplicated verbatim into POM1, so every fix must be applied twice with nothing flagging the omission. Ship it, add nothing. The one admissible piece of work is the shared `EditorTestAccess` seam, and only on a report |
+| 🧊 **HGR/DHGR paint + sprite editors** | No proactive work; features asked for by name are taken (patterns, fonts and the text tool all shipped that way). The code is shared with POM1, so a fix here is owed there too, and nothing flags the omission. Fill, patterns, fonts and sprites have ctests (`hgr_paint_*`, `paint_font`, `hgr_sprite_*`); the wider `EditorTestAccess` seam waits for a report |
 | 🧊 **Floppy Emu** | 4 of 6 modes; the two missing were already "out of scope for v1" |
 | 🧊 **Printer mechanical sounds** | A recorded ImageWriter II bank ships and is the default; synthesised grains otherwise. The optional local Virtual ][ recording is selected with the manual Virtual ][ sound bank and is not shipped. Further fidelity work remains frozen. |
 | 🧊 **PostScript by delegation** | Delegates to a host Ghostscript; document the dependency, no in-process renderer |
 | 🧊 **Remaining WASM browser extras** (touch input, worklet tuning) | These remain frozen. Desktop file drops onto the browser canvas already work through GLFW/Emscripten. Direct disk-image selection is implemented through File > Import disk and boot and empty-drive Insert actions. Text/session upload/download, IndexedDB automatic resume and PAL wall-time CPU pacing are implemented; RAF still follows the host display. See the [browser import contract](../USER-GUIDE.md#browser-disk-import). The public demo is linked from README; distribution decisions remain separate release gates. |
 | 🧊 **Apple ][ Original (1977) profile** | Rev-0 fidelity work remains frozen. Generic profile/session tests include it (`system_profile_smoke`, `session_machine`); the latter uses synthetic firmware and does not certify original-ROM or rev-0 hardware behavior. |
-| 🧊 **The whole `a2bus` port survey** + Saturn 128K LC + Passport MIDI + Apple II VGA + E-Z Color (Saturn and E-Z Color have since shipped on explicit request, 2026-10-31; Passport MIDI on 2026-11-18, named software Ultima V) | **This is the tail the ruling exists to say no to.** A card leaves *Parked* only when a named piece of software needs it |
+| 🧊 **The rest of the `a2bus` port survey** + Apple II VGA | **This is the tail the ruling exists to say no to.** A card leaves *Parked* when a named piece of software needs it or on an explicit request, as Saturn, E-Z Color and Passport MIDI did |
 
 ## Standing rulings
 
-Decisions, not work. Do not re-litigate without new evidence.
+Decisions, not work. Reopened by new evidence or by the owner.
 
 - **R0 · Do not grow the god-objects.** A new card gets its panel in its own
   `*_ImGui.cpp` and **zero** business logic in `MainWindow.cpp`. `cmake` fails
   if any `src/MainWindow*.cpp` passes 2 000 lines; `tools/check_file_sizes.sh`
   fails if any first-party file passes its recorded ceiling. The rule went from
   5 590 to 11 511 lines while it was only written down — that is why it is wired
-  to a mechanism. *(The 2026-08-28 decomposition is done: `MainWindow.cpp` is
-  1 408 lines, every "left" sub-item moved, the family is under the cap.)*
+  to a mechanism. *(The 2026-08-28 decomposition is done and the family is under the cap.)*
 - **R1 · Write-protect: one rule per card.** Two bays of the *same* SmartPort
   card answer "can I write?" differently. Either rule is defensible; one card
   doing both is not. Physically write-protect belongs to the medium; the
@@ -161,21 +162,13 @@ Decisions, not work. Do not re-litigate without new evidence.
   VIA/two-AY/TMS5220C audio implementation now ships in the catalog. Physical
   pin timing and independent analog board calibration remain open.
 - **R3 · One `Config`** (env → CLI → Settings → defaults), consistent `pom2::`
-  namespace (255/336 files today, up from 163/233). Hygiene for the second
+  namespace. Hygiene for the second
   contributor. Not a release blocker.
-- **R4 · The file-size debt is owed, not forgiven.** Two ceilings were raised on
-  2026-08-31 to get a gate green that had been red since 08-29 — in 15 s, before
-  the Linux job compiled anything, so it was also hiding that build. Both are
-  recorded at their **exact** current size, so the ratchet fails on the next line
-  either gains. `src/ImageWriter.cpp` 2 501 wants splitting (the head, the paper
-  tray, PDF export and the PostScript/screen-dump seams are separate concerns in
-  one TU); `src/Memory.cpp` 2 442 is 40 lines, one of which is the foreign-bus
-  dispatch. *~1 d for ImageWriter, less for Memory.* Not a release blocker.
-  **2026-09-08:** six ceilings raised again, +225 lines in all, every one a
-  confirmed-and-pinned bug fix from the ProDOS rounds and bug hunt #5 (the
-  deltas are itemised in `tools/file_size_budget.txt`). `src/DiskImage.cpp`
-  crossed 3 000 — the DOS/ProDOS sniff pair and the WOZ writer are the seams a
-  split would cut along. The debt is larger, not forgiven.
+- **R4 · The file-size debt is owed, not forgiven.** Current ceilings and the
+  reason for each raise are in `tools/file_size_budget.txt`; the splits still
+  owed are in [ARCH-004](../backlog/architecture-tooling.md#arch-004).
+  A ceiling is lowered freely; raising one takes a written reason in that
+  file, in the same commit. Never a release blocker.
 - **R5 · A card CPU gets a `Memory::ForeignBus`, never a branch in `M6502`.**
   → CLAUDE.md, `docs/PERFORMANCE.md` §§ 8.2/8.5/9.
 - **R6 · MAME path drift refresher** — re-check upstream renames ~every 6
@@ -184,20 +177,17 @@ Decisions, not work. Do not re-litigate without new evidence.
 ## Deliberate skips (documented inline)
 
 Conscious MAME divergences, justified in the code at the relevant spot.
-Do not re-litigate without re-reading the original comment.
+Read the comment there before reopening one.
 
 - 🟢 **`$C040` STRB not gated `!//c`** (MAME `apple2e.cpp:1916-1922 @ mame0289`) —
   no sink wired.
 - 🟢 **ClockCard DATA_OUT live** vs MAME latch on CLK edge in
-  MODE_SHIFT (`ClockCard::dataOut`, `ClockCard.cpp:596-609`) — strict would break stock
+  MODE_SHIFT (`ClockCard::dataOut`) — strict would break stock
   ProDOS.
 - 🟢 **MouseCard PIA out_a/b without `scheduler.synchronize`** (MAME
   `mouse.cpp:280-294 @ mame0289`) — no firmware-visible race.
 - 🟢 **ClockCard offset model vs MAME `set_time`** — behaviorally
   equivalent as long as `timeFn()` is lock-step.
-- 🔁 **MAME path drift refresher** — re-check ~every 6 months to
-  track upstream renames (recent: `wozfdc.cpp`
-  `bus/a2bus → machine`).
 
 ## Out of scope
 
@@ -221,8 +211,10 @@ Things we will not do unless explicitly requested + clear ROI.
   *SSC BREAK and the RTS line-condition modes*: a TCP stream cannot carry
   either. *A FujiNet SP authentication handshake*: fujinet-pc's protocol has
   none, and adding one breaks unmodified FujiNet software; the listener is
-  loopback-only and armed only while the card is plugged. *HDV / 800K in
-  `pom2_headless`*: a build change, covered by the `hdv_boot_dump` probe.
+  loopback-only and armed only while the card is plugged. *A synthetic HDV or SmartPort card in
+  `pom2_headless`*: a build change, covered by the `hdv_boot_dump` probe (its
+  `--scsi-hd`, `--profile5`/`--profile10` and `--superdrive-800` cards came
+  later).
   *6522 port-B latching (ACR.1)*: it latches on CB1, which this VIA does not
   model (`Via6522.h`, the complete not-modelled list).
 
@@ -244,7 +236,9 @@ Things we will not do unless explicitly requested + clear ROI.
   serialised — already carries everything that survives the call. The keyboard
   latch and paste FIFO are host input in flight and live in the wrong lock
   domain (`Memory::kbMutex`, not `stateMutex`); capturing them would restore
-  keystrokes the user has already seen consumed. Both are documented in place
+  keystrokes the user has already seen consumed. That holds for desktop
+  snapshots, sessions and the rewind ring; the SDK / libretro state, a
+  `.pom2rec` and Step Back do carry them (`Keyboard.h`). Both are documented in place
   so the next parity audit does not re-open them.
 
 - 🟢 **Network items reviewed 2026-09-07 and declined, with reasons.** `Sn_MR`

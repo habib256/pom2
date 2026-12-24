@@ -39,7 +39,8 @@ failure never is.
 
 ## Before you open a pull request
 
-- **The whole suite passes**, and a change that fixes a defect comes with a
+- **The whole suite passes** (on Windows, the portable subset; CI runs the
+  rest), and a change that fixes a defect comes with a
   test that fails without it. Check that it does: put the old line back and
   watch the test fail. A test that cannot fail is the defect this project
   keeps finding in its own guards.
@@ -47,7 +48,9 @@ failure never is.
   `tools/check_file_sizes.sh`, `tools/check_version_strings.sh`,
   `tools/check_settings_keys.sh`, `tools/check_doc_refs.sh`,
   `tools/check_workflow_pins.sh`, `tools/check_coordinator_locks.sh`,
-  `tools/check_includes.sh` (none needs a build tree).
+  `tools/check_includes.sh`, `tools/check_utf8_paths.sh`,
+  `tools/check_package_docs.sh`, `tools/check_release_test_deps.sh`
+  (none needs a build tree).
 - **The emulation did not move by accident.** `ctest -R bench_identity`
   compares `pom2_bench`'s cycle counts and RAM hashes with
   `tests/bench_golden.txt`. A change *meant* to alter emulation regenerates
@@ -59,11 +62,12 @@ failure never is.
 
 ## Conventions
 
-Read `CLAUDE.md` first — it is short and it is the index. The ones people
-trip on:
+`CLAUDE.md` states the rules in short and
+[docs/conventions.md](docs/conventions.md) in full. The ones people trip on:
 
 - one concern per `.cpp/.h` pair; the size ratchet refuses growth of the
-  large files without a written reason in `tools/file_size_budget.txt`;
+  large files past their ceiling in `tools/file_size_budget.txt`: lower one
+  freely, raise one only with a written reason there;
 - reach emulated state through `controller->lockState()`, and never hold that
   lock across file I/O (mount, eject and flush have two-phase forms);
 - CPU-to-audio/UI events carry an emulated-cycle stamp, never wall-clock;
@@ -72,7 +76,8 @@ trip on:
 
 `DEV.md` holds the why behind each subsystem. `TODO.md` indexes open work in
 `docs/backlog/` and the scope decisions in `docs/decisions/project-scope.md`.
-Check them before starting something large: some subsystems are deliberately frozen.
+Check them before starting something large: some subsystems are deliberately
+frozen, which an issue naming a need or a program can reopen.
 The [documentation index](docs/README.md) separates current reference pages,
 planning and dated evidence. When behavior changes, update the user guide and
 its technical/domain entry together, including integrated help when affected.

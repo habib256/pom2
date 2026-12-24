@@ -150,46 +150,7 @@ on 2026-10-19 (`normaliseCharRom` handles the marked dump).
 
 ## DISPLAY-002 — Golden coverage gaps
 
-**Priority:** ✅ · **State:** Done 2026-11-19 (measured; no change); removed from the active index.
-
-**Closed 2026-11-17:** `display_golden_hash` adds four PAL beam-raced split
-frames — TEXT/HGR bands on line edges, a mid-line TEXT|HGR split over 32
-lines, a PAGE2 flip, DHGR/HGR through AN3 with a mid-line return — under the
-seven integer pipelines and the composite signal: 32 pins, 248 in all. The
-script names raster positions (line, horizontal cycle) and derives each cycle
-from the standard's frame length, in the third frame; every pin is also
-rendered on NTSC and must be identical. Mutation control: reading the PAL
-cycle count on a 262-line frame in `Memory`'s event recorder fails all 32.
-**Limit:** these freeze POM2's current split placement, they do not grade it —
-the column offsets themselves are argued in `Apple2Display_Beam.cpp` and
-pinned by `raster_switch_kind_offset`.
-
-**Closed 2026-11-07:** `display_golden_hash` adds four real Enhanced-ROM
-scenes (40/80 columns × ALTCHAR off/on), freezing all seven deterministic
-CPU pipelines and the composite signal: 32 additional pins, with the original
-fallback pins unchanged. An independent pixel oracle reads the raw active-low
-ROM bytes and checks every screen code, both FLASH phases, MouseText,
-inverse lowercase and main/aux cell order. The ROM is **not tracked**:
-`tools/test_media.sha256` pins `roms/apple2e_char.rom`, fetched by CI's
-`fetch-test-media` action. Missing or corrupt ROMs fail explicitly with the
-fixture-fetch command, including in record mode.
-
-**Measured 2026-11-19 — confirmed, not worth a change.** Temporary counters
-in `drawScreenImage` (not committed), POM2 under Composite (OpenEmulator)
-GPU on an Apple M1, an isolated `HOME`: `uploadScreenTexture()` runs every
-frame. On DIX (3000 frames) the upload went unused on 1492 — the
-full-graphics frames the shader presents; on an Applesoft text screen (2400
-frames) it was used on every one (sharp text, mixed bands and the
-shader-unavailable fallback present `screenTexture`). Its CPU-side cost:
-84-118 µs a frame for 215-400 KB, about 0.5 % of a 20 ms PAL frame (the
-GPU-side transfer was not timed). Skipping it would need the OE decision
-moved ahead of the upload and a re-upload on every fallback, for a tenth
-of a millisecond: kept as is. Reopen only on a profile where it shows.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1079);
-[triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). Earlier waves
-already pinned FLASH, PAGE2/80STORE, rev-0 HGR+AN3,
-IIe 80COL+HIRES+MIXED and Chat Mauve sub-modes.
+**State:** Done 2026-11-19, pinned `display_golden_hash` (248 pins). **Limit:** the split frames freeze POM2's placement, they do not grade it (`raster_switch_kind_offset` argues the offsets). The unused OE-GPU texture upload costs about 0.1 ms a frame and is kept: reopen only on a profile where it shows.
 
 <a id="display-008"></a>
 
@@ -486,4 +447,3 @@ dots — not reversed, and not POM2's to ship); `ColorIndex_ColorTable_HDTV`
 (the HDTV lo-res colours) is known. Scheduling condition: an HDMI capture
 of a //e with a VidHD showing the same HGR / DHGR screen in each Video
 Mode, from which rules (not tables) can be measured.
-

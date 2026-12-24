@@ -26,52 +26,7 @@ an explicit request before scheduling.
 
 ## VALIDATION-006 — Headless compatibility corpus with a published pass rate
 
-**Priority:** ✅ · **State:** Done 2026-11-06, removed from the active task index on
-2026-11-13 — `pom2_corpus`
-([tests/corpus/README.md](../../tests/corpus/README.md)); first pass rate
-recorded in [corpus-2026-11-07](../audits/corpus-2026-11-07.md). Retained
-here for stable incoming links.
-
-**Delivered.** `pom2_corpus` runs `tests/corpus/corpus.manifest` through the
-SDK facade (`pom2::Core`): a profile, the devices and media, a script of
-`run` / `key` / `type` / `check`, a frame hash per check compared with
-`tests/corpus/corpus.expected`, a pass rate over titles and over checks,
-`--bless`, `--frames`, `--report`. Media are copied before they are mounted;
-absent media, absent firmware and firmware other than the recorded run's are
-skips with the reason. ctest runs the `ci` titles (`corpus_ci`: DIX's menu and
-its first part) and the grammar (`corpus_manifest`). The first manifest is
-DIX in automatic mode (16 checks, one per part over 26.5 emulated minutes, in
-~22 s), DIX's menu, the author's four tracked titles and A2 File Cmd's two
-media, and Digidream from the test-media archive: 8 titles, 24 checks, 100 %
-on `5a3bbefd`. Reverting the Mockingboard's `syncToCpuCycle()+1` (the
-OLDSKOOL fix, 2026-09-02) fails 15 of DIX's 16 checks, so the corpus sees a
-one-cycle device-timing regression.
-
-**Left for later, by name:** the `docs/test_corpus.md` titles whose media are
-not in the tree or the archive (DROL, the Purplesoft and Extasie disks); the
-remaining protected titles beyond the optional protected corpus; and the check
-itself stays a *change detector*. Whether a frame is right was decided by eye
-when it was blessed, and audio is not compared at all.
-
-**Acceptance criterion:** One command boots every title of a declared
-manifest headless on its profile, records a screen hash after a fixed number
-of frames (plus optional scripted keys), compares with the stored expectation
-and prints a pass percentage. It runs from CI or by hand on a release
-candidate, and the result for each version is recorded in `docs/audits/`.
-Titles whose media are not tracked are skipped with a reason, not failed.
-
-**Evidence:** today compatibility is shown title by title (`docs/test_corpus.md`,
-`docs/audits/protected-disks-2026-10-12.md`, the DIX probes); there is no
-number to compare between versions, and VALIDATION-003's captures live in a
-scratch directory.
-
-- Start with **DIX** (Core), then `docs/test_corpus.md`, then the
-  protected-disks set once VALIDATION-003 records its WOZ SHA-256s.
-- Reuse what exists: `pom2_headless`, `hdv_boot_dump` and the DIX probes
-  (`cmake --build build --target probes`), the AI control server's
-  `/screen` hash.
-- Copy any tracked image before booting it with writes enabled (CLAUDE.md,
-  media write default).
+**State:** Done 2026-11-06: `pom2_corpus` ([README](../../tests/corpus/README.md), [first pass rate](../audits/corpus-2026-11-07.md)). **Limits:** a change detector, each frame judged by eye when blessed; audio is not compared; `docs/test_corpus.md` titles with no media in the tree or the archive are not covered.
 
 <a id="validation-001"></a>
 
@@ -153,22 +108,7 @@ Later gameplay and hardware comparison remain outside these checks.
 
 ## VALIDATION-005 — A2 File Cmd: one-in-three GUI-only DHGR failure
 
-**Priority:** ✅ · **State:** Closed 2026-11-19 — not reproduced on A2 File Cmd 1.0 (six runs); removed from the active index.
-
-**Acceptance criterion:** Reproduce or refute `DHGR.RAW: not an image` followed by a corrupt HGR in the GUI with A2 File Cmd 1.0, on a copy of `hdv/A2FILECMD-PRODOS-XL-65C02-enhanced-1.0.2mg` (the 0.9.5 image is no longer in the tree).
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md), "Retour A2FC 2026-09-09": seen in the GUI only, once in three, on 0.6.8; never headless, card or not; same bytes in RAM. Points after `Apple2Display::render` or at GUI timing. Recovered 2026-10-07.
-
-**Closed 2026-11-19 — not reproduced.** The GUI (`build/POM2 --preset iie`,
-an isolated `HOME`, fresh-install settings: Composite OpenEmulator GPU) was
-driven six times through the AI control server on a fresh copy of the 1.0
-image: `DEMO/PICTURES/CARDS/DHGR.RAW` opened by RETURN, the load (~12 s)
-waited for, the screen taken with `/screen.ppm`. All six: no `not an image`,
-the sixteen-colour double hi-res card, the same frame hash
-(`9c58f47f4b1e74c2`). **Limit:** `/screen.ppm` is POM2's CPU render, not the
-GPU-presented window — the stage the 2026-09-09 report pointed at — so a
-presentation-only fault would not show in this test; the report itself was
-against A2FC 0.6.8. Reopen on a new sighting with the window captured.
+**State:** Closed 2026-11-19: not reproduced in six GUI runs of A2 File Cmd 1.0. `/screen.ppm` is the CPU render, so a fault of the GPU window alone would not show. Reopen on a new sighting with the window captured.
 
 <a id="validation-007"></a>
 
@@ -240,11 +180,13 @@ the code comment, or kept with the reason it cannot be.
 
 **Priority:** 🟢 · **State:** Verify after the release.
 
-The 2026-11-18 report points to an Applesauce test set and izapple2's
-tricky WOZ samples. Its community notebook could not confirm the first
-set's location. Locate the originals, record their revision and usage
-terms, and compare the documented edge cases with the current WOZ tests
-and [protected corpus](../test_corpus.md).
+Two sets, found by the research of 2026-11-18 and not opened yet: "a set of
+test disk images", linked from [Applesauce's WOZ page](https://applesaucefdc.com/woz/)
+(`http://evolutioninteractive.com/applesauce/woz_images.zip`), and izapple2's
+"tricky woz images beyond the official test suite"
+([notes](https://git.applefritter.com/Apple-2-Tools/izapple2/src/branch/master/woz_test_images/notes.txt)).
+Record their revision and usage terms, and compare the documented edge cases
+with the current WOZ tests and [protected corpus](../test_corpus.md).
 
 **Acceptance criterion:** For each usable sample, record the expected
 behaviour and its source. Add the smallest fixture that fills a documented

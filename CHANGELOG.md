@@ -12,6 +12,40 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — CLAUDE.md is short again
+
+- **From 120 KB to 8 KB.** It is loaded at every session and had grown into a
+  second DEV.md. It keeps each rule in one or two lines; the full text moved
+  unchanged to `docs/conventions.md`, `docs/subsystem-map.md`,
+  `docs/machine-reference.md` and `docs/distribution.md`.
+- **Removed**: the eighteen one-defect audit notes of 2026-12-06, each already
+  told by its entry of that date below; `error.log`, a MAME trace; and
+  `dedupe_manifest.txt`, the output of an old run over disks that left the tree.
+- **Closed backlog entries are two lines** instead of a page: the date, the
+  test that pins the work, and the limits still true. Thirty-one entries keep
+  their heading and anchor; the full account is in this file, DEV.md and git.
+- **The research report of 2026-11-18 and its five notebooks removed**: most of
+  it has shipped or is in the backlog. The eight ideas recorded nowhere else
+  went to `docs/backlog/possibilities.md`, the WOZ fixture links to
+  VALIDATION-009. `reports/Digidream-SID-AY-AB.zip` stays (AUDIO-014).
+- **Five early diagnostic programs removed** (`cpu_smoke`, `disasm_smoke`,
+  `iic_dump`, `rom_basic`, `rom_boot`): they were no ctest test, and
+  `pom2_headless` and the real tests cover what they printed.
+
+## 2026-12-24 — Rules in the docs that blocked work for no reason left
+
+- **The scope ruling says what the rest of the docs already said**: a frozen
+  or parked item reopens on a named need *or* an explicit request (two places
+  said "only" the first). The Disk II row no longer asks for a verbatim MAME
+  port, which contradicted "the silicon is the reference". Shipped cards,
+  closed gates and old line counts left the rules that quoted them.
+- **File-size ceilings**: lowering one needs no decision, raising one takes a
+  written reason in the budget file.
+- **Two TODO waits closed**: the SSI-263A dump is in `pom2_firm_202612`, and
+  `ai_control_rebind` passed on Windows (CI run 51330751581).
+- The audit briefs no longer impose the file name of 2026-11-01, which would
+  have written over the first reports.
+
 ## 2026-12-23 — Six points the bug hunts had left to the owner
 
 - **//c serial ports: a carrier change interrupts as soon as DTR is on.**

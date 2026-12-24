@@ -267,17 +267,7 @@ trimmers act on both, so the ratio does not depend on them).
 
 ## AUDIO-007 — Mute playback continuity (resolved)
 
-**State:** Implemented; removed from the active index on 2026-10-20.
-
-**Acceptance criterion (after revalidation):** Verify muted register updates survive unmute and volume changes remain ramped; archive the report if already covered.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1453). Original dates and estimates are retained below.
-
-Mockingboard and Phasor rendering keep their generators, stamped events and
-speech cursors advancing while output gain fades to zero. Mute changes gain,
-not playback state. The smoke suites verify the 5 ms fade; `phasor_timeline`
-also compares muted/unmuted playback against an independently running audible
-card. The historical early-out/lost-queue description is superseded.
+**State:** Done 2026-10-20: mute changes the gain, not the playback state (`phasor_timeline`).
 
 <a id="audio-004"></a>
 
@@ -336,31 +326,7 @@ open: run the WinMM backend on Windows and the ALSA backend on a Linux host
 
 ## AUDIO-013 — WAV capture and Mockingboard VGM/YM export
 
-**Priority:** ✅ · **State:** Done 2026-11-19; removed from the active index.
-
-No Apple II emulator exports Mockingboard music as VGM (research of 2026-11-18); the format
-supports two AY-3-8910s. POM2's AY writes are already cycle-stamped
-(`emuCycles`), so a register log is exact by construction. Also a plain WAV
-of the mixed output.
-
-**Acceptance criterion:** a VGM of a corpus title's music replays in an
-independent player with the same register writes at the same 44.1 kHz sample
-positions (round trip pinned by a test); the WAV is sample-identical between
-two runs.
-
-**Done 2026-11-19:** `MockingboardCard::startAyCapture` records every AY
-store and /RESET at the bus-cycle stamp the audio thread already replays;
-`AyMusicExport` writes VGM 1.71 (both chips, dual-chip clock bit) or YM5
-(first chip, one frame a step). The mixed bus goes to a WAV through a
-lock-free ring (`WavRecorder.h`, `AudioDevice::setCaptureRing`). GUI: Audio
-Mixer ▸ Recording. Headless: `--mockingboard`, `--vgm`, `--ym`, `--wav`
-(mixed offline from emulated cycles). Pinned by `ay_music_export` (a real
-card driven through its 6522s, read back by a VGM reader written from the
-spec: same writes, same 44.1 kHz samples) and
-`headless_audio_capture_repeatable` (two runs, identical VGM/YM/WAV).
-**Limits:** not yet played in an independent player (no VGM player on the
-dev machine); a corpus title's music not yet captured; the Phasor's four
-AYs are not recorded (VGM holds two).
+**State:** Done 2026-11-19, pinned `ay_music_export` and `headless_audio_capture_repeatable`. **Limits:** not played in an independent VGM player; a corpus title's music not captured; the Phasor's four AYs not recorded.
 
 <a id="audio-014"></a>
 

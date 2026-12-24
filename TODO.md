@@ -81,7 +81,7 @@ correctness before cleanup):
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |
 | 4 | [ARCH-010](docs/backlog/architecture-tooling.md#arch-010) | Env vars are in `--help` (2026-11-19); next: design one precedence chain. |
-| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Apple2Display.cpp`, `ProDOSVolume.cpp` and `Memory.cpp` are under theirs; `W5100Device.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
+| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`DiskImage.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp` and `Memory.cpp` are under theirs; lowering one needs no decision; `W5100Device.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
 
 The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
 serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
@@ -145,11 +145,11 @@ entry of 2026-12-10. Doable alone:
 | Rewind into the middle of a sector write | When the write is later cut by a deselect or a motor stop, its saved copy (`preWrite_`) is in no frame: resuming from such a frame can leave that sector torn, and the track is then refused at the save. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | //c SmartPort stub: its interrupt window | The armed `$C500` window's interrupt stack (`Memory::irqWindowStack_`, `irqWindowDepth_`) is in no snapshot or session (read only). First a reproduction. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 
-### Follow-up from the recovered research and assets
+### Follow-up from the research of 2026-11-18
 
-The 2026-11-18 report and its five research notebooks are local references
-in `reports/` and `research_notes/`. Start with the checks below. Keep the
-order in § 0 for stabilisation and the release candidate.
+Start with the checks below. Keep the order in § 0 for stabilisation and the
+release candidate. Ideas that are not tasks are in
+[possibilities](docs/backlog/possibilities.md).
 
 | When | Task | Next action and completion gate |
 |---|---|---|
@@ -159,7 +159,7 @@ order in § 0 for stabilisation and the release candidate.
 | After the release, owner decision | [UI-025](docs/backlog/ui-debugger.md#ui-025) | Pick an About POM2 image from the recovered comparison and check it in the actual dialog at normal and high DPI. |
 | After the release, feasibility check | [UI-026](docs/backlog/ui-debugger.md#ui-026) | Check keyboard access to host controls and whether guest typing still works. Record contrast problems and the smallest change worth making. |
 
-The report's remaining work on debugger automation, screen narration,
+The research's remaining work on debugger automation, screen narration,
 raw A2R validation and distribution already has entries in this queue.
 See the [completed work record](docs/backlog/README.md#already-done--do-not-schedule-again)
 for the corpus additions, cc65 import, trace export, test port and web links.
@@ -180,7 +180,6 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 
 | Task | What is needed |
 |---|---|
-| SSI-263A firmware archive | Publish a new `pom2_firm.zip` item including the 2 KiB ROM and update the archive URL and fetch test. Manual import of the verified Appletini table is available. [Archive procedure](docs/backlog/release.md#archiveorg-media--not-a-per-release-chore-ci-says-when) |
 | [RELEASE-012](docs/backlog/release.md#release-012) | POM2's own archives serve the corrected `apple2p.rom` since 2026-11-19; only the RetroBIOS report remains, deferred by the owner. |
 | [RELEASE-016](docs/backlog/release.md#release-016) | libretro buildbot PR and RetroAchievements hardcore request (public steps); the shader presets are done. |
 
@@ -196,7 +195,6 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | [NETWORK-014](docs/backlog/network.md#network-014) | FujiNet peer's MODEM and `N:` dial from the host: keep the setting's fence as final, or require a token on the relay. |
 | [STORAGE-019](docs/backlog/storage.md#storage-019) | ADTPro's own client was implemented for whole disks and the bootstrap (2026-12-03/09, `src/adtpro/`): confirm it as the choice, or still ask for an A2FILECMD transfer mode. |
 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | Confirm or move the ×16 sound ceiling (`kHostPacingSoundCeiling`, a judgement). |
-| [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |
 | [RELEASE-010](docs/backlog/release.md#release-010) | A pre-push check and GL-call guard beyond the existing CI guards — implement one concrete guard or close. |
 | ImageWriter II quality byte | ROM [C] + TR Table A-2 [B]: the Print Quality button and `ESC a/m/M` share one byte, the lights follow the escapes, `ESC c` sets draft. POM2 keeps them apart. (`ESC c` moving no paper stays decided.) ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
@@ -231,7 +229,6 @@ Release obligations: rerun the candidate checklist for each real release.
 | [UI-010](docs/backlog/ui-debugger.md#ui-010) | Open 5.25", 3.5" and HDV images from installed packages on macOS/Windows/Linux without stealing other defaults; confirm the Windows registry test ran in CI. |
 | [UI-002](docs/backlog/ui-debugger.md#ui-002) | Interactive open/save/cancel on each desktop, manual-entry fallback, overwrite checks. |
 | [NETWORK-009](docs/backlog/network.md#network-009) | Uthernet I over the built-in NAT on a Windows build. |
-| AI control Stop/Start re-bind on Windows | Test written: `ai_control_rebind` (portable subset; three Stop/Start rounds on one port, two served clients each). Close this row when the first Windows CI run is green; a red one is the answer too. |
 | [RELEASE-008](docs/backlog/release.md#release-008) | Launch the ARM/Pi packages on target hardware, or document the limitation. |
 | [RELEASE-009](docs/backlog/release.md#release-009) | Execute the Intel macOS slice (boot/render smoke), or document the limitation. |
 

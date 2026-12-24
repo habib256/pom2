@@ -148,6 +148,20 @@ Ideas that need a scope ruling before they can be tasks.
 - **librashader / slang shader presets**: possible behind the CRT pass, low
   value against the OpenEmulator composite pipeline POM2 already has.
 
+Kept from the same research when its notebooks were removed (2026-12-24; they
+are in git before that date). Web sources only, nothing tried in POM2:
+
+| Possibility | Size | Note |
+|---|---|---|
+| Protection keys on the game port: Hayden's Applesoft compiler, Robocom Interface Module 1000/1500 | small | Both have a named program. AppleWin has them (1.30.20.0 and 1.30.18.0, [releases](https://github.com/AppleWin/AppleWin/releases)) [D]. |
+| **Total Reprint** (4am, 2025) as a printer title | small | A hard-disk Print Shop ([A2Central](https://a2central.com/2025/07/total-reprint/)): an end-to-end test of the Grappler+ and ImageWriter path. Third-party disk: archive, never the repository. |
+| Applesoft-level debugging: stop on a BASIC line, step by statement, see the variables | medium | Apple2TS 3.3.0 has it. POM2 already lists and tokenizes Applesoft. |
+| Event viewer: soft switches, IRQs and slot accesses placed on the beam | medium | [Mesen](https://www.mesen.ca/docs/debugging.html) is the model; `MemoryVideoLog` and `/slot-log` hold part of the data. |
+| RamWorks above 8 MB | small | `kRamWorksMaxBanks` stops at 128 banks; AppleWin goes to 16 MB, and A2osX 1.00 announces support up to 16 MB ([A2osX](https://github.com/A2osX/A2osX)). |
+| softSP: SmartPort driven through a Disk II card | medium | Named ROM: DIYSP ([softsp](https://github.com/oliverschmidt/softsp)). Would reuse `SmartPortBusDevice`; of interest for accuracy, not demand. |
+| Large hard disks in the browser on OPFS instead of IDBFS | medium to large | IDBFS keeps whole files in RAM. WASMFS is all or nothing, one report finds it slower on small I/O ([emscripten #24639](https://github.com/emscripten-core/emscripten/issues/24639)), and Safari's private windows lack OPFS. It touches the user's files: measure first. |
+| Flathub package | medium | Its policy on a program that downloads firmware at run time was not checked. |
+
 ## Sprite Editor — Apple II Sprite Studio
 
 Recorded 2026-12-18 from [pom2games at 1f61b49](https://github.com/habib256/pom2games/tree/1f61b49).

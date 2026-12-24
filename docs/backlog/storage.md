@@ -28,31 +28,7 @@ an explicit request before scheduling.
 
 ## STORAGE-014 — ProDOS host folder write-back
 
-**Priority:** ✅ · **State:** Done 2026-11-17; removed from the active index.
-
-`storage_folder_eject_race` injects guest writes at the existing commit
-barrier after phase-1 capture, without adding a runtime test hook. It covers
-zero, one, three and four racing writes through the real coordinator, HDV
-card, block backing and ProDOS decoder, and verifies the exact host bytes,
-number of captures, final mounted/dirty state and absence of conflicts.
-
-The test reproduced a real defect: the first successful unlocked decode did
-not update the mounted backing's folder timestamp. The next pass treated
-POM2's own previous save as a host edit, kept the older main file and sent
-the later guest version to `.pom2-conflicts`. Success now adopts the decode's
-timestamp under the machine lock, in both single-bay and eject-all commands, as partial failure already did, only for
-the original mount identity. Failure restores dirty blocks only to that mount.
-
-**Retained limit:** after four captures, guest writes made during the fourth
-commit are flushed inline by the final locked eject. The deterministic fourth
-write is retained and tested. A five-byte, 72-block synthetic volume measured
-about 0.65 ms for that final eject on the local Mac; this is not a latency
-bound for a large host directory. The lock/I/O tradeoff remains explicit.
-See [the evidence](../audits/core-priorities-2026-11-17.md).
-
-By design, not a defect: a file the host deleted while mounted and the guest
-CHANGED is written back (the guest's data wins over a delete it never saw);
-an unchanged one stays deleted. A deleted host directory comes back empty.
+**State:** Done 2026-11-17, pinned `storage_folder_eject_race` ([core priorities](../audits/core-priorities-2026-11-17.md)). **Limit kept:** after four captures, writes made during the fourth commit are flushed inline by the final locked eject. By design, a file deleted on the host while mounted is written back only if the guest changed it.
 
 <a id="storage-002"></a>
 
@@ -110,80 +86,19 @@ capture's stays as the file has it.) Rescaling re-bases the LSS timeline
 
 ## STORAGE-011 — SmartPort image-format restrictions (documented)
 
-**State:** Done (2026-10-20); retained here for stable incoming links.
-
-**Acceptance criterion:** Document unsupported flux and image formats without claiming support.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1992).
-
-The original report also named missing FORMAT/INIT parameter-count checks.
-Reproduced and fixed 2026-10-12, along with INIT accepting nonzero units;
-see [CHANGELOG](../../CHANGELOG.md). `liron_smartport_dispatch` covers the
-guest-visible error codes and valid calls. 5.25-inch WOZ 2.1 FLUX tracks now
-support write-back with a save/reload regression. Native 3.5-inch GCR
-WOZ/MOOF writes also preserve 125 ns timing and container metadata
-(2026-10-18, `disk35_flux_write`). MFM MOOF block writes now splice existing CRC-valid
-sectors and preserve untouched 125 ns transitions (`moof35_load`); GCR HLE
-block mounts still require raw conversion.
-
-**Source reconciliation 2026-10-20:** `Disk35Image::loadFile` accepts raw
-400/800 KiB images, ProDOS-order 2IMG payloads of those sizes, and supported
-WOZ/MOOF captures. `moof35_load` includes a single-sided 400K capture,
-export and raw reload. 1.44 MB requires the SuperDrive capability. The
-loader itself reads no DiskCopy 4.2 header; since 2026-11-24
-`ExchangeMedia.h` unwraps one before the mount ([STORAGE-017](#storage-017)).
-Raw `.image` files must have a supported payload size. These boundaries are
-documented in
-the [user guide](../USER-GUIDE.md#pick-the-right-image-and-drive). This closes
-the format-documentation criterion; it does not claim a new test execution.
+**State:** Done 2026-10-20 → [user guide](../USER-GUIDE.md#pick-the-right-image-and-drive). GCR HLE block mounts still need raw conversion; 1.44 MB needs the SuperDrive capability; DiskCopy 4.2 is unwrapped before the mount ([STORAGE-017](#storage-017)).
 
 <a id="storage-003"></a>
 
 ## STORAGE-003 — Heap-backed DiskImage track storage
 
-**Priority:** ✅ · **State:** Done 2026-11-09; removed from the active task index on
-2026-11-13 and retained for incoming links. The track buffers are heap-backed;
-ARM64 object size is 20688 bytes instead of 253624. Copies/moves/reloads and
-three simultaneous values run under a constrained 512 KiB stack. Session
-accounting includes the buffers, and validators eject moved-from media before
-destruction. [Validation and timing limits](../audits/core-consolidation-2026-11-09.md).
-
-The original rationale below describes the pre-change implementation.
-
-**Acceptance criterion:** Remove the large in-object buffers and run constrained-stack media tests plus before/after benchmarks.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1499). Original dates and estimates are retained below.
-
-- 🟢 **`DiskImage` is a 242 KB object, and the stack-overflow class is only
-  patched, not closed.** *1 d, measure first.* The 2026-08-23 macOS SIGBUS
-  fix heap-allocates the six insert-path temporaries; any future
-  `DiskImage` local on a secondary thread (512 KB on macOS) reintroduces the
-  crash, and `diskii_insert_thread_stack` only pins the insert path. Closing
-  the class means moving `tracks` (35 × 6656 B, in-object) to the heap —
-  which also turns every `DiskImage` move (the install under `stateMutex`)
-  from a 233 KB memcpy into a pointer swap. It adds one indirection to the
-  bit-stream rebuild and to `writeFlux`, neither per-nibble-hot, but the
-  LSS is the emulator's hottest disk code: interleaved best-of-9 on the
-  three `pom2_bench` workloads (PERFORMANCE § 8) before and after, or not
-  at all. The remaining stack local in the AI control server's `/disk`
-  handler was moved to the heap on 2026-10-18; the class-wide change and
-  broader constrained-stack coverage remain open. Until then the NOTE on
-  `class DiskImage` is the guard for new callers.
+**State:** Done 2026-11-09: 20688 bytes instead of 253624 → [validation and timing limits](../audits/core-consolidation-2026-11-09.md).
 
 <a id="storage-004"></a>
 
 ## STORAGE-004 — Track-address validation (resolved)
 
-**State:** Done (2026-10-18); retained here for stable incoming links.
-
-`DiskImage::decodeNibbles` and `decodeNibbles13` validate the address-field
-checksum and require its track byte to match the physical track being saved.
-Valid-checksum headers that name another track are skipped instead of being
-written to the wrong location. Regression cases cover both 16- and 13-sector
-write-back. This is not an active missing-validation task.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1512)
-and [CHANGELOG](../../CHANGELOG.md).
+**State:** Done 2026-10-18: `DiskImage::decodeNibbles` and `decodeNibbles13` check the address checksum and skip a header that names another track.
 
 <a id="storage-007"></a>
 

@@ -1,7 +1,7 @@
 # DEV.md
 
 Implementation notes: MAME refs, non-obvious gotchas, pinned smoke
-tests. Orientation + memory map + profile table → `CLAUDE.md`. User
+tests. Memory map + profile table → `docs/machine-reference.md`. User
 walkthrough → `README.md`. Fix history + rationale → `CHANGELOG.md`.
 
 Convention: the silicon is the reference, and every hardware claim carries
@@ -10994,7 +10994,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   p. 85, Fig. 8, the recommended latch has no RESET input. [D] MAME unclaims it
   at machine start (`apple2e.cpp:1057` @ mame0289) and, on the ][ / ][+, at
   machine reset (`apple2.cpp:328` @ mame0289); the //e's `machine_reset`
-  (`apple2e.cpp:1208`) clears only `m_intc8rom`. See CLAUDE.md § Memory map, `c800_release`.)
+  (`apple2e.cpp:1208`) clears only `m_intc8rom`. See docs/machine-reference.md § Memory map, `c800_release`.)
 * **SmartPort identity**: `SmartPortCard` restored a primed 512-byte write
   block with no media identity, so swapping a bay and rewinding committed the
   old block to the new disk.
@@ -13123,7 +13123,7 @@ while this table and the handler implementations give the detailed contract):
 | `/cpu` | GET / POST | register dump / set any of `pc`,`a`,`x`,`y`,`p`,`sp`; validate all supplied values before mutation |
 | `/mem?addr=N&len=N[&bank=main\|aux\|cpu]` | GET | hex read, length 0–4096, clipped at `$FFFF`; `cpu` resolves the current CPU view without bus side effects |
 | `/mem?addr=N[&bank=main\|aux]` | POST | `{"data":"A90060"}` writes explicit RAM bytes below `$C000`; rejects `cpu`, unknown banks and writes crossing into I/O/ROM |
-| `/reset` | POST | `{"kind":"soft\|hard\|cold"}` — the three verbs in [CLAUDE § Reset](CLAUDE.md#reset-architecture) |
+| `/reset` | POST | `{"kind":"soft\|hard\|cold"}` — the three verbs in [the machine reference](docs/machine-reference.md#reset-architecture) |
 | `/keyboard` | POST | `{"text":…}` / `{"raw":…}` → the paste queue |
 | `/disk`, `/eject` | POST | insert / eject by `{slot, drive, path}`; the endpoints drive the **primary** (lowest-slot) Disk II — `slot` may be omitted, and when given must match that card's real slot (validated and echoed back; a hard-coded "6" used to touch the slot-5 primary while confirming slot 6) |
 | `/snapshot/save`, `/snapshot/load` | POST | save path **must** end `.pom2snap` so an agent cannot clobber an unrelated file; load magic-byte-checks the blob |

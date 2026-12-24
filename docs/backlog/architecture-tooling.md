@@ -362,68 +362,16 @@ be designed, not described.
 
 ## ARCH-014 — No getter to assert every clock-bearing device was retuned
 
-**Priority:** ✅ · **State:** Done 2026-11-17; removed from the active index.
-
-Read-only atomic getters expose the speaker reconstructor, cassette monitor
-and both floppy-sound clocks. `device_standard_clock` poisons each clock
-before NTSC→PAL→NTSC retunes at stock/x2/x4 rates, then verifies each target.
-Slot-zero and ordinary-slot witnesses assert paced/machine/crystal fan-out;
-existing Sony/Liron and Disk II FLUX checks remain in the same test. Removing
-any of the four audio retunes makes the test fail (four independent mutation
-controls). No clock behavior was changed.
-
-Evidence and limitations: [core priorities](../audits/core-priorities-2026-11-17.md).
+**State:** Done 2026-11-17, pinned `device_standard_clock` ([core priorities](../audits/core-priorities-2026-11-17.md)).
 
 <a id="arch-015"></a>
 
 ## ARCH-015 — The window's slot hooks are not covered by the slot-config tests
 
-**Priority:** ✅ · **State:** Done 2026-11-17; removed from the active index.
-
-The construction policy now runs through
-`SlotConfigurationCoordinator::buildResolvedPlan`, used by the actual
-`MainWindow::plugSlotsFromSettings` composer. It dispatches the resolved plan,
-adds the profile-eligible Premium SoftCard, runs runtime overlays, restores
-media against the complete topology, then reads/fans out the clocks including
-slot zero. The StateAccess token proves the caller owns the machine lock;
-media restoration keeps the existing stopped-worker rebuild exception.
-
-`slot_configuration_build` uses the same policy with real Disk II/HDV cards:
-legacy primary-drive paths, drive 2, runtime overlays changing which HDV is
-primary, missing-path warnings, retained incompatible settings, auxiliary-card
-profile/enable policy and distinct paced/machine/crystal clocks. Mutation
-controls reject removal of restoration or overlays, omission of slot-zero
-clocks and removal of the auxiliary-card enable guard.
-
-This closes the policy seam allowed by the acceptance criterion, not every
-GUI or transport callback: per-card panel/host-transport wiring remains in
-MainWindow and its broader concurrency work remains ARCH-003/ARCH-009.
-Evidence: [core priorities](../audits/core-priorities-2026-11-17.md).
+**State:** Done 2026-11-17, pinned `slot_configuration_build` ([core priorities](../audits/core-priorities-2026-11-17.md)). Per-card panel and host-transport wiring stays with ARCH-003/ARCH-009.
 
 <a id="arch-017"></a>
 
 ## ARCH-017 — Paravirtual test port: pom2_headless as a 6502 unit-test runner
 
-**Priority:** ✅ · **State:** Done 2026-11-19; removed from the active index.
-
-A write-only port the guest uses to log, assert and exit with a status, so
-`pom2_headless` runs 6502 unit tests on a complete Apple II (sim65 has no
-I/O). AppleWin merged a "debugger breakpoint card", for its own debugger tests, on
-2025-10-18 ([PR #1441](https://github.com/AppleWin/AppleWin/pull/1441)).
-Off by default: no guest can see it unless asked for.
-
-**Acceptance criterion:** a cc65 test program logs two lines and exits 3;
-`pom2_headless` prints the lines and returns 3; without the option the
-address is the floating bus as before.
-
-**Done 2026-11-19:** `TestPortCard` (`--test-port <slot>` in
-`pom2_headless`): `$C0n0` logs a character (CR/LF ends the line, printed on
-stdout), `$C0n1` exits with that status, `$C0n2` asserts (0 = failed, exit
-2); every read is the floating bus. `--load [addr:]file` (an AppleSingle
-carries its address — cc65's apple2 output) and `--run` start the program
-once the ROM waits at KEYIN `$FD1B`, so a disk boot or Applesoft's cold
-start cannot overwrite it. Headers: `tools/testport/pom2_testport.h` (cc65)
-and `.inc` (ca65). Pinned by `testport_card` and the headless tests
-`headless_test_port_exit` (cc65 program: two lines, exit 3),
-`_assert` (exit 2 with the failure's message) and `_budget` (exit 4).
-
+**State:** Done 2026-11-19: `TestPortCard`, `pom2_headless --test-port`; headers in `tools/testport/`, pinned `testport_card` and `headless_test_port_*`.

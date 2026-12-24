@@ -31,36 +31,13 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
 ## CARDS-016 — E-Z Color: the VDP's /INT on /NMI, as published
 
-**Priority:** ✅ · **State:** Done 2026-11-16 — the bus `/NMI` line
-(`SlotPeripheral::assertNmi`, edge-triggered wire-OR) and the card's jumper
-JP2 (`EzColorCard::setInterruptWiring`, setting `ezcolor_interrupt`, Card
-Monitor, SDK `setEzColorInterrupt`). Pinned by `ezcolor_card` § 7. Removed
-from the active index; see CHANGELOG 2026-11-16 and
-[DEV § /NMI](../../DEV.md#nmi--pin-29-2026-11-16).
-
-**Default:** `nmi`, the schematic's, from the first release that has the
-jumper (1.2.1) — pom2games asked for it on 2026-11-16
-(`dev/tools/a2shot/LETTRE_POM2_EZCOLOR_JP2.md` in their tree).
+**State:** Done 2026-11-16, pinned `ezcolor_card` → [DEV § /NMI](../../DEV.md#nmi--pin-29-2026-11-16). The default is `nmi`, the schematic's; pom2games asked for it.
 
 <a id="cards-015"></a>
 
 ## CARDS-015 — Integrate Sébastien Pourcel's PorteParole-MEA8000
 
-**State:** Implemented 2026-11-08, following the explicit request to implement
-his engine and the clarification that his practical validation is the basis.
-Removed from the active task index on 2026-11-13; retained for incoming links.
-
-The unmodified portable engine at `0984c9ef` is now compiled directly;
-POM2's old synthesis is replaced. Its resonators, FM2 table, pitch, noise,
-REQ turnaround, busy-write behaviour and analogue profile are used together.
-POM2 supplies the slot bus, CPU-clock conversion, host audio resampling and
-versioned snapshots. The upstream 187 checks and differential PCM tests
-cover the port. See [DEV](../../DEV.md#porte-parole-porteparolecard-mea8000)
-and [import provenance](../../third_party/porteparole-mea8000/POM2-IMPORT.md).
-
-The practical validation belongs to the reference author; a new independent
-hardware recording comparison is not claimed for POM2. The missing upstream
-scripts have not been recreated.
+**State:** Done 2026-11-08: his engine compiled unmodified → [DEV](../../DEV.md#porte-parole-porteparolecard-mea8000), [import provenance](../../third_party/porteparole-mea8000/POM2-IMPORT.md). **Limit:** no independent hardware recording compared.
 
 <a id="cards-002"></a>
 
@@ -165,13 +142,7 @@ scripts have not been recreated.
 
 ## CARDS-004 — EchoPlusTMS5220Card (real Echo+)
 
-**State:** Implemented 2026-10-18 after the explicit request to complete the
-remaining features. The previous hide ruling applied to the silent scaffold.
-
-The catalog now offers the actual VIA/two-AY/TMS5220C card, with FIFO-paced
-LPC synthesis and stereo audio. ETS v2 preserves generator/filter state and
-fractional clocks. See [DEV](../../DEV.md#echoplustms5220card) for the hardware
-map, reference, tests and remaining pin-timing/analog validation limits.
+**State:** Done 2026-10-18 → [DEV](../../DEV.md#echoplustms5220card), which lists the pin-timing and analog limits.
 
 <a id="cards-006"></a>
 
@@ -226,15 +197,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 ## CARDS-009 — Slinky / RamFAST RAM disk
 
-**Priority:** ✅ · **State:** Done (2026-10-16, explicit user request).
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1824).
-
-- ✅ **Slinky** — `SlinkyCard` (catalog `slinky`), MAME `a2memexp.cpp` registers
-  and Apple's real 341-0344A firmware; ProDOS mounts it as a RAM disk. Pinned
-  `slinky_card`. → [DEV § Slinky](../../DEV.md#memory-expansion-card--slinky-slinkycard).
-  RamFactor shares the register model but is not modelled (no ROM shipped).
-- 🧊 **RamFAST** (a SCSI card with a RAM cache, not a RAM disk) — still frozen.
+**State:** Slinky done 2026-10-16 → [DEV § Slinky](../../DEV.md#memory-expansion-card--slinky-slinkycard). RamFactor shares its registers but is not modelled (no ROM shipped). RamFAST, a SCSI card with a RAM cache, stays frozen.
 
 <a id="cards-010"></a>
 
@@ -255,10 +218,7 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 
 ## CARDS-011 — ALS "The CP/M Card"
 
-**Priority:** ✅ · **State:** Done 2026-10-28 — catalog key `alscpm`,
-`AlsCpmCard.h/.cpp`, pinned by `als_cpm_card`. Removed from the active task
-index on 2026-11-13; the register map, its sources and what is left moved to
-[DEV § ALS "The CP/M Card"](../../DEV.md#als-the-cpm-card-alscpmcard).
+**State:** Done 2026-10-28 → [DEV § ALS "The CP/M Card"](../../DEV.md#als-the-cpm-card-alscpmcard), with what is left.
 
 <a id="cards-017"></a>
 
