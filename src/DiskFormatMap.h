@@ -70,10 +70,12 @@
 //       machine" was changed, "now allowing two consecutive zero bits";
 //       p. 3-8, DOS 3.2.1's nine-bit sync was "due to the hardware's
 //       inability to always detect two consecutive zero bits".
-//   [E] Why three zero cells are never read back (the read amplifier's
-//       timing over a run with no flux): not what ch. 3 says — it puts the
-//       rule in the state machine. Settled by: Sather, Understanding the
-//       Apple II ch. 9, or a scope on the MC3470's output.
+//   [B] Why three zero cells are not relied on: Sather, Understanding the
+//       Apple II (OCR). P. 9-11: with too much space between field reversals
+//       "the MC3470 starts putting out false read pulses". P. 9-26: "your time
+//       reference is unstable and your read interface can't do it anyway";
+//       ZEROs in a row that read reliably: "Two." The 3.3 sequencer itself
+//       "will handle more than two" (p. 9-32).
 
 #ifndef POM2_DISK_FORMAT_MAP_H
 #define POM2_DISK_FORMAT_MAP_H

@@ -730,7 +730,7 @@ const char* outOfSightName(OutOfSight where)
     case OutOfSight::EzColor:      return "E-Z Color VRAM";
     case OutOfSight::Mockingboard: return "Mockingboard 6522 T1 latch";
     case OutOfSight::Phasor:       return "Phasor 6522 T1 latch";
-    case OutOfSight::Echo:         return "Cricket / Echo SSI263 FILFREQ";
+    case OutOfSight::Echo:         return "SSI263 card FILFREQ";
     case OutOfSight::EchoTms:      return "Echo+ (TMS5220) 6522 T1 latch";
     case OutOfSight::Alf:          return "A.L.F. SN76489 tone register";
     case OutOfSight::MegaSam:      return "MEGA Audio S.A.M. DAC latch";
@@ -1161,7 +1161,10 @@ int main()
         { "MegaAudio",         [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::MegaAudio)); } },
         { "PhasorCard",        [] { return std::unique_ptr<SlotPeripheral>(new PhasorCard(4)); } },
         { "EchoPlusCard",      [] { return std::unique_ptr<SlotPeripheral>(new EchoPlusCard(3)); } },
-        { "EchoPlusTMS",       [] { return std::unique_ptr<SlotPeripheral>(new EchoPlusTMS5220Card(3)); } },
+        { "EchoPlusTMS",       [] { return std::unique_ptr<SlotPeripheral>(new EchoPlusTMS5220Card(3)); },
+                               // The versioned prefix alone, as written before the DC tail.
+                               { 4 + 170 + pom2::Via6522::kSnapshotBytes + 2 +
+                                 2 * pom2::Ay3_8910::kSnapshotBytes + 2 * 84 + 24 + 2 + 1 + 4 } },
         { "SuperSerialCard",   [] { return std::unique_ptr<SlotPeripheral>(new SuperSerialCard(2)); } },
         // 36 = the original blob, 45 = with the hold tail (2026-11-01); 54
         // adds the DATA_OUT phase (2026-11-07).

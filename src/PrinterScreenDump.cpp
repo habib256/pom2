@@ -85,7 +85,8 @@ double litFraction(const uint32_t* pixels, int w, int h, int stride, int thresho
     return static_cast<double>(lit) / (static_cast<double>(w) * static_cast<double>(h));
 }
 
-// [B] C. Itoh 8510A §7-10 pp. 67–68 and NEC PC-8023A-C Apple
+// [B] C. Itoh 8510 User Manual, edition of February 1982 (November's is
+// numbered otherwise), §7-10 pp. 67–68, and NEC PC-8023A-C Apple
 // supplement §2.2. The pitch must match both the fitter and the stream.
 struct Pitch { char command; int dpi; };
 Pitch graphicsPitch(int width, DumpHead head)

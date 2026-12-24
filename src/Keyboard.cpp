@@ -128,6 +128,7 @@ void Keyboard::queueKey(uint8_t apple2Key, KeySource source)
         keyReady_ = true;
         injectedKey_ = heldKeys_.none();
         publish();
+        strobes_.fetch_add(1, std::memory_order_release);
     }
 }
 
@@ -217,6 +218,7 @@ uint8_t Keyboard::readLatch()
         if (lastKey_ == 0x0D && !pasteQueue_.empty())
             pasteHeld_.store(true, std::memory_order_relaxed);
         publish();
+        strobes_.fetch_add(1, std::memory_order_release);
     }
     return mirror_.load(std::memory_order_relaxed);
 }
@@ -231,6 +233,7 @@ void Keyboard::pushOne(uint8_t b)
         pasteLatched_ = true;
         injectedKey_ = false;
         publish();
+        strobes_.fetch_add(1, std::memory_order_release);
         pom2::noteHostIo();         // straight into the latch: an input like any key
     } else {
         pasteQueue_.push_back(b);

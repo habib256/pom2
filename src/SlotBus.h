@@ -55,6 +55,7 @@
 #include "SlotPeripheral.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -188,6 +189,10 @@ public:
     /// observes it (`SlotPeripheral::busAuxRam`). Null on a standalone bus.
     void setAuxRamRef(const uint8_t* p) { auxRamRef_ = p; }
     const uint8_t* auxRamRef() const { return auxRamRef_; }
+    /// The keyboard's count of key strobes, for the //c's port 2
+    /// (`SlotPeripheral::busKeyStrobes`). Null on a standalone bus.
+    void setKeyStrobeRef(const std::atomic<uint32_t>* p) { keyStrobeRef_ = p; }
+    const std::atomic<uint32_t>* keyStrobeRef() const { return keyStrobeRef_; }
     /// Start (or restart, clearing it) logging `slot`, keeping at most
     /// `capacity` entries; past it the oldest go and `accessLogDropped`
     /// counts them. Logging costs one mask test per slot access when off.
@@ -361,6 +366,8 @@ public:
     /// Apple's recommended latch ([B] Apple II Reference Manual 1979, p. 85,
     /// Fig. 8, page image).
     void reset(bool powerCycle = false);
+    /// POM2's F12: RESET, then every card's onHardReset.
+    void hardReset() { reset(); for (auto& s : slots) if (s) s->onHardReset(); }
     /// Tell every card the machine's IWM was reset (onIwmReset).
     void iwmReset() { for (auto& s : slots) if (s) s->onIwmReset(); }
 
@@ -453,6 +460,7 @@ private:
     CycleSourceFn   videoAccessCycle_;
     const uint64_t* cycleCounterRef_ = nullptr;
     const uint8_t*  auxRamRef_ = nullptr;
+    const std::atomic<uint32_t>* keyStrobeRef_ = nullptr;
     double          cardClockMultiplier_ = 1.0;
     void logAccess(int slot, uint16_t addr, uint8_t value, bool write)
     {

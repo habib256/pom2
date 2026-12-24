@@ -40,6 +40,15 @@
 // of the free-running bit clock; POM2 transfers at the write. Settled by: a
 // scope on TxD against the write strobe.
 //
+// [B] Motorola 1983 8-Bit data book pp. 3-501/3-502 (page images): the same
+// divide, word-select and transmit tables; master reset "does not affect other
+// Control Register bits".
+//
+// ONE DELIBERATE DEPARTURE, the receiver. On the chip a second character
+// received before the first is read is lost and sets OVRN (same pages). The host
+// delivers MIDI IN in bursts, not at 31 250 baud, so up to kMaxQueued characters
+// wait here and OVRN is set only past that. Settled by: pacing MIDI IN.
+//
 // CTS and DCD are taken as wired active (low), as on the Passport card
 // ([F] no schematic; MAME leaves both inputs at their defaults).
 //
@@ -66,6 +75,9 @@ public:
         uint8_t byte;    ///< what an 8N1 receiver read off the wire
         bool    framed;  ///< false: the receiver saw a framing error (no stop bit)
     };
+
+    /// [E] Characters held for the guest beyond the RDR; see the header.
+    static constexpr std::size_t kMaxQueued = 4096;
 
     /// Bus ticks per cycle of the transmit/receive clock input.
     void setTiming(double busTicksPerTxClock);

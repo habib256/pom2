@@ -858,7 +858,7 @@ of order, a stretch past the end, a byte after the last entry, or an entry
 that does not come back out byte for byte from the drive it restores.
 
 The `SSIPACE` section (2026-12-12) follows `PREWRITE` and is written only
-while an SSI263 (a Sound II, a Cricket / Echo, a Phasor) is inside a phoneme
+while an SSI263 (a Sound II, an SSI263 speech card, a Phasor) is inside a phoneme
 whose rate a program changed: where that change left the period, which no
 card record holds. Without it the restored chip asked for its next phoneme
 early (55 ms in the measured case) when a program changed the phone or the
@@ -1053,6 +1053,9 @@ Sony write state (`SWS` + byte 1) carries the active write gate, latched
 track/head, write cursor tick/cell, cached track/head/revolution period and
 length-prefixed 0/1 cells. Raw GCR blocks do not yet contain an incomplete
 written sector; this cache and cursor let the next IWM window continue it.
+Byte 2 adds, after the cells, the start tick i64 and the bit count i64 of the
+write, and is written only while its first 65536 bits or more are on the track
+and a whole turn is not: 1.3.3 refuses that record, and only that one.
 Only write-related caches are included, with a 1 MiB cap per mechanism.
 The cache is restored after the core MEX and media commit without issuing
 mechanical events. Legacy v4 records retain the prior mechanism contract.

@@ -66,8 +66,10 @@ Z80::Z80(Z80Bus& b) : bus(b)
 void Z80::reset()
 {
     State fresh;
-    // RESET defines PC/I/R/IFF/IM; AF/SP come up $FFFF on real silicon,
-    // the rest is left as State's defaults (don't-care on hardware).
+    // [B] Zilog UM008011-0816 p. 6, RESET pin (text layer): resets the
+    // interrupt enable flip-flop, clears PC, I and R, sets interrupt mode 0.
+    // [F] It says nothing of AF, SP and the other registers, which take
+    // State's defaults here; a documented RESET test on a chip would settle it.
     fresh.irqLine = st.irqLine;   // the INT line level survives a reset pulse
     fresh.irqData = st.irqData;
     st = fresh;
@@ -369,6 +371,9 @@ void Z80::serviceIrq()
     busT_ += 6;                // the acknowledge is 7 T (push16 adds the last)
     switch (st.im) {
     case 2: {
+        // [B] Zilog UM008011-0816 p. 20 (text layer): 19 clocks, "seven to fetch
+        // the lower eight bits …, six to save the program counter, and six to
+        // obtain the jump address".
         push16(st.pc);
         uint16_t vec = uint16_t((st.i << 8) | data);
         st.pc = rd16(vec);
@@ -376,6 +381,8 @@ void Z80::serviceIrq()
         break;
     }
     case 1:
+        // [B] Same manual p. 19: "two more than normal due to the two added
+        // wait states": RST's 11 + 2. IM 0 takes the same two.
         push16(st.pc);
         st.pc = 0x0038;
         cyc = 13;
@@ -435,6 +442,10 @@ int Z80::step()
         mode = (st.pendingPrefix == 1) ? MODE_IX : MODE_IY;
         st.pendingPrefix = 0;
     } else {
+        // [B] Zilog UM008011-0816 p. 6 (text layer): NMI "is always recognized
+        // at the end of the current instruction, independent of the status of
+        // the interrupt enable flip-flop"; EI's note, p. 183, holds off only
+        // "maskable interrupts" for one instruction. So afterEi is not asked.
         if (st.nmiPending) {
             st.nmiPending = false;
             st.afterLdAIr = false;

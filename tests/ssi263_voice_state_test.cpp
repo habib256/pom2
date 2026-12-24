@@ -24,7 +24,7 @@
 // so two netplay peers with different `system/pom2` folders disagreed.
 // Now every voice walks it (`Ssi263::renderRecorded` with no output).
 //
-// The same script is run under the three voices, untimed (Cricket / Echo)
+// The same script is run under the three voices, untimed (EchoPlusCard)
 // and timed (Sound II / Phasor) and through the x2 squeeze; the snapshot is
 // compared after every step. The native voice runs on a made-up parameter
 // table installed with its own SHA-256, so no dump is needed. Its own

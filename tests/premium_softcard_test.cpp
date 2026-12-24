@@ -159,8 +159,14 @@ void testCall()
     copy.loadSnapshotState(blob.data(), blob.size());
     CHECK(copy.reg() == 0x41 && copy.z80().getState().pc == 0x000C);
 
-    // RESET clears the register: Z80 in reset, no flip, no status.
+    // [B] The auxiliary slot has no RESET line (Apple IIe Technical Reference
+    // Manual, Table 7-21): Ctrl-Reset changes nothing, a power cycle clears
+    // the register and holds the Z80 in reset.
     r.mem.slotBus().reset();
+    CHECK(r.card->reg() == 0x41 && r.card->z80().getState().pc == 0x000C);
+    r.mem.slotBus().hardReset();              // F12, POM2's own key, clears it
+    CHECK(r.card->reg() == 0 && r.card->z80().getState().pc == 0);
+    r.mem.slotBus().reset(/*powerCycle=*/true);
     CHECK(r.card->reg() == 0 && r.card->z80().getState().pc == 0);
     CHECK(r.mem.auxSlotPort() == r.card);
     r.mem.slotBus().unplug(PremiumSoftCard::kAuxSlot);
@@ -355,6 +361,31 @@ int testBoot(const char* disk)
     mem.pasteText("DIR\r");
     run(5 * kSecond);
     CHECK(onScreen80(mem, ": PIP      COM"));
+    // Ctrl-Reset (F11), F12 and a power cycle each cold-start CP/M (as
+    // EmulationController_Reset.cpp does them): the banner is back, the
+    // listing gone, and DIR runs.
+    for (const char* how : { "F11", "F12", "power cycle" }) {
+        const std::string h = how;
+        if (h == "power cycle") {
+            mem.clearRam();
+            mem.resetSoftSwitches();
+            mem.slotBus().reset(/*powerCycle=*/true);
+            cpu.hardReset();
+        } else {
+            mem.resetSoftSwitchesWarm();
+            if (h == "F11") mem.slotBus().reset(); else mem.slotBus().hardReset();
+            if (h == "F11") cpu.softReset(); else cpu.hardReset();
+        }
+        run(15 * kSecond);
+        const bool cold = onScreen80(mem, "Softcard //e CP/M") && onScreen80(mem, "A>")
+                       && !onScreen80(mem, ": PIP      COM");
+        std::printf("  after %s: %s\n", how, cold ? "cold start" : "no cold start");
+        CHECK(cold);
+        if (!cold) { dump80(mem); return 0; }
+        mem.pasteText("DIR\r");
+        run(5 * kSecond);
+        CHECK(onScreen80(mem, ": PIP      COM"));
+    }
     // GBASIC is 24 KB loaded into the TPA by the 6502's RWTS — through
     // Z80 $2000, where the status byte would answer if the card were
     // running — and runs a line of BASIC.

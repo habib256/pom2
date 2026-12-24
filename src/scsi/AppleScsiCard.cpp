@@ -72,10 +72,11 @@ uint8_t AppleScsiCard::deviceSelectRead(uint8_t reg)
     if (reg < 8) return controller_.ReadRegister(reg);
     switch (reg) {
     case 8: return controller_.ReadDma();
-    // The card's own SCSI ID, read off its DIP switches; POM2's card is always
-    // ID 7, $80. [D] MAME a2scsi.cpp read_c0nx @ mame0289: "C0n9 = DIP
-    // switches", "our SCSI ID (normally 0x80 = 7)". [B] Jerzy Sobola's
-    // schematic (image read): an 8-way DIP switch, J1, read through a 74LS240.
+    // The card's own SCSI ID; POM2's card is always ID 7, $80. [B] A2G0029
+    // p. 8, "SCSI device ID", and p. 3 (page images): "set by positioning a
+    // jumper on a strip of pins", 1-16 for ID 7, the usual one, 8-9 for ID 0;
+    // Table 3-1 (OCR): the code of ID 7 is $80. [B] Jerzy Sobola's schematic
+    // (image read) has J1, eight positions, read through a 74LS240.
     case 9: return 0x80;
     case 14: return controller_.IsDrq() ? 0x80 : 0;
     default: return 0xff;
@@ -88,6 +89,8 @@ void AppleScsiCard::deviceSelectWrite(uint8_t reg, uint8_t value)
     else if (reg == 8) controller_.WriteDma(value);
     else if (reg == 10) bank_ = value;
     else if (reg == 11) controller_.Reset();
+    // $C0nD, "PDMA mode enable" ([B] A2G0029 Table 2-1), is not modelled.
+    // [F] What it gates: the manual says no more. Settled by: the card's logic.
 }
 
 uint8_t AppleScsiCard::expansionRomRead(uint16_t offset)
@@ -226,6 +229,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // and zero or more block descriptors. One here: [C] 341-0437-A bank 10
     // (SmartPort Set Block Size) overwrites the block length in this data and
     // sends it back with MODE SELECT, so it needs the descriptor.
+    // [B] A2G0029 p. 16 (page image): the firmware answers a Status call with it.
     // [F] Whether Apple's own drives gave one. Settled by: a capture.
     // A count past 24 bits is 0, "all of the remaining" blocks (p. 111, text).
     case 0x1a: {

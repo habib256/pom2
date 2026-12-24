@@ -88,12 +88,12 @@ Remaining:
   recorded samples stay at a fixed pitch. The [guest recordings comparison](../audits/casso-peripheral-scenarios.md#ssi-263-phrase-recordings) now measures vowel pitch and phrase spectral balance. The formant voice is unmeasured.
 - The [D7 regression](../audits/casso-peripheral-scenarios.md#d7-during-a-pending-phoneme) now covers a different phone written during a pending response with stable RATE and DUR. The latch behavior for writes that also change timing remains open.
 - Whether the Mockingboard C wires RESET to pin 18 ([F], a scope); the
-  older SSI263P reset quirk and Cricket reset behaviour still need a
+  older SSI263P reset quirk and the SSI263 card's reset behaviour still need a
   hardware/firmware comparison.
 - Phasor now implements both SSI263APs, address aliases, native direct
   IRQ/compatibility CA1 routing, cycle-stamped audio and PHS v3 rewind.
-  Its mono speech sum with headroom is a mixing approximation; physical
-  output levels/routing still need independent hardware measurements.
+  Each chip speaks on one side (AE's manual, DEV § SSI263); which jack is
+  channel B and the output levels still need a hardware measurement.
 - `echoplus_tms` now implements the real VIA/PSG decode and TMS5220C
   FIFO/LPC synthesis (2026-10-18). Independent board audio and analog output
   calibration remain open; see [DEV](../../DEV.md#echoplustms5220card).
@@ -102,8 +102,8 @@ Remaining:
 <a id="audio-002"></a>
 
 AUDIO-001 and AUDIO-002 were reproduced and resolved on 2026-10-17:
-mute preserves speech playback time on Cricket/Echo and Sound II, and the
-Cricket/Echo callback applies a 5 ms gain ramp without scratch allocation.
+mute preserves speech playback time on the SSI263 card and Sound II, and the
+SSI263 card's callback applies a 5 ms gain ramp without scratch allocation.
 See [CHANGELOG](../../CHANGELOG.md#2026-10-17--speech-keeps-its-place-while-muted)
 and `ssi263_speech_timeline` for the audible-reference regression.
 

@@ -72,6 +72,7 @@ struct Pending {
     File file;
     std::vector<uint8_t> buffer;
     std::vector<bool> seen;
+    std::vector<bool> good;   // the copy kept of that segment passed its CRC
 };
 
 } // namespace
@@ -182,21 +183,27 @@ bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::strin
             p.file.segments = unsigned((info.length + kSegmentBytes - 1) / kSegmentBytes);
             p.buffer.assign(info.length, 0);
             p.seen.assign(p.file.segments, false);
+            p.good.assign(p.file.segments, false);
             files.push_back(std::move(p));
             found = byKey.emplace(key, files.size() - 1).first;
         }
         Pending* const it = &files[found->second];
         const std::size_t index = offset / kSegmentBytes;
-        if (!it->seen[index]) {
+        // [E] No document says which copy of a repeated segment counts. The
+        // first one does, unless it failed its CRC and a later one passes: a
+        // part posted again because the first was damaged.
+        const bool good = crc == uint16_t(stored[0] | stored[1] << 8);
+        if (!it->seen[index] || (good && !it->good[index])) {
             it->seen[index] = true;
+            it->good[index] = good;
             std::memcpy(it->buffer.data() + offset, data.data(), segmentLength);
-            if (crc != uint16_t(stored[0] | stored[1] << 8)) it->file.dataCrcMatches = false;
         }
     }
     if (segmentNumber == 0) { error = "no BinSCII segment"; return false; }
     std::vector<File> result;
     for (auto& p : files) {
         p.file.present = unsigned(std::count(p.seen.begin(), p.seen.end(), true));
+        p.file.dataCrcMatches = p.seen == p.good;
         if (p.file.present == p.file.segments) p.file.data = std::move(p.buffer);
         result.push_back(std::move(p.file));
     }

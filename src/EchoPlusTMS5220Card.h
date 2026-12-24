@@ -3,6 +3,7 @@
 // :210-220, read/write_cnxx :307-310 / :360-363, via1_out_b :453-472,
 // read/write_c0nx :582-601. One VIA drives two AY8913s; TSP5220C at C0n0.
 #pragma once
+#include "EchoPlusSpeechFilter.h"
 #include "SlotPeripheral.h"
 #include "AudioSource.h"
 #include "Ay3_8910.h"
@@ -16,6 +17,15 @@
 #include <utility>
 #include <vector>
 class M6502;
+/// The 1984 ECHO+ (stereo jack, "FREQ" trimmer). "[A] schematic" here and in
+/// the .cpp is markadev's trace of a real board ("captured by Mark Aikens",
+/// 2024-07-22, markadev.github.io/AppleII-RevEng, page image; its author gives
+/// no guarantee) with his photos; the disks and other photos are Street
+/// Electronics' own, on mirrors.apple2.org.za (Interface Cards/Speech/Street
+/// Echoplus). The 1987 board is another card: mono, no trimmer, a 74LS92
+/// clock. Chip: TMS5220C on markadev's board and the 1987 one; [F] a 1984
+/// board's reads "TMS5220NL" with a separate "C". The TMS5220's /INT pin is
+/// not connected ([A] schematic): speech never interrupts.
 class EchoPlusTMS5220Card : public SlotPeripheral {
 public:
     static constexpr int kDefaultSlot = 2;
@@ -72,6 +82,10 @@ private:
     M6502* cpu_ = nullptr;
     uint64_t lastCycle_ = 0;
     pom2::Tms5220 speech_;
+    /// The card's own latches around the chip (deviceSelectRead / Write).
+    bool rsHigh_ = true, heldValid_ = false;
+    uint8_t held_ = 0;            ///< 0 while !heldValid_ (canonical snapshots)
+    pom2::EchoPlusSpeechFilter speechFilter_;   ///< host side
     pom2::Via6522 via_;
     pom2::Ay3_8910 ay_[2];
     pom2::ay::ChipSynthState synth_[2];

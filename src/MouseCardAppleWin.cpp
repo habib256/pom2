@@ -499,7 +499,7 @@ void MouseCardAppleWin::onCommand()
         // has `case MOUSE_HOME: m_nDataLen = 1; SetPositionAbs( 0, 0 );`,
         // but Apple's own spec for the firmware entry this command backs
         // (HOMEMOUSE, its entry offset at $Cn18 — [B] AppleMouse II User's
-        // Manual pp. 48-49, OCR; [C] the MCU ROM 341-0269 $590) is "sets the
+        // Manual p. 48, page image; [C] the MCU ROM 341-0269 $590) is "sets the
         // mouse position registers on the peripheral card to their lower
         // boundaries (equivalent to the upper-left corner of a screen image
         // of the clamping window)", i.e. (MinX, MinY). The two agree
@@ -659,7 +659,7 @@ static int stepAxis(int pos, int d, int lo, int hi)
 }
 
 // [C] 341-0269 $574: CLAMPMOUSE stores the four bytes as given. [B]
-// AppleMouse II User's Manual p. 48 (OCR): it "changes the numeric limits";
+// AppleMouse II User's Manual p. 48 (page image): it "changes the numeric limits";
 // the position is not mentioned, only its screen holes are destroyed.
 void MouseCardAppleWin::setClampX(int lo, int hi)
 {

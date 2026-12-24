@@ -222,10 +222,13 @@ WpAnswers readWriteProtect(bool useBitLss, const std::string& p6Rom,
         return { 0, 0, false };
     }
 
-    // A magnet latched while the controller is DISABLED never reaches a
-    // drive: MAME forwards the phase latch only `if (active)`, and the WPT
-    // line reads the drive's own copy (`m_phases`).
+    // Latched with the drives off: nothing moves until the motor comes on.
     if (phase1BeforeMotor) mem.memRead(0xC0E3);
+    if (phase1BeforeMotor && raw->getQuarterTrack(0) != 0) {
+        std::fprintf(stderr, "FAIL: a phase latched with the motor off moved "
+                     "the head to quarter-track %d\n", raw->getQuarterTrack(0));
+        return { 0, 0, true };
+    }
     mem.memRead(0xC0E9);                                   // motor on
     mem.memRead(probeLoadedDrive ? 0xC0EA : 0xC0EB);       // select the drive
     // Stepper phase 1 drives the SAME wire as the write-protect sense on the
@@ -233,13 +236,14 @@ WpAnswers readWriteProtect(bool useBitLss, const std::string& p6Rom,
     // is `m_wpt || (m_phases & 2)`. $C0n3 energizes it, $C0n2 releases it.
     if (phase1On) mem.memRead(0xC0E3);
 
-    if (phase1BeforeMotor && !iwmHost && raw->getQuarterTrack(0) != 0) {
-        std::fprintf(stderr, "FAIL: a phase latched with the motor off moved "
-                     "the head to quarter-track %d\n", raw->getQuarterTrack(0));
-        return { 0x80, 0x80, true };
+    if (phase1BeforeMotor && raw->getQuarterTrack(0) != 2) {
+        std::fprintf(stderr, "FAIL: phase 1 on at enable left the head at "
+                     "quarter-track %d, not 2\n", raw->getQuarterTrack(0));
+        return { 0, 0, true };
     }
     uint8_t shortcut = 0;
     mem.memRead(0xC0ED);                                   // Q6 high
+    raw->advanceCycles(8);   // the sequencer shifts the sense in, 8 bits of it
     const uint8_t canonical = mem.memRead(0xC0EE);         // Q7 low -> WP in b7
     // There is no shortcut on either controller: an odd read is undriven
     // (testOddReadsFloat), so only the Apple way carries the sense.
@@ -514,58 +518,28 @@ int main()
         }
     }
 
-    // ── …but only a phase the DRIVE received ───────────────────────────────
-    // Latched with the motor off, phase 1 is controller state the drive never
-    // saw. POM2 read the live latch, so it answered "protected" — and the
-    // legacy gate even stepped the head (bug hunt 2026-09-16).
+    // ── …and a phase latched BEFORE the motor comes on ─────────────────────
+    // The latch is wired to the drives; the enable only powers the coils
+    // (DiskIICard::driveSeesPhases). On the Disk II card as on an IWM.
+    for (bool iwmHost : { false, true })
     for (bool bitLss : { true, false }) {
         const WpAnswers w = readWriteProtect(bitLss, p6, nib,
                                              /*probeLoadedDrive=*/true,
                                              /*phase1On=*/false,
                                              /*phase1BeforeMotor=*/true,
-                                             /*iwmHost=*/false);
+                                             iwmHost);
         if (!w.ok) return 1;
         const char* gate = bitLss ? "bit-LSS" : "legacy ";
-        const bool sProt = (w.shortcut  & 0x80) != 0;
-        const bool cProt = (w.canonical & 0x80) != 0;
-        if (sProt || cProt) {
+        const char* host = iwmHost ? "IWM" : "Disk II";
+        if (!(w.shortcut & 0x80) || !(w.canonical & 0x80)) {
             std::fprintf(stderr,
-                "FAIL: %s phase 1 latched with the motor OFF — $C0nD says %s, "
-                "$C0nE says %s; the drive never received it, both must say "
-                "writable.\n",
-                gate, sProt ? "protected" : "writable",
-                cProt ? "protected" : "writable");
+                "FAIL: %s %s host, phase 1 latched before the motor — "
+                "$C0nE says writable; the drive sees the live latch.\n",
+                gate, host);
             ++failures;
         } else {
-            std::printf("[ OK ] %s phase 1 before motor  both WP probes say "
-                        "writable\n", gate);
-        }
-    }
-
-    // ── …on a Disk II controller. An IWM hands the drive it selects the
-    // lines as they stand (MAME iwm_device::set_floppy → update_phases), so
-    // there the same phase 1 reaches the drive when the motor comes on.
-    for (bool bitLss : { true, false }) {
-        const WpAnswers w = readWriteProtect(bitLss, p6, nib,
-                                             /*probeLoadedDrive=*/true,
-                                             /*phase1On=*/false,
-                                             /*phase1BeforeMotor=*/true,
-                                             /*iwmHost=*/true);
-        if (!w.ok) return 1;
-        const char* gate = bitLss ? "bit-LSS" : "legacy ";
-        const bool sProt = (w.shortcut  & 0x80) != 0;
-        const bool cProt = (w.canonical & 0x80) != 0;
-        if (!sProt || !cProt) {
-            std::fprintf(stderr,
-                "FAIL: %s IWM host, phase 1 latched before the motor — $C0nD "
-                "says %s, $C0nE says %s; the IWM hands it to the drive it "
-                "selects, both must say protected.\n",
-                gate, sProt ? "protected" : "writable",
-                cProt ? "protected" : "writable");
-            ++failures;
-        } else {
-            std::printf("[ OK ] %s IWM host, phase 1 before motor  both say "
-                        "protected\n", gate);
+            std::printf("[ OK ] %s %s host, phase 1 before motor: protected\n",
+                        gate, host);
         }
     }
 

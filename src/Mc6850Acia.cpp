@@ -106,7 +106,11 @@ uint8_t Mc6850Acia::readData()
 void Mc6850Acia::receive(uint8_t v)
 {
     if (inReset()) return;
+    // [B] Motorola 1983 8-Bit data book p. 3-500 (text layer), Table 1: received
+    // "data bit will be zero in 7-bit plus parity modes".
+    if (!(control_ & 0x10)) v &= 0x7F;
     if (!rdrf_) { rdr_ = v; rdrf_ = true; return; }
+    if (rx_.size() >= kMaxQueued) { overrun_ = true; return; }
     rx_.push_back(v);
 }
 

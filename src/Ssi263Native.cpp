@@ -182,6 +182,11 @@ void Ssi263NativeVoice::advanceGlide()
     // and U21A halves, so RATECLK has a period of 128 x (16-RATE) clocks; U66
     // divides its rises by 8-I[5:3]; each U66 output moves I[10:3] one count
     // toward {I[10:6],000}. Upstream reports this agrees with measured chips.
+    // [B] against: SSI 263A User's Guide for Phonetic Programming p. 4 (page
+    // image), transitioned inflection "0 to 1F (lowest to highest, 0 =
+    // silent)"; here 0 is the lowest pitch and sounds, as the data sheet's
+    // formula has it. [F] Settled by: a real chip, transitioned mode,
+    // register 1 = $00, a held vowel.
     if (++glideSel1_ != 64) return;
     glideSel1_ = 0;
     if (glideRateLeft_ != 1) { --glideRateLeft_; return; }

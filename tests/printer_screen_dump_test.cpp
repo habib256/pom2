@@ -678,11 +678,11 @@ void testEscPCapabilityMasking()
     std::printf("  ok: ESC * draws on FX-80 (%ld dots), swallowed whole on "
                 "MX-80 (%ld)\n", fx, mx);
 
-    // Graftrax-Plus is exactly the ESC L / italics / scripts upgrade, so the
-    // same ESC L stream must print on one MX and vanish on the other. This is
-    // the difference the ROM upgrade sold, expressed as one table bit.
-    auto escLDots = [](IwModel m) {
-        const uint8_t seq[] = { 0x1B, 'L', 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
+    // [B] MX-80 Type II manual p. 57 and FX-80 User's Manual (1983) p. 278
+    // Table G-1 (page images): both MX heads have ESC K and ESC L, neither
+    // has ESC Y or ESC Z, whose data must vanish and not print as text.
+    auto escDots = [](IwModel m, char letter) {
+        const uint8_t seq[] = { 0x1B, static_cast<uint8_t>(letter), 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
         ImageWriter iw;
         iw.setSpeed(ImageWriter::Speed::Instant);
         iw.setModel(m);
@@ -691,15 +691,15 @@ void testEscPCapabilityMasking()
         for (uint8_t v : iw.currentPage().pix) if (v & 0x1F) ++ink;
         return ink;
     };
-    const long plain    = escLDots(IwModel::EpsonMX80);
-    const long graftrax = escLDots(IwModel::EpsonMX80Graftrax);
-    assert(plain == 0);
-    assert(graftrax > 0);
-    std::printf("  ok: ESC L is the Graftrax upgrade (%ld → %ld dots)\n",
-                plain, graftrax);
+    for (IwModel m : { IwModel::EpsonMX80, IwModel::EpsonMX80Graftrax }) {
+        assert(escDots(m, 'L') > 0);
+        assert(escDots(m, 'Y') == 0 && escDots(m, 'Z') == 0);
+    }
+    assert(escDots(IwModel::EpsonFX80, 'Y') > 0 && escDots(IwModel::EpsonFX80, 'Z') > 0);
+    std::printf("  ok: the MX heads draw ESC L and swallow ESC Y / Z\n");
 
-    // ESC K is the one graphics command EVERY ESC/P head has had since 1980,
-    // so it must draw on the bare MX-80 too — otherwise "swallowed" would be
+    // ESC K is on every ESC/P head POM2 has,
+    // so it must draw on the Type II MX-80 too — otherwise "swallowed" would be
     // indistinguishable from "this head prints nothing".
     const uint8_t kSeq[] = { 0x1B, 'K', 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
     ImageWriter mxK;
@@ -709,7 +709,7 @@ void testEscPCapabilityMasking()
     long kInk = 0;
     for (uint8_t v : mxK.currentPage().pix) if (v & 0x1F) ++kInk;
     assert(kInk > 0);
-    std::printf("  ok: ESC K still draws on a bare MX-80 (%ld dots)\n", kInk);
+    std::printf("  ok: ESC K still draws on the Type II MX-80 (%ld dots)\n", kInk);
 }
 
 // ── 14. A screen dump must be built for the head that is actually fitted ──

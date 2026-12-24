@@ -110,29 +110,36 @@ std::string scrapeText(const uint8_t* ram)
 
 void testArmedTapReadsAsDevicePresent()
 {
-    SuperSerialCard ssc(1);
-
-    // Idle port, nothing cabled: DCD+DSR SET = "no carrier / not ready".
-    // This is the modem-side behaviour ssc_acia_smoke also pins; the fix
-    // must not disturb it.
-    const uint8_t idle = ssc.deviceSelectRead(kStatusAddr);
-    assert((idle & (SR_DCD | SR_DSR)) == (SR_DCD | SR_DSR));
-    assert(idle & SR_TDRE);
-
-    // Printer cabled to the port (tap armed), still no telnet client:
-    // both pins must now read ACTIVE (bits clear). A printer is a DCE
-    // that is simply there.
-    ssc.setPrinterTap(true);
-    const uint8_t tapped = ssc.deviceSelectRead(kStatusAddr);
-    assert((tapped & (SR_DCD | SR_DSR)) == 0);
-    assert(tapped & SR_TDRE);
-
-    // Unplug the printer → back to "nothing attached".
-    ssc.setPrinterTap(false);
-    assert((ssc.deviceSelectRead(kStatusAddr) & (SR_DCD | SR_DSR))
-           == (SR_DCD | SR_DSR));
-
-    std::printf("  ok: armed printer tap reads as device-present\n");
+    // A slot card first: nothing attached reads inactive in Auto, an armed
+    // tap active.
+    {
+        SuperSerialCard card(1);
+        assert(card.deviceSelectRead(kStatusAddr) == (SR_TDRE | SR_DCD | SR_DSR));
+        card.setPrinterTap(true);
+        assert(card.deviceSelectRead(kStatusAddr) == SR_TDRE);
+    }
+    // The //c's own ports ([B] schematic 050-0093-A sheet 4/5): DCD on a
+    // pull-up, active with nothing plugged; DSR no pin of the connector —
+    // inactive on port 1 (EXTINT*), active on port 2 (KSTRB).
+    for (const int slot : {1, 2}) {
+        const uint8_t dsr = slot == 1 ? SR_DSR : 0;
+        SuperSerialCard port(slot);
+        port.setBuiltInPort(true);
+        assert(port.deviceSelectRead(kStatusAddr) == (SR_TDRE | dsr));
+        port.setPrinterTap(true);
+        assert(port.deviceSelectRead(kStatusAddr) == (SR_TDRE | dsr));
+        port.setPrinterDtr(false);               // the ImageWriter goes off line
+        assert(port.deviceSelectRead(kStatusAddr) == (SR_TDRE | SR_DCD | dsr));
+        port.setPrinterDtr(true);
+        for (const auto c : { SuperSerialCard::Cable::Nothing,
+                              SuperSerialCard::Cable::NullModem }) {
+            port.setCable(c);
+            assert(port.deviceSelectRead(kStatusAddr) == (SR_TDRE | dsr));
+        }
+        port.setCable(SuperSerialCard::Cable::Modem);   // no carrier yet
+        assert(port.deviceSelectRead(kStatusAddr) == (SR_TDRE | SR_DCD | dsr));
+    }
+    std::printf("  ok: status bits of a slot card and of both //c ports\n");
 }
 
 // ── The firmware's poll shape ────────────────────────────────────────────
@@ -144,6 +151,7 @@ void testFirmwareWaitLoopConverges()
     // i.e. spin until DCD is active (bit clear) AND TDRE is set. Model it
     // literally, with a bound: an unconverged loop is the hang.
     SuperSerialCard ssc(1);
+    ssc.setBuiltInPort(true);
     ssc.setPrinterTap(true);
     ssc.deviceSelectWrite(kCommandAddr, 0x0B);   // DTR on, as firmware init does
 
@@ -196,6 +204,7 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
     mem.slotBus().plug(6, std::move(drive));
 
     auto ssc = std::make_unique<SuperSerialCard>(1);
+    ssc->setBuiltInPort(true);
     ssc->setPrinterTap(true);           // //c printer port, armed by default
     SuperSerialCard* tap = ssc.get();
     mem.slotBus().plug(1, std::move(ssc));
@@ -372,6 +381,117 @@ int testIIcPrintsThroughPort2(const char* tag, const std::string& romPath,
     return 0;
 }
 
+// Port 2 with NOTHING plugged, then the firmware's keyboard type-ahead.
+// `hole` is the ROM's own type-ahead pointer pair, $05F0+hole / $06F0+hole.
+int testIIcPort2Unplugged(const char* tag, const std::string& romPath,
+                          const std::string& disk, uint8_t hole)
+{
+    if (romPath.empty() || disk.empty()) {
+        std::printf("  SKIP [%s]: ROM or DOS 3.3 disk not present\n", tag);
+        return 0;
+    }
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.setCpu(&cpu);
+    pom2::IWMDevice iwm;
+    mem.setIWM(&iwm);
+    mem.setIWMAuthoritative(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    mem.setIIEMode(true);
+    if (!mem.loadAppleIIRom(romPath.c_str(), /*pickLowerHalf=*/true)) {
+        std::printf("FAIL [%s]: could not load %s\n", tag, romPath.c_str());
+        return 1;
+    }
+    auto drive = std::make_unique<DiskIICard>(6);
+    const std::string diskRom = firstExisting({"roms/disk2.rom"});
+    if (!diskRom.empty()) drive->loadBootRom(diskRom);
+    const std::string lssRom = firstExisting({"roms/diskii_p6.rom"});
+    if (!lssRom.empty()) drive->loadLssRom(lssRom);
+    drive->insertDisk(disk);
+    drive->setIWM(&iwm);
+    mem.slotBus().plug(6, std::move(drive));
+    SuperSerialCard* port2 = nullptr;
+    for (const int slot : {1, 2}) {
+        auto ssc = std::make_unique<SuperSerialCard>(slot);
+        ssc->setBuiltInPort(true);
+        port2 = ssc.get();
+        mem.slotBus().plug(slot, std::move(ssc));
+    }
+    mem.slotBus().reset();
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    const auto run = [&](long n) { while (n-- > 0) cpu.step(); };
+    bool booted = false;
+    for (int i = 0; i < 120'000'000 && !booted; ++i) {
+        cpu.step();
+        if ((i & 0x3FFFF) == 0 &&
+            scrapeText(mem.data()).find("DOS VERSION 3.3") != std::string::npos)
+            booted = true;
+    }
+    run(20'000'000);
+    if (!booted) {
+        std::printf("FAIL [%s]: DOS 3.3 never reached its banner\n", tag);
+        return 1;
+    }
+    const auto typeLine = [&](const char* s) {
+        for (const char* p = s; *p; ++p) { mem.pasteKeyStream(p, 1); run(300'000); }
+    };
+    typeLine("PR#2\r");
+    typeLine("PRINT 6*7\r");
+    typeLine("PR#0\r");
+    typeLine("PRINT 9*9*9\r");
+    if (port2->bytesTx() == 0 ||
+        scrapeText(mem.data()).find("729") == std::string::npos) {
+        std::printf("FAIL [%s]: PR#2 with nothing plugged did not come back "
+                    "(PC=$%04X, %llu bytes sent)\n%s", tag, cpu.getProgramCounter(),
+                    static_cast<unsigned long long>(port2->bytesTx()),
+                    scrapeText(mem.data()).c_str());
+        return 1;
+    }
+
+    // [B] Apple IIc Technical Reference Manual (1984, 1986) App. E pp. 341-342
+    // (OCR): the recipe that turns the type-ahead on, then a busy program.
+    const uint8_t program[] = {
+        0x78,
+        // PR#2 left DTR on, so the keys typed since are a pending interrupt:
+        // two status reads take both edges.
+        0xAD, 0xA9, 0xC0, 0xAD, 0xA9, 0xC0,
+        0xA9, 0x80, 0x8D, 0xFA, 0x05,
+        0x8D, static_cast<uint8_t>(0xF0 | hole), 0x05,
+        0x8D, static_cast<uint8_t>(0xF0 | hole), 0x06,
+        0xAD, 0xAA, 0xC0, 0x09, 0x0F, 0x8D, 0xAA, 0xC0,
+        0x58, 0xE6, 0x06, 0x4C, 0x1B, 0x03,
+    };
+    for (std::size_t i = 0; i < sizeof program; ++i)
+        mem.memWrite(static_cast<uint16_t>(0x0300 + i), program[i]);
+    cpu.setProgramCounter(0x0300);
+    run(20'000);
+    for (const char k : {'A', 'B', 'C'}) { mem.queueKey(k); run(60'000); }
+    const std::vector<uint8_t> got(mem.auxData() + 0x0880, mem.auxData() + 0x0883);
+    if (got != std::vector<uint8_t>{ 0xC1, 0xC2, 0xC3 }) {
+        std::printf("FAIL [%s]: type-ahead buffer %02X %02X %02X (PC=$%04X)\n",
+                    tag, got[0], got[1], got[2], cpu.getProgramCounter());
+        return 1;
+    }
+    // Back in BASIC, type-ahead still on: the buffered keys come out, and a
+    // whole paste behind them.
+    cpu.setProgramCounter(0x03D0);
+    run(400'000);
+    const std::string lines = "\rPRINT 7*11*13\rPRINT 3*37*9\r";
+    mem.pasteKeyStream(lines.data(), lines.size());
+    run(12'000'000);
+    const std::string screen = scrapeText(mem.data());
+    if (screen.find("]ABC") == std::string::npos ||
+        screen.find("1001") == std::string::npos || screen.find("999") == std::string::npos) {
+        std::printf("FAIL [%s]: BASIC with the type-ahead on (PC=$%04X)\n%s",
+                    tag, cpu.getProgramCounter(), screen.c_str());
+        return 1;
+    }
+    std::printf("  ok [%s]: PR#2 unplugged returns; keys are typed ahead, a paste follows\n", tag);
+    return 0;
+}
+
 }  // namespace
 
 int main()
@@ -392,6 +512,14 @@ int main()
     rc |= testIIcPrintsThroughPR1(
         "//c+", firstExisting({"roms/apple2cp.rom", "roms/apple2c-plus.rom"}),
         disk);
+
+    rc |= testIIcPort2Unplugged(
+        "//c-16k unplugged", firstExisting({"roms/apple2c-16K.rom"}), disk, 0x0F);
+    rc |= testIIcPort2Unplugged(
+        "//c-32k unplugged", firstExisting({"roms/apple2c-32Kv0.rom"}), disk, 0x0F);
+    rc |= testIIcPort2Unplugged(
+        "//c+ unplugged", firstExisting({"roms/apple2cp.rom", "roms/apple2c-plus.rom"}),
+        disk, 0x0C);
 
     if (rc != 0) return 1;
     std::printf("PASS\n");

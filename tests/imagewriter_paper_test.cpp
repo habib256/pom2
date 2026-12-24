@@ -4,7 +4,7 @@
 // imagewriter_paper — the paper apart from the form (ImageWriter_Paper.cpp).
 // Each case quotes the page it pins:
 //
-//   TR  ImageWriter II Technical Reference Manual (Apple, 1985)
+//   TR  ImageWriter II Technical Reference Manual (Apple, 1986)
 //   OM  ImageWriter II Owner's Manual (Apple, 1985)
 //
 // ESC H nnnn 0001-9999 as a FORM length (TR p. 61), ESC H 0000 ignored and no

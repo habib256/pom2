@@ -24,8 +24,10 @@
 //   * one byte per glyph row, 7 visible pixels
 //   * bit 0 = leftmost, 1 = lit
 //   * codes $00-$3F (inverse range) are stored PRE-FLIPPED, so they already
-//     read as inverse video; codes $40-$7F hold the non-flashing glyph and
-//     the renderer XORs 0x7F on the flash phase.
+//     read as inverse video; codes $40-$7F of a 2 KB part hold the non-flashing
+//     glyph and the renderer XORs 0x7F on the flash phase: [B] Gayler, The
+//     Apple II Circuit Description, "Flashing Text" (OCR text), a gate after
+//     the ][ / ][+ generator inverts the serial bits of the whole 7 x 8 cell.
 //
 // Three dump conventions map onto it:
 //

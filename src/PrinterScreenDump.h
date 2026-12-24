@@ -116,8 +116,8 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 DumpHead head = DumpHead::ImageWriter);
 
 /// Which graphics command an ESC/P head can actually be driven with. The
-/// generic density selector `ESC *` is FX-generation; an MX-80 has only the
-/// single-density `ESC K`, so a dump built with `ESC *` prints its own bytes
+/// generic density selector `ESC *` is FX-generation; an MX-80 has only
+/// `ESC K` and `ESC L`, so a dump built with `ESC *` prints its own bytes
 /// as text there instead of a picture.
 enum class EpsonDumpCmd {
     Star72,   ///< `ESC * 5` — 72 dpi, one screen pixel per dot (FX-80, RX-80)

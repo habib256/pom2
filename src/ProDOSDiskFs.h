@@ -91,6 +91,12 @@ struct Entry {
     bool     locked() const { return (access & 0x02) == 0; }
 };
 
+/// A deleted file and one way to read its index blocks (`deletedFiles`).
+struct DeletedFile : Entry {
+    bool swappedIndex = false;   ///< the two pages of its index blocks are exchanged
+    bool doubtful = false;       ///< another reading or another deleted file fits too
+};
+
 /// A legal ProDOS name ([B] TRM § 2.1). `folded` gets the upper-case form;
 /// `why` a reason when it is refused.
 bool isValidName(const std::string& name, std::string* folded = nullptr,
@@ -174,12 +180,15 @@ public:
                std::vector<std::string>* fragmented = nullptr) const;
     bool reclaimLost(std::string& error);
     // Candidates with an unallocated block chain. Never edit the original catalog.
-    bool deletedFiles(const std::string& directory, std::vector<Entry>& files, std::string& error) const;
-    bool readDeleted(const Entry& file, std::vector<uint8_t>& data, std::string& error) const;
+    // DESTROY exchanges the pages of an index block (removeFileImpl), POM2 does
+    // not: a file whose index fits both ways is given twice, both doubtful.
+    bool deletedFiles(const std::string& directory, std::vector<DeletedFile>& files, std::string& error) const;
+    bool readDeleted(const DeletedFile& file, std::vector<uint8_t>& data, std::string& error) const;
 
 private:
     bool scan(std::string& error, std::vector<uint32_t>* lost, std::vector<std::string>* fragmented = nullptr) const;
-    bool deletedBlocks(const Entry&, std::vector<uint32_t>&) const;
+    bool deletedChain(const DeletedFile&, std::vector<uint32_t>&) const;    // may be reused
+    bool deletedBlocks(const DeletedFile&, std::vector<uint32_t>&) const;   // and all free
     struct Slot { uint32_t block = 0; unsigned index = 0; };   // index 0..12 in the block
     struct DirRef {
         uint32_t key = 2;       // key block of the directory
@@ -205,9 +214,10 @@ private:
               std::string& error) const;
     bool resolveParent(const std::string& path, DirRef& dir, std::string& leaf,
                        std::string& error) const;
-    bool readData(const Entry&, const DirRef&, std::vector<uint8_t>&, std::string&) const;
+    bool readData(const Entry&, const DirRef&, std::vector<uint8_t>&, std::string&,
+                  bool swappedIndex = false) const;
     bool fileBlocks(const uint8_t* entry, std::vector<uint32_t>& blocks,
-                    std::string& error) const;
+                    std::string& error, bool swappedIndex = false) const;
 
     bool allocate(uint32_t& block, std::string& error);
     bool freeSlot(const DirRef& dir, Slot& at, std::string& error);

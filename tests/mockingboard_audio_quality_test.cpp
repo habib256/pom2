@@ -588,6 +588,9 @@ void testIdleProducerThenResume()
 }
 
 // ─── Test 4: envelope shape sequences match MAME, all 16 shapes ──────────
+// [B] General Instrument 1982 data catalog p. 5-22 Fig. 1 (page image) draws
+// the same ten shapes (00xx, 01xx, 1000-1111); Fig. 2, the sixteen levels of
+// a ramp. [D] MAME agrees with it.
 // Drives R13 with a slow envelope period and decodes the amplitude
 // staircase back into MAME's 4-bit `step ^ attack` sequence. Pins the
 // state machine (`ay8910.h:243-259` set_shape + `ay8910.cpp:1126-1144`

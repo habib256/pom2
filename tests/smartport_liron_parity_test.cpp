@@ -16,10 +16,17 @@
 
 // The HLE SmartPortCard answers SmartPort calls the way the real Liron
 // firmware (roms/liron.rom, the //c's Protocol Converter) does in front of
-// a UniDisk 3.5. The oracle is that firmware itself, run by LironCard over
-// the SmartPort bus to POM2's UniDisk responder (SmartPortBusDevice): the
-// same calls go to both cards and A, the carry and the returned bytes must
-// agree. Apple's reference is the Apple IIc Technical Reference "Calls to
+// a UniDisk 3.5: the same calls go to both cards and A, the carry and the
+// returned bytes must agree.
+//
+// WHICH SIDE IS REAL. Only the HOST firmware is: the "firmware" column below
+// is the Liron EPROM, run by LironCard, so what it decides alone (unit 0, the
+// command range, the chain length) is the oracle. The DRIVE's answers in that
+// column are not: they come from SmartPortBusDevice, which is POM2's own model
+// of the UniDisk, so there the two columns agreeing proves only that POM2
+// agrees with itself. What the drive should say is sourced where the model
+// says it ([C] the drive's ROM, roms/unidisk.bin; [B] the manual) and the
+// answers its ROM gave when run are pinned in `driveAnswers`. Apple's reference is the Apple IIc Technical Reference "Calls to
 // the Protocol Converter" (Brutal Deluxe scan, iwm_protocolconverter.pdf).
 // Where the HLE card differs on purpose, both sides are pinned: the list in
 // knownDivergence, and the firmware's re-sending of a silent unit's call to
@@ -34,7 +41,10 @@
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
 #include "TestTempPath.h"
+#include "UniDiskProcessor.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -69,19 +79,27 @@ struct Call {
 //  * STATUS unit 0, byte 1: the Liron answers $00; the card answers $40,
 //    "no interrupt pending" (TN SmartPort #2), so that an interrupt handler
 //    polling the chain does not take the card for an interrupting one.
-//  * INIT on a unit other than 0 is no call a program makes (the manual
-//    gives unit $00 only). The firmware sends it to the drive and reports
-//    the drive's answer — $7F from POM2's bus responder, which says "last
-//    in chain"; the card answers $28.
-//  * That INIT re-runs the firmware's chain scan, so after it the Liron's
-//    bay 1 — emptied after the first scan — is no drive any more (an empty
-//    bay takes no chain number, 2026-12-02): "INIT unit 2" then answers $28
-//    from the firmware's own count check, the HLE card's answer, and is
-//    compared as an agreement. The empty unit's DIB is asked BEFORE it.
+// INIT unit 0 re-runs the firmware's chain scan, so after it the Liron's bay 1
+// (emptied after the first scan) is no drive any more: every call to unit 2
+// comes BEFORE it in the list.
 bool knownDivergence(const char* what)
 {
-    const std::string w = what;
-    return w == "STATUS unit 0 code 0" || w == "INIT unit 1";
+    return std::string(what) == "STATUS unit 0 code 0";
+}
+
+// What the UniDisk 3.5's own ROM answered when its dispatcher ($E825) was run
+// ([C] unidisk.bin, count table $E892): both columns are held to it.
+struct DriveAnswer { const char* what; uint8_t a; };
+constexpr DriveAnswer kDriveAnswers[] = {
+    { "STATUS bad pcount", 0x04 }, { "STATUS pcount 0", 0x04 }, { "STATUS pcount 9", 0x04 },
+    { "READ pcount 2", 0x04 },     { "WRITE pcount 2", 0x04 },  { "FORMAT pcount 3", 0x04 },
+    { "READ $08 pcount 3", 0x04 }, { "INIT unit 1", 0x04 },     { "INIT unit 2", 0x04 },
+    { "INIT unit 1 pcount 2", 0x00 }, { "OPEN unit 1", 0x01 },  { "READ $08 unit 1", 0x00 },
+};
+int driveAnswers(const char* what)
+{
+    for (const auto& d : kDriveAnswers) if (std::string(d.what) == what) return d.a;
+    return -1;
 }
 
 struct Result {
@@ -258,16 +276,21 @@ int main()
         { "CONTROL unit 0 code 1",       0x04, {3, 0, clo, chi, 0x01}, 0 },
         { "CONTROL unit 1 code 0",       0x04, {3, 1, clo, chi, 0x00}, 0 },
         { "CONTROL unit 1 code 1 (DCB)", 0x04, {3, 1, clo, chi, 0x01}, 0 },
-        { "INIT unit 0",                 0x05, {1, 0}, 0 },
         { "INIT unit 1",                 0x05, {1, 1}, 0 },
+        { "INIT unit 2",                 0x05, {1, 2}, 0 },
+        { "INIT unit 1 pcount 2",        0x05, {2, 1}, 0 },
+        { "INIT unit 0",                 0x05, {1, 0}, 0 },
         { "OPEN unit 1",                 0x06, {1, 1}, 0 },
         { "CLOSE unit 1",                0x07, {1, 1}, 0 },
-        { "READ $08 unit 1",             0x08, {4, 1, lo, hi, 0x0C, 0x02, 2, 0, 0}, 4 },
+        { "READ $08 unit 1",             0x08, {4, 1, lo, hi, 0x0C, 0x02, 2, 0, 0}, 0x40 },
+        { "READ $08 pcount 3",           0x08, {3, 1, lo, hi, 0x0C, 0x02, 2, 0, 0}, 0 },
         { "WRITE $09 unit 1",            0x09, {4, 1, lo, hi, 0x0C, 0x02, 2, 0, 0}, 0 },
         { "command $0A",                 0x0A, {3, 1, lo, hi, 0x00}, 0 },
         { "STATUS pcount 0",             0x00, {0, 1, lo, hi, 0x00}, 0 },
         { "STATUS pcount 9",             0x00, {9, 1, lo, hi, 0x00}, 0 },
         { "READ pcount 2",               0x01, {2, 1, lo, hi, 2, 0, 0}, 0 },
+        { "WRITE pcount 2",              0x02, {2, 1, lo, hi, 2, 0, 0}, 0 },
+        { "FORMAT pcount 3",             0x03, {3, 1, 0, 0}, 0 },
         { "STATUS unit 1 code 4",        0x00, {3, 1, lo, hi, 0x04}, 0 },
         { "STATUS unit 1 code 6",        0x00, {3, 1, lo, hi, 0x06}, 0 },
         { "CONTROL unit 0 code 4",       0x04, {3, 0, clo, chi, 0x04}, 0 },
@@ -275,7 +298,6 @@ int main()
         { "CONTROL unit 1 code 3",       0x04, {3, 1, clo, chi, 0x03}, 0 },
         { "CONTROL unit 1 code 9",       0x04, {3, 1, clo, chi, 0x09}, 0 },
         { "CONTROL unit 9",              0x04, {3, 9, clo, chi, 0x00}, 0 },
-        { "INIT unit 2",                 0x05, {1, 2}, 0 },
         { "OPEN unit 0",                 0x06, {1, 0}, 0 },
         { "FORMAT unit 1",               0x03, {1, 1}, 0 },
         { "command $0A unit 0",          0x0A, {3, 0, lo, hi, 0x00}, 0 },
@@ -319,8 +341,13 @@ int main()
         const bool same = h.a == r.a && h.carry == r.carry && h.bytes == r.bytes;
         const bool download = std::string(c.what) == "CONTROL unit 1 code 7";
         const bool known = knownDivergence(c.what) || (download && driveFirmware);
-        std::printf("%-28s  real %-60s  hle %s%s\n", c.what, hex(r).c_str(),
+        std::printf("%-28s  firmware %-60s  hle %s%s\n", c.what, hex(r).c_str(),
                     hex(h).c_str(), same ? "" : known ? "   (known)" : "   <-- DIFF");
+        const int drive = driveAnswers(c.what);
+        if (drive >= 0 && (r.a != drive || h.a != drive)) {
+            std::printf("FAIL: %s is not the UniDisk ROM's $%02X\n", c.what, drive);
+            ++g_failures;
+        }
         if (!r.returned || !h.returned) {
             std::printf("FAIL: %s did not return\n", c.what);
             ++g_failures;
@@ -331,12 +358,9 @@ int main()
                 ++g_failures;
             }
         } else if (known) {
-            const std::string w = c.what;
-            const bool pinned = w == "STATUS unit 0 code 0"
-                ? (r.bytes == std::vector<uint8_t>{2, 0x00, 0, 0, 0, 0, 0, 0} &&
-                   h.bytes == std::vector<uint8_t>{2, 0x40, 0, 0, 0, 0, 0, 0} &&
-                   !r.carry && !h.carry)
-                : (r.carry && r.a == 0x7F && h.carry && h.a == 0x28);
+            const bool pinned = r.bytes == std::vector<uint8_t>{2, 0x00, 0, 0, 0, 0, 0, 0} &&
+                                h.bytes == std::vector<uint8_t>{2, 0x40, 0, 0, 0, 0, 0, 0} &&
+                                !r.carry && !h.carry;
             if (!pinned) {
                 std::printf("FAIL: %s moved from its pinned divergence\n", c.what);
                 ++g_failures;
@@ -345,6 +369,72 @@ int main()
             ++g_failures;
         }
     }
+    // The UniDisk's 524-byte calls, written and read back through both cards on
+    // disks that take a write: 12 tags (lost, a block image has no room for
+    // them) then the block, from and to a buffer that is not page-aligned.
+    // Then the order of a WRITE's checks on a protected disk.
+    {
+        Machine hl, fw;
+        if (!loadIIe(hl, rom) || !loadIIe(fw, rom)) return 1;
+        const std::string paths[2] = { pom2test::tempPath("smartport_liron_parity_long0.po"),
+                                       pom2test::tempPath("smartport_liron_parity_long1.po") };
+        for (const auto& p : paths) {
+            fs::copy_file(image, p, fs::copy_options::overwrite_existing);
+            removeOnExit.paths.push_back(p);
+        }
+        std::string err;
+        auto hc = std::make_unique<pom2::SmartPortCard>(kSlot);
+        hc->setBayType(0, "35");
+        auto fc = std::make_unique<pom2::LironCard>(kSlot);
+        if (!hc->mountBay(0, paths[0], err) || !fc->mountBay(0, paths[1], err)) return 1;
+        pom2::MountableMediaCard* cards[2] = { hc.get(), fc.get() };
+        hl.mem.slotBus().plug(kSlot, std::move(hc));
+        fw.mem.slotBus().plug(kSlot, std::move(fc));
+        constexpr uint16_t kSrc = 0x3081;
+        std::vector<uint8_t> expect(524 + 4, 0xA5);
+        std::fill_n(expect.begin(), 12, uint8_t{0});
+        for (int i = 0; i < 512; ++i) expect[12 + i] = uint8_t(i * 7 + (i >> 8));
+        int side = 0;
+        for (Machine* m : { &hl, &fw }) {
+            const char* who = side ? "firmware" : "hle";
+            pom2::MountableMediaCard* card = cards[side++];
+            card->setBayWriteBack(0, true);
+            for (int i = 0; i < 524; ++i)
+                m->mem.memWrite(uint16_t(kSrc + i), i < 12 ? uint8_t(0xC0 + i) : expect[i]);
+            for (int i = 0; i < 528; ++i) m->mem.memWrite(uint16_t(kBuf + i), 0xA5);
+            const Call write{ "WRITE $09", 0x09, {4, 1, kSrc & 0xFF, kSrc >> 8, 0x0C, 0x02, 9, 0, 0}, 0 };
+            const Call shortWrite{ "WRITE $09, 512", 0x09, {4, 1, kSrc & 0xFF, kSrc >> 8, 0, 2, 10, 0, 0}, 0 };
+            const Call read{ "READ $08", 0x08, {4, 1, lo, hi, 0, 2, 9, 0, 0}, 528 };
+            const Call plain{ "READ", 0x01, {3, 1, lo, hi, 9, 0, 0}, 512 };
+            const Call next{ "READ", 0x01, {3, 1, lo, hi, 10, 0, 0}, 1 };
+            const Call past{ "WRITE past the end", 0x02, {3, 1, 0, 0x30, 0x40, 0x06, 0}, 0 };
+            const Result w = spCall(*m, write);
+            const Result r = spCall(*m, read);
+            const Result p = spCall(*m, plain);
+            const Result s = spCall(*m, shortWrite);
+            const Result n = spCall(*m, next);
+            const Result e = spCall(*m, past);
+            card->setBayWriteBack(0, false);
+            const Result q = spCall(*m, past);
+            std::printf("  %-8s WRITE $09 %02X  READ $08 %02X  short %02X  past the end %02X, "
+                        "protected %02X\n", who, w.a, r.a, s.a, e.a, q.a);
+            if (!w.returned || w.carry || !r.returned || r.carry || r.bytes != expect ||
+                p.carry || !std::equal(p.bytes.begin(), p.bytes.end(), expect.begin() + 12)) {
+                std::printf("FAIL: %s: a 524-byte block did not come back\n", who);
+                ++g_failures;
+            }
+            if (s.a != 0x27 || n.bytes != std::vector<uint8_t>{10}) {
+                std::printf("FAIL: %s: a WRITE $09 of 512 bytes\n", who);
+                ++g_failures;
+            }
+            // [C] UniDisk ROM $E8B2-$E8BA, run: protection, then range.
+            if (e.a != 0x2D || q.a != 0x2B) {
+                std::printf("FAIL: %s: order of a WRITE's checks\n", who);
+                ++g_failures;
+            }
+        }
+    }
+
     // A call made in DECIMAL mode from a return address whose +3 differs in
     // BCD ($0307 + 3): both firmwares CLD before the ADC (the Liron at
     // $CBE6) and give the caller's D back (bug hunt 2026-12-09).
@@ -352,7 +442,7 @@ int main()
         const Call dec{ "STATUS unit 1 code 0 (D set)", 0x00, {3, 1, lo, hi, 0x00}, 4 };
         const Result h = spCall(hle, dec, 0x2C, 0x0305);
         const Result r = spCall(real, dec, 0x2C, 0x0305);
-        std::printf("%-28s  real %-60s  hle %s\n", dec.what, hex(r).c_str(), hex(h).c_str());
+        std::printf("%-28s  firmware %-60s  hle %s\n", dec.what, hex(r).c_str(), hex(h).c_str());
         if (!r.returned || !h.returned || h.a != r.a || h.carry != r.carry || h.bytes != r.bytes) {
             std::printf("FAIL: a decimal-mode call\n");
             ++g_failures;
@@ -515,6 +605,36 @@ int main()
             const auto r = spCall(m, {"drive registers", 0, {3, unit, lo, hi, 5}, 8});
             if (!r.returned || r.carry || r.bytes[3] != (unit == 2 ? 0x10 : 0)) return 1;   // A is byte 3
         }
+        // [C] UniDisk ROM $E837-$E842, [B] IIc Technical Reference Manual (1987)
+        // p. 132: A/X/Y/P are 0 again after any call but STATUS.
+        {
+            const Call five{"UniDiskStat", 0, {3, 2, lo, hi, 5}, 8};
+            const auto kept = spCall(m, five);
+            spCall(m, {"block 7", 1, {3, 2, lo, hi, 7, 0, 0}, 0});
+            const auto cleared = spCall(m, five);
+            if (kept.bytes[3] != 0x10 ||
+                cleared.bytes != std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0xff}) {
+                std::printf("FAIL: STATUS $05 after a READ: %s\n", hex(cleared).c_str());
+                ++g_failures;
+            }
+        }
+        // [C] UniDisk ROM $ECF1: CONTROL $00 puts the hook table back ($73 is
+        // $06). A routine left at $0300 returns $73 in A, before and after.
+        {
+            auto hook = [&] {
+                control(2, 5, {0, 0, 0, 0x20, 0, 3});
+                return spCall(m, {"UniDiskStat", 0, {3, 2, lo, hi, 5}, 8}).bytes[3];
+            };
+            if (!control(2, 6, {0, 3}) || !control(2, 7, {0xa5, 0x73, 0x60}) ||
+                !control(2, 6, {0x73, 0}) || !control(2, 7, {0x11})) return 1;
+            const int patched = hook();
+            const bool reset = control(2, 0, {});
+            const int restored = hook();
+            if (patched != 0x11 || !reset || restored != 0x06) {
+                std::printf("FAIL: CONTROL $00: $73 was %02X, is %02X\n", patched, restored);
+                ++g_failures;
+            }
+        }
         const auto original = spCall(m, {"original block", 1, {3, 1, lo, hi, 7, 0, 0}, 512});
         if (!original.returned || original.carry || original.bytes.size() != 512) return 1;
         if (!control(1, 4, {})) return 1;
@@ -655,11 +775,11 @@ int main()
             }
             // Inside the old count, so the firmware goes to the bus.
             const Result r3 = spCall(fw, read3, 0x24, kCallSite, kLong, &cyc);
-            line("real", read3.what, r3, cyc);
+            line("fw", read3.what, r3, cyc);
             const Result h3 = spCall(hl, read3);
             line("hle", read3.what, h3, 0);
             const Result rAfter = spCall(fw, status0);
-            line("real", "STATUS unit 0 after", rAfter, 0);
+            line("fw", "STATUS unit 0 after", rAfter, 0);
             // The pinned divergence: the firmware hands back drive 2's block
             // ($20) as unit 3's, its count now 2; the HLE card says $28.
             if (!r3.returned || r3.carry || r3.a != 0x00 ||
@@ -680,9 +800,9 @@ int main()
             const Result h4 = spCall(hl, read4);
             const Result ro = spCall(fw, open4);
             const Result ho = spCall(hl, open4);
-            line("real", read4.what, r4, 0);
+            line("fw", read4.what, r4, 0);
             line("hle", read4.what, h4, 0);
-            line("real", open4.what, ro, 0);
+            line("fw", open4.what, ro, 0);
             line("hle", open4.what, ho, 0);
             if (!(r4.returned && r4.carry && r4.a == 0x28 && h4.returned && h4.carry && h4.a == 0x28)) {
                 std::printf("FAIL: READ past the count is not $28 on both (%s / %s)\n",
@@ -704,12 +824,12 @@ int main()
             for (int i = 0; i < 512; ++i) fw.mem.memWrite(static_cast<uint16_t>(0x3000 + i), 0xEE);
             long cyc = 0;
             const Result w = spCall(fw, write3, 0x24, kCallSite, kLong, &cyc);
-            line("real", write3.what, w, cyc);
+            line("fw", write3.what, w, cyc);
             for (int k = 0; k < 4; ++k) l->ejectBay(k);   // commits the images
             const bool redirected = w.returned && !w.carry && w.a == 0x00 &&
                                     block7(0) == 0x10 && block7(1) == 0xEE &&
                                     block7(2) == 0x30 && block7(3) == 0x40;
-            std::printf("  real   block 7 of the four disks: %02X %02X %02X %02X\n",
+            std::printf("  fw     block 7 of the four disks: %02X %02X %02X %02X\n",
                         block7(0), block7(1), block7(2), block7(3));
             if (!redirected) {
                 std::printf("FAIL: the firmware's WRITE to a unit that left did not land on "
@@ -727,7 +847,7 @@ int main()
             long cyc = 0;
             const Result r3 = spCall(fw, read3, 0x24, kCallSite, kLong, &cyc);
             const Result h3 = spCall(hl, read3);
-            line("real", "READ unit 3 (none left)", r3, cyc);
+            line("fw", "READ unit 3 (none left)", r3, cyc);
             line("hle", "READ unit 3 (none left)", h3, 0);
             const Result rAfter = spCall(fw, status0);
             const Result hAfter = spCall(hl, status0);

@@ -20,35 +20,49 @@
 // BSD-3-Clause), with the port decode of [D] izapple2's `cardApplicard.go`
 // @ 9d8aafa5 (GPL-3.0). [B] Appli-Card OEM manual ch. 4 pp. 14-16 (page
 // images; applelogic.org `Applicard OEM Manual.pdf`) for the registers.
+// [B] "The schematic" below: PCPI, APPLI-CARD, DWG 7039012 rev A, 2-28-83
+// (mirrors.apple2.org.za, asimov documentation/hardware/schematics/
+// AppliCard_Schematics.pdf, p. 1, page image).
 //
-//  - **6502 side**, DEVSEL $C0n0-$C0n7:
-//        read  $C0n0  the byte from the Z80 (empties that latch)
-//        r/w   $C0n1  write: a byte for the Z80; read: that byte back ([B]
-//                     p. 14 lists an output port only; the read-back is [D]
-//                     MAME a2applicard.cpp:184-185 @ mame0289)
+//  - **6502 side**, DEVSEL. [B] The schematic: U29, a 74LS138, takes A0-A2
+//    only, so $C0n8-$C0nF repeat $C0n0-$C0n7; R/W reaches port 1 alone:
+//        any   $C0n0  the byte from the Z80 (empties that latch)
+//        write $C0n1  a byte for the Z80; a read drives nothing. [D] MAME
+//                     a2applicard.cpp:184-185 @ mame0289 reads it back
 //        read  $C0n2  bit 7 = the byte for the Z80 is not taken yet
 //        read  $C0n3  bit 7 = a byte from the Z80 waits
-//        any   $C0n5  resets the Z80 (ROM back on, both latches empty)
+//                     (U31 drives bit 7 alone on both; bits 0-6 float)
+//        any   $C0n4  not connected
+//        any   $C0n5  resets the Z80 (ROM back on, both latches empty); the
+//                     Apple's own RESET does not (onPowerCycle)
 //        any   $C0n6  Z80 interrupt through CTC channel 3 ([B] p. 14); the
 //                     CTC is optional (PCPI mini-manual, 1993) and modelled
 //                     as an empty socket: nothing happens
 //        any   $C0n7  Z80 NMI
+//        read  $Cnxx  the last byte from the Z80, the latch left full: the
+//                     slot's /IOSEL also enables it (U32), and the card has
+//                     no 6502 ROM
 //  - **Z80 ports**, each repeated over its 32-port range (A5-A7 decoded):
 //        OUT $00  a byte for the 6502        IN $20  the byte from the 6502
 //        IN  $40  bit 7 = a byte from the 6502 waits, bit 0 = own byte not
 //                 taken yet                  OUT $60  bit 0: ROM on / off
 //        $80+     the CTC socket, empty: reads $FF
-//    [D] MAME a2applicard.cpp:99,241-269 @ mame0289 decodes the exact ports;
-//    [D] izapple2 @ 9d8aafa5 and Appletini One's README_APPLICARD mirror each
-//    over 32 ports (A5-A7), which is what is modelled. [B] The OEM manual
-//    pp. 15-16 lists the base ports only. [F] The board's decode is unseen.
-//  - **The ROM** is on at power-up and reset, repeated over $0000-$7FFF;
-//    while it is on the low 32 KB of RAM is neither read nor written. The
+//    [B] The schematic: U15, a 74LS138 on A5-A7 enabled by /IORQ, printed
+//    "CS0 0-1F, CS1 20-3F ... CS7 E0-FF" ([D] MAME a2applicard.cpp:99,241-269
+//    @ mame0289 decodes the exact ports). Neither /RD nor /WR gates it: an IN
+//    from $00-$1F loads the output latch too, and an OUT to $20-$3F empties
+//    the input one. [F] The byte an IN finds on a Z80 bus nothing drives;
+//    $FF here. IN $60, which loads the ROM switch from it, is ignored.
+//  - **The ROM** is on at power-up and after $C0n5, repeated over $0000-$7FFF;
+//    while it is on the low 32 KB of RAM is neither read nor written ([B] the
+//    schematic: A15 low with the shadow flip-flop set selects U12 and holds
+//    the RAM's CAS off). Not modelled: the wait states U22/U26 add while it
+//    is on, where jumper E8-E9 is fitted. The
 //    RAM keeps its contents across a reset (the ROM skips its memory test
 //    on a warm start).
 //  - **Clock**: [B] OEM manual p. 15: "4 MHZ or 6 MHZ Z-80" — two versions.
-//    [D] MAME a2applicard.cpp:108 @ mame0289: 12_MHz_XTAL / 2, the 6 MHz one,
-//    which is modelled; timed in T-states against the live CPU clock as the
+//    [B] The schematic: crystal Y1 "8.0 MHz or 12.0 MHz", halved by U17. The
+//    6 MHz one is modelled; timed in T-states against the live CPU clock as the
 //    SoftCard II is.
 
 #ifndef POM2_APPLICARD_CARD_H
@@ -78,14 +92,24 @@ public:
 
     uint8_t deviceSelectRead(uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
-    void onReset() override { resetZ80(); }
+    /// /IOSEL enables the output latch, without emptying it (header).
+    uint8_t slotRomRead(uint8_t) override { return fromZ80_; }
+    bool peekSlotRom(uint8_t, uint8_t& out) const override { out = fromZ80_; return true; }
+    bool slotPageIsRegisters() const override { return true; }
+    /// No onReset: the Apple's RESET does not reach this card. [B] The
+    /// schematic: edge pin 31 (/RES) is not on the connector; the Z80 is reset
+    /// by $C0n5 and an RC at power-on (R9, C20). [B] OEM manual pp. 19-20 (page
+    /// images): press the Apple's reset while CP/M waits for a key, write one
+    /// to $C0n1 from the Monitor, "we are now back into CP/M". Against: p. 16
+    /// has the ROM turned on "at power up, RESET, and RESET command via the
+    /// APPLE interface (0C0N5)"; the schematic and the procedure say that this
+    /// RESET is not the Apple's key. [C] PCPI's boot code strobes $C0n5 itself.
     /// Power off and on: the card's DRAM does not keep the last session.
-    /// Left to the default (onReset), all of it survived a cold boot, so the
-    /// card's own firmware could take it for a warm start (bug hunt
-    /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
-    /// of a freshly plugged card (all zero, the array's initialiser) stands
-    /// in for it; POM2 does not model the decay.
-    void onPowerCycle() override { ram_.fill(0); onReset(); }
+    /// Kept, the card's own firmware could take it for a warm start. [F] Real
+    /// DRAM powers up in no known pattern; the state of a freshly plugged card
+    /// (all zero, the array's initialiser) stands in for it; POM2 does not
+    /// model the decay.
+    void onPowerCycle() override { ram_.fill(0); resetZ80(); }
     void advanceCycles(int cycles) override;
     /// The Z80 owes kZ80Hz / hz T-states per 6502 cycle, so a clock no
     /// machine runs at is refused and the last one kept: at 1 Hz (a damaged

@@ -341,7 +341,7 @@ void reference(const Map& map)
     ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.7f, 0.85f, 1.0f, 1.0f), "  Speaker / paddles");
     ImGui::BulletText("$C030-$C03F  Speaker toggle (any access)");
-    ImGui::BulletText("$C061-$C063  PB0..PB2 (sign bit = pressed)");
+    ImGui::BulletText("$C061-$C063  PB0..PB2 (sign bit = pressed; PB2 floats high)");
     ImGui::BulletText("$C064-$C067  PADDL0..3 (RC discharge timer)");
     ImGui::BulletText("$C070        Paddle reset latch");
     ImGui::Spacing();

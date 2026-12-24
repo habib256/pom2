@@ -16,6 +16,13 @@
 
 // AY-3-8910 noise output immediately after a chip reset.
 //
+// STATUS: [D] only. This pins POM2 to MAME's seed, not to the silicon.
+// [B] The 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:640-652) starts
+// HIGH too but stays so for 17 shifts, then gives the complement of this
+// stream; [A] a measured 8913 (frozen-signal @ 189282fd,
+// noise-start-after-reset.md) is LOW for 17 shifts. [F] A real 8910: see
+// AyPsgSynth.h. If one is measured, this test is what should change.
+//
 // MAME reads the AY-3-8910's noise output as `m_rng & 1`
 // (`ay8910.h:284 noise_output()`; `m_noise_out` is the AY8930-only
 // branch), and `ay8910_reset_ym` seeds `m_rng = 1` — so the noise output
@@ -25,7 +32,7 @@
 // 0 and only written when the LFSR actually advances. The LFSR advances
 // every 2*NP base ticks (the prescaler halves the counter rate), so the
 // noise channel was pinned LOW for 2*NP-1 base ticks after every /RESET
-// strobe — up to 61 ticks = 477 us at NP=$1F — where hardware has it
+// strobe — up to 61 ticks = 477 us at NP=$1F — where MAME has it
 // HIGH. Music drivers strobe PB2 low at init and on every silence, so a
 // percussion hit fired right after that lost the front of its attack.
 // Bug hunt 16.

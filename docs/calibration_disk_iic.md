@@ -226,7 +226,7 @@ character changes it.
 | `VBLINT 0 1 1 0 1 0 OK` | after the lock: `$C019` at E+F−1, at E+2F, again, after a read of `$C07E`, at the next edge, after `$C070` | the frame is F cycles; [B] Tech Note #9: the latch holds through reads, `$C07E` and `$C070` acknowledge (G-05) | `OK` |
 | `FBUS +0 +0 +0 +0 +0 +0 OK` | `LDA $C050` at six beam positions (line 0 hpos 26 … line 191 hpos 56) over HGR page 1 filled with `(L & 7) << 5 \| c` | the **lock's calibration** (G-04): the column each read got, minus POM2's prediction; `?` a byte from another line | `+0` ×6 |
 | `LOW7 19K 41F 60F 61F 62F 63F` / `LOW7 64F 65F 66F 67F 7EF KEY nn` | `$C019 $C041 $C060-$C067 $C07E` at two positions, each against the floating-bus byte, the key latch and zero | the low 7 bits of each (G-06): F floating bus, K key latch, 0, ? | as shown ([D] MAME `c000_iic_r`) |
-| `SER1 ST 70/70 CM 00 CT 00 MIR YYY`, `SER2 …` | port 1 `$C099-B`, port 2 `$C0A9-B` (status 16 times: OR / AND), against `$C09D-F` / `$C0AD-F` | DCD/DSR with nothing plugged (G-08), the A2 mirror (G-07) | the idle ACIA (`Memory.cpp`, no SSC in the SDK) |
+| `SER1 ST 50/50 CM 00 CT 00 MIR YYY`, `SER2 ST 10/10 …` | port 1 `$C099-B`, port 2 `$C0A9-B` (status 16 times: OR / AND), against `$C09D-F` / `$C0AD-F` | DCD/DSR with nothing plugged (G-08), the A2 mirror (G-07) | the idle ACIA (`Memory.cpp`, no SSC in the SDK) |
 | `SERFLT 90 F 97 F A0 F A7 F` | `$C090 $C097 $C0A0 $C0A7` at the two positions | floating bus there (G-07) | `F` |
 | `PDL 128 128 BTN 0 0 1 0 0` | PDL(0), PDL(1) (11 cycles a count), `$C061 $C062 $C063 $C066 $C067` bit 7 over 16 reads (X = varies) | the game port's idle state (G-14) | `128 128`: centred paddles (`game_port_connected` on) |
 | `RAM MAIN LC 00FF00FF 47/48 MIX 1`, `RAM AUX … /180 …` | stage 0: the LC RAM bank 2 and `$E000-$FFFF` (48 pages), aux `$0C00-$BFFF` (180 pages), before anything is written: the first page's class (its 4 bytes when the page repeats them), pages of it, MIX pages | the power-on RAM (G-12); main below `$C000` has been through the firmware and the loader | POM2's fill `00 FF 00 FF` ([D] MAME); the one MIX page is the //c ROM's IRQ vector at `$FFFE` (§ What POM2 and MAME answer) |
@@ -377,7 +377,7 @@ Mauve in MAME):
 | VBLINT | `0 1 1 0 1 0 OK` | same | same | same |
 | FBUS | `+0` ×6 | same | same | **same**: MAME's VBLINT edge and floating bus agree with POM2's to the cycle |
 | LOW7 | `19K 41F 60F … 7EF` | same | same | same |
-| SER1 / SER2 | `ST 70/70 CM 00 CT 00 MIR YYY` | same | same | `ST 60/60 … MIR NNN`: MAME's status has TDRE clear, and `$C09D-F` are not mirrors |
+| SER1 / SER2 | `ST 50/50 CM 00 CT 00 MIR YYY` / `ST 10/10 …` | same | same | `ST 60/60 … MIR NNN`: MAME's status has TDRE clear, and `$C09D-F` are not mirrors |
 | PDL / BTN | `128 128`, `0 0 1 0 0` | same | same | `255 255`: MAME has no joystick plugged |
 | RAM MAIN LC | `47/48 MIX 1` | same | `48/48` | `47/48 MIX 1` |
 | CRC0 | `4C017D1E` (CRC1 `A6072F17`) | `6426F553`, `NONE` | `3EE6FF4F`, `5F30D157` | `6426F553` |

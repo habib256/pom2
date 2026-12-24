@@ -14,7 +14,9 @@ void SnesMaxCard::setButtons(int player, uint16_t pressed)
 }
 void SnesMaxCard::clock()
 {
-    // [B] Harvey Mudd E155 SNES controller project, Fig. 2: pressed is low;
+    // [B] R. Crabb, G. O'Mahony, "Programmable Controller for the Super
+    // Nintendo Entertainment System", Harvey Mudd E155 final report,
+    // 2002-12-12, p. 5 Fig. 2 (page image): pressed is low;
     // the first four positions are B, Y, Select and Start.
     data_ = 0x3F;
     for (int player = 0; player < 2; ++player) {

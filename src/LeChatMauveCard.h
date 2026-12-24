@@ -30,9 +30,11 @@
 //               Féline manual p. 8). Mode latch, COL140 / BW560 / mixed DHGR,
 //               LCM HGR colour, HGR mono when AN3 is off ([B] p. 38). No
 //               registers, no colour text. 160 → COL140 fallback.
-//   IIcAdapter  Apple's "Adaptateur IIc" on the //c DB-15 — [E] a Féline
-//               without RAM (fenarinarsa, AppleWin #764; no adapter manual
-//               found). Same behaviour today; the adapter's inferred-80COL
+//   IIcAdapter  Apple's "Adaptateur IIc" on the //c DB-15. [A] (by
+//               report) fenarinarsa, AppleWin #764, 2020-02-24: the HGR
+//               rendering "was tested against my IIc adapter". [E] Same author
+//               and issue: "a Feline without the memory expansion"; no adapter
+//               manual found. Same behaviour today; the adapter's inferred-80COL
 //               quirk (plan § P5) is where the two will part.
 //   Eve         Le Chat Mauve Eve (//e slot 3 + aux slot). Everything the
 //               Féline does EXCEPT mixed DHGR (→ COL140; [B] Manuel Arlequin,
@@ -161,20 +163,30 @@ public:
         COL280B,    // Eve: the 560 stream in 2-dot cells, black/lt-blue/pink/yellow
         CP280,      // Eve: 280 dots fg/bg per 7-dot byte, colours in aux (hi = bg) — with
                     // 80COL on; Purplesoft runs it with 80COL OFF (HgrMode::Cp280)
-        Blank,      // Eve: HR1+HR2 — screen black, CPREG keeps working ([B] table IX-1, p. 118)
+        Blank,      // Eve: HR1+HR2 — screen black, CPREG keeps working ([B] table IX-1, p. 118);
+                    // HR3 without HR2 too ([B] PLA: no colour output)
     };
 
     /// What the decoder does in single HGR (AN3 on, or AN3 off with 80COL
-    /// off).
+    /// off). On the Eve, LcmColor is refined by eveHgrRules().
     enum class HgrMode : uint8_t {
         LcmColor,   // 2-bit cell colour, 3-bit window (010/101 coloured)
         Mono,       // 280 dots black and white
         FgBg,       // Video-7 F/B: colours from aux at the same address (hi = fg)
-        Spec1,      // Eve HRSPEC1: LCM minus "colour dot on white" (101 → own bit; [F] 5-dot rule)
-        Spec2,      // Eve HRSPEC2: SPEC1 minus "colour dot on black" (010 → own bit; [F] 5-dot rule)
-        Dash,       // Eve HRDASH: colour runs drawn dotted (P3 — rendered as LcmColor)
         Cp280,      // Eve CP280: AN3 off, 80COL OFF, HR1+HR2+HR3 — fg/bg from aux (hi = bg)
         RvbGraph,   // RVB Graph: C0-C3 / B0-B3 by dot position, S options (rvbGraph())
+    };
+
+    /// The Eve's three changes to the LcmColor rule, one per switch and
+    /// independent of each other: HRSPEC1 = HR1, HRSPEC2 = HR1 + HR2,
+    /// HRDASH = HR3 (HR2 + HR3 without HR1 is HRBW: HgrMode::Mono).
+    /// [B] the Eve PLA's fuse map (docs/Chat_Mauve_eve_PLA.jed) + the board
+    /// photos: '259 Q1/Q5 → '158 → I15, Q2/Q4 → '158 → I0; roles inferred,
+    /// wiring partly traced (HR3 → I5 is inferred). Plan § 3.5.1.
+    struct EveHgrRules {
+        bool whiteBg = false;  // HR1, T16-T27: the gap of 11011 → black
+        bool blackBg = false;  // HR2, T28: the lone dot of 00100 → white
+        bool dash    = false;  // HR3 = /I5, T16-T27: every one-dot gap → black
     };
 
     /// What the decoder does with TEXT.
@@ -337,6 +349,7 @@ public:
     /// end-of-frame value.
     DhgrMode   dhgrModeFor(RenderMode latch) const;
     HgrMode    hgrMode(bool an3On) const;                    // 80COL off, or AN3 on
+    EveHgrRules eveHgrRules() const;                         // all off on the other cards
     TextMode   textMode(bool eightyCol, bool an3On) const;
     /// Colour-text / CP280 / F/B nibble order: Video-7 puts the foreground in
     /// the high nibble ([B] Video-7 64K RGB Interface Manual §§ 7.2 p. 35,

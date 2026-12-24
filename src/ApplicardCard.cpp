@@ -65,24 +65,22 @@ void ApplicardCard::control(uint8_t low4)
 
 uint8_t ApplicardCard::deviceSelectRead(uint8_t low4)
 {
+    low4 &= 7;                                 // A3 is not decoded (header)
     switch (low4) {
     case 0: fromZ80Full_ = false; return fromZ80_;
-    case 1: return toZ80_;
-    case 2: return toZ80Full_ ? 0x80 : 0x00;
-    case 3: return fromZ80Full_ ? 0x80 : 0x00;
-    // Nothing drives the data bus on these: the strobes act and the rest
-    // float ([D] MAME a2applicard.cpp read_c0nx @ ed697c3087, 2026-08-12 —
-    // after mame0289, which still returned $FF: 5/6/7 break, 4 and 8-15
-    // fall through, all to get_open_bus()). POM2 returned $FF (bug hunt
-    // 2026-11-17).
-    case 5: case 6: case 7: control(low4); return openBus();
-    default: return openBus();
+    // [B] PCPI schematic: one 74LS125 gate each, on AD7 alone.
+    case 2: return uint8_t((toZ80Full_   ? 0x80 : 0x00) | (openBus() & 0x7F));
+    case 3: return uint8_t((fromZ80Full_ ? 0x80 : 0x00) | (openBus() & 0x7F));
+    // Nothing drives the data bus on 1 and 4-7: the strobes act, the byte floats.
+    default: control(low4); return openBus();
     }
 }
 
 void ApplicardCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
+    low4 &= 7;
     switch (low4) {
+    case 0: fromZ80Full_ = false; break;       // the decoder does not see R/W
     case 1: toZ80_ = v; toZ80Full_ = true; break;
     case 5: case 6: case 7: control(low4); break;
     default: break;
@@ -106,7 +104,7 @@ void ApplicardCard::z80MemWrite(uint16_t addr, uint8_t v)
 uint8_t ApplicardCard::z80IoRead(uint16_t port)
 {
     switch (port & 0xE0) {
-    case 0x00: return fromZ80_;
+    case 0x00: fromZ80_ = 0xFF; fromZ80Full_ = true; return 0xFF;   // [F] the byte (header)
     case 0x20: toZ80Full_ = false; return toZ80_;
     // [C] Appli-Card v9 +$27C: IN A,($40) / RLA / JR C to IN A,($20).
     // Its receive loop expects bit 7 set when a host byte is ready.
@@ -119,6 +117,7 @@ void ApplicardCard::z80IoWrite(uint16_t port, uint8_t v)
 {
     switch (port & 0xE0) {
     case 0x00: fromZ80_ = v; fromZ80Full_ = true; break;
+    case 0x20: toZ80Full_ = false; break;      // /RD does not gate the decoder
     // [C] Appli-Card v9 at +$11E and +$261: LD A,0 / OUT ($60),A in
     // relocated code and LD A,1 / OUT ($60),A before JP $026C in ROM.
     case 0x60: romOn_ = (v & 1) != 0; break;

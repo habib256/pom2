@@ -244,12 +244,123 @@ void testDirectoryFull()
     CpmDisk d;
     std::string err;
     CHECK(d.open(blankImage(), SectorOrder::Dos, err));
-    for (int i = 0; i < 64; ++i)
+    for (int i = 0; i < 48; ++i)                    // STAT DSK: 48 entries
         CHECK(d.writeFile(0, "E" + std::to_string(i), {}, err));
     const auto snapshot = d.image();
     CHECK(!d.writeFile(0, "ONEMORE", pattern(10, 1), err));
     CHECK(err.find("directory full") != std::string::npos);
     CHECK(d.image() == snapshot);
+    CHECK(d.strandedNote().empty());
+}
+
+// Slots 48-63 of blocks 0-1: CP/M never reads them. A file found there is
+// listed, read and keeps its blocks, but nothing new goes there, and garbage
+// there is not a reason to refuse the disk.
+void testEntriesPastFortyEight()
+{
+    CpmDisk d;
+    std::string err;
+    std::vector<uint8_t> back;
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(d.writeFile(0, "SEEN.BIN", pattern(3000, 1), err));
+    CHECK(d.writeFile(0, "LOST.BIN", pattern(3000, 2), err));
+    auto img = d.image();
+    auto slot = [&img](int n) {                     // 8 entries a sector, track 3
+        return img.data() + (3 * 16 + kSkew[n / 8]) * 256 + (n % 8) * 32;
+    };
+    std::memcpy(slot(50), slot(1), 32);             // LOST.BIN moves to slot 50
+    std::memset(slot(1), 0xE5, 32);
+    CHECK(d.open(img, SectorOrder::Dos, err));
+    const auto files = d.list();
+    CHECK(files.size() == 2 && !files[0].stranded && files[1].stranded && !files[1].overwritten);
+    CHECK(d.strandedNote().find("0:LOST.BIN") != std::string::npos);
+    CHECK(d.freeBlocks() == 126 - 6);
+    CHECK(d.writeFile(0, "BIG.BIN", pattern(120 * 1024, 3), err));   // every free block
+    CHECK(!d.readFile(0, "LOST.BIN", back, err) && err.find("--unseen") != std::string::npos);
+    CHECK(d.readFile(0, "LOST.BIN", back, err, true) && roundTrips(pattern(3000, 2), back));
+    CHECK(d.removeFile(0, "BIG.BIN", err));
+    // The way back, as the note gives it: out, away, and in again.
+    CHECK(!d.removeFile(0, "LOST.BIN", err) && d.removeFile(0, "LOST.BIN", err, true));
+    CHECK(d.writeFile(0, "LOST.BIN", pattern(3000, 2), err));
+    CHECK(d.strandedNote().empty() && d.list().size() == 2);
+    // CP/M gave its blocks to another file: said, not hidden.
+    std::memcpy(slot(1), slot(0), 32);
+    std::memcpy(slot(1) + 1, "OTHER   ", 8);
+    std::memcpy(slot(1) + 16, slot(50) + 16, 16);
+    CHECK(d.open(img, SectorOrder::Dos, err));
+    CHECK(d.list().size() == 3 && d.list().back().stranded && d.list().back().overwritten);
+    // Garbage past slot 47 beside real files, in the order the user names.
+    std::memset(slot(56), 0xFF, 256);
+    CHECK(d.open(img, SectorOrder::Dos, err, true) && d.list().size() == 3);
+    CHECK(d.writeFile(0, "MORE.BIN", pattern(100, 4), err));
+    // And with no order named, when no other one reads a written file.
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(d.writeFile(0, "ONE.BIN", pattern(100, 5), err));
+    auto one = d.image();
+    std::memset(one.data() + (3 * 16 + kSkew[7]) * 256, 0xFF, 256);
+    CHECK(d.open(one, SectorOrder::Dos, err) && !d.orderOverridden() && !d.orderAmbiguous());
+    CHECK(d.writeFile(0, "MORE.BIN", pattern(100, 4), err) && d.list().size() == 2);
+    // With no file at all in the first 48, it is not taken for a CP/M disk.
+    for (int n = 0; n < 48; ++n) std::memset(slot(n), 0xE5, 32);
+    CHECK(!d.open(img, SectorOrder::Dos, err));
+    CHECK(!d.open(img, SectorOrder::Dos, err, true));
+}
+
+// One name in both halves of the directory: the file CP/M sees is made of slots
+// 0-47 only, and nothing done to the other one reaches it.
+void testSameNameSeenAndUnseen()
+{
+    CpmDisk d;
+    std::string err;
+    std::vector<uint8_t> back;
+    const auto newer = pattern(3000, 1), older = pattern(2000, 2);
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(d.writeFile(0, "FOO.TXT", newer, err));
+    CHECK(d.writeFile(0, "BAR.TXT", older, err));
+    auto img = d.image();
+    auto slot = [&img](int n) {
+        return img.data() + (3 * 16 + kSkew[n / 8]) * 256 + (n % 8) * 32;
+    };
+    std::memcpy(slot(50), slot(1), 32);             // BAR's blocks, as an old FOO.TXT
+    std::memcpy(slot(50) + 1, slot(0) + 1, 11);
+    std::memset(slot(1), 0xE5, 32);
+    slot(50)[9] |= 0x80;                            // R/O: CP/M cannot clear it there
+    auto open = [&] { CHECK(d.open(img, SectorOrder::Dos, err, true)); };
+    open();
+    auto files = d.list();
+    CHECK(files.size() == 2 && !files[0].stranded && files[0].bytes == 3072 && !files[0].readOnly);
+    CHECK(files.size() == 2 && files[1].stranded && files[1].bytes == 2048 && files[1].firstByte == 0);
+    CHECK(d.readFile(0, "FOO.TXT", back, err) && roundTrips(newer, back));
+    CHECK(d.readFile(0, "FOO.TXT", back, err, true) && roundTrips(older, back));
+    CHECK(d.removeFile(0, "FOO.TXT", err, true));   // the old one alone goes
+    CHECK(d.strandedNote().empty() && d.readFile(0, "FOO.TXT", back, err) && roundTrips(newer, back));
+    CHECK(!d.removeFile(0, "FOO.TXT", err, true));  // and never the live one instead
+    open();
+    CHECK(d.removeFile(0, "FOO.TXT", err));         // the live one alone goes
+    CHECK(d.readFile(0, "FOO.TXT", back, err, true) && roundTrips(older, back));
+    open();
+    CHECK(d.writeFile(0, "FOO.TXT", pattern(500, 3), err));
+    CHECK(d.readFile(0, "FOO.TXT", back, err, true) && roundTrips(older, back));
+
+    // A file split between the halves: 40000 bytes, extents 0 1 2. CP/M sees
+    // the first; the rest is kept apart and the two together are all of it.
+    const auto whole = pattern(40000, 4);
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err) && d.writeFile(0, "FOO.TXT", whole, err));
+    img = d.image();
+    std::memcpy(slot(48), slot(1), 64);
+    std::memset(slot(1), 0xE5, 64);
+    open();
+    files = d.list();
+    CHECK(files.size() == 2 && files[0].bytes == 16384 && files[1].firstByte == 16384);
+    CHECK(files.size() == 2 && files[0].bytes + files[1].bytes == 40064);
+    CHECK(d.strandedNote().find("from byte 16384") != std::string::npos);
+    std::vector<uint8_t> rest;
+    CHECK(d.readFile(0, "FOO.TXT", back, err) && back.size() == 16384);
+    CHECK(d.readFile(0, "FOO.TXT", rest, err, true));
+    back.insert(back.end(), rest.begin(), rest.end());
+    CHECK(roundTrips(whole, back));
+    CHECK(d.removeFile(0, "FOO.TXT", err));
+    CHECK(d.readFile(0, "FOO.TXT", back, err, true) && back == rest);
 }
 
 // A directory sector the formatter never wrote (zeros, not $E5) — ALS 3.01C
@@ -257,15 +368,16 @@ void testDirectoryFull()
 void testZeroFilledDirectorySector()
 {
     auto img = blankImage();
-    std::memset(img.data() + (3 * 16 + kSkew[7]) * 256, 0x00, 256);
+    for (int n : { 5, 7 })                          // slots 40-47 and 56-63
+        std::memset(img.data() + (3 * 16 + kSkew[n]) * 256, 0x00, 256);
     CpmDisk d;
     std::string err;
     CHECK(d.open(img, SectorOrder::Dos, err));
     CHECK(d.list().empty());
     CHECK(d.freeBlocks() == 126);
-    for (int i = 0; i < 64; ++i)
+    for (int i = 0; i < 48; ++i)
         CHECK(d.writeFile(0, "Z" + std::to_string(i), {}, err));
-    CHECK(d.list().size() == 64);
+    CHECK(d.list().size() == 48);
 }
 
 // An all-zero track 3 reads as an all-free CP/M directory, and it is also
@@ -624,6 +736,8 @@ int main()
     testDirectoryBoundaries();
     testReadOnlyAttribute();
     testDirectoryFull();
+    testEntriesPastFortyEight();
+    testSameNameSeenAndUnseen();
     testZeroFilledDirectorySector();
     testForeignDiskRefused();
     testCpm3LabelAndStamps();

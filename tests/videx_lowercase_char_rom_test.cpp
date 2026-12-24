@@ -76,6 +76,44 @@ bool sameGlyph(const uint8_t a[8], const uint8_t b[8])
 
 int main()
 {
+    // First, on synthetic sets: it runs without the ROM files too.
+    // Flash on a //e switches the ROM address between the glyphs $00-$3F and
+    // $80-$BF, all eight bits ([B] Sather, Understanding the Apple IIe,
+    // p. 8-13): it inverts nothing. A 2 KB part still inverts its own dots.
+    {
+        auto cellRow = [](std::size_t size, uint8_t inverse, uint8_t flashing, uint8_t normal, int phase) {
+            Memory mem;
+            mem.setIIEMode(true);
+            std::vector<uint8_t> rom(size, 0xFF);        // a //e part is stored inverted
+            rom[0x01 * 8] = inverse;
+            rom[0x41 * 8] = flashing;
+            rom[0x81 * 8] = normal;
+            assert(mem.loadCharRom(rom, "flash", 0) == 1);
+            mem.memWrite(0xC00E, 0);                     // ALTCHAR off
+            mem.memRead(0xC051);
+            mem.writeRamUnchecked(0x0400, 0x41);
+            Apple2Display d;
+            d.setAuxMemory(mem.auxData());
+            d.setHiResMode(Apple2Display::HiResMode::MonoWhite);
+            d.setFlashPhaseOverride(phase);
+            mem.beginVideoEventFrame();
+            d.render(mem);
+            unsigned bits = 0;
+            for (int x = 0; x < 7; ++x) if (d.pixels()[x] & 0xFFFFFF) bits |= 1u << x;
+            return bits;
+        };
+        // Neither the first glyph nor its complement; never the $41 slot.
+        const bool phase0 = cellRow(4096, 0xFE, 0x00, 0xF9, 0) == 0x01u;
+        const bool phase1 = cellRow(4096, 0xFE, 0x00, 0xF9, 1) == 0x06u;
+        const bool steady = cellRow(4096, 0xFE, 0x00, 0xFE, 1) == 0x01u;   // equal halves: no blink
+        const bool twoK = (cellRow(2048, 0, 0x08, 0, 0) ^ cellRow(2048, 0, 0x08, 0, 1)) == 0x7Fu;
+        if (!phase0 || !phase1 || !steady || !twoK) {
+            std::printf("FAIL: flash phases %d %d, equal halves %d, 2 KB %d\n", phase0, phase1, steady, twoK);
+            return 1;
+        }
+        std::printf("  ok: a //e's flash reads the other glyph, a 2 KB part inverts\n");
+    }
+
     const std::string stock = find("apple2_char.rom");
     const std::string videx = find("Videx Lower Case Chip ROM.bin");
     if (stock.empty() || videx.empty()) {

@@ -244,16 +244,65 @@ int main()
               tools.readFile("GAMES/GAME", data, &info, error) && data == title.data &&
               info.modDate == 0x3421 && info.auxType == 0x6000 && info.access == 1 &&
               !tools.removeFile("GAMES/GAME", error), "ProDOS metadata and destroy protection")) return 1;
+    std::vector<DeletedFile> deleted;
     for (size_t length : {200u, 4096u, 133000u}) {
         const Bytes original(length, 0x5a);
         if (!test(tools.writeFile("LOST", 6, 0x800, original, error) && tools.removeFile("LOST", error) &&
-                  tools.deletedFiles("", children, error) && children.size() == 1 &&
-                  tools.readDeleted(children.front(), data, error) && data == original &&
+                  tools.deletedFiles("", deleted, error) && deleted.size() == 1 && !deleted.front().doubtful &&
+                  tools.readDeleted(deleted.front(), data, error) && data == original &&
                   tools.audit(lost, error) && lost.empty(), "Export deleted seedling, sapling and tree")) return 1;
     }
-    const auto candidate = children.front();
+    const auto candidate = deleted.front();
     if (!test(tools.writeFile("OTHER", 6, 0, Bytes(133000, 42), error) &&
               !tools.readDeleted(candidate, data, error), "Never recover reallocated blocks")) return 1;
+    // A file just deleted on the blocks of an older one: both offered, doubtful.
+    ProDOSDisk twice;
+    if (!test(twice.open(ProDOSDisk::format(800, "TWICE", error), error) &&
+              twice.writeFile("KEEP", 6, 0, Bytes(10, 1), error) && twice.writeFile("OLD", 6, 0, Bytes(300, 2), error) &&
+              twice.removeFile("KEEP", error) && twice.removeFile("OLD", error) &&
+              twice.writeFile("NEW", 6, 0, Bytes(3000, 3), error) && twice.removeFile("NEW", error) &&
+              twice.deletedFiles("", deleted, error) && deleted.size() == 2 && deleted.front().name == "NEW" &&
+              twice.readDeleted(deleted.front(), data, error) && data == Bytes(3000, 3),
+              "Reused blocks of an older deleted file")) return 1;
+    for (const auto& one : deleted)
+        if (!test(one.doubtful, "Shared blocks are doubtful")) return 1;
+    // What ProDOS 1.3 and later leave: the two pages of every discarded index
+    // block exchanged ([B] ProDOSDiskFs.cpp, removeFileImpl). A large volume
+    // has room for the wrong reading too, so there both are offered, doubtful.
+    for (unsigned size : {800u, 65535u}) for (size_t length : {3000u, 133000u}) {
+        Bytes original(length);
+        for (size_t i = 0; i < length; ++i) original[i] = uint8_t(i / 512 + 1);
+        ProDOSDisk gone;
+        Entry saved;
+        if (!test(gone.open(ProDOSDisk::format(size, "GONE", error), error) &&
+                  gone.writeFile("SAP", 6, 0x2000, original, error) &&
+                  gone.readFile("SAP", data, &saved, error) && gone.removeFile("SAP", error),
+                  "ProDOS-deleted file setup")) return 1;
+        auto bytes = gone.image();
+        const auto exchange = [&](unsigned b) {
+            std::swap_ranges(bytes.begin() + b * 512, bytes.begin() + b * 512 + 256,
+                             bytes.begin() + b * 512 + 256);
+        };
+        const unsigned key = saved.keyPointer;
+        const unsigned firstData = length > 131072 ? 0 : bytes[key * 512] | bytes[key * 512 + 256] << 8;
+        if (length > 131072)                       // a tree: both sub-indexes, then the master
+            for (unsigned g : {0u, 1u}) exchange(bytes[key * 512 + g] | bytes[key * 512 + 256 + g] << 8);
+        exchange(key);
+        if (!test(gone.open(bytes, error) && gone.deletedFiles("", deleted, error) && !deleted.empty() &&
+                  deleted.front().swappedIndex && deleted.front().doubtful == (deleted.size() > 1) &&
+                  (size == 65535 || deleted.size() == 1) &&
+                  gone.readDeleted(deleted.front(), data, error) && data == original,
+                  "Recover a file ProDOS deleted")) return 1;
+        if (size != 65535 || !firstData) continue;
+        if (!test(deleted.size() == 2 && !deleted[1].swappedIndex && deleted[1].doubtful,
+                  "Two readings fit a large volume: both doubtful")) return 1;
+        // One data block taken since: the right reading is gone, and the wrong
+        // one, which still fits, must not pass for a sound file.
+        bytes[6 * 512 + firstData / 8] &= uint8_t(~(0x80 >> (firstData % 8)));
+        if (!test(gone.open(bytes, error) && gone.deletedFiles("", deleted, error) &&
+                  deleted.size() == 1 && !deleted[0].swappedIndex && deleted[0].doubtful,
+                  "The wrong reading alone stays doubtful")) return 1;
+    }
     const auto beforeOrder = tools.image();
     if (!test(!tools.reorder("", {"OTHER", "OTHER", "GAMES"}, error) && tools.image() == beforeOrder,
               "Rejected reorder leaves volume untouched")) return 1;

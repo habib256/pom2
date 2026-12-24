@@ -237,7 +237,11 @@ void Apple2Display::renderCompositeOeCpu(int rows)
             }
             const float Ur = U * hueCs - V * hueSn;
             const float Vr = U * hueSn + V * hueCs;
-            // YUV → RGB (libemulation OpenGLCanvas.cpp:949-951 @ 8288db41).
+            // YUV → RGB. [B] ITU-R BT.470-6 Table 2 items 2.4-2.5 (p. 9,
+            // page image): Y = 0.299R + 0.587G + 0.114B, U = 0.493(B - Y),
+            // V = 0.877(R - Y); this is the inverse, with 0.49211 and 0.87728
+            // for the rounded 0.493 and 0.877. [D] the same digits in
+            // libemulation OpenGLCanvas.cpp:949-951 @ 8288db41.
             float r = Y                  + 1.139883f * Vr;
             float g = Y - 0.394642f * Ur - 0.580622f * Vr;
             float b = Y + 2.032062f * Ur;

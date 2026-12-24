@@ -211,8 +211,7 @@ void testTwoColours()
                                     mixFail(what + ": bit 7 is not its colours' group");
                             }
                     // Two hues (or a hue over black): every lit dot reads as
-                    // one of the two (colorAt, which wants three lit in a row
-                    // for white — two cells of hues never light three).
+                    // one of the two (colorAt: two adjacent lit dots are white).
                     // Two hues never light neighbouring dots (white sliver).
                     if (isPairHue(p) && !m.secondaryNone && isPairHue(m.secondary))
                         for (int y = 0; y < kHiresHeight; ++y)

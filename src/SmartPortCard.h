@@ -454,7 +454,13 @@ private:
     size_t                  spCollectN_ = 0;
     std::vector<uint8_t>    spResult_;
     size_t                  spResultPos_ = 0;
-    uint8_t                 spPushPages_ = 0;  // 512-byte WRITE → 2
+    /// $C0n3 pages the handler pushes: 2 for WRITE, 3 for the UniDisk's
+    /// 524-byte WRITE $09 (12 tags, then the block), whose tag bytes still to
+    /// come are counted in bits 4-7: a session saved mid-push keeps them.
+    uint8_t                 spPushPages_ = 0;
+    static constexpr uint8_t kLongPush = 3;
+    bool longPush() const { return (spPushPages_ & 0x0F) == kLongPush; }
+    uint16_t spBufferPointer() const;
     uint8_t                 spError_     = 0;
 
     void    buildRom();

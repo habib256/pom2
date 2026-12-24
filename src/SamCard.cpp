@@ -39,9 +39,9 @@ SamCard::SamCard(int, Variant variant)
 
 int SamCard::dacFor(uint8_t low4) const
 {
-    // [D] MAME a2sam.cpp:44 @ mame0289: every offset of $C0n0-$C0nF is the one DAC.
+    // [A] No address line reaches the board (SamCard.h): one DAC everywhere.
     if (variant_ == Variant::Sam) return 0;
-    // [B] MEGA Audio User's Guide v0.01 p. 6: four DACs "independently
+    // [B] MEGA Audio User's Guide v0.01 p. 7: four DACs "independently
     // assigned to C0X0..C0X3". $C0n4-$C0nF: the guide is silent and the
     // programmer's reference is "by request"; [D] the Drum8 author's
     // AppleWin fork @ d69d7832 mirrors them by A0-A1 (`addr & 0x3`), so a
@@ -58,6 +58,13 @@ void SamCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     const int i = dacFor(low4);
     codes_[i] = v;
     dacs_[i].write(timeline_.stamp(now), v);
+}
+
+uint8_t SamCard::deviceSelectRead(uint8_t low4)
+{
+    const uint8_t bus = openBus();
+    if (variant_ == Variant::Sam) deviceSelectWrite(low4, bus);
+    return bus;
 }
 
 void SamCard::onTimeJump()

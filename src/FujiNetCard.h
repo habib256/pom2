@@ -304,6 +304,7 @@ private:
     /// most needed, and the guest would report a network failure that is
     /// really a bookkeeping one. 0 = not seen yet.
     uint8_t          netUnit_ = 0;
+    uint8_t          netOpenMode_ = 0;   ///< N1:'s OPEN mode, 0 when closed
 
     // ── ROM ───────────────────────────────────────────────────────────────
     void buildRom();

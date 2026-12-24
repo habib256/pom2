@@ -290,14 +290,16 @@ void testAllowedCodes()
     CHECK(!anyIn(tp::allowedCodes(iie, true, noInv), 0x00, 0x80));
 
     // The flash rule: $40-$7F of the primary set (or of a part with no
-    // alternate set) show their first phase, then the same dots inverted.
+    // alternate set) show their first phase, then the glyph at $80-$BF on a
+    // //e part, the same dots inverted on a ][+ one.
     const tp::GlyphRows prim = makeGlyphs(false, true, false);
     CHECK(tp::codeFlashes(0x41, false, true) && tp::codeFlashes(0x7F, false, true));
     CHECK(!tp::codeFlashes(0x41, true, true));          // MouseText under ALTCHARSET
     CHECK(tp::codeFlashes(0x41, true, false));          // a ][+: no alternate set
     CHECK(!tp::codeFlashes(0x3F, false, true) && !tp::codeFlashes(0x80, false, true));
     CHECK(tp::shownGlyph(prim, 0x41, false, true, false) == prim[0x41]);
-    const auto second = tp::shownGlyph(prim, 0x41, false, true, true);
+    CHECK(tp::shownGlyph(prim, 0x41, false, true, true) == prim[0x81]);
+    const auto second = tp::shownGlyph(prim, 0x41, false, false, true);   // a ][+ part
     for (int r = 0; r < tp::kCellH; ++r)
         CHECK(second[static_cast<std::size_t>(r)] == ((prim[0x41][static_cast<std::size_t>(r)] ^ 0x7F) & 0x7F));
     CHECK(tp::shownGlyph(prim, 0xC1, false, true, true) == prim[0xC1]);   // normal: steady
@@ -540,6 +542,7 @@ void testFileNames()
     const tf::PagePair s = tf::savePair("PIC.AUX#060400", 0x0800);
     CHECK(s.main == "PIC#060800" && s.aux == "PIC.AUX#060800");
     CHECK(tf::savePair("PIC", 0x0400).main == "PIC#060400");
+    CHECK(tf::savePair("PIC#060400.bin", 0x0800).main == "PIC#060800");   // nulib2 -ee
     const auto nested = tf::savePair("PIC.AUX.aux#060400", 0x0800);
     CHECK(tf::savePair(nested.main, 0x0800).main == nested.main);
 

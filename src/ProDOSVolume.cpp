@@ -1575,11 +1575,14 @@ void decodeOneDir(DecodeWalk& w,
             const std::uint8_t  fileType = e[0x10];
             const std::uint32_t eof      = rd24(e + 0x15);
 
-            // Both the builder and the guest can create tree files. The
-            // sapling index addresses up to 256 data blocks.
-            const std::size_t sizeCeiling =
-                (storage == kStorageSapling) ? kSaplingMaxBytes : kTreeMaxBytes;
-            if (eof > sizeCeiling) {
+            // One ceiling for the three storage types: SET_EOF moves the EOF
+            // of a seedling or a sapling past what its blocks reach.
+            // [C] Run on ProDOS 1.1.1, 1.9, 2.0.3 and 2.4.3: SET_EOF 200000
+            //     on a 3000-byte sapling leaves storage type 2 and its 7
+            //     blocks; past them it reads as zeros (not read on 1.9).
+            // [B] ProDOS 8 TRM § 4.5.9: "no blocks are allocated". Its
+            //     § B.3.3 ("no more than 128K bytes") does not hold here.
+            if (eof > kTreeMaxBytes) {
                 pom2::log().warn("ProDOSVol",
                     "skipping oversize file in decode: " + name);
                 ++r.filesSkipped;
@@ -1634,17 +1637,18 @@ void decodeOneDir(DecodeWalk& w,
                 const std::uint8_t* d = blockPtr(keyPtr);
                 const std::size_t   take = std::min<std::size_t>(eof, kBlockBytes);
                 data.insert(data.end(), d, d + take);
-                // [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), § "One
-                // more thing" (text layer): "In versions of ProDOS 8 up to
-                // 1.9, setting the end-of-file position past $200 on a
-                // seedling file created a sparse file" (fixed in 2.0.1). Such
-                // a seedling exists on real disks: everything after its one
-                // block reads as zeros — it used to be cut to 512 bytes.
+                // [C] Run on ProDOS 1.1.1, 1.9, 2.0.3 and 2.4.3: SET_EOF past
+                // $200 leaves a seedling a seedling; the rest reads as zeros.
+                // [B] ProDOS 8 Technical Note #30 "Sparse Station" (May 1992),
+                // § "One more thing" (text): what 2.0.1 fixed is a SECOND
+                // SET_EOF on such a file, not its making.
                 if (eof > kBlockBytes) data.insert(data.end(), eof - kBlockBytes, 0u);
             } else if (storage == kStorageSapling) {
                 // Sapling: keyPtr → index block listing the data blocks.
                 std::size_t remaining = eof;
-                (void)appendFromIndex(keyPtr, remaining);
+                // What lies past the 256 entries is zeros; a bad pointer is not.
+                if (appendFromIndex(keyPtr, remaining) && remaining > 0)
+                    data.insert(data.end(), remaining, 0u);
             } else {
                 // Tree: keyPtr → MASTER index block, whose 256 entries are
                 // themselves index blocks, each listing 256 data blocks.

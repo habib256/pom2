@@ -43,7 +43,10 @@
 //   * RESET: latches $FFFF, every control bit clear except CR10, counters
 //     preset, flags clear.
 // [D] MAME 6840ptm.cpp @ mame0289 (f34f0250): same register map; it reads
-// RS0 as 0, as POM2 does ([F] the chip leaves its bus undriven there).
+// RS0 as 0, as POM2 does. [B] Motorola 8-Bit Microprocessor and Peripheral Data
+// (1983) p. 3-402 (text layer): the drivers are high-impedance except during a
+// selected read, so the chip drives its bus there. [F] With what: the sheet
+// says "no operation". Settled by: a read of $C0n0 on a Passport card.
 //
 // Not modelled, deliberately:
 //   * the outputs O1-O3 — nothing a Passport program can read depends on

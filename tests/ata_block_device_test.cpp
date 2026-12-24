@@ -176,6 +176,7 @@ void checkOpcodeTable()
         setLba(a, 99, 2);
         a.cs0_w(7, AtaBlockDevice::kCmdVerify);
         assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+        assert(a.cs0_r(3) == 100 && a.cs0_r(2) == 1);    // the sector that failed
         assert(!a.transferInFlight());
         setLba(a, 100, 1);
         a.cs0_w(7, 0x7F);
@@ -459,15 +460,24 @@ int main() {
         assert((static_cast<uint8_t>(a.cs0_r(1)) &
                 AtaBlockDevice::kErrIDNF) != 0);
 
-        // A multi-sector READ that starts valid and crosses the end fails as
-        // ONE command — the caller must not get two good sectors and then
-        // silence.
+        // A multi-sector READ that crosses the end gives the sectors the medium
+        // has, then the error, and the registers name the first one it has not.
+        // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.13-14; ATA-2 rev 4c § 7.25.
         a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
-        setLba(a, 3, 2);
-        a.cs0_w(7, AtaBlockDevice::kCmdReadMulti);
-        assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
-        assert((a.cs0_r(7) & AtaBlockDevice::kStERR) != 0);
-        assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) == 0);
+        for (const uint8_t op : {AtaBlockDevice::kCmdRead, AtaBlockDevice::kCmdReadMulti}) {
+            setLba(a, 2, 5);
+            a.cs0_w(7, op);
+            uint8_t got[kBlk], want[kBlk];
+            for (uint32_t b = 2; b < 4; ++b) {
+                assert(a.cs0_r(7) == (AtaBlockDevice::kStDRDY | AtaBlockDevice::kStDSC | AtaBlockDevice::kStDRQ));
+                readSector(a, got);
+                assert(a.backing().readBlock(b, want) && !std::memcmp(got, want, kBlk));
+            }
+            assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+            assert((a.cs0_r(7) & AtaBlockDevice::kStERR) != 0);
+            assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) == 0);
+            assert(a.cs0_r(3) == 4 && a.cs0_r(2) == 3 && !a.transferInFlight());
+        }
 
         // The LAST in-range sector still reads: the bound is `>=`, and
         // getting it backwards would break the last block of every volume.
@@ -487,8 +497,9 @@ int main() {
     // (a2cffa.cpp device_start, copied in CffaCard::loadRom), and which the
     // firmware drives at $CCC with `LDA $05F8,Y / EOR #$10 / STA $C08E,X` —
     // found a SECOND drive that was the same medium, and a write addressed to
-    // it landed on the master's image (bug hunt 4 #6). MAME's
-    // `ata_hle_device::read_cs0` returns 0 for an unselected device.
+    // it landed on the master's image (bug hunt 4 #6).
+    // [B] ATA-2 rev 4c § 8.7 d-e (text layer), Device 0 alone: Status and
+    // Alternate Status read 00h, every other register as Device 0's.
     {
         AtaBlockDevice a;
         assert(a.backing().loadFromBytes(makeImage(16), "sel", ""));
@@ -499,13 +510,17 @@ int main() {
         assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) != 0);
         for (size_t i = 0; i < 256; ++i) (void)a.cs0_r(0);
 
-        // Slave: every register reads 0 (DRDY clear = "nobody home"), and the
-        // command is not executed at all.
+        // Slave: status reads 0 (DRDY clear = "nobody home"), the other
+        // registers read back, and the command is not executed at all.
+        a.cs0_w(2, 0x12);
+        a.cs0_w(3, 0x34);
         a.cs0_w(6, 0xB0);                       // bit 4 set = slave
         a.cs0_w(7, AtaBlockDevice::kCmdIdentify);
         assert(a.cs0_r(7) == 0x0000);
-        assert(a.cs0_r(1) == 0x0000);
         assert(a.cs1_r(6) == 0x0000);           // alternate status too
+        assert(a.cs0_r(6) == 0xB0);             // as Device 0's
+        assert(a.cs0_r(2) == 0x12 && a.cs0_r(3) == 0x34);
+        assert(a.cs0_r(0) == 0x0000);           // the data port stays shut
 
         // And a WRITE addressed to the slave must not reach the master's
         // medium. Feed a whole sector at the slave address, then check the
@@ -592,15 +607,23 @@ int main() {
                 AtaBlockDevice::kErrIDNF) != 0);
         assert(!a.backing().hasUnsavedChanges());
 
-        // A multi-sector request that starts valid but crosses the end must
-        // fail as one command, rather than partially modifying the last block.
+        // A multi-sector WRITE that crosses the end writes the sectors the
+        // medium has, whole, and ends in error at the first it has not (the
+        // SanDisk manual's Write Sector(s), as for the READ above).
         a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
-        setLba(a, 3, 2);
+        setLba(a, 2, 3);
         a.cs0_w(7, AtaBlockDevice::kCmdWriteMulti);
+        uint8_t src[kBlk], got[kBlk];
+        std::memset(src, 0xA7, kBlk);
+        writeSector(a, src);
+        assert(a.cs0_r(7) & AtaBlockDevice::kStDRQ);
+        writeSector(a, src);
         assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
         assert((a.cs0_r(7) & AtaBlockDevice::kStERR) != 0);
         assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) == 0);
-        assert(!a.backing().hasUnsavedChanges());
+        assert(a.cs0_r(3) == 4 && a.cs0_r(2) == 1);
+        for (uint32_t b = 0; b < 4; ++b)
+            assert(a.backing().readBlock(b, got) && (b >= 2) == !std::memcmp(got, src, kBlk));
     }
 
     // ── CHS addressing (devHead bit 6 clear) ──────────────────────────────

@@ -132,8 +132,8 @@ ClockCard::ClockCard(int slotNum, TimeFn fn, bool probeDump)
     // device_start: `m_c = 0`), and REGISTER_HOLD is a 64 Hz TP mode
     // (`:222-227 @ mame0289`) — so TP runs. MAME only arms the timer at the first STB,
     // which leaves a freshly started chip with TP off in a mode that drives
-    // it. A real card's chip is battery-backed and has been ticking since
-    // its NiCd was charged; A2osX's ThunderClock IRQ setup relies on that:
+    // it. A real card's chip is battery-backed (two 1.5 V N cells, manual
+    // App. B) and has been ticking since they went in; A2osX's ThunderClock IRQ setup relies on that:
     // it writes $60 (enable + C2) with no STB and waits for 64 Hz ticks that
     // POM2 never produced, so every task that sleeps never woke (2026-10-23).
     setTpRate(kChipXtalHz / 512);
@@ -149,7 +149,7 @@ void ClockCard::onReset()
 {
     // The bus RESET reaches the CARD, not the chip.
     // [B] NEC uPD1990AC data sheet (1983 NEC ICs for Consumer Use) p. 802,
-    //     power-supply circuit: VDD held up by 3 x Ni-Cd behind a power-down
+    //     NEC's example supply: VDD held up by a battery behind a power-down
     //     protection circuit (VDD = 2.0-5.5 V, p. 793) — and the chip has no
     //     reset pin. So nothing inside it changes at a RESET, nor at a power
     //     cycle of the Apple: the time counter, the TP rate, a Time Set in
@@ -169,7 +169,11 @@ void ClockCard::onReset()
     // manual 5-2 point 2). It does not stop TP (see above): stopping it left
     // a guest that enables interrupts after a reset with no tick at all.
     irqEnabled_        = false;
+    // [B] The schematic: /RES presets the hold-clear flip-flop. The dummy read
+    // of STA $C080,Y releases it, which is why the manual (p. 5-2) forbids
+    // absolute addressing for this register.
     clearIrqRequest();
+    irqHeldClear_ = true;
 }
 
 std::tm ClockCard::effectiveTime() const
@@ -335,38 +339,37 @@ void ClockCard::releaseHeldCounter()
     userOffsetSeconds = heldTime_ - hostT;
     userOffsetActive  = true;
     counterHeld_      = false;
+    dataOutCycles_    = 0;   // NEC p. 797: a Time Set resets the divider too
 }
 
 uint8_t ClockCard::deviceSelectRead(uint8_t low4)
 {
-    // DATA_OUT in bit 7, the "interrupt asserted" flag in bit 5, all other
-    // bits zero. The host driver does `BIT $C0n0 / BMI ...` to test
-    // DATA_OUT, and `LDA $C080,Y / AND #$20` to test the IRQ flag (manual
-    // 5-3). [D] MAME `a2thunderclock.cpp:144-147` @ mame0289 ignores the low 4 bits of
-    // `offset` and mirrors DATA_OUT across all of $C0n0-$C0nF, so a probe
-    // at $C0n5 sees the same bit 7 as $C0n0; we mirror the IRQ flag the
-    // same way. Sample the flag BEFORE the access clears the request.
-    (void)low4;
+    // Bit 7 = DATA OUT, bit 6 = TP, bit 5 = the interrupt request; the other
+    // bits read 0. No offset decode but A3.
+    // [B] Schematic traced from a real rev. 880-02 board (M. Aikens, markadev/
+    //     AppleII-RevEng @ c98d14e8), page image: each status read latches A3.
+    //     A3 = 1 clears the request and holds it clear; A3 = 0 re-arms the
+    //     card and clears nothing. One person's trace, one board revision.
+    // [B] ThunderClock Plus manual (a re-typed PDF, text) listing C-2 lines
+    //     97-98: LDA $C088,Y then LDA $C080,Y clears a request. The example on
+    //     p. 5-4 prints the two reads the other way round, which on that board
+    //     leaves interrupts held off.
+    // [D] MAME a2thunderclock.cpp:144-147 @ mame0289 answers DATA OUT alone,
+    //     at every offset.
     const uint8_t out = static_cast<uint8_t>(
-        (dataOut()             ? 0x80 : 0x00) |
-        (irqPending_           ? 0x20 : 0x00));
-    // [B] ThunderClock Plus manual pp. 5-1, 5-3: the request is cleared by
-    // LDA $C088,Y then LDA $C080,Y (or the reverse); the poll LDA $C080,Y /
-    // AND #$20 is not said to clear it. (5-2 point 3, "READING or WRITING
-    // the THUNDERCLOCK", is the firmware's time read, which writes bit 6 = 0.)
-    // [F] POM2 clears on ANY $C0n0-$C0nF access; which access really resets
-    // the flip-flop needs the card's schematic.
-    clearIrqRequest();
+        (dataOut()   ? 0x80 : 0x00) |
+        (tpLevel_    ? 0x40 : 0x00) |
+        (irqPending_ ? 0x20 : 0x00));
+    irqHeldClear_ = (low4 & 0x08) != 0;
+    if (irqHeldClear_) clearIrqRequest();
     return out;
 }
 
 void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // [F] Any device-select access clears a pending request (see
-    // deviceSelectRead) — every offset, before the $C0n0-only decode.
-    clearIrqRequest();
-
-    if (low4 != 0) return;
+    // [B] Same schematic: a write lands at any $C0nX, loads the enable from
+    // D6 and never clears a pending request — disabling only stops new ones.
+    (void)low4;
 
     // $C0n0 bit 6 is the INTERRUPT CONTROL REGISTER enable latch: writing
     // $40 enables interrupts, any write with bit 6 clear disables them
@@ -396,14 +399,13 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //   MODE_SHIFT / MODE_REGISTER_HOLD: no per-edge action — the chip
     //                   just remembers the mode.
     if (stbNow && !stbPrev) {
-        // REGISTER_HOLD and TIME_READ start DATA_OUT's free-running pulse.
-        // [D] MAME `:223-224 @ mame0289` fires the timer at once, so the pin
-        // toggles on entry; [F] for Hold NEC gives only "1 Hz" (p. 797), no
-        // phase. TIME_READ's starting level is set again below.
-        if (mode == kModeRegisterHold || mode == kModeTimeRead) {
-            dataOutStart_  = !dataOut();
-            dataOutCycles_ = 0;
-        }
+        // [B] NEC application note p. 1116 (page image, figure): Hold's 1 Hz is
+        // the divider output that clocks the time counter, duty 50 %, so a
+        // Hold strobe does not move it. [D] MAME `:223-224 @ mame0289` toggles
+        // the pin on entry: not followed. [F] Which half is high (POM2: the
+        // second). TIME_READ sets its own level below.
+        if (mode == kModeRegisterHold && lastMode != kModeRegisterHold)
+            dataOutStart_ = false;
         // Any other group-0 command ends a Time Set's counter hold — NEC
         // p. 797, and the application note p. 1117: "by setting another
         // Register Control command, such as Register Hold, Register Shift
@@ -622,8 +624,8 @@ void ClockCard::clearIrqRequest()
 {
     // Drop the request flip-flop and release the slot IRQ contribution.
     // The enable latch is intentionally left intact so a periodic TP
-    // source re-asserts on the next rising edge (a clock/scheduler IRQ
-    // handler clears by reading the card, then keeps receiving ticks).
+    // source re-asserts on the next rising edge once a read with A3 = 0 has
+    // re-armed the card.
     if (irqPending_) {
         irqPending_ = false;
         assertIrq(false);
@@ -672,9 +674,9 @@ void ClockCard::advanceCycles(int cycles)
         // The ThunderClock+ clocks its interrupt-request FF on the TP
         // rising edge; the FF drives the wire-OR'd slot IRQ while the
         // $C0n0 enable latch is set. assertIrq() is idempotent, so holding
-        // the level across repeated edges (until a device-access clear)
+        // the level across repeated edges (until a read with A3 = 1 clears it)
         // costs nothing.
-        if (rising && irqEnabled_) {
+        if (rising && irqEnabled_ && !irqHeldClear_) {
             irqPending_ = true;
             assertIrq(true);
         }
@@ -911,7 +913,11 @@ void ClockCard::appendSnapshotState(std::vector<uint8_t>& out) const
     put32(tpAccumQ8_);
     out.push_back(tpLevel_ ? 1 : 0);
     out.push_back(irqEnabled_ ? 1 : 0);
-    out.push_back(irqPending_ ? 1 : 0);
+    // 1 = pending. Else 0 is the usual state, held clear while interrupts are
+    // off (as RESET leaves it) and armed while they are on, and 2 the other
+    // one: a value of the byte that was there, so no length changes, a cut
+    // record stays refused, and 1.3.3 reads the records that need no 2.
+    out.push_back(irqPending_ ? 1 : irqHeldClear_ == irqEnabled_ ? 2 : 0);
     // Optional tail (after the fixed 'CLK1' record, so an older reader that
     // checks only `len >= kClkSnapBytes` still loads the head): a Time Set
     // whose counter hold has not been released yet.
@@ -1006,7 +1012,11 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         tpAccumQ8_ = 0;
     tpLevel_            = data[p++] != 0;
     irqEnabled_         = data[p++] != 0;
-    irqPending_         = data[p++] != 0;
+    // 0 or 1 in a 1.3.3 record: with interrupts on it comes back armed, as it
+    // ran; with them off, STA $C080,Y arms the card when it enables them.
+    irqPending_         = data[p] == 1;
+    irqHeldClear_       = !irqPending_ && (data[p] == 2) == irqEnabled_;
+    ++p;
     counterHeld_ = false;
     heldTime_    = 0;
     if (len >= kClkSnapBytes + 9) {           // optional hold tail
@@ -1039,7 +1049,7 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         // a session's canonical round trip then refuses the record.
         if (carry > 0.0 && carry < 1.0) standardCarry_ = carry;
     }
-    // Re-drive the slot IRQ line from the restored request flip-flop:
-    // assertIrq() owns the wire-OR bookkeeping in SlotPeripheral.
-    assertIrq(irqEnabled_ && irqPending_);
+    // Re-drive the slot IRQ line from the restored request flip-flop, which
+    // outlives the enable: assertIrq() owns the wire-OR in SlotPeripheral.
+    assertIrq(irqPending_);
 }

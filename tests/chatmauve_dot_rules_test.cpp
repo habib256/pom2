@@ -35,16 +35,21 @@
 //      new one) — the refactor did not move a nibble.
 //   4. Variant fallbacks: Féline latch 160 → COL140 (AppleWin
 //      RGB_Is140Mode), Eve latch mixed → COL140 (Manuel Arlequin).
+//   5. The Eve's HR1 / HR2 / HR3, all eight values, against the product
+//      terms of its own PLA ([B] fuse map; pin roles inferred).
 
 #include "Apple2Display.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>    // strtoul
 #include <cstring>
 #include <iterator>   // std::size
+#include <string>
 
 namespace {
 
@@ -438,6 +443,189 @@ void testFallbacks()
     std::printf("  Fallbacks: Feline/IIc 160->140, Eve mixed->140 and 160->140, Video-7 keeps all four\n");
 }
 
+// ── 5. The Eve's three HR switches vs its PLA ─────────────────────────────
+// [B] docs/Chat_Mauve_eve_PLA.jed, terms as tools/decode_eve_pla.py prints
+// them. Pin roles inferred, wiring partly traced on the board photos
+// (docs/chatmauve_plan.md § 3.5.1): I6 / I7 = the dot's two 14 MHz samples a
+// and b, I1 / I2 = b of the previous / next dot, I10 / I11 = b two dots away,
+// I9 = the 7 MHz phase, I15 = HR1, I0 = HR2, I5 = /HR3; F2 F4 F5 F1 = bits
+// 0-3 of the colour number, F0 = gated by the serial dot.
+struct PlaTerm { const char* in; const char* out; };
+const PlaTerm kEveGraphicsTerms[] = {
+    // T10-T29: I12·/I14, single hi-res
+    { "/I1 /I2 /I4 I6 I7 /I9 I12 /I14", "F2 F4" },
+    { "/I1 /I2 /I4 I6 I7 I9 I12 /I14", "F1 F5" },
+    { "/I2 /I4 /I6 I7 /I9 I12 /I14", "F4 F5" },
+    { "/I2 /I4 /I6 I7 I9 I12 /I14", "F1 F2" },
+    { "I2 /I4 I7 I12 /I14", "F1 F2 F4 F5" },
+    { "I1 /I4 I7 I12 /I14", "F1 F2 F4 F5" },
+    { "I1 I2 /I4 I5 /I6 /I7 I9 /I11 I12 /I14", "F2 F4" },
+    { "I1 I2 /I4 I5 /I6 /I7 I9 /I10 I12 /I14", "F2 F4" },
+    { "I1 I2 /I4 I5 /I6 /I7 /I9 /I11 I12 /I14", "F1 F5" },
+    { "I1 I2 /I4 I5 /I6 /I7 /I9 /I10 I12 /I14", "F1 F5" },
+    { "I2 /I4 I5 I6 /I7 I9 /I11 I12 /I14", "F4 F5" },
+    { "I2 /I4 I5 I6 /I7 I9 /I10 I12 /I14", "F4 F5" },
+    { "I2 /I4 I5 I6 /I7 /I9 /I11 I12 /I14", "F1 F2" },
+    { "I2 /I4 I5 I6 /I7 /I9 /I10 I12 /I14", "F1 F2" },
+    { "I1 I2 /I4 I5 /I6 /I7 I9 I12 /I14 /I15", "F2 F4" },
+    { "I1 I2 /I4 I5 /I6 /I7 /I9 I12 /I14 /I15", "F1 F5" },
+    { "I2 /I4 I5 I6 /I7 I9 I12 /I14 /I15", "F4 F5" },
+    { "I2 /I4 I5 I6 /I7 /I9 I12 /I14 /I15", "F1 F2" },
+    { "I0 /I1 /I2 I7 /I10 /I11 I12 /I14", "F1 F2 F4 F5" },
+    { "I0 /I4 /I5 I12 /I14 /I15", "F0 F1 F2 F4 F5" },
+    // T30-T43: I12·I14, double hi-res
+    { "/I0 I1 /I4 I5 I12 I14 /I15", "F4 F6" },
+    { "/I0 /I4 I5 I6 I12 I14 /I15", "F5 F6" },
+    { "/I0 /I4 I5 I7 I12 I14 /I15", "F1 F6" },
+    { "/I0 I3 /I4 I5 I12 I14 /I15", "F2 F6" },
+    { "/I0 /I4 I5 /I9 I12 I14 /I15", "F3 F6" },
+    { "/I0 I1 /I4 I5 /I6 I12 I14 I15", "F1 F2 F6" },
+    { "/I0 /I1 /I4 I5 I6 I12 I14 I15", "F1 F5 F6" },
+    { "/I0 I1 /I4 I5 I6 I12 I14 I15", "F1 F2 F4 F5 F6" },
+    { "I0 I1 /I4 I5 /I6 I12 I14 /I15", "F2 F4 F5 F6" },
+    { "I0 /I1 /I4 I5 I6 I12 I14 /I15", "F1 F2 F4 F6" },
+    { "I0 I1 /I4 I5 I6 I12 I14 /I15", "F1 F2 F5 F6" },
+    { "/I4 I5 I12 I14", "F6" },
+    { "I0 /I4 /I5 I12 I14 /I15", "F0 F1 F2 F4 F5 F6" },
+    { "I0 /I4 /I5 I12 I14 I15", "F0 F7" },
+};
+
+// The OR of the outputs of every true term, bit n = Fn driven.
+unsigned plaOutputs(unsigned in)
+{
+    struct Term { unsigned care, value, out; };
+    static const auto terms = [] {
+        std::array<Term, std::size(kEveGraphicsTerms)> t{};
+        for (size_t i = 0; i < t.size(); ++i) {
+            for (const char* p = kEveGraphicsTerms[i].in; *p;) {
+                const bool complement = (*p == '/');
+                if (complement) ++p;
+                const unsigned bit = 1u << std::strtoul(p + 1, const_cast<char**>(&p), 10);
+                t[i].care |= bit;
+                if (!complement) t[i].value |= bit;
+                while (*p == ' ') ++p;
+            }
+            for (const char* p = kEveGraphicsTerms[i].out; *p;) {
+                t[i].out |= 1u << std::strtoul(p + 1, const_cast<char**>(&p), 10);
+                while (*p == ' ') ++p;
+            }
+        }
+        return t;
+    }();
+    unsigned out = 0;
+    for (const Term& t : terms)
+        if ((in & t.care) == t.value) out |= t.out;
+    return out;
+}
+
+unsigned plaColour(unsigned out)
+{
+    return ((out >> 2) & 1u) | (((out >> 4) & 1u) << 1)
+         | (((out >> 5) & 1u) << 2) | (((out >> 1) & 1u) << 3);
+}
+
+// HR1 → I15, HR2 → I0, HR3 → /I5 for hr = HR1 | HR2 << 1 | HR3 << 2.
+unsigned plaSwitches(int hr)
+{
+    return ((hr & 1) ? 1u << 15 : 0u) | ((hr & 2) ? 1u : 0u) | ((hr & 4) ? 0u : 1u << 5);
+}
+
+void plaHgrRow(const uint8_t main[40], int hr, uint32_t out[560])
+{
+    // The serial stream at 14 MHz: two samples a dot, a byte with bit 7 set
+    // one sample late, its first sample holding the previous byte's last.
+    uint8_t s[8 + 560 + 8] = {0};
+    int prev = 0;
+    for (int c = 0; c < 40; ++c) {
+        const int late = main[c] >> 7;
+        for (int k = 0; k < 14; ++k) {
+            const int src = k - late;
+            s[8 + c * 14 + k] = static_cast<uint8_t>(src < 0 ? prev : (main[c] >> (src / 2)) & 1);
+        }
+        prev = (main[c] >> 6) & 1;
+    }
+    for (int i = 0; i < 280; ++i) {
+        const uint8_t* a = s + 8 + 2 * i;
+        const uint8_t* b = a + 1;
+        const unsigned in = plaSwitches(hr) | (1u << 12) | ((i & 1) ? 1u << 9 : 0u)
+            | (unsigned{a[0]} << 6) | (unsigned{b[0]} << 7) | (unsigned{b[-2]} << 1)
+            | (unsigned{b[2]} << 2) | (unsigned{b[-4]} << 10) | (unsigned{b[4]} << 11);
+        const unsigned f = plaOutputs(in);
+        const unsigned code = ((f & 1u) && !b[0]) ? 0u : plaColour(f);
+        out[2 * i] = out[2 * i + 1] = kFeline[code];
+    }
+}
+
+void testEveSwitchesAgainstPla()
+{
+    using Sw = LeChatMauveCard::EveSwitch;
+    auto setHr = [](LeChatMauveCard& c, int hr) {
+        c.setEveSwitch(Sw::HR1, (hr & 1) != 0);
+        c.setEveSwitch(Sw::HR2, (hr & 2) != 0);
+        c.setEveSwitch(Sw::HR3, (hr & 4) != 0);
+    };
+    uint32_t seed = 0xE7Eu;
+    int bad = 0;
+    for (int hr = 0; hr < 8; ++hr) {
+        // Single hi-res (AN3 on): every dot of 192 random rows.
+        Rig rig(Variant::Eve);
+        setHr(rig.card, hr);
+        uint8_t rows[192][40], aux[40];
+        for (int y = 0; y < 192; ++y) {
+            for (int c = 0; c < 40; ++c) {
+                rows[y][c] = static_cast<uint8_t>(lcg(seed) >> 24);
+                if (y % 3 == 0) rows[y][c] &= static_cast<uint8_t>(lcg(seed) >> 24);
+                if (y % 5 == 0) rows[y][c] |= static_cast<uint8_t>(lcg(seed) >> 24) & 0x7F;
+            }
+            rig.putRow(y, nullptr, rows[y]);
+        }
+        rig.disp.render(rig.mem);
+        const std::string what = "eve-hgr HR1/2/3 bits " + std::to_string(hr);
+        for (int y = 0; y < 192; ++y) {
+            uint32_t want[560];
+            plaHgrRow(rows[y], hr, want);
+            if (compareRow(rig.row(y), want, what.c_str(), y)) { ++bad; break; }
+        }
+
+        // Double hi-res: the PLA drives no colour and no attribute byte
+        // (F7) for any window exactly when the card blanks the screen.
+        bool drives = false;
+        for (unsigned w = 0; w < 32; ++w) {
+            const unsigned in = plaSwitches(hr) | (1u << 12) | (1u << 14)
+                | ((w & 1) << 1) | ((w >> 1 & 1) << 3) | ((w >> 2 & 1) << 6)
+                | ((w >> 3 & 1) << 7) | ((w >> 4 & 1) << 9);
+            const unsigned f = plaOutputs(in);
+            drives = drives || plaColour(f) != 0 || (f & (1u << 7));
+        }
+        Rig d(Variant::Eve);
+        d.dhgrOn();
+        setHr(d.card, hr);
+        if ((d.card.dhgrMode() == LeChatMauveCard::DhgrMode::Blank) == drives) {
+            std::printf("MISMATCH eve-dhgr HR1/2/3 bits %d: PLA %s\n", hr, drives ? "draws" : "black");
+            ++bad;
+        }
+        if (!drives) {
+            for (int c = 0; c < 40; ++c) aux[c] = rows[0][c] = 0x7F;
+            d.putRow(0, aux, rows[0]);
+            d.disp.render(d.mem);
+            for (int x = 0; x < 560; ++x) assert(d.row(0)[x] == kBlack);
+        }
+    }
+    assert(bad == 0);
+
+    // HRDASH as the manual words it (p. 118): a violet line, 1010101 / 0101010,
+    // is dotted — its lit dots violet, every gap black.
+    Rig rig(Variant::Eve);
+    setHr(rig.card, 4);
+    uint8_t line[40];
+    for (int c = 0; c < 40; ++c) line[c] = (c & 1) ? 0x2A : 0x55;
+    rig.putRow(0, nullptr, line);
+    rig.disp.render(rig.mem);
+    for (int i = 0; i < 280; ++i)
+        assert(rig.row(0)[2 * i] == ((i & 1) ? kBlack : kFeline[3]));
+    std::printf("  Eve HR1/HR2/HR3: eight values == the PLA's terms, HGR and DHGR\n");
+}
+
 } // namespace
 
 int main()
@@ -450,6 +638,7 @@ int main()
     testMixedBoundaries();
     testCol140Unchanged();
     testFallbacks();
+    testEveSwitchesAgainstPla();
     std::printf("Le Chat Mauve dot rules: OK\n");
     return 0;
 }

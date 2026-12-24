@@ -581,6 +581,11 @@ private:
             }
             return;
         }
+        // [B] RFC 8200 § 3: a router discards a packet received with hop limit
+        // 0; its destination "should process the packet normally", so only what
+        // is addressed past the NAT stops here.
+        if (!ip.hopLimit && ip.destination != kGateway6 && ip.destination != kDns6 &&
+            ip.destination != kRouter6) return;
         // A UDP destination the fence refuses spends no alias: it is dropped
         // here. A refused TCP one takes an alias, for the reset to come back
         // under — nothing names it afterwards, so the next sweep reclaims it.

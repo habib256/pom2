@@ -211,8 +211,14 @@ public:
     static constexpr uint8_t kDsw2AccelOff    = 0x80;
 
     /// [D] MAME `hit_slot` (transwarp.cpp:347-348 @ mame0289): "slow down
-    /// for 20 uSec, should be more than enough". [B] AAL 6:6 says "about 1/2
-    /// second" (header § The slowdowns; [F] which is right).
+    /// for 20 uSec, should be more than enough". Both better sources say it is
+    /// far too short: [B] AAL 6:6, "about 1/2 second after any access to either
+    /// the slot ROM or the slot registers"; [C] the card's own ROM v1.4, whose
+    /// self-test (+$5CE, key 0 or 9 at the logo) reads $C0E0 once and wants
+    /// three whole fields (~50 ms) still at 1 MHz, else SLOT TIMEOUT ERR, which
+    /// is what it prints here. [F] The exact length: no manual gives it;
+    /// settled by timing a loop after one $C0E0 access on a real card. Kept at
+    /// MAME's value until that change is decided (TODO.md, TransWarp).
     static constexpr int kSlotSlowMicros = 20;
     /// [D] MAME `hit_slot_joy` (transwarp.cpp:353-363 @ mame0289): "PREAD
     /// main loop counts up to 11*256 uSec, add 1 to cover the setup".

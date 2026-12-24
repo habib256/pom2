@@ -466,6 +466,47 @@ void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
     link.stop();
 }
 
+/// The peer's own N: device connects inside CONTROL 'O' ([C] fujinet-firmware
+/// v1.5.2 network.cpp, TCP.cpp:335: up to 5 s). At the local budget three slow
+/// opens dropped the peer, disks included. A silent peer still costs one long
+/// wait only.
+void testPeerNetworkOpenCanOutlastLocalIoBudget()
+{
+    SpOverSlipLink link;
+    link.setTimeoutMs(120);
+    const uint16_t port = startLink(link);
+    std::atomic<bool> mute{false};
+    FakePeer peer(port, [&](const std::vector<uint8_t>& req,
+                            std::vector<uint8_t>& wire) {
+        if (mute.load()) return;
+        if (req[1] == kSpControl && req[6] == 'O')
+            std::this_thread::sleep_for(std::chrono::milliseconds(350));
+        if (req[1] == kSpStatus && req[6] == 0x03 && req[3] == 2)
+            pushResponse(wire, req[0], 0x00, makeDib("NETWORK", 0, kSpTypeNetwork, 0));
+        else
+            standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return link.deviceCount() == 2; }));
+    const uint8_t spec[] = { 4, 0, 'N', ':', 0 };
+    for (int i = 0; i < 3; ++i) assert(link.control(2, 'O', spec, sizeof spec).ok());
+    assert(link.isConnected() && link.readBlock(1, 2).ok());
+
+    mute = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto since = [&t0] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0).count();
+    };
+    // The DIB is answered from memory: the local budget.
+    assert(!link.status(2, 0x03).replied && since() < 3000);
+    assert(!link.control(2, 'O', spec, sizeof spec).replied);
+    assert(!link.control(2, 'O', spec, sizeof spec).replied && since() < 3000 &&
+           "only the first unanswered call may wait for a remote host");
+    assert(!link.isConnected());
+    peer.stop();
+    link.stop();
+}
+
 void testMountedFujiImageCanReadSlowNetworkBlocks()
 {
     SpOverSlipLink link;
@@ -1167,6 +1208,7 @@ int main()
     testLeftoverBytesAreNotAReply();
     testTimeoutAndRecovery();
     testRemoteFujiDirectoryCanOutlastLocalIoBudget();
+    testPeerNetworkOpenCanOutlastLocalIoBudget();
     testMountedFujiImageCanReadSlowNetworkBlocks();
     testSilentPeerIsDroppedRatherThanPaidForEveryCall();
     testNoPeer();

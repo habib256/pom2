@@ -176,8 +176,8 @@ int main()
         for (int i = 0; i < SmartPortBusDevice::kMaxUnits; ++i) bus.setUnit(i, &units[i]);
         bus.setUnitCount(SmartPortBusDevice::kMaxUnits);
         bus.reset();
-        transact(bus, frame(0x82, 0x00, { 0x05, 0x01, 0x00 }));   // INIT -> device 2
-        transact(bus, frame(0x83, 0x00, { 0x05, 0x01, 0x00 }));   // INIT -> device 3
+        transact(bus, frame(0x82, 0x00, { 0x05, 0x02, 0x00 }));   // INIT -> device 2
+        transact(bus, frame(0x83, 0x00, { 0x05, 0x02, 0x00 }));   // INIT -> device 3
 
         std::vector<uint8_t> blob;
         bus.appendSnapshotState(blob);
@@ -228,7 +228,7 @@ int main()
             bool     writeBlock(uint32_t, const uint8_t*) override { return media; }
             bool     joinsChainAtInit() const override { return media; }
         };
-        const std::vector<uint8_t> init = { 0x05, 0x01, 0x00 };
+        const std::vector<uint8_t> init = { 0x05, 0x02, 0x00 };
         const std::vector<uint8_t> status = { 0x00, 0x03, 0x00, 0x00, 0x00 };
         auto wire = [](SmartPortBusDevice& bus, Bay* bays) {
             for (int i = 0; i < SmartPortBusDevice::kMaxUnits; ++i) bus.setUnit(i, &bays[i]);

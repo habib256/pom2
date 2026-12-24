@@ -443,6 +443,7 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
                     for (int x = 0; x < clip.w / 2; ++x) {
                         if (clip.sixteen) std::swap(clip.idx[at(x, y)], clip.idx[at(clip.w - 1 - x, y)]);
                         else              std::swap(clip.px [at(x, y)], clip.px [at(clip.w - 1 - x, y)]);
+                        if (!clip.pal.empty()) std::swap(clip.pal[at(x, y)], clip.pal[at(clip.w - 1 - x, y)]);
                     }
             }
             if (flowButton(sel, "FlipV", "Flip the clip upside down")) {
@@ -450,6 +451,7 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
                     for (int x = 0; x < clip.w; ++x) {
                         if (clip.sixteen) std::swap(clip.idx[at(x, y)], clip.idx[at(x, clip.h - 1 - y)]);
                         else              std::swap(clip.px [at(x, y)], clip.px [at(x, clip.h - 1 - y)]);
+                        if (!clip.pal.empty()) std::swap(clip.pal[at(x, y)], clip.pal[at(x, clip.h - 1 - y)]);
                     }
             }
             if (flowButton(sel, "Rot", "Rotate the clip a quarter turn clockwise")) {
@@ -459,6 +461,11 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
                 // refuses a clip of the other geometry, and reading the mode
                 // here rotated a GR clip as per-pixel (and a DHGR one as
                 // blocks) whenever the two disagreed. See HgrPaintModel.h.
+                if (!clip.pal.empty()) {          // one sample a dot, as a DHGR clip
+                    int w = clip.w, h = clip.h;
+                    std::vector<HgrColor> none;
+                    hgrpaint::rotateClipCW(w, h, true, false, none, clip.pal);
+                }
                 hgrpaint::rotateClipCW(clip.w, clip.h, clip.sixteen,
                                        clip.blockMode, clip.px, clip.idx);
             }

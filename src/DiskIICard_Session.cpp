@@ -72,6 +72,7 @@ bool DiskIICard::loadSdkTiming(const uint8_t* data, size_t size, bool apply)
     if (apply) {
         lastReadCycle_ = reads;
         drivePhases_ = phases;
+        refreshEnabledDrivePhases();
         lastStep_ = {cycle, static_cast<int>(drive) - 1, from, to, click != 0};
     }
     return true;

@@ -8,7 +8,8 @@ POM2's `LeChatMauveCard` and the Chat Mauve render paths in
 carries where it comes from, and each gap says what would close it.*
 
 > **Status (checked against the code 2026-11-28).** P0, P1, P2 shipped;
-> P3 closed as bounded; P4 done 2026-10-20 (the RVB Graph from its
+> P3 done 2026-12-24 (the Eve's PLA read as the colour decoder, § 3.5.1);
+> P4 done 2026-10-20 (the RVB Graph from its
 > manual); P6 first rung (the mode latch beam-races) plus
 > the live switch/CPREG panel; P7 done. Arlequin's seven screens and
 > Extasie's mixed-DHGR title page are pinned by `chatmauve_feline_screens`
@@ -33,8 +34,7 @@ carries where it comes from, and each gap says what would close it.*
 > quadruplet rule (the Reloaded author's deduction, not the Arlequin
 > manual's); the family (three cards and an adapter, slot 3 + aux, the
 > signals each one sees); the TTL header (a 4-bit colour number, not
-> RGBI); table IX-1's BW560 and CP280 rows; the PLA's true/complement
-> order (not pinned). Every hardware claim now carries its grade
+> RGBI); table IX-1's BW560 and CP280 rows. Every hardware claim now carries its grade
 > (CLAUDE.md § Conventions). The living description is
 > [`DEV.md` § Le Chat Mauve](../DEV.md#le-chat-mauve-lechatmauvecard) and
 > the header of `src/LeChatMauveCard.h`.
@@ -116,11 +116,12 @@ Two hardware facts that matter for a model:
   et ses logiciels»). Its addendum (p. 127, § 8) gives a BASIC program for
   showing a rev A picture on a rev B: `DATA 0,8,1,9,2,10,3,11,4,12,5,13,6,
   14,7,15` poked into a software colour table (`POKE −26368+16*I`), then
-  `& BACK=0` / `& CLEAR` [B]. Read as "code *i* → table[*i*]" that is the
-  4-bit code rotated by one bit — but that reading rests on what Purplesoft's
-  `& CLEAR` does with the table, not disassembled [F]. (AppleWin's DHGR path
-  @ 7fd7fd7c rotates LEFT in code while its comment says right [D].)
-  Settled by: disassembling `& CLEAR`, or a rev A owner.
+  `& BACK=0` / `& CLEAR` [B]. The table's meaning is in the manual, V-6.3
+  p. 56 (page image): `POKE -26368+C+16*E,R` — ink C on a dot of colour E
+  gives R. So the program turns colour I into I rotated RIGHT by one bit;
+  rev B shows a dot nibble rotated LEFT by one (§ 3.5.1, T30-T33), hence
+  **rev A showed the nibble itself, not rotated** [B, deduced]. POM2 models
+  rev B only.
 
 ## 2. What POM2 models today, and where it departs
 
@@ -146,14 +147,13 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 | Table IX-1 | `& GR 1..10` decoded from Purplesoft's own switch tables: 000 HRAPPLE / 100 SPEC1 / 110 SPEC2 / 001 DASH / 011 HRBW with AN3 on; 000 COL140 / 100 COL280A / 010 COL280B / 110 blank / 111 CP280 / **011 BW560** with AN3 off. The patent latch decides HR 000 on the Eve while ENHRCPREG is off; with ENHRCPREG on, table IX-1 decides ([C] `& GR 6` turns ENHRCPREG on, leaves the latch at 00 and expects COL140 — contested, § 6). **CP280 needs no 80COL** ([B] p. 118: Note 2 only; [C] PURPLESOFT* `$E317-$E32A` forces 80COL on for `& GR` 6/7/8/10 and leaves it at the `& TEXT` setting for 9 — off after `& TEXT 1`; the Eve is the aux memory and has the attribute byte regardless) | smoke § 10, goldens `cm/eve/*`, `purplesoft_eve_probe` |
 | TXT16 / TXTGREEN | colour text with **hi = background**, 80COL off, no AN3 condition; TXTGREEN as a white → green pass over the text rows (40 and 80 col, mixed-mode band too) | smoke § 8-9, goldens `cm/eve/text*` |
 | COL280A/B | the 560 stream in **2-dot cells** (code = dot + 2·next), palettes in the manual's order — read off Purplesoft's `& PLOT` bytes (§ 6) | smoke § 10, goldens `cm/eve/dhgr-hr*-col280*` |
-| SPEC1 / SPEC2 | 5-dot window: `11011` → black (SPEC1), plus `00100` → white (SPEC2); alternating runs stay coloured | goldens `cm/eve/hgr-spec*` ([F] rule from the manual's prose; the PLA cannot settle it — P3 closed; a schematic, a board trace or an owner's capture) |
-| DASH | rendered as HRAPPLE — P3 | — |
+| SPEC1 / SPEC2 | 5-dot window: `11011` → black (SPEC1), plus `00100` → white (SPEC2); alternating runs stay coloured. HR2 alone is the white-dot rule only | `chatmauve_dot_rules` § 5 (every dot == the PLA's terms), goldens `cm/eve/hgr-spec*`, `cm/eve/hgr-hr2-only` ([B] PLA, § 3.5.1) |
+| DASH | HR3: every one-dot gap black, alone or with HR1 / HR1+HR2 | `chatmauve_dot_rules` § 5, goldens `cm/eve/hgr-*dash` |
 | Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `LeChatMauveCard.cpp:28-34`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
 | Snapshot | blob v3 = latch + switch byte + CPREG; v2's two toggles map onto TXT16 / TXTGREEN. **v5** carries the RVB Graph's control byte, CT and eight colour registers (a v4 blob's old mode strobe restores power-on registers) | smoke § 12, § 13 |
 
 The mode latch now beam-races (P6 first rung); the RVB Graph is complete
-from its manual (P4); P3 is closed as bounded, rather than waiting
-for an implementation inferred from insufficient PLA evidence.
+from its manual (P4); the Eve's pixel rules are its PLA's (P3).
 Purplesoft's screens are frozen by `purplesoft_eve_screens`.
 Still open: dot-level `$C0Bx`, P5, the DIX / PoP
 goldens, and the questions of § 6.
@@ -431,8 +431,8 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 |---|---|---|---|---|---|
 | on | off | off | off | HRAPPLEII — standard HGR | |
 | on | on | · | · | HRSPEC1 — [B] «HR std + pts noirs/fond blanc» | the name is IV-3.1's |
-| on | · | on | · | HRSPEC2 — [B] «HR std + pts blancs/fond noir» | [C] Purplesoft's HRSPEC2 sets HR1+HR2 (110), `$E083`; HR2 alone is never selected. The page describes HR2 as the white-dot rule only, HR1 a separate switch; POM2 shows SPEC2 for it [F] |
-| on | · | · | on | HRDASH — coloured horizontal lines drawn dotted | |
+| on | · | on | · | HRSPEC2 — [B] «HR std + pts blancs/fond noir» | [C] Purplesoft's HRSPEC2 sets HR1+HR2 (110), `$E083`; HR2 alone is never selected. The page describes HR2 as the white-dot rule only, HR1 a separate switch; [B] the PLA the same (T28 needs only I0), and so POM2 |
+| on | · | · | on | HRDASH — coloured horizontal lines drawn dotted | adds to HR1 / HR2: 101 dashes, 111 dashes with `00100` white ([B] PLA) |
 | on | off | on | on | HRBW — HGR in black and white | |
 | off | off | off | off | **COL140** — 140/line, 16 colours | needs 80COL on |
 | off | on | off | off | **COL280A** — 280/line, 4 colours (black, orange, green, white) | needs 80COL on |
@@ -440,7 +440,7 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 | off | on | on | off | screen blanked to black | CPREG keeps working (LOCKCPREG off, ENHRCPREG on); [C] Purplesoft selects it at `$E009-$E011`, then clears `$2000-$3FFF` with CPREG = 0 at `$E016-$E03A` — the card clears aux |
 | off | off | on | on | **BW560** — 560/line, black and white | needs 80COL on |
 | off | on | on | on | **CP280** — 280/line, fg/bg per 7 dots, 16 colours | Note 2 only [B] p. 118 — no 80COL requirement; CPREG active iff LOCKCPREG off and ENHRCPREG on |
-| off | · | · | — | 001 (HR3 alone), 101 (HR1+HR3) | not in table IX-1 [B], unused by Purplesoft [C]; POM2: BW560, COL140 [F] |
+| off | · | · | — | 001 (HR3 alone), 101 (HR1+HR3) | not in table IX-1 [B], unused by Purplesoft [C]; black: the PLA drives no colour ([B] § 3.5.1) |
 
 Mode semantics (manual IV-2, IV-3, VI-3):
 
@@ -449,9 +449,10 @@ Mode semantics (manual IV-2, IV-3, VI-3):
   IX-1 and p. 82 say «débranché». P. 117 is the slip.
 - **HRSPEC1/2, HRDASH, HRBW** are decoder variants of the LCM HGR rule of
   § 3.2: SPEC1 turns an unlit dot between lit ones (the `101` window,
-  coloured by the LCM rule) black — POM2 requires the wider `11011` [F];
-  SPEC2 also turns `00100` white [F]; DASH renders the horizontal runs of
-  the four HGR colours as dotted lines [B] IV-3.1 (POM2 renders HRAPPLE);
+  coloured by the LCM rule) black when both far dots are lit (`11011`);
+  SPEC2 also turns `00100` white; DASH draws the horizontal runs of
+  the four HGR colours as dotted lines ([B] IV-3.1): every unlit dot black.
+  The dot windows are the PLA's ([B] § 3.5.1);
   HRBW is 280×192 black and white [B] IV-3.1.
 - **CP280** ("coloriage foreground-background par série de sept points"):
   main byte = 7 dots (LSB leftmost), aux byte at the same address = colours,
@@ -479,69 +480,55 @@ Mode semantics (manual IV-2, IV-3, VI-3):
 `Chat_Mauve_eve_PLA.jed` (Apple II Documentation Project, ROM Images):
 Signetics **PLS100 / 82S100**, 16 inputs, 8 outputs, 48 product terms,
 1928 fuses. "0 = intact" is pinned: the other reading makes many terms
-contradictory. Which fuse of each input pair is the TRUE literal is **not**
-pinned: inverting every literal also gives 48 clean terms. [D] MAME
+contradictory. Which fuse of each input pair is the TRUE literal is pinned
+only together with the polarity of the signals: "even = true" with the
+active-high names of § 3.5.1, or "even = complement" with active-low
+signals, give the same equations. The second is the likelier one: HR1 and
+HR2 reach the PLA through an inverting '158, and the //e's SEROUT' is active
+low. [D] MAME
 disagrees with itself — `jedutil.cpp` @ mame0289 reads the even fuse as
 true (as POM2's decoder does), `pla.cpp:149-153` @ mame0289 as the
 complement — and [B] DataIO's «UniSite 82S100 Dumping V1.00» (bitsavers)
 documents the pairs swapped relative to jedutil: the order depends on the
 programmer, and this `.jed` is a Max Loader dump of unknown convention
 [F]. Output polarity fuses `[0,0,0,0,0,0,1,1]` (F6, F7 active-low; `L01920
-00000011`). The families below survive either reading; the polarity
-deductions (I0 = the dot, F1·F5 = green) do not. Which board revision the
-dump comes from is [F]. The structure is legible without the schematic:
+00000011`).
 
-- **I4** splits nearly the whole map (T0 and T28 carry no I4 literal): `/I4` terms use I1-I3, I5-I11 as a pixel
-  window and I12-I15 as mode bits; `I4` terms are short (`I0 & I4`,
-  `/I0 & I4 & /I15`, `I4 & I9`) — I4 is almost certainly the **TEXT/GR
-  side** of the decode (or AN3), the `/I4` side the graphics decoder.
-- **I12, I13, I14, I15** behave as mode selects (`I12 & /I14`, `I12 &
-  I14`, `/I12 & /I13`, `/I12 & I13`) — the HR1/HR2/HR3/AN3/80COL family.
-- **F1, F2, F4, F5** are set in the combinations a 4-bit colour code would
-  produce (`F1,F2,F4,F5` = white; `F2,F4`; `F1,F5`; …): the **R, G, B,
-  I** outputs. F0/F3 and the inverted F6/F7 look like blanking / sync /
-  path-select lines.
-
-The plan's Eve decoder is that PLA evaluated per dot (a 64 K-entry truth
-table, trivially fast), with the pin roles pinned by consistency against
-table IX-1 and the demo disks. That is as LLE as an Eve can get without
-the board schematic, which is not public.
-
-### 3.5.1 The fuse map, decoded (2026-09-01 evening)
+### 3.5.1 The fuse map, decoded and read
 
 `docs/Chat_Mauve_eve_PLA.jed` is in the tree now, and `tools/decode_eve_pla.py`
 regenerates this table. Layout: QF1928 = **48 rows of 40 fuses** (16 input
 pairs — fuse 0 = intact = connected, even fuse = true, odd = complement —
 then 8 OR fuses, 0 = term feeds the output), plus 8 polarity fuses
 `[0,0,0,0,0,0,1,1]` (F6, F7 active-low). The 0-intact convention is pinned
-by structure (48 clean terms, each driving a small output set); the
-true/complement order is not (§ 3.5). The 48 terms below equal
+by structure (48 clean terms, each driving a small output set); for the
+true/complement order see § 3.5. The 48 terms below equal
 `tools/decode_eve_pla.py`'s output (re-checked 2026-11-28; the repo `.jed`
 is byte-identical to apple2.org.za's). T0 lacks the /I4 of its seven
 siblings, so the "eight symmetric terms" are seven plus one.
 
 ```
-T 0: I6·I8·/I9·/I12·/I13                       -> F2      ┐ eight symmetric terms:
-T 1: /I4·I7·I8·/I9·/I12·/I13                   -> F4      │ {I2,I3,I6,I7} × I9 phase,
-T 2: I3·/I4·I8·/I9·/I12·/I13                   -> F5      │ gated I8, mode /I12·/I13
-T 3: I2·/I4·I8·/I9·/I12·/I13                   -> F1      │ — one output each of
-T 4: I3·/I4·I8·I9·/I12·/I13                    -> F2      │ F1/F2/F4/F5. The shape
-T 5: I2·/I4·I8·I9·/I12·/I13                    -> F4      │ of a 2-dot-cell decoder
-T 6: /I4·I6·I8·I9·/I12·/I13                    -> F5      │ (COL280A/B, two palettes
-T 7: /I4·I7·I8·I9·/I12·/I13                    -> F1      ┘ by I9 = cell phase?)
-T 8: /I4·/I12·I13                              -> F3      ─ F3 = the mono/560 line?
+T 0: I6·I8·/I9·/I12·/I13                       -> F2      ┐ lo-res: four samples
+T 1: /I4·I7·I8·/I9·/I12·/I13                   -> F4      │ {I6,I7,I3,I2} to colour
+T 2: I3·/I4·I8·/I9·/I12·/I13                   -> F5      │ bits 0-3, turned by two
+T 3: I2·/I4·I8·/I9·/I12·/I13                   -> F1      │ on the odd phase (I9);
+T 4: I3·/I4·I8·I9·/I12·/I13                    -> F2      │ taken while I8 is high,
+T 5: I2·/I4·I8·I9·/I12·/I13                    -> F4      │ held otherwise (T9)
+T 6: /I4·I6·I8·I9·/I12·/I13                    -> F5      │
+T 7: /I4·I7·I8·I9·/I12·/I13                    -> F1      ┘
+T 8: /I4·/I12·I13                              -> F3      ─ F3 = hold the colour
 T 9: /I4·/I8·/I12·/I13                         -> F3
 T10: /I1·/I2·/I4·I6·I7·/I9·I12·/I14            -> F2,F4   ┐
 T11: /I1·/I2·/I4·I6·I7·I9·I12·/I14             -> F1,F5   │
-T12: /I2·/I4·/I6·I7·/I9·I12·/I14               -> F4,F5   │ HGR family (I12·/I14):
-T13: /I2·/I4·/I6·I7·I9·I12·/I14                -> F1,F2   │ pixel windows over
-T14: I2·/I4·I7·I12·/I14                        -> F1,F2,F4,F5   I1,I2,I5,I6,I7 with
-T15: I1·/I4·I7·I12·/I14                        -> F1,F2,F4,F5   I9 = colour phase and
-T16: I1·I2·/I4·I5·/I6·/I7·I9·/I11·I12·/I14     -> F2,F4   │ /I10, /I11 variants —
-T17: I1·I2·/I4·I5·/I6·/I7·I9·/I10·I12·/I14     -> F2,F4   │ the widened window the
-T18: I1·I2·/I4·I5·/I6·/I7·/I9·/I11·I12·/I14    -> F1,F5   │ SPEC modes need (two
-T19: I1·I2·/I4·I5·/I6·/I7·/I9·/I10·I12·/I14    -> F1,F5   │ don't-care neighbours
-T20: I2·/I4·I5·I6·/I7·I9·/I11·I12·/I14         -> F4,F5   │ per case)
+T12: /I2·/I4·/I6·I7·/I9·I12·/I14               -> F4,F5   │ single HGR (I12·/I14):
+T13: /I2·/I4·/I6·I7·I9·I12·/I14                -> F1,F2   │ T10-T13 a lone lit dot
+T14: I2·/I4·I7·I12·/I14                        -> F1,F2,F4,F5   = its colour, T14-T15
+T15: I1·/I4·I7·I12·/I14                        -> F1,F2,F4,F5   a lit pair = white,
+T16: I1·I2·/I4·I5·/I6·/I7·I9·/I11·I12·/I14     -> F2,F4   │ T16-T27 a one-dot gap
+T17: I1·I2·/I4·I5·/I6·/I7·I9·/I10·I12·/I14     -> F2,F4   │ = colour, if I5 (/HR3)
+T18: I1·I2·/I4·I5·/I6·/I7·/I9·/I11·I12·/I14    -> F1,F5   │ and unless both far
+T19: I1·I2·/I4·I5·/I6·/I7·/I9·/I10·I12·/I14    -> F1,F5   │ dots are lit (I10·I11)
+T20: I2·/I4·I5·I6·/I7·I9·/I11·I12·/I14         -> F4,F5   │ with I15 (HR1)
 T21: I2·/I4·I5·I6·/I7·I9·/I10·I12·/I14         -> F4,F5   │
 T22: I2·/I4·I5·I6·/I7·/I9·/I11·I12·/I14        -> F1,F2   │
 T23: I2·/I4·I5·I6·/I7·/I9·/I10·I12·/I14        -> F1,F2   │
@@ -549,88 +536,95 @@ T24: I1·I2·/I4·I5·/I6·/I7·I9·I12·/I14·/I15     -> F2,F4   │
 T25: I1·I2·/I4·I5·/I6·/I7·/I9·I12·/I14·/I15    -> F1,F5   │
 T26: I2·/I4·I5·I6·/I7·I9·I12·/I14·/I15         -> F4,F5   │
 T27: I2·/I4·I5·I6·/I7·/I9·I12·/I14·/I15        -> F1,F2   ┘
-T28: I0·/I1·/I2·I7·/I10·/I11·I12·/I14          -> F1,F2,F4,F5   (white case)
-T29: I0·/I4·/I5·I12·/I14·/I15                  -> F0,F1,F2,F4,F5
+T28: I0·/I1·/I2·I7·/I10·/I11·I12·/I14          -> F1,F2,F4,F5   (HR2: 00100)
+T29: I0·/I4·/I5·I12·/I14·/I15                  -> F0,F1,F2,F4,F5   (HRBW)
 T30: /I0·I1·/I4·I5·I12·I14·/I15                -> F4,F6   ┐
-T31: /I0·/I4·I5·I6·I12·I14·/I15                -> F5,F6   │ I12·I14 family —
-T32: /I0·/I4·I5·I7·I12·I14·/I15                -> F1,F6   │ /I15: four bits
-T33: /I0·I3·/I4·I5·I12·I14·/I15                -> F2,F6   │ {I1,I6,I7,I3} each to
-T34: /I0·/I4·I5·/I9·I12·I14·/I15               -> F3,F6   │ one of F4/F5/F1/F2 —
-T35: /I0·I1·/I4·I5·/I6·I12·I14·I15             -> F1,F2,F6      the shape of a 4-bit
-T36: /I0·/I1·/I4·I5·I6·I12·I14·I15             -> F1,F5,F6      COL140 code fanned to
-T37: /I0·I1·/I4·I5·I6·I12·I14·I15              -> F1,F2,F4,F5,F6  RGBI; I15 flips to a
-T38: I0·I1·/I4·I5·/I6·I12·I14·/I15             -> F2,F4,F5,F6   second interpretation
-T39: I0·/I1·/I4·I5·I6·I12·I14·/I15             -> F1,F2,F4,F6   (CP280? fg/bg from
-T40: I0·I1·/I4·I5·I6·I12·I14·/I15              -> F1,F2,F5,F6   nibble halves)
-T41: /I4·I5·I12·I14                            -> F6      ─ F6 active-low, always on
-T42: I0·/I4·/I5·I12·I14·/I15                   -> F0,F1,F2,F4,F5,F6   in this family
-T43: I0·/I4·/I5·I12·I14·I15                    -> F0,F7   ┘
-T44: I0·I4                                     -> F0,F7   ┐ TEXT side (I4):
-T45: /I0·I4·/I15                               -> F0,F1,F2,F4,F5  I0 = the dot,
-T46: /I0·I4·I15                                -> F0,F1,F5      I15 = a text mode bit
-T47: I4·I9                                     -> F0,F3   ┘ (TXTGREEN? F1·F5 = green?)
+T31: /I0·/I4·I5·I6·I12·I14·/I15                -> F5,F6   │ double HGR (I12·I14).
+T32: /I0·/I4·I5·I7·I12·I14·/I15                -> F1,F6   │ T30-T33 COL140: dots
+T33: /I0·I3·/I4·I5·I12·I14·/I15                -> F2,F6   │ {I1,I6,I7,I3} to bits
+T34: /I0·/I4·I5·/I9·I12·I14·/I15               -> F3,F6   ┘ 1,2,3,0; T34 the hold
+T35: /I0·I1·/I4·I5·/I6·I12·I14·I15             -> F1,F2,F6      COL280A: 9,
+T36: /I0·/I1·/I4·I5·I6·I12·I14·I15             -> F1,F5,F6      12,
+T37: /I0·I1·/I4·I5·I6·I12·I14·I15              -> F1,F2,F4,F5,F6  15
+T38: I0·I1·/I4·I5·/I6·I12·I14·/I15             -> F2,F4,F5,F6   COL280B: 7,
+T39: I0·/I1·/I4·I5·I6·I12·I14·/I15             -> F1,F2,F4,F6   11,
+T40: I0·I1·/I4·I5·I6·I12·I14·/I15              -> F1,F2,F5,F6   13
+T41: /I4·I5·I12·I14                            -> F6      ─ F6 active-low, role unknown
+T42: I0·/I4·/I5·I12·I14·/I15                   -> F0,F1,F2,F4,F5,F6   BW560
+T43: I0·/I4·/I5·I12·I14·I15                    -> F0,F7   ─ CP280
+T44: I0·I4                                     -> F0,F7   ┐ TEXT (I4): TXT16,
+T45: /I0·I4·/I15                               -> F0,F1,F2,F4,F5  white,
+T46: /I0·I4·I15                                -> F0,F1,F5      TXTGREEN = code 12
+T47: I4·I9                                     -> F0,F3   ┘
 ```
 
-First reading (to be pinned by simulation against known modes, the actual
-P3 work): **F1/F2/F4/F5 are the colour outputs** (plausibly R/G plus two of
-B/I — T28's "all four" = white, T46's F1·F5 pair = a green for `/I0·I4·I15`
-≈ "text dot off, TEXT side, mode bit 15" fits TXTGREEN's green background…
-or its inverse); **F0/F7** (F7 active-low) travel together on the
-bright/text cases — intensity and/or a path select; **F3** stands alone on
-the mono-ish rows (T8/T9/T34/T47); **F6** (active-low) is asserted by T30-T42
-of the I12·I14 family (T43, in the same family, drives F0·F7 instead) and
-by nothing else — a family-wide strobe
-(latch-load or burst gate). Mode bits: **I4** (TEXT side), **I12/I13/I14/
-I15** (graphics families: /I12·/I13 → the 2-dot-cell block, I12·/I14 → the
-HGR block, I12·I14 → the 4-bit block), **I5/I8** gate within families;
-window dots live among I0-I3, I6-I11 with **I9** as the cell phase. One
-sobering observation before the fit is even attempted: T0-T7 pair two
-dot-inputs per I9 phase with their outputs SWAPPED between phases (I2→F1,
-I7→F4 at /I9; I2→F4, I7→F1 at I9 — same for I3/I6 on F5/F2), and a 2-dot
-COL280 code that asserts one or two of those lines cannot be finished RGBI
-(code 3 = white needs three colour lines). So the PLA's outputs look like
-**intermediate code lines feeding the LS parts downstream** (which the
-board photo shows in quantity: LS273/LS374 latches, LS399 selectors after
-the N82S100N), with F6 as the family strobe — not the final RGB. That
-caps what P3 can extract from the fuse map alone: pin the input roles by
-simulating against the modes whose behaviour is measured (COL140 / BW560 /
-COL280, the latter now known from Purplesoft's `& PLOT` bytes), use the
-result to cross-check SPEC1/2/DASH hypotheses, and accept that the exact
-output encoding needs the schematic or a board trace. The measured-
-behaviour models stay the reference.
+**The PLA is the Eve's colour decoder.** [B] The fuse map, read with the pin
+roles below. The roles are inferred and the wiring is partly traced on the
+board photos; no picture of an Eve in these modes was found, so nothing here
+is [A]. One photograph of `& GR 4` with `HCOLOR=1` would refute or confirm it.
 
-**The simulation ran (2026-09-02, by hand from the decoder's terms — no
-script or output was kept in the tree) and bounded it.** Evaluating the whole
-truth table (48 terms, convention as § 3.5.1) family by family:
+| Pins | Role |
+|---|---|
+| F2, F4, F5, F1 | bits 0-3 of the lo-res colour number (XRGB1, 2, 4, 8) |
+| F0 | colour gated by the serial dot (the path after F0 is not traced) |
+| F7 (active low) | take the attribute byte |
+| F3 | HOLD the previous colour: wired to the '378's /G (pin 1) |
+| I6, I7 | the dot's own two 14 MHz samples; I1 / I2, the previous / next dot; I10 / I11, two dots away; I3, one sample after I7's |
+| I9 | the 7 MHz phase |
+| I4 | TEXT; then I0 = TXT16, I15 = TXTGREEN |
+| I12, I13, I14 | /I12·/I13 lo-res, I12·/I14 single HGR, I12·I14 double HGR |
+| I15, I0, I5 | graphics: HR1, HR2, /HR3 |
 
-- `/I12·/I13` (gated by I8): the window inputs route to the outputs as a
-  **phase demultiplexer** — at I9=0, I2→F1, I7→F4, I3→F5, I6→F2; at I9=1
-  the pairs SWAP (I2→F4, I7→F1, I6→F5, I3→F2). Two interleaved dot streams
-  distributed onto four latch lines by the cell phase: the PLA is
-  *assembling the 2-dot cells* (COL280's, as measured off `& PLOT`) for the
-  LS273/LS374 latches downstream, not decoding colours. With the window
-  empty and I8=0, F3 asserts alone — the mono/blank line.
-- `I12·I14` (gated by I5, F6 strobed low across the family): the same
-  four-way routing off {I1, I3, I6, I7} in the /I15·/I0 subfamily
-  (I1→F4, I3→F2, I6→F5, I7→F1, F3 high), with I15 / I0 switching to the
-  paired-output combinations of T35-T43 — a second assembly mode over the
-  same latch lines (the 4-bit cell family: COL140 / CP280 side).
-- `I12·/I14`: the HGR-shaped family — wider windows, the /I10 vs /I11
-  duplicated pairs — same output lines, less separable in isolation
-  (several terms overlap unless the real mode bits exclude each other).
-- `I4` (TEXT side): near-constant fills keyed by I0 (the dot) with I9/I15
-  trims — consistent with text fg/bg selection ahead of the palette.
+Why the roles are not a free fit:
 
-So the PLS100's job is **dot-stream steering and cell assembly** — phase
-demux, byte-boundary handling, path select (F0/F3/F7), a family strobe
-(F6) — and the palette/colour semantics live in the downstream TTL and the
-resistor DAC the board photo shows. P3-by-fuse-map is hereby **bounded and
-closed**: the map *corroborates* the measured structure (2-dot cells for
-COL280, 4-dot assembly for the 140 family, a distinct HGR window family)
-and can arbitrate future structural questions, but SPEC1/SPEC2/DASH's exact
-pixel rules and the COL280A/B palettes are downstream of it. They stay
-modelled from the manual's prose and Purplesoft's bytes (`cm/eve/*`
-goldens) until a schematic or board trace surfaces.
+1. Of the 24 ways to give the four outputs their weights, one yields both
+   of the manual's COL280 lists (9, 12, 15 with HR1; 7, 11, 13 with HR2 —
+   p. 118) in the code order of Purplesoft's `& PLOT` bytes. The same one
+   gives violet 3, green 12, blue 6, orange 9 in single HGR, and 12 for
+   TXTGREEN.
+2. At HR 000 the terms equal the rule measured on a Féline and a //c
+   adapter (§ 3.2) on every dot of random lines, mixed bit 7 included.
+3. HR2+HR3 without HR1 is T29, the manual's «noir et blanc» case (p. 118);
+   HR1+HR2 in double HGR drives no colour, its «écran bloqué au noir»;
+   HR 111 is T43, the attribute byte = CP280.
+4. T30-T33 rotate the dot nibble left by one, the known double hi-res order.
+   Rev A showed it unrotated (§ 1), so **the dump is a rev B's**.
+5. The board photos (apple2.org.za, *Le chat mauve Eve / Photos*, front and
+   back; pinouts from the TI data sheets): '259 Q5 and Q1 (TXTGREEN, HR1)
+   enter one section of the '158, whose output runs to I15; Q4 and Q2
+   (TXT16, HR2) another, to I0. F1, F5 and F4 go to the '378's data inputs,
+   F3 to its /G. The '164's outputs go through the '273 to I6, I7, I10 and
+   I11, I6 one sample older than I7. The board wears a red Rev. B sticker.
+
+Not seen on the photos: the last centimetre of the I15 and I0 lines (under
+the sticker), I1-I3, and **HR3 ('259 Q3) → I5, which is inferred**.
+
+What it says, the three HR switches being independent:
+
+| AN3 | Switch | Rule |
+|---|---|---|
+| on | none | T10-T27: the LCM rule of § 3.2 |
+| on | HR1 | the gap of `11011` black |
+| on | HR2 | the lone dot of `00100` white (T28) |
+| on | HR3 | every one-dot gap black: HRDASH |
+| on | HR2+HR3, HR1 off | T29: black and white |
+| off | 000 / 100 / 010 / 011 / 111 | COL140 / COL280A / COL280B / BW560 / CP280 |
+| off | 110, 001, 101 | no colour output: black, the same output word as a black hi-res dot |
+
+`chatmauve_dot_rules` § 5 evaluates T10-T43 and compares POM2's picture with
+them for the eight HR values.
+
+Left open:
+
+- **HRBW and bit 7** [F]. T29 has no dot input and the output word of white
+  text (T45), so the dot is gated after the PLA. If that serial stream keeps
+  the half-dot delay, a byte with bit 7 set sits half a dot to the right in
+  HRBW. POM2 draws no shift.
+- **The patent latch** [F]. ENHRCPREG ('259 Q0) reaches the PLA only on the
+  text side of the '158 (I14), where no term reads it, and at HR 000 no term
+  gives BW560: the decoder gives no support to POM2's rule for the latch
+  (§ 6). What feeds I14 on the graphics side was not traced.
+- **Double lo-res** depends on when I8 is raised; the map does not say.
 
 ### 3.6 The RVB Graph (II / II+)
 
@@ -786,7 +780,7 @@ VideoTap        per scanline: 560 dots + per-byte VID7 + line-state
    │
    ├─▶ FelineDecoder   mode latch · 4-dot cell latch · per-byte 560/140 mux
    │                   · HGR 2-bit cell + 3-bit window · AN3-off mono
-   ├─▶ EveDecoder      $C0Bx switches · CPREG · PLA truth table on the
+   ├─▶ EveDecoder      $C0Bx switches · CPREG · the PLA's truth table on the
    │                   window/mode inputs · TXT16/TXTGREEN · LOCKRES
    ├─▶ RvbGraphDecoder $C0Fx · text colour reg · HGR colour regs
    └─▶ IIcAdapter      = Feline + inferred-80COL quirk model (optional)
@@ -866,20 +860,11 @@ registers exist and which modes fall back. Snapshot v3. Pinned by
 `Purplesoft DEMO GR16K` and `TEXT DEMO` goldens and a register test
 driven from BASIC POKEs.
 
-**P3 — The Eve's pixel rules, from the PLA (2-3 d, research). ▣ BOUNDED
-AND CLOSED 2026-09-02** — the fuse map is decoded and simulated in-tree
-(§ 3.5.1): the PLS100 is a dot-stream router/cell assembler, not the colour
-decoder, so SPEC1/2, DASH and the COL280 palettes are downstream of it and
-stay modelled from the manual's prose + Purplesoft's bytes. Reopen only if
-a schematic or board trace surfaces.
-
-*As planned:* Pin the
-PLS100's pin roles: assume the 7-dot window and mode inputs, evaluate the
-decoded terms against COL140 / BW560 / HRAPPLE (whose outputs are known)
-until the assignment is unique, then read COL280A/B, CP280, SPEC1/2, DASH
-straight out of the fuse map — the Eve decoder becomes the PLA itself.
-Cross-check with Purplesoft's `&PLOT` for the COL280 bit order. Where the
-PLA leaves a choice (rev A palette, the "blanked" row), document it.
+**P3 — The Eve's pixel rules, from the PLA. ✓ Done 2026-12-24** (§ 3.5.1):
+the PLS100 is the colour decoder, and its terms give SPEC1/2, DASH, HRBW,
+the COL280 palettes and the black rows. The pin roles are inferred and the
+wiring partly traced on the board photos. Pinned by `chatmauve_dot_rules`
+§ 5. POM2 keeps rules per mode rather than evaluating the PLA per dot.
 
 **P4 — RVB Graph. ✓ Done 2026-10-20**, from its manual (§ 3.6). The
 2026-09-02 version modelled four `$C0F0-$C0F3` "mode strobes" taken from a
@@ -964,13 +949,13 @@ Purplesoft need.
 |---|---|
 | ~~COL280A/B bit order~~ **Closed 2026-09-01, from Purplesoft's `& PLOT` run in POM2** (`tests/purplesoft_eve_probe.cpp COL280`): `& COLOR= 9` writes (main `$2A`, aux `$55`), `12` writes (`$55`, `$2A`), `15` writes (`$7F`, `$7F`) — i.e. COL280 is the **560-dot stream in 2-dot cells** (aux byte then main byte, bit 0 first; code = dot + 2 × next dot), NOT one bit from each bank per dot. Codes 1/2/3 = orange/green/white (A), light blue/pink/yellow (B) — the manual's lists in code order. | — |
 | ~~The latch at power-on and Ctrl-Reset~~ **Done 2026-11-28**: Video-7 560 mono [B], Féline / adapter COL140 [B], Eve / RVB Graph COL140 [F]; Ctrl-Reset keeps it [A], the ROM's `$C05F` clocking it once | a Féline owner, for the Féline's own reset |
-| **Does the Eve take the patent latch?** [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch to 00 at start-up (`STA $C000,Y` at `$E053`, twice, 80COL off) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 1` twice, then with `POKE -16208,0` (ENHRCPREG off) |
-| HR3 alone (001) and HR1+HR3 (101) with AN3 off: not in table IX-1 [B] p. 118, unused by Purplesoft [C]; modelled BW560 / COL140 [F] | an owner |
+| **Does the Eve take the patent latch?** ([B] its decoder gives no support: § 3.5.1) [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch to 00 at start-up (`STA $C000,Y` at `$E053`, twice, 80COL off) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 1` twice, then with `POKE -16208,0` (ENHRCPREG off) |
+| ~~HR3 alone (001) and HR1+HR3 (101) with AN3 off~~ **Closed 2026-12-24**: black, from the PLA ([B] roles inferred, § 3.5.1) | — |
 | Does an Eve switch decode on a READ? (the manual has them set by writes) [F] | a `LDA $C0B9` on a real Eve |
 | Double lo-res on the Eve: not in its manual, [E] reported unsupported (fenarinarsa ?p=1370, 2022-06-05); POM2 renders it [F] | an Eve owner's capture of a DGR screen |
-| SPEC1 / SPEC2 / DASH exact rules — SPEC1/2 modelled from the manual's prose with a 5-dot window, DASH as HRAPPLE [F] | a schematic, a trace of the public board photos (apple2.org.za, Photos/, front and back), or an owner's capture |
-| PLA true/complement order, pin assignment, and which board revision the dump comes from [F] | the Signetics 82S100 fuse diagram + the programmer's convention; the public board photos |
-| Eve palette (any revision); rev A's rotation direction (§ 1) [F] | a capture from an owner (system-cfg, WDA forums); disassembling Purplesoft's `& CLEAR` |
+| ~~SPEC1 / SPEC2 / DASH exact rules~~ **Closed 2026-12-24** by the PLA ([B] roles inferred, wiring partly traced, § 3.5.1) | a photograph of `& GR 4` with `HCOLOR=1` would confirm it |
+| PLA: HR3 → I5, the path after F0 (HRBW and bit 7) and what feeds I14 on the graphics side [F] — the rest is § 3.5.1; the dump is a rev B's | a continuity check on a board |
+| Eve palette (any revision) [F] | a capture from an owner (system-cfg, WDA forums) |
 | ~~RVB Graph HGR colour registers~~ **Closed 2026-10-20**: its manual (§ 3.6) | — |
 | ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
 | RVB Graph: a 3-tick dot / 1-tick gap at a bit-7 byte boundary; the 74LS258A input order; R/W truly absent [F] | a real card's RGB output; a continuity check on finger 18 |

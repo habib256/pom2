@@ -39,6 +39,7 @@
 #include "Sony35Drive.h"
 #include "Sony35Gcr.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -940,9 +941,14 @@ void testWriteFluxAtControllerBitPeriod()
     // what `IWMDevice::halfWindowSize()` doubles to in the mode the //c+
     // firmware uses; the deleted-bit failure appears at every value.
     for (int64_t bitTicks : { int64_t{14}, int64_t{16}, int64_t{28} }) {
+        // At 16 and 28 ticks a turn holds fewer bits than the source track:
+        // what does not fit is not written, as a head writing on would lay it
+        // over its own first sectors (`iicplus_format35`).
+        const int bits = static_cast<int>(
+            std::min<int64_t>(ncells, srcDrv.ticksPerRev() / bitTicks));
         std::vector<int64_t> flux;
         flux.reserve(static_cast<size_t>(ncells) / 4);
-        for (int i = 0; i < ncells; ++i) {
+        for (int i = 0; i < bits; ++i) {
             if (cells[i]) flux.push_back(static_cast<int64_t>(i) * bitTicks);
         }
 
@@ -962,26 +968,34 @@ void testWriteFluxAtControllerBitPeriod()
                            pom2::Disk35Image::kBlockBytes) != 0);
 
         dstDrv.writeFlux(/*startTick*/ 0,
-                         /*endTick  */ static_cast<int64_t>(ncells) * bitTicks,
+                         /*endTick  */ static_cast<int64_t>(bits) * bitTicks,
                          flux.data(),
                          static_cast<int>(flux.size()),
                          /*revStartTick*/ 0,
                          bitTicks);
 
-        // Every logical block of the track has to land, not just block 0 —
+        // Every block whose sector fits has to land, not just block 0 —
         // the old code left 11 of 12 sectors readable and destroyed one, so
         // a block-0-only assertion would have passed 11 times out of 12.
+        // The others keep the image's own contents.
+        pom2::Disk35Image old;
+        assert(old.loadFile(dstPath));
+        int landed = 0;
         for (int blk = 0; blk < 12; ++blk) {
             uint8_t want[pom2::Disk35Image::kBlockBytes];
             uint8_t got [pom2::Disk35Image::kBlockBytes];
             assert(src.readBlock(blk, want));
             assert(dst.readBlock(blk, got));
-            if (std::memcmp(want, got, sizeof(want)) != 0) {
-                std::printf("    bitTicks=%lld block %d differs\n",
-                            static_cast<long long>(bitTicks), blk);
-                assert(false && "a write at the controller bit period was "
-                                "corrupted on its way to the medium");
-            }
+            if (std::memcmp(want, got, sizeof(want)) == 0) { ++landed; continue; }
+            assert(old.readBlock(blk, want));
+            assert(std::memcmp(want, got, sizeof(want)) == 0);
+        }
+        const int fits = (bits - (ncells - 12 * 6208)) / 6208;   // after the pregap
+        if (landed != fits) {
+            std::printf("    bitTicks=%lld: %d of the %d sectors that fit\n",
+                        static_cast<long long>(bitTicks), landed, fits);
+            assert(false && "a write at the controller bit period was "
+                            "corrupted on its way to the medium");
         }
         fs::remove(dstPath);
     }

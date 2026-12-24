@@ -35,6 +35,9 @@
 //   5. Four-ink shades (testFourInkShades): a brushed shade = the filled
 //      shade for every pair, level, phase and "none"; undo; the row of six;
 //      Recent and the session keep the shade; another pattern drops it.
+//   6. Copy and paste of white (testWhitePaste): every run of two dots or
+//      more lands dot for dot at any offset, with its bit 7; a lone dot is a
+//      hue and keeps it.
 
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintEditor.h"
@@ -43,6 +46,7 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -78,6 +82,14 @@ struct HgrPaintEditorTestAccess {
     static bool patOn(const E& e, int x, int y) { return e.patternOn(x, y); }
     static bool sixteen(const E& e) { return e.sixteenMode(); }
     static bool blocks(const E& e) { return e.grMode || e.dlgrMode; }
+    static void copyPaste(E& e, int x0, int x1, int destX, int destY)
+    {
+        e.hasSel = true; e.selX0 = x0; e.selX1 = x1; e.selY0 = e.selY1 = 0;
+        e.copySelection(false);
+        e.pasting = true;
+        e.pasteFloatingAt(destX, destY);
+        e.pasting = false;
+    }
     static void page(E& e, int mode) { e.switchPage(mode, false); }
     static void mix(E& e, int pattern, HgrColor p, HgrColor s, bool none = false, int shift = 0)
     {
@@ -885,6 +897,45 @@ void testHunt20261217()
     std::printf("  hunt 2026-12-17: repaint, swap in 16 colours, shade in a session: done\n");
 }
 
+// [B] Blazing Paddles manual p. 26-27: two adjacent lit dots are white, a dot
+// alone is the hue of its column. A white run at an odd distance lost or
+// doubled dots when its ends were copied as hues.
+void testWhitePaste()
+{
+    for (int pal = 0; pal <= 1; ++pal)
+        for (int len = 1; len <= 9; ++len)          // up to a run over two bytes
+            for (int src = 8; src <= 15; ++src)
+                for (int dest = 20; dest <= 35; ++dest) {
+                    hgrpaint::HgrPaintEditor e(nullptr);
+                    auto& page = TA::shadow(e);
+                    for (int b = 0; b < 4; ++b) page[b] = static_cast<uint8_t>(pal << 7);
+                    for (int x = src; x < src + len; ++x)
+                        hgrpaint::plotPage(page.data(), x, 0, HgrColor::White);
+                    const HgrColor picked = hgrpaint::colorAt(page.data(), src, 0);
+                    TA::copyPaste(e, src - 1, src + len, dest - 1, 8);
+                    int lit = 0, wrong = 0, badPal = 0;
+                    for (int x = 0; x < 280; ++x) {
+                        const bool on = hgrpaint::pixelOn(page.data(), x, 8);
+                        lit += on;
+                        wrong += on != (x >= dest && x < dest + len);
+                        badPal += on && (page[hgrpaint::hgrByteOffset(x, 8)] >> 7) != pal;
+                    }
+                    bool ok = badPal == 0;
+                    if (len >= 2) ok = ok && picked == HgrColor::White && wrong == 0;
+                    else {                          // a hue: one dot, same colour
+                        ok = ok && picked != HgrColor::White && lit == 1;
+                        const int at = hgrpaint::snapColumn(dest, picked);
+                        ok = ok && hgrpaint::colorAt(page.data(), at, 8) == picked;
+                    }
+                    if (!ok) {
+                        fail("paste of " + std::to_string(len) + " dots, bit 7 = " + std::to_string(pal) +
+                             ", from " + std::to_string(src) + " to " + std::to_string(dest));
+                        return;
+                    }
+                }
+    std::printf("  white runs paste dot for dot at every offset: done\n");
+}
+
 } // namespace
 
 int main()
@@ -899,6 +950,7 @@ int main()
     testRowsShadesRecent();
     testFourInkShades();
     testHunt20261217();
+    testWhitePaste();
     if (g_failures) {
         std::printf("hgr_paint_editor: %d failure(s)\n", g_failures);
         return 1;

@@ -699,8 +699,8 @@ private:
     //   Measured — the window a correctly adjusted monitor shows, which is
     //              none of the other three. [B] Sather, *Understanding the
     //              Apple II* ch. 8 COMPUTES it from line/field timing (no
-    //              ruler): 1.225:1 on NTSC; [E] ~1.507 on PAL is POM2's own
-    //              derivation by the same method. The Apple fills only part of the
+    //              ruler): 1.225:1 on NTSC; [F] ~1.507 on PAL is POM2's own
+    //              derivation by the same method (CpuClock.h). The Apple fills only part of the
     //              raster. See `measuredWindowAspect` (CpuClock.h) for the
     //              derivation and the switch in `MainWindow_Screen.cpp`.
     enum class AspectMode { Square, Crt43, Integer, Measured };

@@ -403,8 +403,9 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
     // Windows is FILE_ATTRIBUTE_READONLY on the TARGET) refuses
     // MOVEFILE_REPLACE_EXISTING with ERROR_ACCESS_DENIED ([B] MS-FSA,
     // FileRenameInformation: STATUS_ACCESS_DENIED when the target's
-    // FILE_ATTRIBUTE_READONLY is set; [E] that MoveFileExW reports that
-    // status as this error), so
+    // FILE_ATTRIBUTE_READONLY is set; [B] Microsoft Learn, "LSA management
+    // return values" (win32/secmgmt), pairs that status with
+    // ERROR_ACCESS_DENIED; that MoveFileExW does too is inferred), so
     // "a notch flipped while dirty still commits" (media_contract,
     // media_notch, block512_notch_flush) failed on Windows only. POSIX rename() never looks at the
     // target's mode. Clear the bit for the swap and put it back on failure.

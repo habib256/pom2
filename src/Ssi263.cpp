@@ -254,7 +254,7 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
 {
     bool aRequestCleared = false;
 
-    // The untimed path (Cricket/Echo) hands the native voice every store in
+    // The untimed path (EchoPlusCard) hands the native voice every store in
     // order at its next render — see `untimed_` in the header.
     if (!timedPlayback_) {
         if (untimedCount_ < untimed_.size()) {
@@ -669,7 +669,7 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
             primeNative(durPhon, inflect, rateInf, cttrAmp, filFreq, mode);
             untimedCount_ = 0;           // already in the registers it was built from
         } else if (!timedPlayback_) {
-            // Untimed (Cricket/Echo): nothing stamped the stores, so hand over
+            // Untimed (EchoPlusCard): nothing stamped the stores, so hand over
             // every one since the last render, IN ORDER — quantised to the
             // buffer, as the recordings are on this path. [D] AppleWin
             // SSI263.cpp @ 3f2fe6612d:148-149 writes each store to the synth.

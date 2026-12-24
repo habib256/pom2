@@ -17,14 +17,16 @@
 // VBL ($C019) scanline-accurate smoke test. Pins:
 //   - Apple II video timing: 262 NTSC scanlines × 65 CPU cycles per frame
 //     = 17030 cycles. Visible video on scanlines 0..191; VBL on 192..261.
-//   - $C019 bit 7 reflects active video (HIGH during 0..191, LOW during
-//     192..261), matching MAME `apple2e.cpp` / `render_text` convention.
-//   - IIe VBL IRQ mask via $C05A (off) / $C05B (on). Edge into VBL with
-//     mask=on raises CPU IRQ; reading $C019 clears it.
-//   - II/II+ (no IIe mode): $C05A/$C05B are AN1 annunciator no-ops; no IRQ.
+//   - $C019 bit 7 is VBL': HIGH during 0..191, LOW during 192..261. [B]
+//     Sather, Understanding the Apple IIe p. 3-23 (OCR): "VBL goes high just
+//     after the last displayed address is scanned". [D] MAME agrees.
+//   - $C05A/$C05B leave $C019 alone. On a II, II+ or //e they are AN1 ([B]
+//     same book, Table 7.1), and no VBL interrupt exists: POM2 raises none
+//     there. Its //e also keeps a mask flag behind them that no guest can
+//     see (Memory.cpp, "overlay"). The //c's VBLINT, and its acknowledge at
+//     $C070 and not $C019, are pinned by vbl_ioudis_annunciator.
 //
-// Headless: drives `Memory::advanceCycles` directly with a stub M6502 to
-// observe IRQ-line transitions.
+// Headless: drives `Memory::advanceCycles` directly with a stub M6502.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -105,34 +107,27 @@ int main()
         }
     }
 
-    // ── Case 2: IIe with VBL IRQ enabled. ──
+    // ── Case 2: IIe, $C019 around $C05B / $C05A (AN1; no interrupt). ──
     {
         Memory mem;
         mem.setIIEMode(true);
         M6502  cpu(&mem);
         mem.setCpu(&cpu);
-        // We don't care about the CPU running here — we just want to
-        // observe Memory's VBL pending-flag and $C019 readback. The
-        // CPU's IRQ line is private; we observe its presence indirectly
-        // via Memory's own state.
+        // Only the $C019 readback is observed: the CPU does not run.
 
-        // Enable VBL IRQ. $C05B (write or read both work in POM2's
-        // soft-switch convention).
+        // AN1 on; behind it, POM2's invisible mask flag.
         mem.memWrite(0xC05B, 0);
 
-        // Advance into VBL: scanline 192 boundary should set the IRQ
-        // pending flag. Cross it from below.
+        // Advance into VBL, crossing the scanline 192 boundary from below.
         advance(mem, 192 * kCyclesPerScanline);
         // At this point we're exactly at scanline 192 → VBL.
         // Bit 7 must be LOW (we're in VBL).
         assert((readVbl(mem) & 0x80) == 0);
-        // Reading $C019 acknowledges the IRQ.
-        // We can't directly probe cpu.IRQ. Instead, check that a SECOND
-        // immediate read still returns LOW (we're still in VBL window —
-        // 70 scanlines = 4550 cycles).
+        // A read acknowledges nothing: a SECOND one still returns LOW (we're
+        // still in the VBL window, 70 scanlines = 4550 cycles).
         assert((readVbl(mem) & 0x80) == 0);
 
-        // Disable mask. Should clear any pending IRQ.
+        // AN1 off.
         mem.memWrite(0xC05A, 0);
 
         // Advance past the VBL window into the next frame's active video.

@@ -136,7 +136,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         // Off the audio thread, once: the render below only ever grows it, so
         // the device-buffer ladder's climb (256 -> 1024 -> 2048 -> 4096) costs
         // no allocation in the callback whose lateness triggered it.
-        speechScratch.reserve(kSpeechScratchReserve);
+        for (auto& s : speechScratch) s.reserve(kSpeechScratchReserve);
     }
 
     // Per-chip synthesis state + the per-tick generators live in
@@ -229,7 +229,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     // allocation stall to a system that was underrunning. The Mockingboard,
     // the card this one was extracted from, has reserved it all along.
     static constexpr std::size_t kSpeechScratchReserve = 8192;
-    std::vector<float> speechScratch;
+    std::vector<float> speechScratch[2];   // [0] left = ssi_[0], [1] right = ssi_[1]
 
     void render(float* left, float* right, int frameCount)
     {
@@ -387,19 +387,28 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         dcL.setRate(sr);
         dcR.setRate(sr);
 
-        // The reference renders SSI voices in mono. Keep both on the same
-        // emulated-cycle cursor as the PSGs; host mute affects only final gain.
+        // One SSI263 per side. [B] Applied Engineering, Phasor User's Manual
+        // v1.1 (text layer) p. 6: "will speak only from channel B"; p. 24:
+        // the empty socket "is for a channel A speech synthesizer". The
+        // fitted chip is ssi_[0]: [C] AE's TTS writes $Cs40-$Cs44, [A] tomcw,
+        // mb-audit #36, a real card: "Phasor bottom = $Cs40". ssi_[1] is the
+        // second socket, always populated here, silent until written.
+        // [F] That B is VIA1's side, POM2's left: p. 17 gives B to chips 1
+        // and 3, VIA1's pair in COMPOSER's numbering, but p. 25 repeats it
+        // for Sound Builder, which numbers that pair 1 and 2. Settled by:
+        // continuity from the SSI263's AO (pin 1) and an AY output to a jack.
+        // Both voices run on the PSGs' cursor; host mute is only the gain.
         // GROW-only: a `resize` down and back up is still a reallocation, and
         // this runs on the realtime audio thread. See kSpeechScratchReserve.
-        if (speechScratch.size() < static_cast<std::size_t>(frameCount))
-            speechScratch.resize(static_cast<std::size_t>(frameCount));
-        std::fill(speechScratch.begin(),
-                  speechScratch.begin() + static_cast<std::ptrdiff_t>(frameCount),
-                  0.0f);
+        for (auto& s : speechScratch) {
+            if (s.size() < static_cast<std::size_t>(frameCount))
+                s.resize(static_cast<std::size_t>(frameCount));
+            std::fill(s.begin(), s.begin() + static_cast<std::ptrdiff_t>(frameCount), 0.0f);
+        }
         {
             std::lock_guard<std::mutex> lk(parent->mtx_);
-            for (auto& speech : parent->ssi_)
-                speech.fillAudioTimed(speechScratch.data(), frameCount, sr,
+            for (int c = 0; c < 2; ++c)
+                parent->ssi_[c].fillAudioTimed(speechScratch[c].data(), frameCount, sr,
                     static_cast<double>(audioCursor) + cursorFrac, cyclesPerSample,
                     pacing());
         }
@@ -478,8 +487,8 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
                 gainRamp = std::max(gainTarget, gainRamp - gainStep);
             // Echo+ mirrors the second VIA's pair to both speakers.
             // AppleWin 6c579da5bd94 Mockingboard.cpp:576-584.
-            const float l = dcL.process((liveEchoStereo ? side[1] : side[0]) * (1.0f / 6.0f) + 0.5f * speechScratch[i]) * gainRamp;
-            const float r = dcR.process(side[1] * (1.0f / 6.0f) + 0.5f * speechScratch[i]) * gainRamp;
+            const float l = dcL.process((liveEchoStereo ? side[1] : side[0]) * (1.0f / 6.0f) + 0.5f * speechScratch[0][i]) * gainRamp;
+            const float r = dcR.process(side[1] * (1.0f / 6.0f) + 0.5f * speechScratch[1][i]) * gainRamp;
             if (right) { left[i] = l; right[i] = r; }
             else       { left[i] = 0.5f * (l + r); }
         }

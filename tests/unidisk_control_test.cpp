@@ -77,6 +77,11 @@ int main()
     pom2::UniDiskProcessor restored(image);
     if (!restored.restoreState(saved.data(), saved.size(), nullptr) || !execute(restored, 12))
         return 1;
+    // Another call clears A/X/Y/P, not $5D nor the routine ([C] $E837-$E842).
+    restored.clearCallStatus();
+    restored.status(idle);
+    for (int i = 0; i < 8; ++i)
+        if (idle[i] != (i == 7 ? 0xff : 0)) { std::puts("the call status was not cleared"); return 1; }
     // Reject a packet crossing the end of physical RAM. It must leave the
     // earlier routine intact and callable.
     if (send(restored, 6, {0xff, 7}) || send(restored, 7, {1, 2}) != 0x21 ||
@@ -101,6 +106,44 @@ int main()
                                0xad,7,10, 0xad,6,10, 0x60})) return 1;
         send(ejecting, 5, {0, 0, 0, 0x20, 0x50, 3});
         if (!asked || !disk.isLoaded()) { std::puts("EJECT bypassed the bay"); return 1; }
+        std::remove(path.c_str());
+    }
+    // The ROM's own FORMAT of a track, called by a downloaded routine: motor
+    // and recalibrate, zeros in the sector buffer, track 0 side 0 written in
+    // one go of 81427 bits (longer than the turn), then read back by the ROM.
+    // Until 2026-12-24 both laps were mixed and its check failed ([C] $E461).
+    {
+        const std::string path = pom2test::tempPath("unidisk-format.po");
+        {
+            const std::vector<char> full(819200, 0x55);
+            std::ofstream f(path, std::ios::binary);
+            f.write(full.data(), std::streamsize(full.size()));
+        }
+        pom2::Disk35Image disk;
+        if (!disk.loadFile(path)) return 1;
+        disk.setWriteBackEnabled(true);
+        pom2::UniDiskProcessor formatting(disk);
+        // JSR $E5F0 / $E3B9 / $E4F7, STZ $16, STZ $14, JSR $E317, BCS +3,
+        // JSR $E461, LDA #0, ROL A, RTS: A = 0 when the track verifies.
+        if (!formatting.start() || send(formatting, 6, {0, 6}) ||
+            send(formatting, 7, {0x20,0xf0,0xe5, 0x20,0xb9,0xe3, 0x20,0xf7,0xe4, 0x64,0x16, 0x64,0x14,
+                                 0x20,0x17,0xe3, 0xb0,3, 0x20,0x61,0xe4, 0xa9,0, 0x2a, 0x60}) ||
+            send(formatting, 5, {0, 0, 0, 0x20, 0, 6})) return 1;
+        uint8_t status[8]{};
+        formatting.status(status);
+        int zero = 0;
+        for (uint32_t b = 0; b < 1600; ++b) {
+            uint8_t block[512];
+            if (!disk.readBlock(b, block)) return 1;
+            bool blank = true, old = true;
+            for (const uint8_t v : block) { blank = blank && v == 0; old = old && v == 0x55; }
+            if (!blank && !old) { std::printf("block %u is half formatted\n", b); return 1; }
+            if (blank) ++zero;
+        }
+        if (status[3] || zero != 12) {
+            std::printf("the ROM's FORMAT of a track: A=%02X, %d of 12 blocks\n", status[3], zero);
+            return 1;
+        }
         std::remove(path.c_str());
     }
     // The drive processor started on an empty bay, the disk came later: the

@@ -19,7 +19,10 @@
 // The video scanner (and therefore Memory::floatingBus, which mimics it
 // for undriven soft-switch reads) honours PAGE2 only when 80STORE is OFF.
 // With 80STORE ON, PAGE2 redirects aux-bank selection instead of the
-// displayed page, so the scanner always fetches page 1. MAME models this
+// displayed page, so the scanner always fetches page 1. [B] Sather,
+// Understanding the Apple IIe p. 5-7 (OCR): "80STORE, when set, overrides the
+// effect of PAGE2 on memory scanning, thus inhibiting display of screen page
+// 2." [D] MAME models this
 // as `use_page_2() = m_page2 && !m_80store` (apple2video.cpp).
 //
 // Regression: floatingBus computed `Page2 = page2` unconditionally, so any

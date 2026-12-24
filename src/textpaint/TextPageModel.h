@@ -458,16 +458,20 @@ inline bool codeFlashes(uint8_t code, bool altChar, bool altSet)
 }
 
 /// The glyph the screen shows for `code` at FLASH phase `phase`: the table
-/// holds a flashing code in its first phase (see GlyphRows), and the second phase is the
-/// same dots inverted — every row XOR $7F, as Apple2Display's text painters
-/// do (`if (g.flash && flashPhase) bits ^= 0x7F`). [B] IIe Technical
-/// Reference: a flashing character alternates between normal and inverse.
+/// holds a flashing code in its first phase (see GlyphRows). The second, as
+/// Apple2Display's text painters draw it: with an alternate set (a //e part)
+/// the glyph at $80 | (code & $3F) — [B] Sather, Understanding the Apple IIe,
+/// p. 8-13 (page image): flash switches the ROM address, it inverts nothing —
+/// and on a ][ / ][+ part the same dots inverted — [B] Gayler, The Apple II
+/// Circuit Description, "Flashing Text" (OCR text): a gate "alternately inverts
+/// or passes noninverted the serial bit stream", the whole 7 x 8 cell.
 inline std::array<uint8_t, kCellH> shownGlyph(const GlyphRows& g, uint8_t code,
                                               bool altChar, bool altSet, bool phase)
 {
     std::array<uint8_t, kCellH> rows = g[code];
-    if (phase && codeFlashes(code, altChar, altSet))
-        for (uint8_t& r : rows) r = static_cast<uint8_t>((r ^ 0x7F) & 0x7F);
+    if (!phase || !codeFlashes(code, altChar, altSet)) return rows;
+    if (altSet) rows = g[0x80u | (code & 0x3Fu)];
+    else for (uint8_t& r : rows) r = static_cast<uint8_t>((r ^ 0x7F) & 0x7F);
     return rows;
 }
 

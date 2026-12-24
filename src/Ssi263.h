@@ -59,6 +59,9 @@
 //                bits 6:4 = articulation
 //                bits 3:0 = amplitude
 //   $04 FILFREQ  bits 7:0 = filter clock of ALL the vocal-tract filters, XCK / (2 x (256 - FF))
+//   [B] SSI 263A User's Guide for Phonetic Programming p. 4 (page image),
+//   suggested values: amplitude C (0 = silent), duration 0 (the longest),
+//   filter E9, rate A, articulation 5, transitioned inflection 04.
 //
 // Reading any register returns a status byte with bit 7 = A/!R
 // (Acknowledge / not Request) — high while the chip is requesting the
@@ -535,7 +538,7 @@ private:
     /// The registers last handed to the native voice (its CTL edge test).
     struct NativeRegs { uint8_t r[5]; };
     NativeRegs nFwd_{};
-    /// Untimed path (Cricket/Echo): every store `write()` took since the last
+    /// Untimed path (EchoPlusCard): every store `write()` took since the last
     /// render, in order, forwarded to the native voice at the next one — the
     /// stores themselves, not the registers they left, so a CTL pulse inside
     /// one buffer still reaches it. Both sides run under the card mutex. Full

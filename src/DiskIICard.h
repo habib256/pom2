@@ -162,9 +162,9 @@ public:
     /// (341-0010, "P6" 13-sector). The boot PROM is served instead of the
     /// 16-sector one only while a 13-sector (pre-DOS-3.3) disk is in DRIVE 1;
     /// without it, POM2's own 13-sector page (DiskIIBootRom13.h) is served.
-    /// The 341-0010 is kept (and in the session identity) but never run: the
+    /// The 341-0010 is kept (and in the session identity) but not run: the
     /// 16-sector P6, or POM2's own sequencer, reads 5-and-3 nibbles
-    /// (refreshMediaDerivedState).
+    /// (refreshMediaDerivedState, which also says how its dump is scrambled).
     bool loadBootRom13(const std::string& path);
     bool loadLssRom13(const std::string& path);
 
@@ -708,6 +708,7 @@ private:
     /// The phase lines per drive as a blob alone gives them: the latch on
     /// the selected drive when the controller is enabled, the other idle.
     std::array<uint8_t, 2> drivePhasesFromLatch() const;
+    void refreshEnabledDrivePhases();
     int slot_;
     /// Optional CPU pointer for sub-instruction cycle resolution at MMIO
     /// access points. See `setCpu()` doc above.
@@ -752,8 +753,12 @@ private:
     /// 1 s. Nominal parts; a real card's electrolytic is +/-20 %.
     /// [B] Sather, Understanding the Apple II (1983), p. 9-13 (archive.org
     ///     OCR text): the NE556 delays "drive turn-off until one second after
-    ///     a reference to $C088,X" — the nominal, not the parts. An IWM
-    /// host has the IWM's own timer instead, "about 1 second" (IWM device
+    ///     a reference to $C088,X" — the nominal, not the parts.
+    /// [F] The start: the same 050-0005-01 has an open-collector 74LS05 (B2)
+    ///     charge the 22 uF before the 556 triggers, some ms by calculation,
+    ///     so a few cycles between $C0n9 and $C0n8 might not start the drive.
+    ///     POM2 starts at once. Settled by: a scope on ENABLE after $C0n9.
+    /// An IWM host has the IWM's own timer instead, "about 1 second" (IWM device
     /// specification rev 19, 1982, p. 6): 2^23 ticks of its 7.16 MHz clock,
     /// 1.172 s — MAME `iwm.cpp` `cycles_to_time(8388608)`, and POM2's own
     /// IWMDevice (`kDriveDisableDelayCycles`). It was a round 1.0 s here,
@@ -822,22 +827,24 @@ private:
     // signals are controller state and shared between the two drives —
     // only the selected drive's head physically moves in response.
     std::array<bool, 4> phaseOn{};
-    // What each DRIVE's stepper last received — MAME's per-floppy `m_phases`.
-    // The controller only forwards the magnets to the selected drive while
-    // it is enabled (`if (active) seekPhaseW`), so this is not `phaseOn`: a
-    // phase toggled with the motor off, or while the other drive was
-    // selected, never reached it. The WPT line reads THIS (floppy.cpp:803-806 @ mame0289).
+    // The phase lines each DRIVE acts on: the latch while that drive is
+    // enabled, what it last saw once it is not (MAME's per-floppy `m_phases`).
+    // The write-protect line reads THIS (senseWriteProtect).
     std::array<uint8_t, 2> drivePhases_{};
-    /// An IWM hands the drive it selects the phase lines as they stand —
-    /// MAME `iwm_device::set_floppy` ends in `update_phases()`
-    /// (`iwm.cpp:114`, `applefdintf.cpp:96-100` @ mame0289), when the motor comes on
-    /// from idle and when the drive select moves under a running motor. The
-    /// Disk II controller does not (`wozfdc`), so the card does it only as
-    /// an IWM host. Without it the //c+ ROM's slot-6 block driver, which
-    /// drops all four phases with the other drive selected, read the WP
-    /// sense through magnets that drive had last seen and answered STATUS
-    /// with $2B (STORAGE-014).
-    void iwmSelectsDrive();
+    /// The drive just enabled or selected acts on the phase latch as it
+    /// stands, on a Disk II card and on an IWM alike.
+    /// [B] Apple 050-0005-01 p. 2 (page image): C2's Q0-Q3 (pins 4-7) go
+    ///     straight to cable pins 2, 4, 6, 8, gated by neither MOTOR ON nor the
+    ///     drive select. Apple 050-0007-H, Disk II analog board (page image):
+    ///     they drive the ULN2003 ungated; /ENBL switches the coils' +12 V. So
+    ///     a phase already on pulls the head when the enable comes, as a phase
+    ///     raised then would (seekPhaseW): to its well, not at all if the head
+    ///     is there or two phases away.
+    /// [A] (by report) AppleWin issue #926, logic analyser: the phases change
+    ///     with the drives off.
+    /// [D] MAME agrees for the IWM (iwm.cpp:114, applefdintf.cpp:96-100 @
+    ///     mame0289); its wozfdc forwards a phase only on the phase's access.
+    void driveSeesPhases();
     // Head position in quarter-tracks, per drive: from 0 (track 0) to
     // kQuarterTrackMax = 159 (track 39.75, DiskIICard.cpp), past a .dsk's 35
     // tracks as on the drive. Quarter-tracks are needed for some copy protections;
@@ -910,7 +917,8 @@ private:
     // and eject (refreshMediaDerivedState) from whether DRIVE 1 holds a
     // 13-sector disk and a 13-sector boot page is loaded (POM2's own by
     // default); slotRomRead then serves the 13-sector boot page. p6Rom13 is
-    // never indexed: lssSync keeps the 16-sector table.
+    // not indexed: lssSync keeps the 16-sector table. The bytes are as dumped,
+    // in the P5 socket's pin order (refreshMediaDerivedState).
     std::array<uint8_t, 256> p6Rom13{};
     bool    p6Rom13Loaded = false;
     bool    serving13_    = false;
@@ -1126,7 +1134,7 @@ private:
     /// well of the current 4-bit magnet pattern, capped at ±4 quarter-
     /// tracks per call. Called (via handleSwitchAccess → switchAccess/control)
     /// on every phase soft-switch hit, rising AND falling, while the drive is
-    /// enabled — not with the motor off — and by iwmSelectsDrive.
+    /// enabled — not with the motor off — and by driveSeesPhases.
     void seekPhaseW(int phases);
     /// The last head step, held for a stepper's response time: the opposing
     /// magnet energised, or every magnet released, within
@@ -1150,6 +1158,8 @@ private:
     ///     (Apple, 1984-04-26) p. 7 and Fig. 2 (page images): a one-track step
     ///     holds its first phase 11.5 ms and its last 36.6 ms (25 ms of it
     ///     settling); the shortest pulse of a seek from 0 to 9 is 8.5 ms.
+    /// [B] Apple Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image):
+    ///     track to track 25 ms, across all tracks 600 ms.
     /// [F] The 256, far under those: no source gives the shortest pulse that
     ///     moves a rotor. Settled by: VALIDATION-001.
     static constexpr uint64_t kStepperResponseCycles = 256;   // 0.25 ms
@@ -1213,6 +1223,13 @@ private:
     /// [B] Sather, Understanding the Apple II (1983), p. 9-13 (archive.org
     ///     OCR text): "if phase-1 is left on, the drive will behave as if a
     ///     write protected disk is installed."
+    /// [B] Apple 050-0007-H, Disk II analog board (page image): the write-
+    ///     protect switch returns to phase 1 ("WP RET"), W PROT is pulled up,
+    ///     and it also disables the 74LS125 that passes /WR REQ. One wire for
+    ///     gate and sense: switch open OR phase 1.
+    /// [B] Later drives differ, UniDisk 5.25 (050-5013-C) and DuoDisk
+    ///     (050-5014-D) (page images): phase 1 blocks the write, but the sense
+    ///     line is the optical sensor alone. POM2 models the Disk II.
     ///
     /// Sampled at each splice, as MAME @ f34f0250 does (write_flux tests
     /// writing_disabled() on every call, floppy.cpp:1214). MAME master

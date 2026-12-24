@@ -43,6 +43,7 @@
 
 #include "CardTraceSink.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -216,6 +217,9 @@ public:
     /// Loss and restoration of slot power. Most cards share their reset
     /// path; cards with chips disconnected from RESET distinguish it.
     virtual void onPowerCycle() { onReset(); }
+    /// POM2's F12, after onReset: a key no Apple II has, for a machine ready to
+    /// boot something else. For a card RESET does not reach.
+    virtual void onHardReset() {}
     /// Clear a copy of the IWM mode register. The //c keyboard reset
     /// reaches the IWM directly. On the //c+ the MIG controls IWMRES*
     /// separately from slot reset.
@@ -640,6 +644,9 @@ protected:
     /// Read-only; nullptr when the card is not plugged or its bus has no
     /// Memory behind it. Stable for the Memory's lifetime.
     const uint8_t* busAuxRam() const;
+    /// The keyboard's count of key strobes (Keyboard::strobeCount), which the
+    /// //c wires to its second ACIA. Null when nothing is behind the bus.
+    const std::atomic<uint32_t>* busKeyStrobes() const;
     /// A printer interface's access: bring the host printer's mechanism to
     /// this emulated instant (SlotBus::syncPrinter, MachineTimeDevice.h) —
     /// `newBytes` the bytes the access just spooled, -1 for a status read.

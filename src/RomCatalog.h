@@ -295,7 +295,7 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           { Ssi263NativeVoice::kRomPath }, Ssi263NativeVoice::kImageBytes,
           Ssi263NativeVoice::kImageCrc32,
           "sha256 9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941",
-          "The SSI 263 (Mockingboard C / Sound II, Phasor, Cricket) speaks with "
+          "The SSI 263 (Mockingboard C / Sound II, Phasor, SSI263 card) speaks with "
           "the recorded phonemes, which ignore its pitch, rate, articulation "
           "and filter registers; the chip-model voice is not offered.",
           RomMissingEffect::Degraded },

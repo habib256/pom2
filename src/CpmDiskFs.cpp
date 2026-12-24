@@ -30,7 +30,7 @@ constexpr uint8_t kDeleted = 0xE5;
 constexpr int kRecordsPerExtent = 128;
 constexpr int kRecordsPerBlock  = kBlockBytes / 128;
 constexpr int kBlocksPerExtent  = 16;
-constexpr int kDirBlocks        = 2;   // 64 entries × 32 bytes
+constexpr int kDirBlocks        = 2;   // AL0 = $C0 (CpmDiskFs.h)
 
 // Free: $E5, or 32 zero bytes — a directory sector the formatter never
 // wrote (ALS 3.01C Disks 2 and 3 end in one). CP/M would read such an entry
@@ -53,6 +53,22 @@ bool cpm3Meta(const uint8_t* e)
 {
     return e[0] == 0x20 || e[0] == 0x21 || ((e[0] & 0xF0) == 0x10 && e[15] == 0);
 }
+
+// A user number 0-31, eleven printable name bytes (attribute bits masked) and
+// block numbers inside the disk.
+bool wellFormed(const uint8_t* e)
+{
+    if (e[0] > 31 || e[15] > 0x80) return false;
+    for (int i = 1; i <= 11; ++i) {
+        const uint8_t c = e[i] & 0x7F;
+        if (c < 0x20 || c >= 0x7F) return false;
+    }
+    return std::all_of(e + 16, e + 32, [](uint8_t b) { return b <= kMaxReadBlock; });
+}
+
+// An entry that names a file. In slots 0-47 `open` has checked every one;
+// slots 48-63 can hold anything, since CP/M never reads them.
+bool holdsFile(const uint8_t* e) { return !unused(e) && !cpm3Meta(e) && wellFormed(e); }
 
 int extentNumber(const uint8_t* e) { return (e[12] & 0x1F) + 32 * (e[14] & 0x3F); }
 
@@ -229,7 +245,7 @@ bool CpmDisk::firstRecordNeverWritten() const
 {
     uint8_t blk[kBlockBytes];
     for (const auto& e : dir_) {
-        if (unused(e) || cpm3Meta(e) || extentNumber(e) != 0 || !e[15] || !e[16]) continue;
+        if (!holdsFile(e) || extentNumber(e) != 0 || !e[15] || !e[16]) continue;
         readBlock(e[16], blk);
         if (std::all_of(blk, blk + 128, [](uint8_t b) { return b == kDeleted; }) ||
             std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; })) return true;
@@ -261,26 +277,23 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         return false;
     }
     image_ = std::move(image);
-    // An entry is either free ($E5) or a user number 0-31 followed by eleven
-    // printable name bytes (attribute bits masked) and block numbers inside
-    // the disk. A DOS 3.3 or ProDOS disk fails this on its first entry.
-    // Returns the number of files, or -1 when the directory is not CP/M's.
+    // An entry is either free or well formed; a DOS 3.3 or ProDOS disk fails
+    // this on its first one. Returns the number of files, or -1 when the
+    // directory is not CP/M's. `slots`: all 64 first, since garbage in the
+    // last sixteen usually betrays a wrong sector order; then, when no order
+    // passes with written files, the 48 CP/M reads, where only a directory with files counts.
+    int slots = kDirSlots;
     auto directoryIn = [&](SectorOrder o) {
         order_ = o;
         loadDirectory();
         int files = 0;
-        for (const auto& e : dir_) {
+        for (int i = 0; i < slots; ++i) {
+            const uint8_t* e = dir_[i];
             if (unused(e) || cpm3Meta(e)) continue;
-            bool ok = e[0] <= 31 && e[15] <= 0x80;
-            for (int i = 1; ok && i <= 11; ++i) {
-                const uint8_t c = e[i] & 0x7F;
-                ok = c >= 0x20 && c < 0x7F;
-            }
-            for (int i = 16; ok && i < 32; ++i) ok = e[i] <= kMaxReadBlock;
-            if (!ok) return -1;
+            if (!wellFormed(e)) return -1;
             ++files;
         }
-        return files;
+        return files || slots == kDirSlots ? files : -1;
     };
     const SectorOrder all[] = { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm };
     // The extension names an order; the directory proves one. A CP/M disk
@@ -291,8 +304,9 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
     // hold $E5), and `put` wrote a DOS-order disk named .po in ProDOS order —
     // over the one sector of its only file (bug hunt 2026-12-22). Every order
     // is read now; see `open` in the header for the rule.
-    const int named = directoryIn(order);
+    int named = directoryIn(order);
     if (orderKnown) {
+        if (named < 0) { slots = kDirEntries; named = directoryIn(order); }
         if (named > 0 || (named == 0 && !foreignFileSystem(image_))) return true;
         error = named == 0 ? std::string("no CP/M files, and the disk holds ")
                                  + foreignFileSystem(image_) + ": not a CP/M disk"
@@ -302,10 +316,15 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         return false;
     }
     uint8_t withFiles = 0, written = 0;
-    for (const SectorOrder o : all) {
-        if (directoryIn(o) <= 0) continue;
+    auto tryOrder = [&](SectorOrder o) {
+        if (directoryIn(o) <= 0) return;
         withFiles |= orderBit(o);
         if (!firstRecordNeverWritten()) written |= orderBit(o);
+    };
+    for (const SectorOrder o : all) tryOrder(o);
+    if (!written && named < 0) {
+        slots = kDirEntries;
+        for (const SectorOrder o : all) tryOrder(o);
     }
     const uint8_t fits = written ? written : withFiles;
     if (fits) {
@@ -343,7 +362,7 @@ std::vector<bool> CpmDisk::usedBlocks() const
     std::vector<bool> used(kMaxReadBlock + 1, false);
     for (int b = 0; b < kDirBlocks; ++b) used[size_t(b)] = true;
     for (const auto& e : dir_) {
-        if (unused(e) || cpm3Meta(e)) continue;
+        if (!holdsFile(e)) continue;
         for (int i = 16; i < 32; ++i)
             if (e[i]) used[e[i]] = true;
     }
@@ -357,8 +376,9 @@ int CpmDisk::freeBlocks() const
     return int(std::count(used.begin(), used.begin() + kDataBlocks, false));
 }
 
-std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11) const
+std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11, bool unseen) const
 {
+    const int from = unseen ? kDirEntries : 0, to = unseen ? kDirSlots : kDirEntries;
     std::vector<int> out;
     if (image_.empty() || user < 0 || user > 15) return out;
     // The exact bytes first; else the case-insensitive match, but only when
@@ -370,11 +390,11 @@ std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11) const
             if ((e[1 + k] & 0x7F) != uint8_t(name11[size_t(k)])) return false;
         return true;
     };
-    for (int i = 0; i < kDirEntries; ++i)
-        if (!unused(dir_[i]) && dir_[i][0] == user && exact(dir_[i])) out.push_back(i);
+    for (int i = from; i < to; ++i)
+        if (holdsFile(dir_[i]) && dir_[i][0] == user && exact(dir_[i])) out.push_back(i);
     if (out.empty()) {
-        for (int i = 0; i < kDirEntries; ++i)
-            if (!unused(dir_[i]) && dir_[i][0] == user && sameName(dir_[i], name11))
+        for (int i = from; i < to; ++i)
+            if (holdsFile(dir_[i]) && dir_[i][0] == user && sameName(dir_[i], name11))
                 out.push_back(i);
         for (int i : out)
             for (int k = 1; k <= 11; ++k)
@@ -390,66 +410,121 @@ std::vector<FileInfo> CpmDisk::list() const
 {
     std::vector<FileInfo> files;
     if (image_.empty()) return files;
+    // User and half of the directory, then name.
     std::map<std::pair<int, std::string>, size_t> index;
-    std::map<size_t, int> lastExtent;
-    for (const auto& e : dir_) {
-        if (unused(e) || e[0] > 15) continue;   // free, label, system pseudo-file
+    std::map<size_t, int> firstExtent, lastExtent;
+    // The blocks of the files CP/M sees: a stranded file that names one of
+    // them has been written over.
+    std::vector<bool> seen(kMaxReadBlock + 1, false);
+    for (int s = 0; s < kDirEntries; ++s)
+        if (holdsFile(dir_[s]))
+            for (int i = 16; i < 32; ++i) seen[dir_[s][i]] = true;
+    seen[0] = false;                            // 0 is "no block"
+    for (int slot = 0; slot < kDirSlots; ++slot) {
+        const uint8_t* e = dir_[slot];
+        if (!holdsFile(e) || e[0] > 15) continue;   // free, label, system pseudo-file
         const std::string name = displayName(e);
-        const auto key = std::make_pair(int(e[0]), name);
+        const auto key = std::make_pair(int(e[0]) + (slot >= kDirEntries ? 32 : 0), name);
         auto it = index.find(key);
         if (it == index.end()) {
             it = index.emplace(key, files.size()).first;
             FileInfo f;
             f.user = e[0];
             f.name = name;
+            f.stranded = slot >= kDirEntries;
             files.push_back(f);
+            firstExtent[it->second] = extentNumber(e);
             lastExtent[it->second] = -1;
         }
         FileInfo& f = files[it->second];
-        // [B] Digital Research CP/M 2.2, File Control Block: t1' marks
-        // read-only, t2' marks SYS. Each is bit 7 of its file-type byte.
+        if (f.stranded)
+            for (int i = 16; i < 32; ++i) f.overwritten |= seen[e[i]];
+        // t1' read-only, t2' SYS: bit 7 of the type bytes ([B], anyReadOnly).
         f.readOnly |= (e[9] & 0x80) != 0;
         f.system |= (e[10] & 0x80) != 0;
         for (int i = 16; i < 32; ++i) if (e[i]) ++f.blocks;
         const int x = extentNumber(e);
+        firstExtent[it->second] = std::min(firstExtent[it->second], x);
         if (x > lastExtent[it->second]) {
             lastExtent[it->second] = x;
             f.bytes = uint32_t(x * kRecordsPerExtent + e[15]) * 128u;
         }
     }
+    for (size_t i = 0; i < files.size(); ++i)
+        if (files[i].stranded) {
+            files[i].firstByte = uint32_t(firstExtent[i] * kRecordsPerExtent) * 128u;
+            files[i].bytes -= files[i].firstByte;
+        }
     return files;
 }
 
-bool CpmDisk::readFile(int user, const std::string& name,
-                       std::vector<uint8_t>& out, std::string& error) const
+std::string CpmDisk::strandedNote() const
+{
+    std::string names;
+    bool part = false;
+    for (const auto& f : list()) {
+        if (!f.stranded) continue;
+        names += (names.empty() ? "" : ", ") + std::to_string(f.user) + ":" + f.name;
+        if (f.firstByte) names += " (a part, from byte " + std::to_string(f.firstByte) + ")";
+        if (f.overwritten) names += " (partly overwritten)";
+        part |= f.firstByte != 0;
+    }
+    if (names.empty()) return {};
+    return "CP/M reads 48 directory entries and does not see these files, whose entries come "
+           "after: " + names + ". It may write over them. Save each with pom2_cpm -u USER IMAGE "
+           "get --unseen NAME HOSTFILE (or from the N-unseen folder in Disk Commander), delete it with "
+           "pom2_cpm -u USER IMAGE rm --unseen NAME, then put it back under a name no other file has: a file "
+           "CP/M sees under the same name is another file, and put would replace it"
+         + (part ? ". A part may be the end of the file CP/M sees under that name: take both "
+                   "with --binary and join them if they belong together" : "");
+}
+
+std::string CpmDisk::noSuchFile(int user, const std::string& name, bool unseen) const
+{
+    std::string n11;
+    const bool other = toDirName(name, n11) && !entriesOf(user, n11, !unseen).empty();
+    return name + ": no such file in user " + std::to_string(user)
+         + (unseen ? " past the directory entries CP/M reads"
+            : other ? " (there is one CP/M does not see: pom2_cpm --unseen)" : "");
+}
+
+std::vector<int> CpmDisk::locate(int user, const std::string& name, bool unseen,
+                                 std::string& error) const
 {
     // The name exactly as `list()` gives it first: the request below is
     // upper-cased, and a directory can hold format.COM beside FORMAT.COM, or
     // a name with a character the CCP would not take.
+    const int from = unseen ? kDirEntries : 0, to = unseen ? kDirSlots : kDirEntries;
     std::vector<int> entries;
     if (!image_.empty() && user >= 0 && user <= 15)
-        for (int i = 0; i < kDirEntries; ++i)
-            if (!unused(dir_[i]) && dir_[i][0] == user && displayName(dir_[i]) == name)
+        for (int i = from; i < to; ++i)
+            if (holdsFile(dir_[i]) && dir_[i][0] == user && displayName(dir_[i]) == name)
                 entries.push_back(i);
     std::sort(entries.begin(), entries.end(), [this](int a, int b) {
         return extentNumber(dir_[a]) < extentNumber(dir_[b]);
     });
     if (entries.empty()) {
         std::string n11;
-        if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
-        entries = entriesOf(user, n11);
+        if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return {}; }
+        entries = entriesOf(user, n11, unseen);
+        if (entries.empty()) error = noSuchFile(user, name, unseen);
     }
-    if (entries.empty()) {
-        error = name + ": no such file in user " + std::to_string(user);
-        return false;
-    }
+    return entries;
+}
+
+bool CpmDisk::readFile(int user, const std::string& name, std::vector<uint8_t>& out,
+                       std::string& error, bool unseen) const
+{
+    const auto entries = locate(user, name, unseen, error);
+    if (entries.empty()) return false;
     const uint8_t* last = dir_[entries.back()];
-    const size_t records = size_t(extentNumber(last)) * kRecordsPerExtent + last[15];
+    const int first = unseen ? extentNumber(dir_[entries.front()]) : 0;
+    const size_t records = size_t(extentNumber(last) - first) * kRecordsPerExtent + last[15];
     out.assign(records * 128, 0x1A);
     uint8_t blk[kBlockBytes];
     for (int idx : entries) {
         const uint8_t* e = dir_[idx];
-        const size_t base = size_t(extentNumber(e)) * kRecordsPerExtent * 128;
+        const size_t base = size_t(extentNumber(e) - first) * kRecordsPerExtent * 128;
         for (int j = 0; j < kBlocksPerExtent; ++j) {
             if (!e[16 + j]) continue;          // a hole reads as ^Z
             const size_t at = base + size_t(j) * kBlockBytes;
@@ -462,12 +537,13 @@ bool CpmDisk::readFile(int user, const std::string& name,
 }
 
 namespace {
-// [B] Digital Research, CP/M 2.2 Interface Guide § 6 (file control block):
-// t1' — the high bit of the first type byte, directory byte 9 — set means
-// Read/Only, and the BDOS answers ERA and a write with "File R/O" (MED-3,
-// bug hunt 2026-11-01 round 2: the tool removed and replaced such files,
-// which `list()` already reported as R/O). The DOS 3.3 sibling refuses its
-// locked files the same way.
+// [B] Digital Research, CP/M 2.0 Interface Guide (1979) p. 6, the FCB (page
+//     image): "t1' = 1 => Read/Only file, t2' = 1 => SYS file, no DIR list";
+//     t1' is the high bit of the first type byte, directory byte 9.
+// [B] CP/M Operating System Manual (July 1982), STAT (PDF p. 21, text layer):
+//     "When a file is marked R/O, subsequent attempts to erase or write into
+//     the file result in ... Bdos Err on d: File R/O".
+// The DOS 3.3 sibling refuses its locked files the same way.
 bool anyReadOnly(const std::vector<int>& entries, const uint8_t (*dir)[32])
 {
     for (int idx : entries)
@@ -481,17 +557,20 @@ std::string readOnlyError(const std::string& name)
 }
 }  // namespace
 
-bool CpmDisk::removeFile(int user, const std::string& name, std::string& error)
+bool CpmDisk::removeFile(int user, const std::string& name, std::string& error, bool unseen)
 {
     if (ambiguousOrders_) { error = ambiguityNote(); return false; }
-    std::string n11;
-    if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
-    const auto entries = entriesOf(user, n11);
-    if (entries.empty()) {
-        error = name + ": no such file in user " + std::to_string(user);
-        return false;
+    std::vector<int> entries;
+    if (unseen) {
+        entries = locate(user, name, true, error);
+        if (entries.empty()) return false;
+    } else {
+        std::string n11;
+        if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
+        entries = entriesOf(user, n11);
+        if (entries.empty()) { error = noSuchFile(user, name, false); return false; }
     }
-    if (anyReadOnly(entries, dir_)) { error = readOnlyError(name); return false; }
+    if (!unseen && anyReadOnly(entries, dir_)) { error = readOnlyError(name); return false; }
     for (int idx : entries) dir_[idx][0] = kDeleted;
     storeDirectory();
     return true;
@@ -509,7 +588,7 @@ bool CpmDisk::writeFile(int user, const std::string& name,
     if (anyReadOnly(existing, dir_)) { error = readOnlyError(name); return false; }
 
     // Work on copies so a disk-full or directory-full refusal changes nothing.
-    uint8_t dir[kDirEntries][32];
+    uint8_t dir[kDirSlots][32];
     std::memcpy(dir, dir_, sizeof dir);
     uint8_t systemBit = 0;
     for (int idx : existing) {
@@ -520,7 +599,7 @@ bool CpmDisk::writeFile(int user, const std::string& name,
     std::vector<bool> used(kMaxReadBlock + 1, false);
     for (int b = 0; b < kDirBlocks; ++b) used[size_t(b)] = true;
     for (const auto& e : dir)
-        if (!unused(e) && !cpm3Meta(e))
+        if (holdsFile(e))
             for (int i = 16; i < 32; ++i) if (e[i]) used[e[i]] = true;
 
     const size_t records = (data.size() + 127) / 128;
@@ -534,10 +613,10 @@ bool CpmDisk::writeFile(int user, const std::string& name,
               + std::to_string(freeList.size()) + " KB free";
         return false;
     }
-    std::vector<int> slots;
+    std::vector<int> slots;   // only those CP/M reads
     for (int i = 0; i < kDirEntries; ++i) if (unused(dir[i])) slots.push_back(i);
     if (slots.size() < extents) {
-        error = "directory full (64 entries)";
+        error = "directory full (" + std::to_string(kDirEntries) + " entries)";
         return false;
     }
 

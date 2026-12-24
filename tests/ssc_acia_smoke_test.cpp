@@ -47,6 +47,7 @@
 //   * Programmed reset (write to $C0n9) preserves parity bits 5-7 in
 //     cmdReg — MAME `mos6551.cpp:264-270`.
 
+#include "Keyboard.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SuperSerialCard.h"
@@ -1280,6 +1281,13 @@ void testSscDecodesA2AndA3()
 
     assert(ssc.deviceSelectRead(0x1) != 0xFF && "SSC: $C0n1 reads DSW1");
 
+    // DEVSEL alone turns the LS245 on, onto a pulled-up bus ([B] schematic
+    // 050-0045-A, page image): $FF, whatever the floating bus holds.
+    SlotBus bus;
+    bus.setFloatingBusSource([] { return uint8_t{0xA0}; });
+    bus.plug(2, std::make_unique<SuperSerialCard>(2));
+    for (uint16_t a = 0xC0AC; a <= 0xC0AF; ++a) assert(bus.deviceSelectRead(a) == 0xFF);
+
     SuperSerialCard port(1);
     port.setBuiltInPort(true);
     port.setCable(SuperSerialCard::Cable::NullModem);
@@ -1403,8 +1411,98 @@ void testRestoreDrivesIrqLineAtOnce()
     std::printf("  ok: a restore drives the IRQ line at once\n");
 }
 
+// The //c's keyboard interrupt, on its port 2 (SuperSerialCard::keyStrobe).
+void testIIcKeyStrobe()
+{
+    constexpr uint8_t DSR = 0x40, IRQ = 0x80, IDLE = 0x10;
+    pom2::Keyboard kb;
+    SlotBus  bus;
+    bus.setKeyStrobeRef(&kb.strobeCount());
+    auto owned = std::make_unique<SuperSerialCard>(2);
+    SuperSerialCard& port = *owned;
+    port.setBuiltInPort(true);
+    port.setIrqDipEnabled(true);
+    bus.plug(2, std::move(owned));
+
+    // DTR off: nothing at all, a polling program never sees a key.
+    kb.queueKey('A');
+    port.advanceCycles(1);
+    assert(!port.slotIrqAsserted() && port.deviceSelectRead(kStatusAddr) == IDLE);
+    kb.clearStrobe();
+
+    // DTR on, IRD set as Apple's recipe has it: the key interrupts and the
+    // status names DSR; the read ends the strobe, a change that interrupts
+    // once more and shows the idle level.
+    port.deviceSelectWrite(kCommandAddr, 0x0F);
+    port.advanceCycles(1);
+    assert(!port.slotIrqAsserted() && "a key from before DTR is not replayed");
+    kb.queueKey('B');
+    port.advanceCycles(1);
+    assert(port.slotIrqAsserted());
+    std::vector<uint8_t> held;
+    port.appendSnapshotState(held);
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | DSR | IDLE));
+    assert(port.slotIrqAsserted() && "the end of the strobe is a change too");
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | IDLE));
+    assert(!port.slotIrqAsserted());
+    assert(port.deviceSelectRead(kStatusAddr) == IDLE);
+
+    // The held strobe survives a snapshot; a reset and DTR off drop it.
+    port.loadSnapshotState(held.data(), held.size());
+    assert(port.slotIrqAsserted());
+    port.deviceSelectWrite(kCommandAddr, 0x0E);
+    assert((port.deviceSelectRead(kStatusAddr) & DSR) == 0);
+
+    // Auto-repeat gives none.
+    port.deviceSelectWrite(kCommandAddr, 0x0F);
+    (void)port.deviceSelectRead(kStatusAddr);
+    (void)port.deviceSelectRead(kStatusAddr);
+    kb.clearStrobe();
+    kb.setKeyHeld(65, true);
+    kb.queueKey('C');
+    port.advanceCycles(1);
+    (void)port.deviceSelectRead(kStatusAddr);
+    (void)port.deviceSelectRead(kStatusAddr);
+    kb.clearStrobe();
+    kb.stampRepeat(0, 17030, 1);
+    kb.serviceRepeat(17 * 17030);
+    assert((kb.latchMirror() & 0x80) != 0 && "setup: the held key repeated");
+    port.advanceCycles(1);
+    assert(!port.slotIrqAsserted() && port.deviceSelectRead(kStatusAddr) == IDLE);
+
+    // Port 1 and a slot card never hear the keyboard.
+    for (const bool builtIn : {true, false}) {
+        SuperSerialCard other(builtIn ? 1 : 2);
+        other.setBuiltInPort(builtIn);
+        other.deviceSelectWrite(kCommandAddr, 0x0F);
+        const uint8_t s = other.deviceSelectRead(kStatusAddr);
+        other.keyStrobe();
+        assert(other.deviceSelectRead(kStatusAddr) == s);
+    }
+    std::printf("  ok: //c port 2 interrupts on a key press, twice, with DTR on\n");
+}
+
+// The connector's DTR is the 6551's on a card, its RTS* on a //c port.
+void testConnectorDtrDrops()
+{
+    for (const bool builtIn : {false, true}) {
+        SuperSerialCard ssc(2);
+        ssc.setBuiltInPort(builtIn);
+        ssc.deviceSelectWrite(kCommandAddr, 0x09);
+        const uint32_t start = ssc.dtrDrops();
+        ssc.deviceSelectWrite(kCommandAddr, 0x08);          // DTR* high
+        assert(ssc.dtrDrops() - start == (builtIn ? 0u : 1u));
+        ssc.deviceSelectWrite(kCommandAddr, 0x09);
+        ssc.deviceSelectWrite(kCommandAddr, 0x01);          // RTS* high
+        assert(ssc.dtrDrops() - start == 1u);
+    }
+    std::printf("  ok: a //c port hangs up on RTS*, a card on DTR*\n");
+}
+
 int main()
 {
+    testIIcKeyStrobe();
+    testConnectorDtrDrops();
     testDtrAndCommandDecode();
     testEmptyTransmitRegisterKeepsInterrupting();
     testSscDecodesA2AndA3();

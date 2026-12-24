@@ -1,4 +1,4 @@
-// POM2 — GPL-3.0-or-later. Hardware map: [D] MAME a2mockingboard.cpp:453-472,582-601 @ mame0289.
+// POM2 — GPL-3.0-or-later. The 1984 stereo ECHO+; hardware map and sources in the header.
 #include "EchoPlusTMS5220Card.h"
 #include "M6502.h"
 #include "ByteIO.h"
@@ -69,9 +69,13 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     if (powerCycle) {
         speech_.reset();
         pcm_.clear(); speechPhase_ = samplePhase_ = 0; clearSampleInProgress();
-        lastSpeech_ = -1; lastWrite_ = 0;
+        lastSpeech_ = -1; lastWrite_ = 0; heldValid_ = false; held_ = 0;
+        speechFilter_.reset();
         for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }
     }
+    // [A] schematic: /RES presets U10A (the /RS toggle) and pulls both AYs'
+    // /RESET low through D1; U10B (the held write) is not on /RES.
+    rsHigh_ = true;
     via_.reset(powerCycle);
     for (int i = 0; i < 2; ++i) { ay_[i].reset(); synth_[i] = {}; }
     if (powerCycle) viaPhase_ = 0;   // a warm reset keeps the clock's phase
@@ -175,9 +179,10 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // completed by an external R (120-200 kOhm + 10 pF for 8 kHz), 640 kHz
     // nominal, 576-704 kHz allowed (recommended conditions), trimmed by
     // reading ROMCLK = 160 kHz; the manual shows no crystal option. So the
-    // 8 kHz is trimmed, not crystal-exact. [F] The Echo+ board's own R (a
-    // trimmer?) and the frequency it was set to: settled by its schematic or
-    // a counter on ROMCLK of a real card.
+    // 8 kHz is trimmed, not crystal-exact. [A] The 1984 board's own R, by its
+    // schematic and photo: R19 390k in parallel with the trimmer RV3 500k
+    // ("FREQ"), to -5 V. [F] The frequency it was set to: settled by a
+    // counter on ROMCLK of an untouched card.
     // So its 8 kHz steps count the MACHINE clock — an accelerator's, never
     // the speed menu's pacing (2026-11-30: under x2 the chip ran at half the
     // guest's time, and a session saved at one pacing was another timeline at
@@ -204,26 +209,29 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // depend on the machine's cycles alone; the host pass below only reads
     // where they fell.
     steps_.clear();
+    const auto stepSpeech = [&](double offset) {
+        const int16_t before = lastSpeech_;
+        speech_.process(&lastSpeech_, 1);
+        if (lastSpeech_ != before) steps_.push_back({offset, before});
+        if (heldValid_ && speech_.ready()) { heldValid_ = false; speech_.write(held_); held_ = 0; }
+    };
     double left = double(cycles), at = 0;
     while (left > 0) {
         const double toStep = (1 - speechPhase_) * speechHz / 8000;
         if (toStep > left) { speechPhase_ += left * 8000 / speechHz; break; }
         at += toStep; left -= toStep;
         speechPhase_ = 0;
-        const int16_t before = lastSpeech_;
-        speech_.process(&lastSpeech_, 1);
-        if (lastSpeech_ != before) steps_.push_back({at, before});
+        stepSpeech(at);
     }
     if (speechPhase_ >= 1 - 1e-10) {      // landed a hair short of a step
         speechPhase_ = 0;
-        const int16_t before = lastSpeech_;
-        speech_.process(&lastSpeech_, 1);
-        if (lastSpeech_ != before) steps_.push_back({double(cycles), before});
+        stepSpeech(double(cycles));
     }
     // HOST samples second — output only, at the paced clock (HostPacing.h):
     // the speech level in force at each instant is the value before the next
     // recorded step, or the current one past the last. Nothing here reaches
     // the chip or the record.
+    speechFilter_.setRate(double(rate_) / pacing);   // the pacing shifts the corner too
     std::size_t k = 0;
     double t = 0;
     left = double(cycles);
@@ -267,26 +275,50 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
             float speech = level == -1 ? 0 : float(level) / 32768;
             if (squeeze && speechWeight_ > 0) speech = float(speechAcc_ / speechWeight_ / 32768);
             clearSampleInProgress();
+            speech = float(speechFilter_.process(speech));
             // The PSG side only: the TMS5220's own output is already bipolar.
             const float acLeft  = psgDc_[0].process(psgLeft / 6);
             const float acRight = psgDc_[1].process(psgRight / 6);
-            pcm_.push_back({std::clamp(speech * 0.7f + acLeft, -1.0f, 1.0f),
-                            std::clamp(speech * 0.7f + acRight, -1.0f, 1.0f)});
+            // [A] schematic: each AY reaches its own side through 68k and the
+            // other through 200k (R7/R8, R13/R14) into the same 13k feedback;
+            // the speech reaches both alike (R16, R17, 43k).
+            constexpr float kCross = 68.0f / 200.0f;
+            // [F] The speech level against the AYs' (0.7, and /6 above): tuned.
+            // The board's resistors and nominal chip levels ([B] TI manual
+            // § 8.3, GI 1982 p. 5-19) suggest about half as much speech.
+            // Settled by: a line recording of a card playing both.
+            pcm_.push_back({std::clamp(speech * 0.7f + acLeft + kCross * acRight, -1.0f, 1.0f),
+                            std::clamp(speech * 0.7f + acRight + kCross * acLeft, -1.0f, 1.0f)});
             if (pcm_.size() > kMaxQueue) pcm_.pop_front();
         }
     }
 }
-uint8_t EchoPlusTMS5220Card::deviceSelectRead(uint8_t offset) {
-    // [D] MAME a2mockingboard.cpp:587 @ mame0289: 0x1f | status. [B] TMS5220
-    // manual § 5.4 p. 5: three status bits (TS/BL/BE). [F] What the Echo+
-    // drives on D4-D0. Settled by: the card's schematic or a read of $C0n0
-    // on a real Echo+.
+uint8_t EchoPlusTMS5220Card::deviceSelectRead(uint8_t) {
+    // [A] schematic: A0-A3 go to the 6522 alone, so all of $C0n0-$C0nF is this
+    // port, and U10A (74C74) inverts /RS as each read ends. A read made with
+    // /RS high finds the undriven bus; the next one finds the chip.
+    // [C] Street's own code reads twice and keeps the second (Sound Program
+    // disk, SOUND2 $5BD5-$5BE7). [D] MAME a2echoii.cpp @ mame0289, the same
+    // latch on the Echo II.
+    // [C] D4-D0 read 1: SOUND2 $5B49-$5B4E takes the second read of an idle
+    // card, AND #$9F / CMP #$1F. [B] TI manual § 5.4 p. 5: three status bits
+    // (TS/BL/BE). [F] $FF for the first read: a 4.7k pack is fitted on that bus
+    // on one photographed board and absent on another; settled by a read.
     std::lock_guard<std::mutex> lock(mtx_); sync();
-    return offset == 0 ? uint8_t(0x1F | speech_.status()) : 0;
+    const bool chip = !rsHigh_;
+    rsHigh_ = !rsHigh_;
+    return chip ? uint8_t(0x1F | speech_.status()) : uint8_t(0xFF);
 }
-void EchoPlusTMS5220Card::deviceSelectWrite(uint8_t offset, uint8_t value) {
+void EchoPlusTMS5220Card::deviceSelectWrite(uint8_t, uint8_t value) {
+    // [A] schematic: the byte sits in U9 (74xx373) and U10B holds /WS low until
+    // /READY, so a byte written to a full FIFO goes in when room appears; a
+    // second one written meanwhile replaces it. The 6502 is never stalled (RDY
+    // is not connected). [F] Reads made while a byte is held (/RS and /WS both
+    // low, U9 on the chip's bus) answer as usual here: settled by a card.
     std::lock_guard<std::mutex> lock(mtx_); sync();
-    if (!offset) { lastWrite_ = value; speech_.write(value); }
+    lastWrite_ = value;
+    if (speech_.ready()) speech_.write(value);
+    else { held_ = value; heldValid_ = true; }
 }
 uint8_t EchoPlusTMS5220Card::slotRomRead(uint8_t offset) {
     std::lock_guard<std::mutex> lock(mtx_); sync();
@@ -327,9 +359,20 @@ void EchoPlusTMS5220Card::applyPsgControl() {
     // return a stale register (bug hunt 2026-11-01). Both selected: the
     // last one wins, as in MAME (its "fight for the latch" TODO,
     // a2mockingboard.cpp:462 @ mame0289).
+    // PB4 selects ay_[0] (left), PB3 ay_[1] (right), ACTIVE LOW. [B] GI 1982
+    // Data Catalog p. 5-19 (page image), AY-3-8913 pin 24: "This input signal
+    // goes low to enable the PSG", internal pull-down; [A] schematic: PB3 and
+    // PB4 go straight to the two pins 24. [D] MAME a2mockingboard.cpp @ mame0289
+    // selects on high: AMONT FAUX. [C] Street's demo (ECHO+ disk 1,
+    // SOUND.DEMO1) drives PB4 low for its "LEFT SPEAKER", as the Phasor's
+    // Echo+ mode has it; the schematic draws that chip on the other channel.
+    // [F] Which speaker: settled by that demo on a card. [F] An undriven
+    // PB3/PB4 is taken as pulled down by the AY, which plays Mockingboard code
+    // with DDRB = $07: settled by such a program on a card.
+    const uint8_t high = uint8_t(via_.portBOut & via_.ddrB);
     uint8_t bus = 0xFF;
     for (int i = 0; i < 2; ++i) {
-        if ((pb & 4) && !(pb & (8 << i))) continue;
+        if ((pb & 4) && (high & (0x10 >> i))) continue;
         const auto result = ay_[i].applyControl(pa, pb);
         if (result == pom2::Ay3_8910::ResetOnly) synth_[i] = {};
         if (result == pom2::Ay3_8910::Wrote && ay_[i].latchedAddr == 13) synth_[i].envRetrigger = true;

@@ -27,6 +27,10 @@
 // c000_w: `if ((offset & 0xf0) == 0x10) m_strobe = 0;`); READS of
 // $C011-$C01F are status-only and must NOT clear it.
 //
+// [B] for both: Sather, Understanding the Apple II p. 7-4 (OCR), the strobe
+// is reset "by any access to $C01X"; Understanding the Apple IIe p. 2-16
+// (page image), "a read access to $C010 or a write access to $C01X".
+//
 // Sentinel regression: iieReadStatus used in-band 0xFE for "not a status
 // register". But 0x80 | transchar($7E '~') == 0xFE is a legitimate ON
 // reading — the collision sent RDRAMRD-class polls to the floating bus,

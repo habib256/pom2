@@ -52,8 +52,12 @@
 //    instruction is undone and re-run on the next step, the bytes it had
 //    already taken replayed so none is consumed twice. The first OUT ends
 //    boot mode and is not itself delivered.
-//  - **Clock**: the card's own 6 MHz crystal, timed in T-states against the
-//    elapsed CPU cycles (the live CPU clock, so an accelerator on the 6502
+//  - **Clock**: 6 MHz. [B] Microsoft SoftCard II manual p. 212 (text layer):
+//    a Z80B "three times as fast" as the earlier SoftCards' (2.041 MHz), "not
+//    synchronized or phase-locked to the Apple". sbabcoc's
+//    HARDWARE-REFERENCE.md @ f318c687 reads a 12.000 MHz oscillator (Y1) on
+//    the board; [F] its divide-by-two is inferred. Timed in T-states against
+//    the elapsed CPU cycles (the live CPU clock, so an accelerator on the 6502
 //    does not speed the Z80 up). A held Z80 keeps losing its time.
 
 #ifndef POM2_SOFTCARD_II_CARD_H

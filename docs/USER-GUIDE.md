@@ -158,7 +158,7 @@ still describe the 6502.
 
 Select **Echo+ (TMS5220 + 2xAY)** in a free slot for the real Street
 Electronics speech/music card. Its TMS5220C speech is distinct from the
-Cricket/SSI263 card; both music chips and speech appear in the mixer.
+**SSI263 speech card**; both music chips and speech appear in the mixer.
 
 Native IWM drives can now write GCR WOZ/MOOF captures while retaining flux
 timing and unrelated tracks/metadata. Header and file write protection still
@@ -914,7 +914,9 @@ file ending in `.SYSTEM` is a startup candidate. Sorting a column only
 changes the display. Patching blocks, copying boot blocks and reclaiming
 unclaimed blocks all produce separate `.po` files. Recovery exports possible
 deleted files with free block chains. Previously reused blocks may contain
-unrelated data. **Rescue files** extracts readable entries to the opposite
+unrelated data. A file marked *doubtful* can be read in two ways (ProDOS 1.3
+and later rearrange a deleted file's index) or shares blocks with another
+deleted file: export it and check it. **Rescue files** extracts readable entries to the opposite
 host folder and records skipped files in `RESCUE.LOG`.
 
 The viewer supports text, BASIC and assembler sources, AppleWorks and other
@@ -1417,7 +1419,7 @@ these machines so versatile.
 |---|---|
 | **Video** | Text, lo-res, hi-res, double hi-res and 80 columns; composite NTSC, AppleWin NTSC, monochrome, Video-7, Le Chat Mauve RGB, Videx Videoterm on a ][ or ][+, Videx UltraTerm, E-Z Color (TMS9918A) and VidHD Super Hi-Res on a //e |
 | **Memory** | Language Card, IIe auxiliary memory, RamWorks III up to 8 MB, Saturn 128K and Slinky 1 MB expansion |
-| **Sound** | Speaker, cassette, Mockingboard A/C, //c Mockingboard 4c (one 6522), Sound II with SSI263 speech, the MEGA Audio's Mockingboard (FPGA 6522, interrupt one cycle late), Phasor with dual SSI263AP, Cricket / Echo, Echo+ TMS5220C, the A.L.F. Apple Music II (`alf`, three SN76489: left, right and middle), S.A.M. DAC, the MEGA Audio's four-DAC S.A.M. (`megaaudio_sam`) and Ediciel Porte Parole (MEA8000, French speech, slot 4); stereo mixing and mono output |
+| **Sound** | Speaker, cassette, Mockingboard A/C, //c Mockingboard 4c (one 6522), Sound II with SSI263 speech, the MEGA Audio's Mockingboard (FPGA 6522, interrupt one cycle late), Phasor with dual SSI263AP, an SSI263 speech card, Echo+ TMS5220C, the A.L.F. Apple Music II (`alf`, three SN76489: left, right and middle), S.A.M. DAC, the MEGA Audio's four-DAC S.A.M. (`megaaudio_sam`) and Ediciel Porte Parole (MEA8000, French speech, slot 4); stereo mixing and mono output |
 | **Storage** | Disk II, Sony 3½-inch mechanisms, SmartPort, Liron, ProDOS HDV, CFFA 2.0, CFFA3000 SmartPort HLE, SuperDrive, DAN ][, Apple II SCSI Card Rev C (two disks; needs its ROM, `roms/341-0437-a.bin`) and Floppy Emu |
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
@@ -1477,7 +1479,7 @@ For card keys, firmware details and implementation notes, see
   on Apple Silicon, macOS 15+ on Intel, or Ubuntu 22.04 compatible libraries
   on Linux x64. See `POM2 --help` for connection options.
   Desktop startup enables POM2's built-in `N:` network service by default.
-  It serves plain HTTP; TLS/HTTPS, SSH, JSON parsing and the full FujiNet
+  It serves plain HTTP pages, one at a time; raw TCP, TLS/HTTPS, SSH, JSON parsing and the full FujiNet
   network protocol set require the external peer's implementation. For that
   mode, disable the local service with `fujinet_builtin_network_slot<N>=false`
   in `state.cfg`, where `<N>` is the FujiNet slot number (for example
@@ -1614,7 +1616,8 @@ HDV panel. It appears to ProDOS as `/HOST/`. Host modification times and
 read-only permissions are reflected in the volume; ProDOS file type and aux
 type come from extensions or portable `NAME#TTAAAA` names (`TT` is the file
 type and `AAAA` the auxiliary type, both hexadecimal). For example,
-`PIC#062000` is a BIN file loaded at `$2000`. A name tag is used on export
+`PIC#062000` is a BIN file loaded at `$2000`. The names `nulib2 -ee` writes,
+such as `PIC#062000.bin`, are read the same way. A name tag is used on export
 whenever an extension alone would lose either value; it survives copying the
 folder between macOS, Linux and Windows. Enable **Convert host-folder
 TXT line endings on next mount** to exchange ProDOS TXT (`$04`) files as CR
@@ -1953,7 +1956,11 @@ Use `pom2_disk inspect IMAGE`, `pom2_disk compare BEFORE AFTER` and
 from a script. For a 5¼-inch nibble image, `inspect` reads the same tracks
 from a raw `.nib` or `.nb2` file and from a `.2mg` or `.2img` container.
 Pass the path printed by `inspect` to `extract`, including any filesystem
-prefix or CP/M user number. Compare prints `+`, `-` and `~` for added, removed
+prefix or CP/M user number. CP/M reads 48 directory entries: a file found past
+them is under `0-unseen/` (user 0), apart from any file CP/M sees under the same
+name, and `pom2_cpm IMAGE get --unseen NAME HOSTFILE` and `rm --unseen NAME`
+reach it without touching that one. Of a file split between the two, `get`
+gives what CP/M sees and `get --unseen` the rest. Compare prints `+`, `-` and `~` for added, removed
 and changed paths. Exit status 0 means the comparison completed,
 including when differences were found. Use
 `pom2_disk import-trackstar IN.app OUT.woz` to save a Trackstar conversion.

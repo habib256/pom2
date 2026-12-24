@@ -133,8 +133,8 @@ int main()
     // (`charRomBankOffset`). It was in neither the snapshot trailer nor
     // `resetSoftSwitches`, so a restore or a rewind of a French Touch "Block
     // ASCII" screen came back in the other font, and a reset left the wrong
-    // one selected. The 74LS259 annunciator latch has its /CLR on the reset
-    // line — MAME `apple2e.cpp` machine_reset zeroes m_an0..m_an3.
+    // one selected. A //e's annunciators are IOU switches, OFF after RESET'
+    // ([B] Sather UtA IIe Table 7.1 p. 7-5, page image).
     {
         // A synthetic 8 KB two-set char ROM: bank 0 all $11, bank 1 all $22.
         // Content is irrelevant here — only which HALF is selected is.
@@ -160,7 +160,7 @@ int main()
         std::vector<uint8_t> blob;
         src.appendSnapshotState(blob);
 
-        // Standalone: the 74LS259's /CLR rides the reset line, so a reset
+        // Standalone: a full reset
         // drops AN2 whether or not the snapshot ever carried it.
         src.resetSoftSwitches();
         CHECK(src.charRomBankOffset() == 0,

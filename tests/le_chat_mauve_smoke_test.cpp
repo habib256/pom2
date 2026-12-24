@@ -726,15 +726,16 @@ int main()
         assert(raw->dhgrMode() == DM::BW560);
         raw->overrideMode(LeChatMauveCard::RenderMode::COL140);
         // HR2 + HR3 (Purplesoft's `& GR 10`): BW560 — aux bit 0 is dot 0
-        // (lit), aux bit 2 is dot 2 (dark). HR3 alone (the scan's reading of
-        // that row) is kept on BW560 too.
+        // (lit), aux bit 2 is dot 2 (dark). HR3 alone is black: not in table
+        // IX-1, and the Eve PLA drives no colour there ([B] fuse map, roles
+        // inferred; chatmauve_dot_rules § 5).
         raw->setEveSwitch(Sw::HR2, true); raw->setEveSwitch(Sw::HR3, true);
         assert(raw->dhgrMode() == DM::BW560);
         display.render(mem);
         assert(display.width() == 560);
         assert(*pixelAt(display, 0, 0) == kWhite && *pixelAt(display, 2, 0) == kBlack);
         raw->setEveSwitch(Sw::HR2, false);
-        assert(raw->dhgrMode() == DM::BW560);
+        assert(raw->dhgrMode() == DM::Blank);
         // HR1 + HR2 + HR3 (`& GR 9`): CP280 — main bits = dots, aux = colours, hi = bg.
         raw->setEveSwitch(Sw::HR1, true); raw->setEveSwitch(Sw::HR2, true);
         assert(raw->dhgrMode() == DM::CP280);

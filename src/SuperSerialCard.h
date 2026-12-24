@@ -20,7 +20,7 @@
 // Apple II/IIe as a serial peer.
 //
 // Soft-switch map (slot N at $C080+N*16; for slot 2 → $C0A0-$C0AF).
-// [B] SSC manual, Table 4-5 (p. 46) and Table A-7 (p. 53):
+// [B] SSC manual (1981), Table 4-5 (p. 47) and Table A-7 (p. 54), page images:
 //
 //   $C0n1         DIPSW1 — SW1-1..6 through a 74LS365 (read)
 //   $C0n2         DIPSW2 — SW2-1..5 through a 74LS365, and bit 0 = the CTS
@@ -32,7 +32,7 @@
 //                   bit 4 TDRE · 3 RDRF · 2 overrun · 1 framing · 0 parity
 //   $C0nA         ACIA command (read/write)
 //   $C0nB         ACIA control (read/write) — baud code 0 is 115,200 here
-//   $C0nC-$C0nF   nothing on an SSC (A2 deselects the 6551); a //c port
+//   $C0nC-$C0nF   $FF on an SSC (A2 deselects the 6551); a //c port
 //                 mirrors the ACIA there
 //
 // This block described another card until 2026-11-05: DIP switches "at
@@ -40,7 +40,7 @@
 // 1", DSR "1 when client connected". None of it was the code any more.
 //
 // ONE DELIBERATE DEPARTURE FROM THE SILICON — the receiver. The 6551
-// "single-buffers data transfers" (manual p. 46): one byte in RDR, and a
+// "single-buffers data transfers" (manual p. 47): one byte in RDR, and a
 // second arriving before the first is read sets OVERRUN and is lost
 // (glossary, p. 115). POM2 queues up to 4 KB on the host side and hands the
 // guest the next byte as soon as it reads the last one; overrun is raised
@@ -175,7 +175,7 @@ public:
     ///                   card has 15 kΩ pull-ups to +12 V on CTS, DCD and
     ///                   DSR ([B] manual p. 48), so an unplugged card looks
     ///                   like a ready device and PR#n prints into the void.
-    ///                   (A //c port: DCD inactive, see below.)
+    ///                   (A //c port: DCD active too, see below.)
     ///   PrinterReady    a printer on the usual null-modem printer cable: its
     ///                   DTR drives DCD and DSR, CTS active — live, from the
     ///                   ImageWriter's handshake (setPrinterDtr; [B]
@@ -188,10 +188,11 @@ public:
     ///   NullModem       another computer: DCD, DSR and CTS all active.
     ///
     /// On a //c port (`setBuiltInPort`) only DCD comes from the cable — its
-    /// CTS is grounded and its DSR is not on the connector — so there the
-    /// explicit cables set DCD alone, CTS stays active, and DSR reads
-    /// inactive on port 1 and ACTIVE on port 2 (the keyboard strobe idles
-    /// active: ADTPro's //c loader waits for it; inputLinesLocked).
+    /// CTS is grounded and its DSR is not on the connector — so there every
+    /// cable, Auto included, sets DCD alone (active with nothing plugged, on
+    /// a pull-up; inactive while a host line waits for a caller), CTS stays
+    /// active, and DSR reads inactive on port 1 and ACTIVE on port 2 except
+    /// after a key press (keyStrobe). Sources: inputLinesLocked.
     enum class Cable : uint8_t {
         Auto, Nothing, PrinterReady, PrinterOffline, Modem, NullModem,
     };
@@ -218,6 +219,10 @@ public:
     /// panel hides the mode selector and the mode is not persisted for them.
     void setBuiltInPort(bool builtIn) { builtInPort_ = builtIn; }
     bool builtInPort() const { return builtInPort_; }
+    /// A key has been pressed: on a //c's port 2 with DTR asserted, DSR reads
+    /// inactive until the status is read, and both changes interrupt. No-op
+    /// on anything else. CPU thread (advanceCycles watches the keyboard).
+    void keyStrobe();
     /// "comm" | "sicp8" | "printer" | "sicp8a" — the `ssc_mode_slotN` value.
     static const char* modeKey(Mode m);
     static bool parseModeKey(std::string_view key, Mode& out);
@@ -358,7 +363,8 @@ public:
     /// the IAC parser and the CR state persist across recv() chunks, so a
     /// half-parsed sequence from a dropped client would corrupt the next one.
     void onTransportConnected();
-    // Serial worker samples the edge count so even a short DTR pulse survives.
+    // Drops of the connector's DTR (RTS* on a //c port, applyCommandReg): the
+    // serial worker samples the count so even a short pulse survives.
     uint32_t dtrDrops() const { return dtrDrops_.load(); }
     void forceModemCarrier(bool high) { forcedCarrier_.store(high); }
     void onTransportDisconnected();
@@ -545,6 +551,7 @@ public:
     bool    releasesC800At(uint16_t offset) const override { return offset >= 0x700; }
     uint8_t releasingRead(uint16_t) override { return 0xFF; }
     bool    releasesC800OnReset() const override { return true; }
+    void    onPlug() override;
     void    onReset() override;
     void    onPowerCycle() override;
     void    onUnplug() override;
@@ -619,6 +626,9 @@ private:
     std::array<uint8_t, kFirmwareBytes> firmware_{};
     bool                     firmwareLoaded_ = false;
     bool                     builtInPort_ = false;
+    bool                     dsrHeld_ = false;   ///< a key strobe not yet read; `bufferMtx`
+    const std::atomic<uint32_t>* keyStrobes_ = nullptr;   ///< Keyboard::strobeCount
+    uint32_t                 keyStrobesSeen_ = 0;         ///< CPU thread
     /// Set by buildRom() when a hand-assembled region overran its budget or
     /// stopped ending where the Pascal entry table / branch targets assume.
     bool                     romLayoutError_ = false;
@@ -692,9 +702,9 @@ private:
     /// unconditionally. Reset to $00 by a hardware reset only.
     uint8_t rdrLatch_  = 0x00;
     // The two DIP banks the two 74LS365 buffers (2B, 3B — SSC manual,
-    // Table 4-5) present at $C0n1 / $C0n2, laid out as
-    // MAME's `a2ssc.cpp` INPUT_PORTS does — that layout being the one the
-    // Apple firmware and every SSC utility decode:
+    // Table 4-5) present at $C0n1 / $C0n2, 1 = switch OFF. [B] SSC manual 1981
+    // Table A-7 p. 54 (page image); schematic 050-0045-A (page image) wires 3B
+    // the same way. [D] MAME `a2ssc.cpp` INPUT_PORTS @ mame0289: the same.
     //
     //   DSW1  $F0 baud rate (SW1:4,3,2,1)   $03 mode (SW1:6,5)   $0C unused
     //   DSW2  $80 stop bits (SW2:1)  $20 data bits (SW2:2)
@@ -702,8 +712,8 @@ private:
     //
     // DSW1 was 0xA8: under that layout its baud nibble is $A0, which is 2400,
     // not the 19200 the comment claimed. $F0 is 19200 (the top of the 50-19200
-    // ladder); the $0C unused pair reads high, as MAME's IP_ACTIVE_LOW spares
-    // do. DSW2 keeps SW2-2 (data bits) where the hardware has it — see
+    // ladder). [B] 050-0045-A (page image): neither LS365 drives DSW1 $0C or
+    // DSW2 $50, and 3.3 kOhm pull-ups on the card's bus make them read 1. DSW2 keeps SW2-2 (data bits) where the hardware has it — see
     // `irqSwitchOn_` for what used to sit on that bit.
     uint8_t lastDip1   = 0xFC;     // 19200, communications mode
     uint8_t lastDip2   = kDip2Communications;
@@ -715,8 +725,10 @@ private:
     /// physically gates the 6551's IRQ output before it reaches the slot's IRQ
     /// pin, so with it OFF an interrupt-driven driver never fires however the
     /// ACIA's command register is programmed — the two are independent, which
-    /// is exactly the confusion the switch causes on real hardware. MAME
-    /// `a2ssc.cpp:429-445 @ mame0289`.
+    /// is exactly the confusion the switch causes on real hardware. [B] SSC
+    /// manual p. 47 (page image): SW2-6, "when ON, passes interrupt requests from
+    /// the ACIA to the Apple II", and is not connected to the LS365s; schematic
+    /// 050-0045-A: in series from the 6551's pin 26 to slot pin 30.
     ///
     /// NOT A BIT OF DSW2, and that is the correction: MAME puts this switch in
     /// a THIRD port, `DSWX` ($04, SW2:6), read only by the IRQ gate and never
@@ -727,7 +739,10 @@ private:
 
     // Decoded command-register state (mirrors MAME `mos6551.cpp::write_command`).
     // dtrAsserted_  := cmd bit 0 == 1 (real DTR pin pulled low = device ready)
-    // rxIrqEnable_  := !cmd[1] && dtrAsserted_  — see MAME `mos6551.cpp:354 @ mame0289`
+    // rxIrqEnable_  := !cmd[1] && dtrAsserted_. [B] Apple, "Super Serial Card:
+    //                  Manual Errata (12/96)", page 54: bit 1 "should be set to 0
+    //                  to enable the receiver to cause interrupts". The manual's
+    //                  Table A-7 prints the opposite: do not follow it.
     // echoMode_     := cmd bit 4 — see MAME `mos6551.cpp:373 @ mame0289`
     bool dtrAsserted_ = false;
     bool rxIrqEnable_ = false;

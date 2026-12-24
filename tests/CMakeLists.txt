@@ -2256,6 +2256,7 @@ add_executable(test_printer_paper_tray
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
@@ -4026,6 +4027,7 @@ set_tests_properties(diskii_format_woz_unmapped PROPERTIES TIMEOUT 300 SKIP_RETU
 add_executable(test_ssc_fallback_dos
     ssc_fallback_dos_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
@@ -4434,6 +4436,7 @@ add_executable(iic_a2fc_printer_port_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
     ${CMAKE_SOURCE_DIR}/src/IWMDevice.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
 target_include_directories(iic_a2fc_printer_port_probe PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -6883,6 +6886,7 @@ add_executable(test_slot_config
     ${CMAKE_SOURCE_DIR}/src/HostFileTag.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -6991,6 +6995,7 @@ add_executable(test_imagewriter
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
@@ -7021,6 +7026,7 @@ add_executable(test_imagewriter_escape
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
@@ -7056,6 +7062,7 @@ add_executable(test_imagewriter_techref
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -7087,6 +7094,7 @@ add_executable(test_imagewriter_paper
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -7115,6 +7123,7 @@ add_executable(test_imagewriter_residue
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
@@ -7150,6 +7159,7 @@ add_executable(test_imagewriter_pdf
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriterPdf.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
@@ -8026,6 +8036,7 @@ set_tests_properties(mockingboard_iie_irq_smoke PROPERTIES TIMEOUT 10)
 add_executable(test_ssc_acia
     ssc_acia_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -8080,6 +8091,7 @@ set_tests_properties(adt_machine_transport PROPERTIES TIMEOUT 30)
 add_executable(test_ssc_keyboard_bridge
     ssc_keyboard_bridge_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
     ${POM2_TEST_CORE_SOURCES})
 target_include_directories(test_ssc_keyboard_bridge PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -8127,6 +8139,7 @@ add_executable(test_ai_control_server
     ${CMAKE_SOURCE_DIR}/src/GrapplerCard.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/MediaMount.cpp
     ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/MachineSnapshot.cpp
@@ -8560,6 +8573,7 @@ add_executable(test_ai_mouse_hle_probe
     ${CMAKE_SOURCE_DIR}/src/GrapplerCard.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/MediaMount.cpp
     ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/MachineSnapshot.cpp
@@ -8740,6 +8754,12 @@ endif()
 add_executable(test_unidisk_control unidisk_control_test.cpp)
 target_link_libraries(test_unidisk_control PRIVATE pom2_core_test)
 add_test(NAME unidisk_control COMMAND test_unidisk_control)
+
+add_executable(test_iicplus_format35 iicplus_format35_test.cpp)
+target_link_libraries(test_iicplus_format35 PRIVATE pom2_core_test)
+add_test(NAME iicplus_format35 COMMAND test_iicplus_format35)
+# Seven boots and FORMATs of the genuine ROM.
+set_tests_properties(iicplus_format35 PROPERTIES TIMEOUT 300 LABELS slow)
 
 add_executable(test_superdrive_gcr_write superdrive_gcr_write_test.cpp)
 target_link_libraries(test_superdrive_gcr_write PRIVATE pom2_core_test)
@@ -9333,6 +9353,7 @@ add_executable(test_softcard_ssc_bterm
     ${CMAKE_SOURCE_DIR}/src/SoftCardZ80.cpp
     ${CMAKE_SOURCE_DIR}/src/Z80.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
@@ -9386,6 +9407,7 @@ add_executable(test_als_cpm_card
     ${CMAKE_SOURCE_DIR}/src/SoftCardZ80.cpp
     ${CMAKE_SOURCE_DIR}/src/Z80.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
@@ -9430,6 +9452,7 @@ add_executable(test_softcard2_card
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace.cpp
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace_Guest.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SoftCardIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/SoftCard2Protocol.cpp
     ${CMAKE_SOURCE_DIR}/src/VidexVideotermCard.cpp
@@ -9943,6 +9966,7 @@ add_executable(test_postscript_render
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
@@ -10073,6 +10097,7 @@ set_tests_properties(iic_diskii_no_iwm_conflict PROPERTIES TIMEOUT 10)
 add_executable(test_iic_printer_port
     iic_printer_port_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -10193,6 +10218,7 @@ add_executable(test_card_snapshot_state
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortUnit.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
     ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
     ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
@@ -10839,6 +10865,7 @@ add_executable(test_printer_glyph
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
@@ -10864,6 +10891,7 @@ add_executable(test_printer_screen_dump
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
@@ -10916,6 +10944,7 @@ add_executable(test_printer_history
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CItoh.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
@@ -13720,6 +13749,7 @@ add_executable(test_ai_control_mem_bank
     ${CMAKE_SOURCE_DIR}/src/GrapplerCard.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard_Lines.cpp
     ${CMAKE_SOURCE_DIR}/src/MediaMount.cpp
     ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/MachineSnapshot.cpp

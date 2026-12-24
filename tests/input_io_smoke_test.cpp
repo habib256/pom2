@@ -253,6 +253,113 @@ void testEmptyGamePort()
     std::printf("[ OK ] empty game port: ][+ PB0/PB1 high, paddles 255\n");
 }
 
+// ── 2b'''. A third button, wired as Apple documents it ───────────────────
+// [B] IIe Technical Reference (1985) p. 190: pull-down to ground, switch to
+// +5 V, so 0 at rest and 1 pressed. The Shift mods and the Joyport win.
+void testThirdButton()
+{
+    using W = pom2::PaddleInputs::IiShiftWiring;
+    for (const bool iie : {false, true}) {
+        Memory mem;
+        mem.setIIEMode(iie);
+        auto up = [&] { return (mem.memRead(kBtn2) & 0x80) != 0; };
+        assert(up() && "none fitted: PB2 floats high");
+        // An unfitted press grounds PB2: older recordings play on it.
+        mem.setPaddleButton(2, true);
+        assert(!up());
+        mem.setPaddleButton(2, false);
+        const auto before = mem.sdkPaddleState();
+        assert((before[5] & 64) == 0 && "the default state's bytes are unchanged");
+
+        mem.setGamePortThirdButton(true);
+        assert(!up() && "fitted: 0 at rest");
+        mem.setPaddleButton(2, true);
+        assert(up() && "fitted: 1 pressed");
+        const auto fitted = mem.sdkPaddleState();
+
+        // Unplugged with its controller; back with it.
+        mem.setGamePortConnected(false);
+        assert(up());
+        mem.setGamePortConnected(true);
+
+        // The Shift mod takes the wire: active low, the button cut off.
+        if (iie) mem.setShiftKeyMod(true); else mem.setIiShiftWiring(W::Sw2);
+        mem.setPaddleButton(2, false);
+        assert(up());
+        mem.setShiftKey(true);
+        assert(!up());
+        mem.setShiftKey(false);
+        if (iie) mem.setShiftKeyMod(false); else mem.setIiShiftWiring(W::None);
+
+        // The Joyport answers for itself, fitted or not.
+        for (const uint8_t contacts : {uint8_t(0), uint8_t(pom2::SiriusJoyport::Rightward)}) {
+            mem.setJoyportMode(pom2::SiriusJoyport::Left);
+            mem.setJoyportContacts(0, contacts);
+            const bool with = up();
+            mem.setGamePortThirdButton(false);
+            assert(up() == with);
+            mem.setGamePortThirdButton(true);
+        }
+        mem.setJoyportMode(pom2::SiriusJoyport::Off);
+
+        // The state a session, a rewind or a recording carries.
+        Memory back;
+        back.setIIEMode(iie);
+        assert(back.loadSdkPaddles(fitted.data(), fitted.size(), true));
+        assert((back.memRead(kBtn2) & 0x80) != 0 && back.sdkPaddleState() == fitted);
+        assert(back.loadSdkPaddles(before.data(), before.size(), true));
+        assert((back.memRead(kBtn2) & 0x80) != 0 && back.sdkPaddleState() == before);
+    }
+    std::printf("[ OK ] third button: 0 at rest and 1 pressed when fitted, high with none\n");
+}
+
+// ── 2b''''. Every address $C000-$C08F, as real machines read it ──────────
+// [A] (by report) arekkusu42's SWITCHES (2025): the hi-res page filled with
+// $00, then $FF, HIRES/FULL/PAGE1/GRAPHICS set before each read, so a bit that
+// follows the fill floats.
+//   * //e: photo of a real enhanced //e, "October 2025", MAME PR #14307. The
+//     author ran MAME with `-gameio ""` to match it: NOTHING on the game port.
+//     The cassette jack is not mentioned. The last key was '8' ($38).
+//   * ][+: photo of a CLONE ("COSMO ]["), not an Apple; applefritter "Help
+//     wanted testing softswitches", posts 2 and 4, 2025-10-12. Its game port
+//     is not described and reads like a two-paddle plug (PB0/PB1 and PADDL0/1
+//     low), so $C06X is left out here. The last key was RETURN ($0D).
+void testSoftSwitchScan()
+{
+    for (const bool iie : {true, false}) {
+        const uint8_t key = iie ? 0x38 : 0x0D;
+        for (const uint8_t fill : {uint8_t(0x00), uint8_t(0xFF)}) {
+            Memory mem;
+            mem.setIIEMode(iie);
+            mem.setGamePortConnected(false);
+            mem.queueKey(static_cast<char>(key));
+            (void)mem.memRead(kStrobe);
+            for (int a = 0x2000; a < 0x4000; ++a) mem.memWrite(static_cast<uint16_t>(a), fill);
+            for (int low = 0; low < 0x90; ++low) {
+                if (!iie && (low & 0xF0) == 0x60) continue;
+                for (uint16_t a : {0xC057, 0xC052, 0xC054, 0xC050}) (void)mem.memRead(a);
+                const uint8_t got = mem.memRead(static_cast<uint16_t>(0xC000 + low));
+                if (low >= 0x80) { (void)mem.memRead(0xC081); (void)mem.memRead(0xC081); }
+
+                uint8_t want = fill;                                   // floats
+                if (low < 0x10) want = key;
+                else if (iie && low < 0x20)                            // BANK2, VBL', HIRES on
+                    want = key | ((low == 0x11 || low == 0x19 || low == 0x1D) ? 0x80 : 0x00);
+                else if ((low & 0xF0) == 0x60) {                       // D7 driven, D0-D6 float
+                    const int input = low & 7;                         // PB0, PB1 pulled down
+                    want = (fill & 0x7F) | ((input == 1 || input == 2) ? 0x00 : 0x80);
+                }
+                if (got != want) {
+                    std::printf("%s $C0%02X fill $%02X: read $%02X, the photo shows $%02X\n",
+                                iie ? "//e" : "][+", low, fill, got, want);
+                    assert(false && "soft-switch scan differs from the real machine");
+                }
+            }
+        }
+    }
+    std::printf("[ OK ] $C000-$C08F read as the enhanced //e and the ][+ clone photographed\n");
+}
+
 // ── 2c. The host mouse as paddles (INPUT-003, PaddleMouse.h) ──────────────
 void testPaddleMouse()
 {
@@ -467,6 +574,8 @@ int main()
     testShiftKeyMod();
     testIiShiftWirings();
     testEmptyGamePort();
+    testThirdButton();
+    testSoftSwitchScan();
     testPaddleMouse();
     testPaddleTiming();
     testPaddlePulseFloor();

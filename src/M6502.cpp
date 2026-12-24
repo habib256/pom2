@@ -335,9 +335,9 @@ void M6502::AbsY(void)
 
 void M6502::Ind(void)
 {
-    // [B] WDC W65C02S datasheet, Table 7-1: for JMP ($xxFF), NMOS
-    // fetches the high byte from $xx00. W65C02S increments the page and
-    // takes one additional cycle.
+    // [B] WDC W65C02S datasheet, Table 7-1: for JMP ($xxFF), NMOS fetches the
+    // high byte from $xx00, W65C02S from the next page. Table 4-1 p. 20 (text),
+    // row 5: 5 cycles on the NMOS part, 6 on the W65C02S, whatever the address.
     const uint16_t ptr = vectorRead(programCounter);   // cycles 1-2
     programCounter += 2;
     const uint8_t lo = static_cast<uint8_t>(ptr);

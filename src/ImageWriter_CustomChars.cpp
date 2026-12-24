@@ -39,6 +39,7 @@ constexpr uint8_t kSwitchBEighthDataBit = 0x20;   // switch B-6, as in ImageWrit
 void ImageWriter::abandonPendingInput()
 {
     escSeen_ = fsSeen_ = false;
+    vfuPhase_ = 0;
     escCmd_  = 0;
     numParam_ = neededParam_ = 0;
     epsonNeed_  = 0;

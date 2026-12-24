@@ -81,6 +81,7 @@ src/IIcExternalSmartPort.cpp
 src/IWMDevice.cpp
 src/ImageWriter.cpp
 src/ImageWriterPdf.cpp
+src/ImageWriter_CItoh.cpp
 src/ImageWriter_CustomChars.cpp
 src/ImageWriter_Diablo.cpp
 src/ImageWriter_LineBuffer.cpp

@@ -505,6 +505,12 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
     // catalogued file's sectors to the new one (bug hunt 2026-12-09).
     std::array<bool, kTracks * kSectors> taken{};
     taken[kVtocTrack * kSectors] = true;
+    // [C] DOS 3.3, run on such a disk: CATALOG stops at the first entry whose
+    // track byte is 0. What follows is not a file for it:
+    // a whole entry there still keeps its sectors, a damaged one is no reason
+    // to refuse the disk.
+    int endMarks = 0;
+    uint8_t* damagedPastEnd = nullptr;   // the first before a second end mark
     {
         const uint8_t* v = sector(kVtocTrack, 0);
         int t = v[0x01], s = v[0x02];
@@ -514,12 +520,18 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
             const uint8_t* c = sector(t, s);
             for (int i = 0; i < kEntriesPerSector; ++i) {
                 const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
+                if (e[0] == 0) ++endMarks;
                 if (e[0] == 0 || e[0] == 0xFF) continue;
                 std::vector<std::pair<int, int>> fileLists, fileData;
                 const bool whole = fileChain(e, fileLists, fileData);
                 // A title line of the catalog points at the catalog itself or
                 // outside the disk: it claims no sector.
                 if (!whole && fileLists.empty()) continue;
+                if (!whole && endMarks) {
+                    if (endMarks == 1 && !damagedPastEnd)
+                        damagedPastEnd = sector(t, s) + (e - c);
+                    continue;
+                }
                 if (!whole)
                     return fail(entryName(e) + ": damaged T/S list; the free space "
                                 "on this disk cannot be trusted");
@@ -557,6 +569,9 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
         }
     }
     if (slot.track < 0) return fail("catalog full");
+    // Filling the end mark makes DOS read on: end the catalog again before
+    // the damaged entry it would meet.
+    if (sector(slot.track, slot.sec)[slot.offset] == 0 && damagedPastEnd) *damagedPastEnd = 0;
 
     std::size_t next = 0;
     std::vector<std::pair<int, int>> lists(free.begin(), free.begin() + std::ptrdiff_t(listSectors));

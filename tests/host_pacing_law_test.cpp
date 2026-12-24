@@ -420,7 +420,7 @@ void testPacingMovesWithThePair()
 
 // ── The speech chips: x2 renders what x1 renders, compressed by two ───────
 
-// Cricket / Echo: the SSI263's recorded voice, untimed path. At x2 the voice
+// The SSI263 card: the SSI263's recorded voice, untimed path. At x2 the voice
 // plays every native frame once where x1 holds each twice: sample i of x2 IS
 // sample 2i of x1. At x0.5, sample 2i of x0.5 is sample i of x1.
 void testEchoSsi263()

@@ -165,6 +165,11 @@ void AtaBlockDevice::fillIdentify()
     // Current capacity in sectors (words 57-58, 32-bit low-word-first). The
     // CFFA firmware reads THIS field — not 60-61 — to size its partitions
     // (a2cffa firmware $CD35-$CD52); leaving it zero ⇒ 0 partitions ⇒ Err $28.
+    // POM2's policy, AGAINST the standard: this is the image's whole size.
+    // [B] ATA-2 rev 4c § 7.15.25 (text layer): the current capacity "shall be
+    // the product of words 54, 55 and 56" (Annex D.2.9 too). With 16 heads of
+    // 63 sectors that product drops the last partial cylinder, so the CFFA
+    // would see 1008 blocks of an 800K image's 1600, or 65520 of 65535.
     wordBuf_[57] = static_cast<uint16_t>(total & 0xFFFF);
     wordBuf_[58] = static_cast<uint16_t>((total >> 16) & 0xFFFF);
     wordBuf_[59] = 0x0100 | (multiple_ ? 1 : 0); // valid, current block count
@@ -210,12 +215,32 @@ void AtaBlockDevice::nextSector()
     devHead_ = static_cast<uint8_t>((devHead_ & 0xF0) | head);
 }
 
+void AtaBlockDevice::failPastEnd()
+{
+    // The transfer ends at the first sector the medium has not. Those before
+    // it are done, and the taskfile, which nextSector has stepped, names it:
+    // [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.13-14 and Write Sector(s)
+    // (text layer): "the read terminates at the sector where the error
+    // occurred. The Command Block registers contain the cylinder, head and
+    // sector number of the sector where the error occurred"; for a write "of
+    // more than one sector" the same. Write Multiple: the Sector Count keeps
+    // "the residual number of sectors". [B] ATA-2 rev 4c § 7.25 ERROR OUTPUTS.
+    // [F] A card that checks the whole range before its first sector: neither
+    // text rules it out. Settled by: READ of 4 sectors at capacity - 2 on a CFFA.
+    // DRQ stays low for it: optional on an error ([B] ATA-2 § 8.3 g).
+    error_       = kErrIDNF;
+    status_      = kStDRDY | kStDSC | kStERR;
+    phase_       = Phase::Idle;
+    sectorsLeft_ = 0;
+}
+
 void AtaBlockDevice::startCommand(uint8_t cmd)
 {
     // A command written while the host has the OTHER device selected is not
-    // ours to run — [D] MAME `ata_hle_device_base::command_w` only starts a
-    // command on the selected device (machine/atahle.cpp:800-801 @ mame0289),
-    // and the CFFA firmware probes
+    // ours to run — [B] ATA-2 rev 4c § 8.7 c (text layer): with Device 0
+    // alone, a write to the Command register while Device 1 is selected is
+    // ignored. [D] MAME `ata_hle_device_base::command_w`, the same
+    // (machine/atahle.cpp:800-801 @ mame0289). The CFFA firmware probes
     // the slave by setting register 6 bit 4 and issuing IDENTIFY. Answering
     // it advertised a second drive that was the same medium.
     // EXECUTE DEVICE DIAGNOSTIC runs whichever device is selected, and ends
@@ -295,13 +320,11 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             const size_t blocks = backing_.blockCount();
             const uint32_t first = currentLba();
             phase_ = Phase::Idle;
-            if (first >= blocks ||
-                requestedCount > blocks - static_cast<size_t>(first)) {
-                error_  = kErrIDNF;
-                status_ = kStDRDY | kStDSC | kStERR;
-                break;
+            // It stops at the first sector the medium has not (failPastEnd).
+            for (uint32_t i = 0; i < requestedCount; ++i) {
+                if (static_cast<size_t>(first) + i >= blocks) { failPastEnd(); break; }
+                nextSector();
             }
-            for (uint32_t i = 0; i < requestedCount; ++i) nextSector();
             break;
         }
         case kCmdSeek:
@@ -340,13 +363,8 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             const uint32_t requestedCount =
                 (sectorCount_ == 0) ? 256u : sectorCount_;
             const size_t blocks = backing_.blockCount();
-            if (requestedLba >= blocks ||
-                requestedCount > blocks - static_cast<size_t>(requestedLba)) {
-                error_  = kErrIDNF;
-                status_ = kStDRDY | kStDSC | kStERR;
-                phase_  = Phase::Idle;
-                break;
-            }
+            // Of a range that crosses the end, the good sectors are read first.
+            if (requestedLba >= blocks) { failPastEnd(); break; }
             lba_         = requestedLba;
             sectorsLeft_ = static_cast<uint16_t>(requestedCount);
             loadSectorToBuffer();
@@ -367,8 +385,9 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             const uint32_t requestedCount =
                 (sectorCount_ == 0) ? 256u : sectorCount_;
             const size_t blocks = backing_.blockCount();
-            const bool outside = requestedLba >= blocks ||
-                requestedCount > blocks - static_cast<size_t>(requestedLba);
+            // A range that crosses the end: the image receives the sectors it
+            // has, then the command ends in error (failPastEnd).
+            const bool outside = requestedLba >= blocks;
             if (backing_.isWriteProtected() || outside) {
                 // Two different faults, two different Error-register codes
                 // ([B] ATA-1 rev 4c § 7.2.9): a write-protected medium ABORTS the command,
@@ -467,14 +486,18 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
 
 uint16_t AtaBlockDevice::cs0_r(uint8_t reg)
 {
-    // An unselected device drives nothing onto the bus. [D] MAME's
-    // `ata_hle_device_base::command_r` (machine/atahle.cpp:530-635 @
-    // mame0289) reads status 0 when the device is not selected; it still
-    // answers the other registers when it is the cable's only device
-    // (`m_single_device`), which POM2 does not model. Status = $00 has DRDY clear, which is exactly how
-    // a driver decides "no device at this address" — and is what makes the
-    // CFFA slave scan come back empty instead of cloning the master.
-    if (!selected()) return 0x0000;
+    // Device 1 selected on a cable that has only Device 0.
+    // [B] ATA-2 X3T10/0948D rev 4c § 8.7, "Device 0 only configurations", the
+    // first and recommended method (text layer): d, a read of any register but
+    // Status and Alternate Status "shall complete as if device 0 was
+    // selected"; e, "a read of the Status or Alternate status register returns
+    // the value 00H".
+    // [D] MAME `ata_hle_device_base::command_r` (machine/atahle.cpp:530-635 @
+    // mame0289): the same, under `m_single_device`.
+    // Status 0 has DRDY clear, which is what makes the CFFA slave scan come
+    // back empty instead of cloning the master. The data port stays shut,
+    // POM2's choice: a stray read there would eat the master's PIO sector.
+    if (!selected() && ((reg & 0x07) == 0 || (reg & 0x07) == 7)) return 0x0000;
     switch (reg & 0x07) {
         case 0: { // data port (PIO in)
             if (phase_ != Phase::PioIn) return 0xFFFF;
@@ -486,8 +509,9 @@ uint16_t AtaBlockDevice::cs0_r(uint8_t reg)
                 // Sector complete.
                 if (advanceRegs_) nextSector();
                 if (sectorsLeft_ > 0) --sectorsLeft_;
-                if (sectorsLeft_ > 0) {
-                    ++lba_;
+                if (sectorsLeft_ > 0 && static_cast<size_t>(++lba_) >= backing_.blockCount()) {
+                    failPastEnd();
+                } else if (sectorsLeft_ > 0) {
                     loadSectorToBuffer();      // DRQ stays set for the next sector
                 } else {
                     phase_  = Phase::Idle;
@@ -530,9 +554,10 @@ void AtaBlockDevice::cs0_w(uint8_t reg, uint16_t val)
                 }
                 if (advanceRegs_) nextSector();
                 if (sectorsLeft_ > 0) --sectorsLeft_;
-                if (sectorsLeft_ > 0) {
-                    ++lba_;                    // DRQ stays set for the next sector
-                } else {
+                if (sectorsLeft_ > 0 && static_cast<size_t>(++lba_) >= backing_.blockCount()) {
+                    failPastEnd();
+                } else if (sectorsLeft_ == 0) { // else DRQ stays set for the next sector
+
                     phase_  = Phase::Idle;
                     status_ = kStDRDY | kStDSC; // DRQ cleared
                 }
@@ -553,9 +578,8 @@ uint16_t AtaBlockDevice::cs1_r(uint8_t reg)
 {
     // Offset 6 = alternate status (same value as the primary status register,
     // but reading it does not clear a pending interrupt — moot, no IRQ here).
-    // Same device-select gate as cs0_r: an unselected device is silent.
-    if (!selected()) return 0x0000;
-    if ((reg & 0x07) == 6) return status_;
+    // 0 for the absent Device 1, as in cs0_r ([B] ATA-2 rev 4c § 8.7 e).
+    if ((reg & 0x07) == 6) return selected() ? status_ : uint8_t{0};
     return 0xFF;
 }
 

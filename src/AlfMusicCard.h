@@ -60,7 +60,8 @@
 //    in two 74LS75 transparent latches SHARED by the three chips, gated by
 //    any write to $C0n0-$C0nF. A write selects the chip, the chip pulls
 //    READY low and holds its own /CE and /WE through the load — 32 clocks
-//    ([B] TI data sheet), 16 CPU cycles at Q3 — and READY is NOT on the
+//    ([B] TI data sheet; its hold time, data w.r.t. READY, is 0 ns minimum,
+//    page image: data must stay until READY), 16 CPU cycles at Q3 — and READY is NOT on the
 //    Apple's RDY: the 6502 is never stalled. Software spaces its writes:
 //    "18 cycles must be allowed to pass between each write" (manual § 7),
 //    and ALF's own driver does ([C] 13-3-7a disk: `STA $C080,X`, 19 cycles,

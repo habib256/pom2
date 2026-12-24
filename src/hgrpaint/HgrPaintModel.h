@@ -79,6 +79,9 @@ struct PaintClip {
     // Moving by one dot changes artifact colours, never the mask geometry.
     int spritePalette = -1;
     std::vector<HgrColor> px;    // HGR logical colours (sixteen == false)
+    // Bit 7 of the byte each px came from (readHgrClip), empty = not known. A
+    // hue implies its own; white does not, and its fringes depend on it.
+    std::vector<int8_t> pal;
     std::vector<int8_t> idx;     // 16-colour indices  (sixteen == true)
 };
 
@@ -112,9 +115,13 @@ int plotPage(uint8_t* page, int x, int y, HgrColor c);
 bool pixelOn(const uint8_t* page, int x, int y);
 
 // Classify the artifact colour visible at logical pixel (x,y): Black if off,
-// White if its same-byte horizontal neighbours fill it in, else the chromatic
-// colour implied by the byte's high bit (palette) and the column parity.
+// White if a horizontal neighbour is lit too (across bytes as well), else the
+// chromatic colour implied by the byte's high bit (palette) and the column parity.
 HgrColor colorAt(const uint8_t* page, int x, int y);
+
+// Copy the clip.w x clip.h dots at (x0,y0), all on the page, into clip.px and
+// clip.pal.
+void readHgrClip(const uint8_t* page, int x0, int y0, PaintClip& clip);
 
 // True if byte column `byteCol` (0..38) at row y starts a "palette seam": it and
 // its right neighbour both have lit pixels but disagree on the shared high bit,
@@ -378,10 +385,9 @@ inline bool grIsScreenHole(int off) { return (off & 0x7F) >= 0x78; }
 //
 // Colour model (block/aligned): nibble v = dot(4x)·1 + dot(4x+1)·2 +
 // dot(4x+2)·4 + dot(4x+3)·8 displays as lo-res palette index rotl4(v, 1).
-// Derived from MAME's DHGR decode (apple2video.cpp square-filter path — POM2's
-// Apple2Display::renderDhgr port): every output dot of an aligned group decodes
-// to rotl4(v, 1) regardless of its in-group phase. Pinned by the
-// dhgr_paint_model test against the real renderDhgr.
+// [B] Apple IIe Technical Note #3 (Nov. 1988), Table 2 "The Sixteen Colors"
+// (text): magenta = $08 $11 $22 $44 (aux1, main1, aux2, main2), and so on; all
+// 16 rows give rotl4(v, 1). Pinned by dhgr_paint_model against renderDhgr.
 constexpr int kDhgrWidth    = 140;               // colour pixels per line
 constexpr int kDhgrPairSize = 2 * kHiresSize;    // aux 8 KB + main 8 KB
 

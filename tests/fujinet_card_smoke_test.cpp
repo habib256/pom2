@@ -649,7 +649,8 @@ void testBuiltInNetworkIsInsideTheChain()
     // b7 is "block device" and this is a character device. 0xF8 claimed block
     // device, zero blocks and formattable all at once.
     assert((m.mem.memRead(0x4100) & 0x80) == 0);
-    assert((m.mem.memRead(0x4100) & 0x10) != 0);   // b4 online
+    assert(m.mem.memRead(0x4100) == 0x30);         // online, read; writes are not served
+    assert(m.mem.memRead(0x4117) == 0x00 && m.mem.memRead(0x4118) == 0x01);   // version
 
     // The GENERAL status call is not the network status. Answering the latter
     // put $00 in byte 0 whenever nothing was open, and byte 0 is the status
@@ -665,6 +666,60 @@ void testBuiltInNetworkIsInsideTheChain()
 
     assert(m.cpu->getAccumulator() == 0x00);
     assert((m.mem.memRead(0x4200) & 0x10) != 0);   // online, even with nothing open
+
+    // OPEN as fujinet-lib sends it (CONTROL 'O', parameter count 4: the N
+    // number follows the code). One connection is served: N2: is refused, not
+    // opened over N1:, and an open mode that is not a GET is refused too.
+    const auto control = [&](uint8_t code, uint8_t number, uint8_t mode) {
+        const std::string spec = "N:HTTP://127.0.0.1:9/";
+        m.mem.memWrite(0x4300, static_cast<uint8_t>(spec.size() + 3));
+        m.mem.memWrite(0x4301, 0x00);
+        m.mem.memWrite(0x4302, mode);
+        m.mem.memWrite(0x4303, 0x00);
+        for (std::size_t i = 0; i <= spec.size(); ++i)
+            m.mem.memWrite(static_cast<uint16_t>(0x4304 + i),
+                           static_cast<uint8_t>(spec.c_str()[i]));
+        const uint8_t list[] = { 0x04, 0x01, 0x00, 0x43, code, number };
+        for (uint16_t i = 0; i < 6; ++i) m.mem.memWrite(0x0310 + i, list[i]);
+        placeSmartPortCall(m, kSpControl, 0x0310);
+        m.run(20000);
+        return m.cpu->getAccumulator();
+    };
+    const auto errorByte = [&](uint8_t number) {
+        const uint8_t list[] = { 0x04, 0x01, 0x00, 0x44, 'S', number };
+        for (uint16_t i = 0; i < 6; ++i) m.mem.memWrite(0x0310 + i, list[i]);
+        placeSmartPortCall(m, kSpStatus, 0x0310);
+        m.run(20000);
+        assert(m.cpu->getAccumulator() == 0x00);
+        return m.mem.memRead(0x4403);
+    };
+    assert(control('O', 1, 8) == kSpIoError && errorByte(1) == kNetErrNotImplemented);
+    assert(control('O', 1, 4) == kSpOk);
+    assert(control('O', 2, 4) == kSpIoError && errorByte(2) == kNetErrNotImplemented);
+    assert(control('C', 2, 4) == kSpOk);
+    assert(errorByte(1) != kNetErrNotImplemented && "N1: is untouched by N2:");
+
+    // A command the firmware carries out and POM2 does not is refused; one the
+    // firmware ignores itself is OK. `a`, `b` = the list's first two bytes.
+    const auto command = [&](uint8_t code, uint8_t a, uint8_t b) {
+        const uint8_t payload[] = { 0x02, 0x00, a, b };
+        for (uint16_t i = 0; i < 4; ++i) m.mem.memWrite(0x4300 + i, payload[i]);
+        const uint8_t list[] = { 0x04, 0x01, 0x00, 0x43, code, 0x01 };
+        for (uint16_t i = 0; i < 6; ++i) m.mem.memWrite(0x0310 + i, list[i]);
+        placeSmartPortCall(m, kSpControl, 0x0310);
+        m.run(20000);
+        return m.cpu->getAccumulator();
+    };
+    for (const int code : { 0x20, 0x21, 0x2A, 0x2C, 0xFD, 0xFE, 0x57, 0x50, 0x51 })
+        assert(command(static_cast<uint8_t>(code), 'N', ':') == kSpIoError);
+    assert(command(0xFC, 1, 1) == kSpIoError && "JSON channel mode");
+    assert(command(0xFC, 0, 0) == kSpOk && "protocol mode is the one it is in");
+    assert(command(0xFC, 7, 0) == kSpOk && "an unknown mode does nothing there either");
+    assert(command('T', 0, 0) == kSpOk && command(0x7A, 0, 0) == kSpOk);
+    // HTTP headers: nothing at open mode 4, a real command at open mode 12.
+    assert(command('M', 0, 3) == kSpOk);
+    assert(control('O', 1, 12) == kSpOk);
+    assert(command('M', 0, 3) == kSpIoError && command('M', 0, 0) == kSpOk);
 
     // None of it involved the link: no peer, no calls, no timeouts.
     const auto stats = m.card->transportLink().stats();

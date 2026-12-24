@@ -4,7 +4,7 @@
 // imagewriter_techref — the ImageWriter II against Apple's own documents,
 // audit of 2026-12-09. Each case quotes the page it pins:
 //
-//   TR  ImageWriter II Technical Reference Manual (Apple, 1985)
+//   TR  ImageWriter II Technical Reference Manual (Apple, 1986)
 //   OM  ImageWriter II Owner's Manual (Apple, 1985), Table C-1 p. 84
 //
 // What it pins: ESC D / ESC Z read their pattern bytes 8-bit (A-8, TR p. 36,

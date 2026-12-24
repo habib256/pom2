@@ -1377,6 +1377,12 @@ void testIpv6()
     CHECK(socket->datagramsOut.size() == 2 && socket->datagramsOut.back().second == Bytes(4000,41));
     send(kGateway6, 58, Bytes{128,0,0,0,0,1,0,2});
     back = payloads(); CHECK(back.size() == 1 && back[0][0] == 129);
+    // [B] RFC 8200 § 3: hop limit 0 is processed by the destination, the NAT's
+    // own addresses, and discarded by a router, for anything past it.
+    send(kGateway6, 58, Bytes{128,0,0,0,0,1,0,3}, 0);
+    back = payloads(); CHECK(back.size() == 1 && back[0][0] == 129);
+    send(peer, kProtoUdp, buildUdp(0,0,6300,69,reinterpret_cast<const uint8_t*>("v6"),2), 0);
+    CHECK(socket->datagramsOut.size() == 2 && rig.frames().empty());
     Bytes ns(24); ns[0] = 135; std::copy(kGateway6.begin(), kGateway6.end(), ns.begin() + 8);
     send(kGateway6, 58, ns, 254); CHECK(rig.frames().empty());
     send(kGateway6, 58, ns, 255);

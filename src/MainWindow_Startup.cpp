@@ -454,6 +454,8 @@ void MainWindow::applyStartupMachineSettings()
     // Is anything plugged into the game port (Machine menu)? Default yes.
     controller->lockState().memory().setGamePortConnected(
         settings->getBool("game_port_connected", true));
+    controller->lockState().memory().setGamePortThirdButton(
+        settings->getBool("game_port_third_button", false));
     controller->lockState().memory().setJoyportMode(settings->getInt("joystick_joyport", 0));
     // The card monitor switch (Display ▸ Card Monitor).
     { auto st = controller->lockState(); applyCardMonitorSetting(); }

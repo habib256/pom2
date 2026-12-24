@@ -205,9 +205,10 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
     const double pitch = std::clamp(inflectionHz(p.inflection, p.xckHz), kMinPitchHz, kMaxPitchHz);
     const double tract = std::clamp(filterClockHz(p.filter, p.xckHz) / kNominalFilterHz,
                                     kMinTract, kMaxTract);
-    // Articulation 0 is the slowest transition, 7 the fastest. [F]: the data
-    // sheet says only that the rate is "controlled by the articulation
-    // setting" and that the transition is linear; this is Casso's curve.
+    // Articulation 0 is the slowest transition, 7 the fastest: [B] SSI 263A
+    // User's Guide for Phonetic Programming p. 4 (page image), "0 to 7 (slow
+    // to fast)", default 5. [F] The curve and its time constants are Casso's;
+    // the data sheet says the transition is linear.
     const double glide = 1.0 - std::exp(-1.0 /
         ((8.0 - static_cast<double>(p.articulation & 7)) * 0.010 * fs));
     const double target[3] = { static_cast<double>(spec.f1), static_cast<double>(spec.f2),

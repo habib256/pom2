@@ -33,7 +33,8 @@ $C058/$C059  AN0 off/on (`DisplayState::an0`) — with TEXT on, a Videx
 $C05E/$C05F  IIe DHGR enable/disable (AN3 pulses → Le Chat Mauve FIFO)
 $C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead
 $C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
-$C061-$C063  Push-buttons (negative when pressed)
+$C061-$C063  Push-buttons (negative when pressed; $C063 floats high with
+             no third button fitted)
 $C064-$C067  Paddle inputs (negative while RC discharging)
 $C070        Paddle reset latch (mirrored $C070-$C07F)
 $C071/3/5/7  RamWorks III aux-bank select (write `data & 0x7F`)
@@ -42,8 +43,9 @@ $C078-$C07D  //c mirrors of $C07E/F, //c-class only: a write SETs IOUDIS
              RDDHIRES (odd)
 $C07E/$C07F  IOUDIS SET/CLR (writes effective on //c/c+ only). The
              RDIOUDIS *read* at $C07E is likewise //c-class only
-             (MAME's c000_iic_r has the case; a plain //e's c000_r
-             does not) and carries the floating bus in bits 0-6
+             (a //e reads the bare floating bus: measured on real
+             ones, against Apple's own IIe manual; Memory.cpp)
+             and carries the floating bus in bits 0-6
 $C080-$C08F  Language card switches
 $C0A8-$C0AB  SSC ACIA with an SSC in slot 2 (the //c modem port;
              $C098-$C09B for its printer port in slot 1)
@@ -78,7 +80,8 @@ $F800-$FFFF  Monitor ROM + 6502 vectors ($FFFA-$FFFF)
 ```
 
 **An unclaimed slot read returns the floating bus, not `$FF`** — `$C080-$C0FF`,
-`$C100-$C7FF` and `$C800-$CFFF` all end in MAME's `read_floatingbus()`.
+`$C100-$C7FF` and `$C800-$CFFF` ([B] Sather UtA IIe p. 5-40, page image, for
+`$C08X`, `$C090-$C7FF` and `$CFFF`; [D] MAME's `read_floatingbus()` for the rest).
 `Memory` installs the source (`SlotBus::setFloatingBusSource`); a **standalone**
 `SlotBus` with no source keeps `$FF`, which is what several harnesses rely on.
 `$C800` is **first**-one-wins, and only a card that **takes** it claims it —
@@ -183,6 +186,10 @@ Keyboard wiring:
 - **`game_port_connected`** (default **on**; Machine menu): off, every
   paddle reads 255 and a ][ / ][+'s PB0/PB1 read PRESSED (their pull-downs
   are in the joystick; MAME "polls high if not connected, unlike IIe").
+- **`game_port_third_button`** (default **off**; Machine menu, not on a //c):
+  the controller has a third button, wired as Apple documents: $C063 reads 0
+  at rest, 1 pressed. Off, $C063 floats high. A Shift-key mod on $C063 wins,
+  and an active Sirius Joyport reads its own contacts.
 - **Ctrl+Alt+F and F10 = full screen ⇄ windowed** (kiosk toggle, see CLI section). **Alt+Enter** does it with the pointer captured (`MouseGrab.h` `isFullscreenChord`). **F8** steps over in the focused Debugger, alongside Ctrl+Space.
 - **Ctrl+Alt+G = capture / release the host pointer** for the Mouse Card (a middle click toggles it too; a left click never captures; policy in `MouseGrab.h`) → [DEV § Pointer capture](../DEV.md#pointer-capture-mouse-grab--mousegrabh)
 - **Quick save / load** (`QuickSlots.h`, chord policy `KeyChord.h` `quickSlotChord`): Ctrl+Alt+Shift+1…9 save slot N, Ctrl+Alt+1…9 load it, Ctrl+Alt+Shift+0 a new timestamped file, Ctrl+Alt+0 undo the last load. GLFW key POSITIONS (top row, so AZERTY too); never Windows AltGr, never with Super, never while ImGui `WantTextInput`. The top row is accessible on laptops and avoids both the function keys and guest Ctrl+digit chords (Ctrl+2 NUL, Ctrl+6 RS). Slots live beside the session last loaded by name (`part4-slotN.pom2session`), else `<user data>/quicksaves/`. Pinned `key_chord_policy`, `session_machine`.

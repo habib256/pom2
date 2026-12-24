@@ -191,9 +191,9 @@ AudioDevice::Platform AudioDevice::detectPlatform()
     // one thread, and the frame is slower there: start a rung higher.
     // An iPad says it is a Mac ([B] Apple, WWDC 2019 session 203, transcript:
     // "iPad will now present itself to websites as a Mac"), so a "Macintosh"
-    // with more than one touch point is taken for one. [E] That second half,
-    // no Mac having a touch screen. Not tried on an iPad; settled by reading
-    // navigator.maxTouchPoints on one.
+    // with more than one touch point is taken for one. [B] WebKit @ 69ba3a7ac6,
+    // page/Navigator.cpp maxTouchPoints(): 5 on iOS and iPadOS (0 for the pages it
+    // quirks), 0 elsewhere. Not tried on an iPad.
     const int mobile = EM_ASM_INT({
         return (typeof navigator !== 'undefined' &&
                 (/Android|Mobi|iPhone|iPad|iPod/i.test(navigator.userAgent) ||

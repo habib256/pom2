@@ -54,6 +54,13 @@
 //    so soft-switch side effects, LC paging and IIe aux paging behave
 //    identically for both CPUs. (The Z80 reaches the toggle itself via
 //    the $E000 window: 6502 $Cn00 = Z80 $En00.)
+//  - **IN and OUT are bus cycles like any other**, at the translated 16-bit
+//    port address (B or A in the high byte). [B] Rev E schematic, manual
+//    p. 2-36 (page image): the Z80's /IORQ, /MREQ and /M1 are not connected;
+//    /RD and /WR alone run the bus, so the card cannot tell a port from
+//    memory. [F] An I/O cycle is one T longer than a memory cycle: whether
+//    it can cover two Apple cycles, and strobe a soft switch twice, is not
+//    known; one access is modelled. A logic analyser on a card settles it.
 //  - Z80 clock = 2× the Apple BUS clock, not the 6502's under an
 //    accelerator. [B] Manual p. 2-30: the Z80 is "synchronized and phase
 //    locked to the Apple clocks … The effective Z-80 clock rate is 2.041
@@ -164,6 +171,8 @@ private:
     uint8_t z80MemRead(uint16_t addr) override;
     uint8_t z80Peek(uint16_t addr) override;
     void    z80MemWrite(uint16_t addr, uint8_t v) override;
+    uint8_t z80IoRead(uint16_t port) override { return z80MemRead(port); }
+    void    z80IoWrite(uint16_t port, uint8_t v) override { z80MemWrite(port, v); }
 
     Memory* mem_ = nullptr;
     M6502*  cpu_ = nullptr;

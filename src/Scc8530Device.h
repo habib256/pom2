@@ -216,9 +216,9 @@ public:
     /// never lets the underrun latch fire grows a std::vector without bound:
     /// a leak on the CPU thread with no error anywhere, and a frame past
     /// 65535 bytes would also truncate the 16-bit length the snapshot writes.
-    /// The protocol this exists for is LocalTalk, whose LLAP frame is a
-    /// 3-byte header plus at most 600 data bytes; 1024 is comfortably past
-    /// anything legal. Reaching it ABORTS the frame — the same outcome as
+    /// The protocol this exists for is LocalTalk: [B] Inside AppleTalk 2nd ed.
+    /// p. B-3 (page image), maxDataSize 600, maxFrameSize 605 "including FCS",
+    /// so 603 bytes at most reach this buffer; 1024 is past anything legal. Reaching it ABORTS the frame — the same outcome as
     /// WR0's Send Abort, which is what a receiver would see anyway.
     static constexpr std::size_t kMaxTxFrameBytes = 1024;
 
@@ -423,6 +423,9 @@ private:
     void resumeTransmit(int index);
     /// Move the waiting byte into the shifter, at the length in force now.
     void loadShifter(int index);
+    /// An External/Status source changed: with its WR15 bit and WR1 D0 set,
+    /// close the RR0 latches and interrupt, unless they are closed already.
+    void raiseExtStatus(int index, uint8_t wr15Bit);
     /// Set RR0 D6, with its External/Status interrupt on the 0-to-1 edge.
     void raiseTxUnderrun(int index);
     /// `receiveByte`'s inner form. `loopback` marks the byte as coming from

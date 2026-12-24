@@ -54,6 +54,14 @@ std::array<uint8_t, 2> DiskIICard::drivePhasesFromLatch() const
     return lines;
 }
 
+// 1.3.3 kept a stale copy for an enabled drive on a Disk II host; its frames
+// and sessions load with the lines that drive really sees.
+void DiskIICard::refreshEnabledDrivePhases()
+{
+    if (useBitLss ? active != MODE_IDLE : motorOn.load())
+        drivePhases_[std::size_t(activeDrive)] = drivePhasesFromLatch()[std::size_t(activeDrive)];
+}
+
 void DiskIICard::appendStepPacing(std::vector<uint8_t>& out) const
 {
     if (lastStep_.drive < 0 && drivePhases_ == drivePhasesFromLatch()) return;   // nothing to carry
@@ -95,6 +103,7 @@ void DiskIICard::loadReplayPacing(const uint8_t* data, std::size_t len)
             field(32) > 15 || field(40) > 15) return;
         lastStep_ = PendingStep{ w[0], drive - 1, from, to, click != 0 };
         drivePhases_ = { static_cast<uint8_t>(field(32)), static_cast<uint8_t>(field(40)) };
+        refreshEnabledDrivePhases();
         data += kStepPacingBytes;
         len -= kStepPacingBytes;
     }

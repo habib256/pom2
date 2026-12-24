@@ -11,6 +11,11 @@ namespace pom2::scsi {
 
 // [D] MAME mame0288 a2scsi.cpp, Casso c57c591 AppleScsiCard.h:
 // Apple II SCSI Card Rev C, single initiator (ID 7).
+// [B] Apple II SCSI Card Technical Reference Manual (Apple/APDA A2G0029,
+// 1988) Table 2-1 p. 8 (page image): $C0n0-$C0n7 the 5380, $C0n8 PDMA/DACK,
+// $C0n9 (R) SCSI device ID, $C0nA (W) bank select, $C0nB (W) reset 5380,
+// $C0nD (W) PDMA mode enable, $C0nE (R) DRQ in D7, $C0nC and $C0nF not used.
+// Fig. 2-4 p. 6 (OCR): RAM bank in bits 6-4 of $C0nA, ROM bank in 3-0.
 class AppleScsiCard : public SlotPeripheral, public MountableMediaCard {
 public:
     ~AppleScsiCard() override;

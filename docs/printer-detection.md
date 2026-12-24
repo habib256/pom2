@@ -112,12 +112,12 @@ told apart by ROM. The Grappler+, the 1981 Grappler and the PIC all start
 manual p. 47 (Table 4-5 and the text under it), "while address lines A2 and A3
 select the chip, A0 and A1 select the actual register": schematic 050-0045-A
 puts CS0 (pin 2) on A3 and /CS1 (pin 3) on A2, so `$C0nC-$C0nF` select nothing
-and read the floating bus. (MAME `a2ssc.cpp` mirrors them on A3 alone since
+and read `$FF`: DEVSEL alone turns the card's bus buffer on, onto pulled-up lines. (MAME `a2ssc.cpp` mirrors them on A3 alone since
 2020 and POM2 copied that until 2026-11-01; AppleWin returns nothing there.)
-**A //c port is different:** the //c Technical Reference's GLU takes A0 and
-A3-A7 but no A2 (Table 11-10), and Tables 7-3/8-3 mark `$C09C-$C09F` only
-"Reserved" — so the built-in ports plausibly mirror their ACIA there, and POM2
-keeps the mirror on them (§ 6). `$C0n0-$C0n7` are the DIP switches,
+**A //c port is different:** [B] schematic 050-0093-A sheet 4/5 (page image)
+puts RS0/RS1 on A0/A1 and the select on A4/A5 and the GLU, whose inputs are A0 and
+A3-A7: no A2, so the built-in ports mirror their ACIA there (not measured), and
+POM2 keeps the mirror on them (§ 6). `$C0n0-$C0n7` are the DIP switches,
 and **reading them has no side effect**: the value is `$FF`, ANDed with DSW1
 when A1 = 0 and with DSW2 when A0 = 0 — so `$C0n1` = DSW1, `$C0n2` = DSW2,
 `$C0n0` = both ANDed, `$C0n3` = `$FF`. Values are raw, not inverted.
@@ -227,10 +227,11 @@ telnet peer is connected, or while the printer tap is armed and the ImageWriter 
 connection), `null-modem`. A line change raises the DCD/DSR interrupt only when DTR is
 asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 13,
 Rockwell R6551 and R65C51. Command `$0B`, which the Apple 341-0065-A
-firmware and the //c ROM both write, sets IRD: in POM2 those ports take no
-line interrupt at all. Real ones may: [B] the Synertek SY6551 sheet
+firmware and the //c ROM both write, sets IRD: in POM2 a slot card then takes no
+line interrupt at all. A real one may: [B] the Synertek SY6551 sheet
 (1981-1982 Data Catalog p. 3-174; the SSC's part) and the //c Technical
-Reference Manual App. E ask for DTR alone. The choice is open
+Reference Manual App. E ask for DTR alone, the rule POM2's //c ports follow.
+The slot card's choice is explained in DEV
 ([DEV](../DEV.md#super-serial-card-slot-2--telnet-bridge), "Tied modem lines"). On a //c port only DCD comes from the cable (§6). Pinned by
 `ssc_firmware` (per-cable status bits; a printer going off line mid-job and
 back, through the real firmware) and `iic_printer_port`.
@@ -258,7 +259,9 @@ power-on.
 **bit 5 (DCD) = 0**. Connector pin 5 (labelled DSR) is wired to the 6551's
 **DCD** input; the 6551's own DSR is the disk port's EXTINT on port 1 and the
 keyboard strobe on port 2; CTS is grounded. (//c Technical Reference ch. 3
-pp. 103-105 and Table 11-37.) So on a //c only DCD tells you about the cable.
+pp. 103-105 and Table 11-37; [B] schematic 050-0093-A sheet 4/5, page image.) So
+on a //c only DCD tells you about the cable, and with **nothing plugged** a
+15K pull-up to +12V holds it active: a //c prints into the void and returns.
 
 **Pascal ID bytes** are the SSC's (`$31`, §3), in every //c ROM.
 

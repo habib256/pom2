@@ -207,7 +207,7 @@ struct DiskCommander_ImGui::State {
         std::array<char, 1024> input{};
         std::vector<std::string> lines;
         std::vector<uint8_t> bytes;
-        std::vector<prodosfs::Entry> seeds;
+        std::vector<prodosfs::DeletedFile> seeds;
         std::vector<char> editor;
         std::array<char,256> extra{};
         std::vector<int> indices;

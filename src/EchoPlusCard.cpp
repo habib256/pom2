@@ -157,7 +157,7 @@ uint8_t EchoPlusCard::slotRomRead(uint8_t low8)
     // OPEN QUESTION (bug hunt #18): the CHIP aliases registers 4-7 onto
     // FILFREQ (A2 alone — hunt #16, `ssi263_phoneme_map`), and the
     // Mockingboard path reaches those aliases because it forwards
-    // `low8 & 0x07`. Whether the Cricket/Echo card's own decode passes A0-A2
+    // `low8 & 0x07`. Whether such a card's own decode passes A0-A2
     // through — making $Cs05-$Cs07 three more FILFREQs rather than open bus
     // — is not settled by anything POM2 has: no card schematic, no driver
     // in the corpus that writes there. Left as it was, deliberately.

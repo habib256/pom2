@@ -142,7 +142,7 @@ int main()
         expect(!m2.getDisplayState().an0, "$C058 clears AN0");
         m2.memWrite(0xC059, 0);
         m2.resetSoftSwitches();
-        expect(!m2.getDisplayState().an0, "a full reset clears AN0 (74LS259 /CLR)");
+        expect(!m2.getDisplayState().an0, "a power-on reset clears AN0");
     }
 
     if (failures) {

@@ -74,7 +74,8 @@ public:
     /// The //e "Shift key = SW2" modification: a wire from the Shift key to
     /// PB2. [B] Apple IIe Technical Reference (1985) p. 41 (page image): the
     /// "single-wire shift-key mod", "solder across the broken diamond
-    /// labelled X6"; Apple IIe Technical Note #9. Off by default, as in
+    /// labelled X6"; Apple IIe Technical Note #9 (Nov. 1988, text): X6 closed
+    /// on boards 820-0087-C and later. Off by default, as in
     /// [D] MAME `apple2e.cpp` `kbd_shift_mod` L4104-4107 @ mame0289.
     void setShiftKeyMod  (bool on)   { shiftMod_.store(on,     std::memory_order_relaxed); }
     bool shiftKeyMod() const         { return shiftMod_.load(std::memory_order_relaxed); }
@@ -105,6 +106,15 @@ public:
     /// held down to most games.
     void setConnected(bool on) { connected_.store(on, std::memory_order_relaxed); }
     bool connected() const     { return connected_.load(std::memory_order_relaxed); }
+    /// A controller with a third button wired as Apple documents all three:
+    /// a pull-down to ground, the switch to +5 V, so $C063 reads 0 at rest
+    /// and 1 pressed. [B] Apple IIe Technical Reference (1985) p. 190 (page
+    /// image): "connect each one to 560-ohm pull-down resistors connected to
+    /// the ground and through single-pole, momentary-contact pushbutton
+    /// switches to the +5 volt supply". Off by default: Apple's own paddles
+    /// and two-button sticks leave PB2 floating (button2).
+    void setThirdButton(bool on) { thirdButton_.store(on, std::memory_order_relaxed); }
+    bool thirdButton() const     { return thirdButton_.load(std::memory_order_relaxed); }
     void setIiShiftWiring(IiShiftWiring w) { iiWiring_.store(uint8_t(w), std::memory_order_relaxed); }
     IiShiftWiring iiShiftWiring() const {
         return IiShiftWiring(iiWiring_.load(std::memory_order_relaxed));
@@ -114,11 +124,8 @@ public:
     // PB0/PB1 OR the paddle button with Open/Solid-Apple. PB2 is the game
     // port's third button — unless the //e Shift-key mod is fitted, and then
     // it is the Shift key ALONE and active LOW: the wire grounds PB2 while
-    // Shift is held, so $C063 reads $80 with Shift UP. [D] MAME `apple2e.cpp`
-    // $C063 case L2158-2160 @ mame0289: `m_kbd_shift_mod ? (kbspecial & 0x06)
-    // == 0 : sw2_r()`.
-    // The dead code this replaced OR'd Shift in HIGH and was never called
-    // (INPUT-001).
+    // Shift is held, so $C063 reads $80 with Shift UP. [B] Apple IIe Technical
+    // Note #9: "when a shift key is depressed, SW2 is at ground potential".
     //
     // `iiPlus` = a ][ / ][+ (its own wirings); `iieMod` = a //e whose PB2
     // may carry the //e mod (not a //c). [D] MAME `apple2.cpp` flags_r cases
@@ -145,18 +152,20 @@ public:
         if ((iieMod && shiftMod_.load(std::memory_order_relaxed))
             || (iiPlus && iiShiftWiring() == IiShiftWiring::Sw2))
             return !shift_.load(std::memory_order_relaxed);
+        // Fitted: 0 at rest, 1 pressed (setThirdButton). A //c has no PB2.
+        if ((iieMod || iiPlus) && connected() && thirdButton()) return button_[2];
         // PB2 is a TTL input with NOTHING pulling it down in an Apple or a
         // Kraft plug: [B] Sather p. 7-4 ("the three pushbutton inputs ... are
         // actually TTL inputs") and pp. 7-9/7-10 ("the two pull-down
         // resistors in a paddle set are installed in the plug" — two, for
         // PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
         // 1 1 1 1 on $C061-$C063, a //e enhanced 1 0 0 1, a Kraft joystick
-        // leaves SW2 high. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
+        // leaves SW2 high; the SWITCHES photos (input_io_smoke_test.cpp) too. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
         // here — the mame0287 rule, since corrected upstream — so a program
         // reading the Shift mod on SW2 saw Shift held for ever.
-        // `button_[2]` keeps one meaning, by POM2 convention [F]: a
-        // controller that GROUNDS PB2 when pressed, the shift-mod wiring —
-        // the only third button a TTL input can observe.
+        // With no third button fitted a press still GROUNDS PB2, like the
+        // Shift mod's wire: POM2's convention [F], kept because the host
+        // input recordings made before `setThirdButton` were played on it.
         // `docs/audits/parite-apple2-2026-11-01.md`.
         return !(connected() && button_[2]);
     }
@@ -295,11 +304,12 @@ public:
             (button_[2] ? 4 : 0) | (openApple_.load() ? 8 : 0) | (solidApple_.load() ? 16 : 0) |
             (shift_.load() ? 32 : 0) | (shiftMod_.load() ? 64 : 0) | (ctrl_.load() ? 128 : 0));
         return {value_[0], value_[1], value_[2], value_[3], flags,
-                static_cast<uint8_t>(iiWiring_.load() | (connected_.load() ? 128 : 0))};
+                static_cast<uint8_t>(iiWiring_.load() | (thirdButton_.load() ? 64 : 0) |
+                                     (connected_.load() ? 128 : 0))};
     }
     bool loadSdkState(const uint8_t* data, std::size_t size, bool apply)
     {
-        if (!data || size != 6 || (data[5] & 0x7f) > static_cast<unsigned>(IiShiftWiring::Sw01))
+        if (!data || size != 6 || (data[5] & 0x3f) > static_cast<unsigned>(IiShiftWiring::Sw01))
             return false;
         if (!apply) return true;
         for (int i = 0; i < 4; ++i) value_[i] = data[i];
@@ -310,7 +320,8 @@ public:
         shift_.store((data[4] & 32) != 0,      std::memory_order_relaxed);
         setShiftKeyMod((data[4] & 64) != 0);
         ctrl_.store((data[4] & 128) != 0,      std::memory_order_relaxed);
-        setIiShiftWiring(static_cast<IiShiftWiring>(data[5] & 0x7f));
+        setIiShiftWiring(static_cast<IiShiftWiring>(data[5] & 0x3f));
+        setThirdButton((data[5] & 64) != 0);
         setConnected((data[5] & 128) != 0);
         return true;
     }
@@ -325,6 +336,7 @@ private:
     std::atomic<bool> ctrl_      { false };
     std::atomic<uint8_t> iiWiring_ { 0 };
     std::atomic<bool> connected_ { true };
+    std::atomic<bool> thirdButton_ { false };
     // Boot-time value: cycleCounter - latch_ must exceed every paddle
     // threshold (max pulseCycles(255) = 3368) at power-on so an un-strobed $C064-$C067
     // reads low — else the //e "no paddle connected" self-test is confused.

@@ -71,7 +71,7 @@ correctness: do not schedule it)* · RamWorks III above 128 K · AppleWin NTSC,
 artifact-colour LUT modes, mono phosphor, CRT glass pass *(selected rendering
 contracts are covered by `applewin_ntsc_smoke`, `display_golden_hash`,
 `mono_text_phosphor`, `crt_glass_resample` and `crt_barrel_view`; these are
-not blanket physical-display or UI coverage)* · Cassette · Mockingboard Sound II, SSI263, Cricket/Echo ·
+not blanket physical-display or UI coverage)* · Cassette · Mockingboard Sound II, SSI263, SSI263 speech card ·
 Phasor *(cycle-stamped playback landed 2026-09-09)* ·
 Echo+ TMS5220C (`echoplus_tms`) *(reopened and implemented 2026-10-18:
 VIA, two AY8913s and LPC speech; physical pin timing and analog calibration

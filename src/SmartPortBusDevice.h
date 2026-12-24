@@ -107,6 +107,11 @@ public:
     virtual void     requestEject() {}
     virtual uint8_t driveControl(uint8_t, size_t, const std::vector<uint8_t>&, uint8_t) { return 0x21; }
     virtual void driveStatus(uint8_t*) const {}
+    /// A UniDisk took a call other than STATUS: the bytes STATUS $05 reports
+    /// are cleared ([C] UniDisk ROM $E837-$E842, RAM $56-$5C).
+    virtual void callAccepted() {}
+    /// CONTROL $00 reached a UniDisk ([C] UniDisk ROM $ECF1).
+    virtual void driveReset() {}
     /// False once the drive itself has left the cable. An empty
     /// mechanism still answers STATUS. On a numbered UniDisk chain
     /// an unknown destination gets no ACK ([C] UniDisk 3.5 ROM
@@ -304,6 +309,8 @@ private:
     /// gives no ACK and ignores the wire until REQ falls ([C] UniDisk 3.5
     /// ROM $EAFD -> $EA69). Snapshot flag bit 0x40.
     bool    discardUntilReqLow_ = false;
+    /// The pending call's command. Bit 7 set: its parameter count was wrong,
+    /// and the data packet is answered $04. No command number reaches $80.
     uint8_t pendingCmd_   = 0;
     uint32_t pendingBlock_ = 0;
     /// `mediaIdentity()` of the pending WRITE's unit when it was taken.

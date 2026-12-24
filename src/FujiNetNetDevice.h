@@ -103,7 +103,10 @@ public:
     /// how the guest is meant to drive `N:` anyway (STATUS until bytes are
     /// waiting, then READ), and it reads "connected, nothing waiting yet"
     /// while the fetch is in flight, exactly as it does for a slow server.
-    bool open(const std::string& devicespec) override;
+    /// Refused too: an open `mode` that is not a GET, and a translation other
+    /// than 0-3 (the .cpp). A 301/302 is followed, each hop behind the fence.
+    bool open(const std::string& devicespec, uint8_t mode = 4,
+              uint8_t translation = 0) override;
     void close() override;
 
     /// True from `open()` until `close()`, a fetch still in flight included:
@@ -124,8 +127,7 @@ public:
     std::size_t available() const override
     { pump(); return body_.size() - cursor_; }
 
-    /// Last error, in the firmware's numbering: 1 = success, 144 = general
-    /// failure, 170 = file not found. Guest code compares against these.
+    /// Last error, in the firmware's numbering (kNetErr*, FujiNetNetwork.h).
     uint8_t lastError() const { return error_; }
 
     /// What the panel shows. Empty when nothing has been opened.
@@ -151,6 +153,10 @@ public:
     /// two of three doors moves the escape rather than shutting it.
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
     bool allowLoopback() const        { return allowLoopback_; }
+
+    /// Tests only: let the first address, and no redirect after it, be on
+    /// loopback — a stub server can then try to send the guest back there.
+    void setFirstHopLoopbackForTest(bool on) { firstHopLoopbackForTest_ = on; }
 
     /// Fetch workers alive in the whole process, cancelled ones included,
     /// and the cap `open()` enforces on them (see open()).
@@ -186,7 +192,8 @@ private:
     /// The whole fetch. Static, and it touches nothing but its own `Fetch`:
     /// the device may be gone by the time it finishes.
     static void fetchInto(Fetch& out, std::string host, uint16_t port,
-                          std::string path, int deadlineMs, bool allowLoopback);
+                          std::string path, int deadlineMs, bool allowLoopback,
+                          bool firstHopLoopback);
 
     /// Publish a finished fetch into the readable state. Called by every
     /// accessor, which is what makes "the answer arrived" visible to a guest
@@ -198,12 +205,14 @@ private:
 
     int                  deadlineMs_ = 12000;
     bool                 allowLoopback_ = false;
+    bool                 firstHopLoopbackForTest_ = false;
     bool                 open_   = false;
     uint8_t              error_  = 1;      ///< 1 = SUCCESS in the firmware's table
     std::vector<uint8_t> body_;
     std::size_t          cursor_ = 0;
     std::string          description_;
     std::string          spec_;            ///< what open() was asked for
+    uint8_t              translation_ = 0; ///< the OPEN's end-of-line translation
     std::shared_ptr<Fetch> fetch_;         ///< null when nothing is in flight
     /// An unsupported devicespec has been logged. Host-side only: lives as
     /// long as the device (the card's plug), never in a session record.

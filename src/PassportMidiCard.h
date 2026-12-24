@@ -83,7 +83,12 @@ public:
     double busClockFraction() const override { return busClock_.fraction(); }
     void setBusClockFraction(double f) override { busClock_.setFraction(f); }
     /// [B] Passport MH-02 demo line 3240 sets control $11 (divide by 16,
-    /// Table 5). MIDI at 31,250 baud thus requires a 500 kHz ACIA clock.
+    /// Table 5) and leaves the 6840 alone. [F] The clock itself: 500 kHz is
+    /// MIDI's 31,250 baud x 16, as [D] MAME; the manual gives no figure. The
+    /// board photo (MIDI INTERFACE-A-001, Apple II Documentation Project)
+    /// shows no crystal, so the clock comes from the slot, which cannot give
+    /// 500 kHz by a whole division: phase 0 / 2 would be 511 kHz, 2.3 % fast.
+    /// Settled by: the trace to pins 3 and 4 (RxC, TxC) of the 6850.
     static constexpr double kAciaClockHz = 31250.0 * 16.0;
     /// Bytes kept for the host before the oldest are dropped (a frozen UI).
     static constexpr std::size_t kMaxPending = 65536;

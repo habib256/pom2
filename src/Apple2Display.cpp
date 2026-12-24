@@ -1007,24 +1007,32 @@ static void resolveGlyph(uint8_t screenByte, uint8_t out[8],
 //   * Codes $00-$3F (inverse range) are pre-flipped to look like inverse
 //     video already (white BG with dark glyph). Codes $80-$FF (normal)
 //     are stored as normal video (dark BG with white glyph). Codes
-//     $40-$7F (flashing) hold the normal-looking pattern; the renderer
-//     XORs with 0x7F when the flash phase is on.
+//     $40-$7F (flashing) of a 2 KB part hold the normal-looking pattern,
+//     XORed with 0x7F in the second phase; a 4 KB set: lookupCsbitsGlyph.
 //   * IIe ALTCHAR additions (4 KB ROM only): codes $40-$7F select their own
 //     glyph slots. Stock sets store inverse lowercase at $60-$7F.
 //   * 2 KB ROMs use their dumped glyphs directly, including any repeated
 //     glyph ranges; no renderer-side lowercase fold is applied.
 //
-// The renderer reads each row's 7 pixels by `(row >> i) & 1` for i=0..6
-// after the optional flash XOR.
+// The renderer reads each row's 7 pixels by `(row >> i) & 1` for i=0..6.
 struct GlyphLookup {
     uint8_t bytes[8];
-    bool    flash = false;
+    bool    invert = false;   // second flash phase of a 2 KB part
 };
 
-static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte,
-                                     const uint8_t* charRom,
-                                     std::size_t charRomSize,
-                                     bool altCharSet)
+// The code whose glyph a //e (4 KB set) shows for `c`.
+// [B] Sather, Understanding the Apple IIe, p. 8-13 and Table 8.3 p. 8-14
+// (page images): "Flashing text is mechanized by switching the RA10 and RA9
+// address between 00 and 10", so $40-$7F with ALTCHRSET off alternates the
+// glyphs $00-$3F and $80-$BF, all eight bits. Stock sets hold complements
+// there, a custom one need not (French Touch's Block ASCII, bank 0).
+static std::size_t iieGlyphCode(uint8_t c, bool altCharSet, bool flashPhase)
+{
+    return !altCharSet && (c & 0xC0u) == 0x40u ? (c & 0x3Fu) | (flashPhase ? 0x80u : 0u) : c;
+}
+
+static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte, const uint8_t* charRom,
+                                     std::size_t charRomSize, bool altCharSet, bool flashPhase)
 {
     GlyphLookup g{};
     if (charRomSize < 2048) { return g; }
@@ -1042,10 +1050,8 @@ static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte,
     // independent patterns in the ROM. Stock ROMs commonly store complements
     // of $E0-$FF there. Read the selected glyph directly in alternate mode.
     std::size_t code = screenByte;
-    if (!(altCharSet && charRomSize >= 4096) && screenByte >= 0x40 && screenByte <= 0x7F) {
-        code = charRomSize >= 4096 ? (screenByte & 0x3F) : screenByte;
-        g.flash = true;
-    }
+    if (charRomSize >= 4096) code = iieGlyphCode(screenByte, altCharSet, flashPhase);
+    else g.invert = flashPhase && (screenByte & 0xC0u) == 0x40u;
 
     const std::size_t off = code * 8;
     for (int i = 0; i < 8; ++i) {
@@ -1069,11 +1075,9 @@ static std::array<uint8_t, 8> glyphRows7(uint8_t screenByte,
 {
     std::array<uint8_t, 8> rows{};
     if (useCharRom) {
-        const auto g = lookupCsbitsGlyph(screenByte, charRom, charRomSize, altCharSet);
+        const auto g = lookupCsbitsGlyph(screenByte, charRom, charRomSize, altCharSet, flashPhase);
         for (int gy = 0; gy < 8; ++gy) {
-            uint8_t bits = g.bytes[gy];
-            if (g.flash && flashPhase) bits ^= 0x7Fu;
-            rows[gy] = bits & 0x7Fu;
+            rows[gy] = static_cast<uint8_t>(g.bytes[gy] ^ (g.invert ? 0x7Fu : 0u));
         }
     } else {
         uint8_t glyph[8];
@@ -1103,19 +1107,15 @@ uint8_t Apple2Display::text40Pattern(const Memory& mem, const Memory::DisplaySta
     // eighth bit is set on every NORMAL pattern and clear on every INVERSE
     // one, the same on all eight rows of a glyph, so the eighth dot is the
     // cell's background. A 4 KB set is read there, after loadCharRom's
-    // inversion (set = lit), the glyph chosen as lookupCsbitsGlyph chooses it
-    // and flashed with it. Until 2026-12-16 it was taken from the glyph's
-    // eighth row instead, which is not blank on 13 of that ROM's text codes
-    // ('_' at $1F, $9F and $DF, and ten MouseText glyphs: the normal
-    // underscore's eighth dot came out lit). [F] Without a 4 KB set (POM2's
-    // built-in font, a 2 KB dump): still the eighth row's first dot. And the
-    // flash: the eighth dot is taken to invert with the seven, unmeasured.
+    // inversion (set = lit), from the code iieGlyphCode chooses ([B] there:
+    // flash reads the whole other pattern, its eighth bit included); not from
+    // the glyph's eighth row, which is not blank on 13 of that ROM's codes
+    // ('_' at $1F, $9F and $DF, ten MouseText glyphs). [F] Without a 4 KB set
+    // (POM2's built-in font, a 2 KB dump): the eighth row's first dot.
     const uint8_t* rom = mem.charRomBankData(st.an2);
     if (mem.charRomActiveSize() >= 4096 && rom) {
-        const bool flash = !st.altChar && screenByte >= 0x40 && screenByte <= 0x7F;
-        const std::size_t code = flash ? (screenByte & 0x3Fu) : screenByte;
-        unsigned eighth = (rom[code * 8 + static_cast<std::size_t>(gy & 7)] >> 7) & 1u;
-        if (flash && flashPhase_) eighth ^= 1u;
+        const std::size_t code = iieGlyphCode(screenByte, st.altChar, flashPhase_);
+        const unsigned eighth = (rom[code * 8 + static_cast<std::size_t>(gy & 7)] >> 7) & 1u;
         return static_cast<uint8_t>(rows[gy & 7] | (eighth << 7));
     }
     return static_cast<uint8_t>(rows[gy & 7] | ((rows[7] & 1u) << 7));
@@ -1376,8 +1376,8 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
         const uint16_t rowAddr = textRowAddress(textRow, videoTextPage2(state));
         for (int col = col0; col < col1; ++col) {
             const uint8_t b = ram[rowAddr + col];
-            // [C] II Plus monitor PLOT ($F800) writes the low nibble on even
-            // graphics rows and the high nibble on odd rows at all 40 columns.
+            // [B] Apple Extended 80-Column Text/AppleColor Adaptor Card manual ch. 5 p. 47 (page
+            // image): the low-order nibble "is positioned above the high-order nibble". [C] PLOT ($F800) too.
             const uint8_t nibble = upperHalf ? (b & 0x0F) : (b >> 4);
             const uint32_t rgb = palette[nibble];
             const int x0 = col * 7;
@@ -1832,9 +1832,9 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //     main_byte = main [base + c]   → 7 dots at columns [c*14+7 .. c*14+13]
 //     bit 0 of each byte is the leftmost dot in its half.
 //
-// Total: 40 byte-pairs × 14 dots = 560 dots per scanline. MAME masks each
-// byte with `& 0x7f` (the high bit is unused in DHGR): the composite and
-// mono paths read only bits 0..6, so the masking is implicit. The RGB card's
+// Total: 40 byte-pairs × 14 dots = 560 dots per scanline. [B] Apple
+// IIe Technical Note #3 (text): "the most-significant bit of each byte is
+// not used": the composite and mono paths read only bits 0..6. The RGB card's
 // paths are the exception — its Mixed mode reads bit 7 as the mux select,
 // and its 160 mode uses all eight bits (two codes a byte).
 //
@@ -1854,8 +1854,8 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //                  Eve's (Apple2Display_ChatMauve.cpp). COL140, the one
 //                  described here: each 4 consecutive dots form a nibble
 //                  (bit 0 = leftmost), the nibble is rotated left by 1
-//                  ([D] MAME's Video-7 rgbmode==3 path in `dhgr_update`
-//                  @ e1479b7a, `rotl4(…, 1)`), and the result indexes the
+//                  ([B] Apple IIe Technical Note #3, Table 2: see the
+//                  COL140 branch below), and the result indexes the
 //                  card's palette (`chatMauvePalette()`:
 //                  `pom2::video::kChatMauveLoResPalette`, the Péritel
 //                  palette where indices 5 and 10 are *distinct* grays —
@@ -2037,14 +2037,13 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 //     (its own comment: the aspect ratio "won't be perfect").
                 //     The patent wins: no margin, seven dots a byte. [D] AppleWin
                 //     RGBMonitor.cpp @ 7fd7fd7c also fills the 560.
-                // [F] How the seven dots split between the two codes (4 then
-                //     3 here: the second transfer cannot fall on a half dot),
-                //     and which nibble goes first (the low one; the patent
-                //     leaves the order open). [D] AppleWin
-                //     `UpdateDHiRes160Cell`, RGBMonitor.cpp:963-989 @ 7fd7fd7c
-                //     makes the same two choices (4 + 3, low first, aux
-                //     first), its cells two dots further right. Settled by:
-                //     a capture of a Video-7 card in this mode.
+                // [B] Aux byte first, codes not rotated: Video-7 64K RGB
+                //     Interface Manual § 7.6.3 p. 39.
+                // [F] The 4 + 3 split (the second transfer cannot fall on a
+                //     half dot) and the low nibble first (the patent leaves
+                //     it open). [D] AppleWin `UpdateDHiRes160Cell`
+                //     (RGBMonitor.cpp:963-989 @ 7fd7fd7c): the same, two
+                //     dots further right. Settled by: a Video-7 capture.
                 // Video-7 variant only; the Chat Mauve boards fold this latch
                 // value into COL140 ([B] Manuel Arlequin: 140 / 560 / mixed).
                 int x = 0;
@@ -2067,9 +2066,10 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // [B] The patent's 140×192 mode: each 4-dot cell of the
                 // line's fixed grid is one colour, the nibble (bit 0 =
                 // leftmost dot) rotated LEFT by one into lo-res numbering
-                // ([D] AppleWin `UpdateDHiResCellRGB` @ 7fd7fd7c — left in
-                // code, its comment says right; [D] MAME `rotl4(n,1)` @
-                // e1479b7a :975). No fringing.
+                // ([B] Apple IIe Technical Note #3, Table 2 (text), all 16
+                // rows: the composite numbering, not a card's; [B] the Eve's
+                // own PLA, T30-T33; [D] AppleWin `UpdateDHiResCellRGB` @
+                // 7fd7fd7c, MAME @ e1479b7a :975). No fringing.
                 for (int cell = 0; cell < kWidth80 / 4; ++cell) {
                     const int d = cell * 4;
                     const unsigned nib = dots[d] | (dots[d + 1] << 1)

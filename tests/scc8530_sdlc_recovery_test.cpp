@@ -341,6 +341,82 @@ void testDataWrittenDuringTheCrc()
     std::printf("  ok: a byte written during the CRC opens the next frame\n");
 }
 
+/// [B] AMD Am8530H/Am85C30 Technical Manual 1992 §§ 4.8.4, 4.8.6 p. 4-28 (page
+/// image): an underrun sends the CRC only with the EOM latch reset, WR5 D0 set
+/// and WR10 D2 clear. Otherwise the frame ends in a bare flag or an abort, no
+/// receiver takes it, and nothing of it may reach the next frame.
+void testUnderrunWithoutACrc()
+{
+    struct Case { uint8_t wr5, wr10; bool resetEom; };
+    for (const Case k : { Case{ 0x69, 0x04, true }, Case{ 0x68, 0x00, true },
+                          Case{ 0x69, 0x00, false } }) {
+        Scc8530Device scc;
+        setupSdlc(scc);
+        std::vector<std::vector<uint8_t>> frames;
+        scc.setFrameCallback([&](int, const std::vector<uint8_t>& f) { frames.push_back(f); });
+        writeReg(scc, A, 5, k.wr5);
+        writeReg(scc, A, 10, k.wr10);
+        scc.dataWrite(A, 0x11);
+        if (k.resetEom) scc.controlWrite(A, 0xC0);
+        scc.tick(5 * kByteCycles);
+        assert(frames.empty() && scc.txFrameSize(A) == 0 && !scc.txBusy(A));
+        assert((scc.peekRr(A, 0) & 0x44) == 0x44 && "underrun latched, buffer free");
+        writeReg(scc, A, 5, 0x69);
+        writeReg(scc, A, 10, 0x00);
+        scc.dataWrite(A, 0x22);
+        scc.controlWrite(A, 0xC0);
+        scc.tick(5 * kByteCycles);
+        assert(frames.size() == 1 && frames[0] == std::vector<uint8_t>{ 0x22 });
+    }
+    std::printf("  ok: an underrun that sends no CRC delivers no frame\n");
+}
+
+/// [B] AMD 1992 § 3.8.1 p. 3-13 (page image): Sync/Hunt interrupts on both edges.
+void testEnterHuntInterrupts()
+{
+    Scc8530Device scc;
+    setupSdlc(scc);
+    writeReg(scc, A, 15, 0x10);
+    writeReg(scc, A, 1, 0x01);
+    writeReg(scc, A, 9, 0x08);
+    const uint8_t llap[] = { 0x0B, 0x01, 0x81 };
+    scc.receiveFrame(A, llap, sizeof llap);
+    assert(scc.intAsserted() && !(scc.peekRr(A, 0) & 0x10));
+    scc.controlWrite(A, 0x10);          // Reset Ext/Status
+    assert(!scc.intAsserted());
+    writeReg(scc, A, 3, 0xD9);          // Enter Hunt: 0 -> 1
+    assert(scc.intAsserted() && (scc.peekRr(A, 0) & 0x10) && scc.peekRr(A, 3) == 0x08);
+    scc.controlWrite(A, 0x10);
+    writeReg(scc, A, 3, 0xD9);          // already hunting: no edge
+    assert(!scc.intAsserted());
+    std::printf("  ok: Enter Hunt interrupts on its edge\n");
+}
+
+/// [B] AMD 1992 § 3.8.3 p. 3-14 (text layer): RR0 D1 is live, 1 while the count
+/// is zero, 0 with its IE clear; no second interrupt while one is pending.
+void testZeroCountStatus()
+{
+    Scc8530Device scc;
+    setupSdlc(scc);                     // BRG on /RTxC = PCLK, constant 6: 8 counts
+    writeReg(scc, A, 1, 0x01);
+    writeReg(scc, A, 9, 0x08);
+    int seen = 0;
+    for (int i = 0; i < 80; ++i) { scc.tick(1); seen += (scc.peekRr(A, 0) >> 1) & 1; }
+    assert(seen == 0 && "WR15 D1 clear: always 0");
+    writeReg(scc, A, 15, 0x02);
+    for (int i = 0; i < 80; ++i) { scc.tick(1); seen += (scc.peekRr(A, 0) >> 1) & 1; }
+    assert(seen == 10 && "one count in eight");
+    assert(scc.intAsserted());
+    assert(scc.intAck() >= 0);          // in service
+    scc.controlWrite(A, 0x38);          // Reset Highest IUS, latches still closed
+    scc.tick(80);
+    assert(!scc.intAsserted() && "no second interrupt before Reset Ext/Status");
+    scc.controlWrite(A, 0x10);
+    scc.tick(8);
+    assert(scc.intAsserted());
+    std::printf("  ok: Zero Count shows in RR0 and waits for Reset Ext/Status\n");
+}
+
 } // namespace
 
 int main()
@@ -353,6 +429,9 @@ int main()
     testEomResetNeedsTheTransmitter();
     testInterruptAfterTheCrc();
     testDataWrittenDuringTheCrc();
+    testUnderrunWithoutACrc();
+    testEnterHuntInterrupts();
+    testZeroCountStatus();
     std::printf("OK scc8530_sdlc_recovery\n");
     return 0;
 }

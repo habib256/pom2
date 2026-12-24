@@ -89,6 +89,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <cstdio>
@@ -126,11 +127,12 @@ enum class IwModel : uint8_t {
     /// Grappler+ groups it with the 8510 on one DIP position for exactly
     /// that reason (`GrapplerCard::PrinterType::CItoh8510`).
     NecPc8023A,
-    /// Epson MX-80 — the ORIGINAL, pre-Graftrax. ESC/P's ancestor: single
-    /// density graphics only, no italics, no master select, no scripts.
+    /// Epson MX-80 Type II, without Graftrax: ESC K and ESC L graphics, no
+    /// italics, scripts or double-strike. The first MX-80 (1980) had no
+    /// graphics at all ([B] its manual p. 101, page image).
     EpsonMX80,
-    /// Epson MX-80 with the Graftrax-Plus ROM upgrade — adds the other
-    /// graphics densities, italics and the scripts, but still no `ESC *`.
+    /// Epson MX-80 with the Graftrax-Plus ROM upgrade — adds italics, the
+    /// scripts, double-strike and `ESC 3`, but no Elite, ESC Y / Z or `ESC *`.
     EpsonMX80Graftrax,
     /// Epson RX-80 — an FX-80 minus proportional spacing and user-defined
     /// characters, at a slower carriage.
@@ -187,7 +189,6 @@ enum class IwLineage : uint8_t {
 /// (`GrapplerCard::PrinterType`), because a driver aimed at the wrong head
 /// looking wrong is the diagnosis.
 enum IwEscPFeature : uint32_t {
-    kEscPGraphicsLYZ  = 1u << 0,  ///< ESC L / Y / Z (120/120/240 dpi)
     kEscPGraphicsStar = 1u << 1,  ///< ESC * m — the generic density selector
     kEscPItalics      = 1u << 2,  ///< ESC 4 / ESC 5
     kEscPMasterSelect = 1u << 3,  ///< ESC ! n
@@ -195,10 +196,10 @@ enum IwEscPFeature : uint32_t {
     kEscPProportional = 1u << 5,  ///< ESC p n
     kEscPSkipPerf     = 1u << 6,  ///< ESC N n / ESC O
 };
-/// Everything the FX-80 has. `ESC K` is not a flag: every ESC/P head back to
-/// the 1980 MX-80 has single-density graphics.
+/// Everything the FX-80 has. `ESC K` and `ESC L` are not flags: every ESC/P
+/// head here has them. What the MX heads lack besides: ImageWriter_EscP.cpp.
 constexpr uint32_t kEscPFX80 =
-    kEscPGraphicsLYZ | kEscPGraphicsStar | kEscPItalics | kEscPMasterSelect |
+    kEscPGraphicsStar | kEscPItalics | kEscPMasterSelect |
     kEscPScripts | kEscPProportional | kEscPSkipPerf;
 
 /// One character-ROM bank: the glyph table, its locale substitutions, and the
@@ -1032,6 +1033,27 @@ private:
 
     uint16_t escCmd_  = 0;
     bool     escSeen_ = false, fsSeen_ = false;
+
+    // The vertical format unit and the 8510A / NEC commands
+    // (ImageWriter_CItoh.cpp). `vfuTable_` is one channel mask a form line,
+    // empty for the default format; `vfuSkipIn_` is what lies below the BOF
+    // line, skipped by a line feed.
+    std::vector<uint8_t> vfuTable_, vfuLoad_;
+    double   vfuSkipIn_ = 0.0, vfuFormIn_ = 0.0, vfuDefaultIn_ = 11.0;
+    uint8_t  vfuPhase_ = 0, vfuKey_ = 0;  // 1 / 2 = byte of a pair, 3 = RS due
+    bool     incremental_ = false;        // ESC [ (8510A, NEC)
+    bool hasVfu() const;
+    bool isProwriter() const;
+    void vfuDefault();
+    void vfuReset(bool softReset);
+    void vfuBegin();
+    void vfuCancel();
+    bool vfuByte(uint8_t ch);
+    void vfuFeed(int channel);
+    void microFeed(int n);
+    void verticalTab();
+    bool usChannel(int n);
+    bool prowriterEsc(uint8_t& ch);
     uint8_t  numParam_ = 0, neededParam_ = 0;
     uint8_t  params_[20]{};
 
@@ -1058,8 +1080,6 @@ private:
 
     double   horiztabs_[32]{};
     uint8_t  numHorizTabs_ = 0;
-    double   verttabs_[16]{};
-    uint8_t  numVertTabs_ = 0;
 
     uint8_t  printRes_ = 2;               // pitch → graphics density index
     Quality  quality_  = Quality::Correspondence;   // ESC a n
@@ -1232,6 +1252,7 @@ private:
         /// A density of 0 cannot express this — `dotW = 1/horizDens` would go
         /// infinite and fillDots would clamp it to a filled row.
         bool     swallow = false;
+        double   ips = 0.0;   ///< Epson: carriage speed of this pass; 0 = half the draft rate
     } bitGraph_;
 
     // ESC/P parameter collection. Separate from `params_` because the two
@@ -1246,6 +1267,7 @@ private:
     uint8_t  epsonListCmd_     = 0;       // 'D', 'B', 'b' while collecting
     bool     epsonListChannel_ = false;   // ESC b: the channel byte comes first
     int      epsonListPrev_    = -1;
+    std::array<uint8_t, 4> epsonGfxMode_{ 0, 1, 2, 3 };   // ESC K/L/Y/Z as ESC * modes (ESC ?)
     uint32_t epsonSkip_        = 0;       // body bytes left to swallow
     std::vector<double> epsonHTabs_;      // inches from the left margin
     bool     epsonHTabsSet_    = false;   // false = power-on stops, every 8 Pica
@@ -1344,6 +1366,8 @@ private:
     Page                 passPage_;
     void updateSwitch();
     void updateMetrics();
+    /// `style_` with the modes an Epson masks removed (ImageWriter_EscP.cpp).
+    uint16_t effectiveStyle() const;
     void selectDefaultMap();
 
     /// printChar() minus the byte odometer — `printRepeatUnit` re-enters
@@ -1398,7 +1422,7 @@ private:
     /// Arm an ESC/P bit image: `dotsPerInch` horizontal density and `columns`
     /// column bytes. Epson packs bit 7 as the TOP dot, the opposite of the
     /// C. Itoh family — see `bitGraph_.msbTop`.
-    void setupEpsonBitImage(int dotsPerInch, uint32_t columns);
+    void setupEpsonBitImage(uint8_t mode, uint32_t columns);
     const iwrom::IwGlyph* romGlyph(uint8_t ch) const;
     double                glyphAdvance(uint8_t ch) const;
     void setupBitImage(uint8_t dens, uint32_t numCols);

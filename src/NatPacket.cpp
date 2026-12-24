@@ -329,6 +329,8 @@ Bytes buildIcmpEchoReply(View request)
 }
 
 // [B] RFC 8200 §§ 3, 4, 8: bounded extension walking and IPv6 pseudo-header.
+// A hop limit of 0 is the caller's to judge: § 3, a destination node "should
+// not discard" such a packet, a router does (BuiltinNatBackend::onIpv6).
 bool parseIpv6(View p, Ipv6Packet& out)
 {
     if (p.size < 40 || p.data[0] >> 4 != 6) return false;
@@ -359,7 +361,7 @@ bool parseIpv6(View p, Ipv6Packet& out)
     }
     out.protocol = next;
     out.payload = {p.data + at, end - at};
-    return out.hopLimit != 0;
+    return true;
 }
 
 uint16_t checksum6(const Ipv6& source, const Ipv6& destination, uint8_t protocol, View p)

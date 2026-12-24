@@ -59,7 +59,8 @@ public:
     const std::string& volume() const { return volume_; }
     /// What a filesystem of this catalog says before any write: a CP/M
     /// directory that reads the same in two sector orders (CpmDisk::
-    /// ambiguityNote), whose writes are refused. Empty when nothing is said.
+    /// ambiguityNote), whose writes are refused, or files CP/M does not see
+    /// (strandedNote). Empty when nothing is said.
     std::string warning() const;
     size_t viewCount() const { return views_.size(); }
     const std::string& viewName(size_t index) const { return views_[index].format; }

@@ -18,7 +18,8 @@
 //     EOF +20 (3 bytes, low first); file name or partial pathname +23
 //     (Pascal string, at most 64); GS/OS high bytes +109 (aux), +116 (EOF);
 //     phantom flag +124 ("ignore it" when non-zero); data flags +125 (bit 7
-//     compressed, bit 6 encrypted, bit 0 sparse); version +126; files to
+//     compressed, bit 6 encrypted, bit 0 sparse, "warn the user that the file
+//     must be expanded, decrypted or unpacked"); version +126; files to
 //     follow +127. A directory header precedes the files of a partial
 //     pathname, "end of file position bytes set to zero, and no data blocks".
 // [D] CiderPress II DiskArc/Arc/Binary2-notes.md @ 3134148d: BLU treats a
@@ -26,7 +27,8 @@
 //     directory's EOF copied from its directory entry — so a directory
 //     ($0F or storage $0D) is taken here to carry no data whatever its EOF.
 // A squeezed file (Squeeze.h) is expanded when its data starts with the
-// squeeze magic; otherwise it is listed with its stored bytes.
+// squeeze magic; otherwise it is listed with its stored bytes. So is a sparse
+// one: the note does not give its packing, and no such file was found [F].
 
 #ifndef POM2_BINARY_II_H
 #define POM2_BINARY_II_H
@@ -51,6 +53,7 @@ struct Entry {
     bool squeezed = false;      ///< expanded from SQ; `storedName` is what the squeezer kept
     bool encrypted = false;     ///< listed only: the data is not readable
     bool compressedUnknown = false; ///< flagged compressed, not in a form POM2 reads
+    bool sparse = false;        ///< flagged sparse: the data is what the header calls packed
     bool checksumDiffers = false;   ///< squeezed, and the expanded sum is not the stored one
     std::string storedName;
     std::vector<uint8_t> data;

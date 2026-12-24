@@ -230,7 +230,7 @@ void MainWindow::dumpScreenToPrinter()
     const pom2::IwModelProfile head = imageWriter->modelProfile();
     if (head.lineage == pom2::IwLineage::EscP) {
         // ...and within the Epson lineage, `ESC *` is FX-generation. An
-        // MX-80 has only `ESC K`, and would print an `ESC *` dump's data
+        // MX-80 has only `ESC K` and `ESC L`, and would print an `ESC *` dump's data
         // bytes as text.
         const auto cmd = (head.escPFeatures & pom2::kEscPGraphicsStar)
                              ? pom2::EpsonDumpCmd::Star72

@@ -509,6 +509,11 @@ private:
     /// windows overlap. A cursor keeps the arc continuous.
     int64_t writeCursorTick_ = INT64_MIN;
     int     writeCursorCell_ = 0;
+    /// The start of that arc and the bits laid since: a write of a whole turn
+    /// sets the track's cell count, whatever windows it reached us in.
+    int64_t writeArcTick_ = 0;
+    int64_t writeArcBits_ = 0;
+    bool    writeArcWhole_ = false;   ///< the turn was reached, the count set
 
 public:
     // ── Phase 4: flux write-back ───────────────────────────────────────

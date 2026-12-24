@@ -20,6 +20,10 @@
 //
 //     NAME[#TTAAAA]        TT = ProDOS file type, AAAA = aux / load address
 //
+// Read as well, never written: `NAME#TTAAAA.ext`, NuLib2's extended form.
+// [B] NuLib2 manual (nulib.com/nulib2-manual.htm), `-ee`: the extension goes
+//     after the tag, "foo.txt#040000.txt". `hostFileTagLength` has the rule.
+//
 // CiderPress / SD-CARD-OS metadata tag; POM2's HGR Paint editor saves pages
 // as `PIC#062000` (BIN at $2000). The tag is used only when an extension
 // cannot carry the same (type, aux) pair back — `hostNameForType` decides.
@@ -32,9 +36,9 @@
 // (`ProDOSVolume.cpp`, which owned this code privately until 2026-11-01, and
 // `ProDOSHostNameMap.cpp`), `pom2_dos33`, `pom2_prodos`, `HostFileImport`,
 // `--load` (`ProgramLoad.cpp`), the fetched-pages file and Disk Contents; the
-// Paint and Text editors spell the same tag with their own copies
-// (`HgrPaintEditor.cpp` `withoutTag` / `sdCardTag`, `textpaint/TextPageFiles.h`
-// `tagLength`). `pom2_cpm` uses none of it: a CP/M file carries no type
+// Paint and Text editors read it through `hostFileTagLength` and compose it
+// themselves (`HgrPaintEditor.cpp` `sdCardTag`, `textpaint/TextPageFiles.h`
+// `pageTag`). `pom2_cpm` uses none of it: a CP/M file carries no type
 // (`CpmDiskFs.h`). The hazard is the one `SettingRebuild.h`
 // records: policy that lives at one call site drifts at the others. The
 // lesson the ProDOS decode learned the hard way is pinned in
@@ -45,6 +49,8 @@
 #ifndef POM2_HOST_FILE_TAG_H
 #define POM2_HOST_FILE_TAG_H
 
+#include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -55,7 +61,50 @@ namespace pom2 {
 /// `#TTAAAA` for (type, aux) — always 7 characters.
 std::string hostFileTag(std::uint8_t type, std::uint16_t aux);
 
-/// Strips a `#TTAAAA` tag off `name`, filling `type` / `aux`. False and both
+/// "TTNAM " for each file type NuLib2 has a name for (`$xx`, `NON` and the two
+/// names that end in a blank left out).
+/// [B] nulib2/Filename.c gFileTypeNames @ 27bcfcc8.
+inline constexpr char kNuLib2TypeNames[] =
+    "01BAD 02PCD 03PTX 04TXT 05PDA 06BIN 07FNT 08FOT 09BA3 0ADA3 0BWPF 0CSOS 0FDIR "
+    "10RPD 11RPI 12AFD 13AFM 14AFR 15SCL 16PFS 19ADB 1AAWP 1BASP 20TDM 2A8SC 2B8OB "
+    "2C8IC 2D8LD 2EP8C 40DIC 41OCR 42FTD 50GWP 51GSS 52GDB 53DRW 54GDP 55HMD 56EDU "
+    "57STN 58HLP 59COM 5ACFG 5BANM 5CMUM 5DENT 5EDVU 5FFIN 6BBIO 6DTDR 6EPRE 6FHDV "
+    "ABGSB ACTDF ADBDF B0SRC B1OBJ B2LIB B3S16 B4RTL B5EXE B6PIF B7TIF B8NDA B9CDA "
+    "BATOL BBDVR BCLDF BDFST BFDOC C0PNT C1PIC C2ANI C3PAL C5OOG C6SCR C7CDV C8FON "
+    "C9FND CAICN D5MUS D6INS D7MDI D8SND DBDBM DDDDD E0LBR E2ATK EER16 EFPAS F0CMD "
+    "FAINT FBIVR FCBAS FDVAR FEREL FFSYS ";
+
+/// Length of the tag `name` ends in, 0 when it carries none: `#TTAAAA`, or
+/// `#TTAAAA.ext` as `nulib2 -ee` writes it.
+/// [B] nulib2/Filename.c AddPreservationString @ 27bcfcc8: `.ext` repeats the
+///     extension the name already had, at most 4 characters, or else is the
+///     type's name; a TXT always takes `.TXT`.
+/// Any other `.ext` is no tag, so `NOTES#123456.txt` keeps its name and its
+/// type. That is stricter than the two readers: NuLib2's own and [D]
+/// CiderPress II AppCommon/AddFileSet.cs:142 @ 9fd58903 take any extension.
+/// Inline: the Paint and Text editors build without HostFileTag.cpp.
+inline std::size_t hostFileTagLength(const std::string& name)
+{
+    const std::size_t hash = name.rfind('#');
+    if (hash == std::string::npos || name.size() - hash < 7) return 0;
+    std::string tail = name.substr(hash);          // "#TTAAAA[.EXT]", upper case
+    for (char& c : tail) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    for (std::size_t i = 1; i < 7; ++i)
+        if (!std::isxdigit(static_cast<unsigned char>(tail[i]))) return 0;
+    if (tail.size() == 7) return 7;
+    if (tail[7] != '.' || tail.size() < 9 || tail.size() > 12) return 0;
+    const std::string ext = tail.substr(7);
+    if (hash >= ext.size()) {                      // the name's own, repeated
+        std::string own = name.substr(hash - ext.size(), ext.size());
+        for (char& c : own) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (own == ext) return tail.size();
+    }
+    if (ext.size() != 4) return 0;
+    const std::string named = tail.substr(1, 2) + ext.substr(1) + " ";
+    return std::string(kNuLib2TypeNames).find(named) != std::string::npos ? tail.size() : 0;
+}
+
+/// Strips the tag (`hostFileTagLength`) off `name`, filling `type` / `aux`. False and both
 /// untouched when the name carries none.
 bool stripHostFileTag(std::string& name, std::uint8_t& type, std::uint16_t& aux);
 

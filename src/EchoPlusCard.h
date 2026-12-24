@@ -19,23 +19,19 @@
 // line — drivers either poll the status register or take the IRQ to know
 // when the next phoneme byte is wanted.
 //
-// Naming caveat (markadev/AppleII-RevEng audit, 2026-05-28)
-// ---------------------------------------------------------
-// The real Street Electronics products labelled "Echo+" and "Echo IIb"
-// did NOT use the SSI263A. Per markadev's reverse-engineering dumps:
+// [F] A GENERIC card: no Street Electronics product with an SSI263 on a slot
+// card was found. What the names it carried really were:
 //
-//   * "Echo+"   = 2× AY-3-8913 + TMS5220 (LPC speech, completely different
-//                 chip family). See `EchoPlusTMS5220Card`.
-//   * "Echo IIb" = single TMS5220 (TSP5220 relabelled).
-//   * "Cricket!" = the actual Street Electronics product line that paired
-//                  an SSI263 with a slot-mapped register window — what
-//                  this card emulates.
+//   * "Echo+"    [A] markadev, AppleII-RevEng (schematic, photos): 2×
+//                AY-3-8913 + TMS5220. See `EchoPlusTMS5220Card`.
+//   * "Echo IIb" [A] same source: one TMS5220, no SSI263.
+//   * "Cricket"  a SERIAL box, not a slot card: [C] Street's own FIND.ECHO
+//                (Echo+ Sound Program disk, $0304-$0339) looks for it behind a
+//                6551 in slot 2: sends $00, expects $C3, a byte, $8D.
 //
-// POM2 keeps the class name `EchoPlusCard` + catalog key `"echoplus"` for
-// saved-settings compatibility; the user-visible label was updated to
-// "Cricket / Echo (SSI263)" to reflect the actual chip. New designs that
-// want the real Echo+ should use `EchoPlusTMS5220Card` (catalog key
-// `"echoplus_tms"`).
+// Settled by: a photo or manual of a card with this register map. The class
+// name and the catalog key `"echoplus"` stay for saved settings; the real
+// Echo+ is catalog key `"echoplus_tms"`.
 //
 // Address map (s = slot number):
 //
@@ -90,7 +86,7 @@ public:
     bool  isMuted() const;
 
     // ─── SlotPeripheral overrides ────────────────────────────────────────
-    std::string_view name() const override { return "Cricket / Echo (SSI263)"; }
+    std::string_view name() const override { return "SSI263 speech card"; }
     uint8_t slotRomRead  (uint8_t low8) override;
     void    slotRomWrite (uint8_t low8, uint8_t v) override;
     void    advanceCycles(int cycles) override;

@@ -305,7 +305,7 @@ void testRealRom()
     std::printf("  native AH pitch %.2f Hz, data sheet %.2f Hz\n", got, expected);
     assert(std::fabs(got - expected) / expected < 0.02);
 
-    // The untimed path (Cricket/Echo) hands the model every store, in order.
+    // The untimed path (EchoPlusCard) hands the model every store, in order.
     // A driver leaves transitioned inflection (function 11) for immediate
     // (10) with a CTL pulse and raises the pitch, all inside one buffer: the
     // new pitch must sound at once. Until 2026-11-29 the path forwarded only

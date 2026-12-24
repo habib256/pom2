@@ -29,6 +29,7 @@
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"   // FA-solid glyphs (merged into the UI font, like bench/)
+#include "HostFileTag.h"
 #include "Utf8Path.h"
 // No GL/GLFW include: all texture work goes through IHgrPaintHost::uploadTexture/
 // destroyTexture so this portable module stays backend-agnostic (see the header).
@@ -65,17 +66,13 @@ std::string sdCardTag(uint16_t loadAddr, uint8_t type = 0x06)
     return std::string(t);
 }
 
-// A trailing "#TTAAAA" removed: the default name of a Save takes the CURRENT
+// A trailing tag (HostFileTag.h's rule) removed: the default name of a Save takes the CURRENT
 // page's tag, not the one of the file last loaded in another mode (an 8 KB
 // HGR page saved as NAME#060400 BLOADed over the text page; bug hunt
 // 2026-12-09).
 std::string withoutTag(std::string base)
 {
-    const auto hash = base.rfind('#');
-    if (hash != std::string::npos && base.size() - hash == 7 &&
-        std::all_of(base.begin() + static_cast<std::ptrdiff_t>(hash) + 1, base.end(),
-                    [](unsigned char c) { return std::isxdigit(c) != 0; }))
-        base.erase(hash);
+    base.resize(base.size() - pom2::hostFileTagLength(base));
     return base;
 }
 
@@ -753,6 +750,7 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     clip.blockMode = grMode || dlgrMode;   // 7x4 block replicas, not pixels
     clip.spritePalette = -1;
     clip.px.clear();
+    clip.pal.clear();
     clip.idx.clear();
     if (clip.sixteen) {
         // 16-colour modes copy indices at the logical grid (GR reads through
@@ -769,12 +767,9 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
                     static_cast<int8_t>(std::max(v, 0));
             }
     } else {
-        // Store LOGICAL colours so paste re-snaps parity at any destination.
-        clip.px.assign(static_cast<size_t>(clip.w) * clip.h, HgrColor::Black);
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x)
-                clip.px[static_cast<size_t>(y - y0) * clip.w + (x - x0)] =
-                    hgrpaint::colorAt(shadow.data(), x, y);
+        // LOGICAL colours: paste re-snaps a hue's parity at any destination,
+        // and places a white dot (one of two or more adjacent) where it is.
+        hgrpaint::readHgrClip(shadow.data(), x0, y0, clip);
     }
     if (cut) {
         beginStroke(true);
@@ -851,9 +846,12 @@ void hgrpaint::HgrPaintEditor::placeClip(int destX, int destY)
                 if (v == 0) continue;             // black = transparent
                 applyIdxPlot(destX + x, destY + y, v);
             } else {
-                const HgrColor c = clip.px[static_cast<size_t>(y) * clip.w + x];
+                const size_t i = static_cast<size_t>(y) * clip.w + x;
+                const HgrColor c = clip.px[i];
                 if (c == HgrColor::Black) continue;   // black = transparent
                 applyPlotRaw(destX + x, destY + y, c);   // region op: no mirror
+                if (c == HgrColor::White && !clip.pal.empty())
+                    applyBytePalette(destX + x, destY + y, clip.pal[i]);
             }
         }
 }

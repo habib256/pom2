@@ -213,8 +213,7 @@ int main()
         assert(mem.memRead(0x2800) == 0x5A && "caller buffer intact");
 
         // ── Errors: empty bay ($28), bad block ($2D), bad command ($01),
-        //    FORMAT ok, CONTROL code 0 ok; a wrong parameter count is no
-        //    error ─────────────────────────────────────────────────────
+        //    FORMAT ok, CONTROL code 0 ok; a wrong parameter count $04 ─────────────────────────────────────────────────────
         setPlist(mem, {3, 2, kBuf & 0xFF, kBuf >> 8, 0, 0, 0});
         r = spCall(cpu, mem, 0x01);
         assert(r.carry && r.a == 0x28);
@@ -223,26 +222,24 @@ int main()
         r = spCall(cpu, mem, 0x01);
         assert(r.carry && r.a == 0x2D);
 
-        // The Liron firmware never checks the caller's count — it sends its
-        // own from the table at $CDE3 (smartport_liron_parity) — so a READ
-        // with five parameters reads.
+        // The Liron firmware passes the caller's count on to the drive, whose
+        // ROM refuses a wrong one ([C] unidisk.bin table $E892).
         setPlist(mem, {5, 1, kBuf & 0xFF, kBuf >> 8, 0, 0, 0});
         r = spCall(cpu, mem, 0x01);
-        assert(!r.carry && r.a == 0x00);
+        assert(r.carry && r.a == 0x04);
 
         setPlist(mem, {1, 1, 0, 0, 0});
         r = spCall(cpu, mem, 0x42);          // Liron $CC5B: cmd >= $0A → $01
         assert(r.carry && r.a == 0x01);
 
-        // FORMAT and INIT take one parameter, unlike READ/WRITE/STATUS. To a
-        // DRIVE the caller's count does not matter (FORMAT unit 1); to unit 0
-        // — the controller — a wrong one is $04 BADPCNT, as the real EPROM
-        // answers ([C] roms/liron.rom table $CDE3; smartport_liron_parity,
-        // bug hunt 2026-12-09).
+        // FORMAT and INIT take one parameter, unlike READ/WRITE/STATUS. A
+        // wrong count is $04 BADPCNT: from the drive for FORMAT unit 1 ([C]
+        // unidisk.bin table $E892), from the controller for unit 0 ([C]
+        // roms/liron.rom table $CDE3; smartport_liron_parity).
         for (uint8_t count : {uint8_t{0}, uint8_t{2}, uint8_t{3}, uint8_t{255}}) {
             setPlist(mem, {count, uint8_t{1}});
             r = spCall(cpu, mem, 0x03);                     // FORMAT unit 1
-            if (r.carry || r.a != 0x00 || r.sentinel != 0x77) {
+            if (!r.carry || r.a != 0x04 || r.sentinel != 0x77) {
                 std::printf("FAIL: FORMAT unit 1 count=%u returned C=%d A=$%02X\n",
                             count, r.carry, r.a);
                 return 1;
@@ -263,7 +260,8 @@ int main()
         for (uint8_t unitNo : {uint8_t{1}, uint8_t{2}, uint8_t{255}}) {
             setPlist(mem, {1, unitNo});
             r = spCall(cpu, mem, 0x05);      // INIT cannot target a device
-            if (!r.carry || r.a != 0x28 || r.sentinel != 0x77) {
+            // The drive's INIT takes two parameters, so unit 1's says $04.
+            if (!r.carry || r.a != (unitNo == 1 ? 0x04 : 0x28) || r.sentinel != 0x77) {
                 std::printf("FAIL: INIT unit=%u returned C=%d A=$%02X\n",
                             unitNo, r.carry, r.a);
                 return 1;

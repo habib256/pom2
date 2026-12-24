@@ -78,6 +78,7 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Entry>& out, std
         if (!phantom) {
             if (stored > maxBytes - total) { error = "the archive expands past the size limit"; return false; }
             e.encrypted = (flags & 0x40) != 0;
+            e.sparse = (flags & 0x01) != 0;
             const bool compressed = (flags & 0x80) != 0 || endsWith(e.path, ".QQ");
             e.data.assign(data, data + stored);
             if (compressed && !e.encrypted && squeeze::hasHeader(e.data.data(), e.data.size())) {

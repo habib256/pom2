@@ -84,6 +84,7 @@ void FastChip::onReset(uint64_t /*now*/)
     index_ = 0;
     config_.fill(0);
     config_[0] = powerOnSpeed_;
+    // [F] The slot mask, left at 0 (every slot normal): the manual gives no default.
     config_[2] = 2;          // speaker delay NORMAL
     config_[3] = 2;          // joystick delay LONG, the manual's advice (p. 14)
     slowUntil_ = 0;

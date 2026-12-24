@@ -85,16 +85,23 @@ void testLatches()
     CHECK(c.loadRom(testRom()));
     CHECK(c.romOn());
     c.advanceCycles(20);
-    CHECK(c.deviceSelectRead(3) == 0x80);         // $5A waits
+    // [B] PCPI schematic DWG 7039012 rev A: the status ports drive bit 7
+    // alone (the bits below float: $FF on a card outside a machine).
+    CHECK(c.deviceSelectRead(3) == 0xFF);         // $5A waits
+    uint8_t peeked = 0;
+    CHECK(c.peekSlotRom(0x05, peeked) && peeked == 0x5A);
+    CHECK(c.slotRomRead(0x05) == 0x5A);           // $Cnxx: the same latch,
+    CHECK(c.deviceSelectRead(3) == 0xFF);         // left full
     CHECK(c.deviceSelectRead(0) == 0x5A);
-    CHECK(c.deviceSelectRead(3) == 0x00);
+    CHECK(c.deviceSelectRead(3) == 0x7F);
     c.advanceCycles(50);                           // polling $40
-    CHECK(c.deviceSelectRead(2) == 0x00);
-    c.deviceSelectWrite(1, 0xA7);
-    CHECK(c.deviceSelectRead(2) == 0x80);          // not taken yet
-    CHECK(c.deviceSelectRead(1) == 0xA7);          // reads back
+    CHECK(c.deviceSelectRead(2) == 0x7F);
+    c.deviceSelectWrite(9, 0xA7);                  // $C0n9 = $C0n1
+    CHECK(c.deviceSelectRead(2) == 0xFF);          // not taken yet
+    CHECK(c.deviceSelectRead(0xA) == 0xFF);        // $C0nA = $C0n2
+    CHECK(c.deviceSelectRead(1) == 0xFF);          // write only: it floats
     c.advanceCycles(50);
-    CHECK(c.deviceSelectRead(2) == 0x00);          // taken
+    CHECK(c.deviceSelectRead(2) == 0x7F);          // taken
     CHECK(!c.romOn());
     // $C0n5: reset — ROM back on, PC 0, RAM kept (the ROM's warm start).
     c.deviceSelectRead(5);
@@ -104,8 +111,40 @@ void testLatches()
     CHECK(blob[4 + 3 + 32 + 0x9000] == 0xA7);      // the $9000 store landed,
     CHECK(blob[4 + 3 + 32 + 0x1000] == 0x00);      // the $1000 one met the ROM
 
-    // $C0n8-$C0nF are not decoded.
-    CHECK(c.deviceSelectRead(0xD) == 0xFF && c.romOn() && c.z80().getState().pc == 0);
+    // A3 is not decoded: $C0nD is $C0n5, the reset. A write to $C0n0 empties
+    // the output latch as a read does.
+    c.advanceCycles(20);
+    CHECK(c.z80().getState().pc != 0 && c.deviceSelectRead(3) == 0xFF);
+    c.deviceSelectWrite(0, 0x00);
+    CHECK(c.deviceSelectRead(3) == 0x7F);
+    c.deviceSelectRead(0xD);
+    CHECK(c.romOn() && c.z80().getState().pc == 0);
+
+    // [B] Same drawing: the Apple's RESET is not wired to the card (OEM manual
+    // pp. 19-20 resumes CP/M after one). Only a power cycle resets the Z80.
+    c.advanceCycles(20);
+    c.deviceSelectWrite(1, 0x11);
+    std::vector<uint8_t> before, after;
+    c.appendSnapshotState(before);
+    c.onReset();
+    c.appendSnapshotState(after);
+    CHECK(before == after && c.z80().getState().pc != 0);
+    c.onPowerCycle();
+    CHECK(c.romOn() && c.z80().getState().pc == 0);
+    CHECK(!(c.deviceSelectRead(2) & 0x80) && !(c.deviceSelectRead(3) & 0x80));
+
+    // The Z80's decoder sees neither /RD nor /WR:
+    //   0000 DB 1F  IN A,($1F) fills the output latch
+    //   0002 D3 3F  OUT ($3F),A empties the input latch   0004 18 FE  JR $
+    std::vector<uint8_t> io(ApplicardCard::kRomBytes, 0x00);
+    const uint8_t ioCode[] = { 0xDB, 0x1F, 0xD3, 0x3F, 0x18, 0xFE };
+    std::copy(std::begin(ioCode), std::end(ioCode), io.begin());
+    ApplicardCard p;
+    p.loadRom(io);
+    p.deviceSelectWrite(1, 0x42);
+    CHECK((p.deviceSelectRead(2) & 0x80) && !(p.deviceSelectRead(3) & 0x80));
+    p.advanceCycles(20);
+    CHECK(!(p.deviceSelectRead(2) & 0x80) && (p.deviceSelectRead(3) & 0x80));
 
     // $C0n7: NMI — the Z80 goes to $0066.
     ApplicardCard n;
@@ -247,6 +286,31 @@ int testBoot()
     mem.pasteText("DIR\r");
     run(5 * kSecond);
     CHECK(onScreen80(mem, ": PIP      COM : XSUB     COM"));
+    // Ctrl-Reset (F11), F12 and a power cycle all come back to a prompt that
+    // runs DIR, though only the last one resets the Z80 (as
+    // EmulationController_Reset.cpp does each).
+    for (const char* how : { "F11", "F12", "power cycle" }) {
+        const std::string h = how;
+        if (h == "power cycle") {
+            mem.clearRam();
+            mem.resetSoftSwitches();
+            mem.slotBus().reset(/*powerCycle=*/true);
+            cpu.hardReset();
+        } else {
+            mem.resetSoftSwitchesWarm();
+            mem.slotBus().reset();
+            if (h == "F11") cpu.softReset(); else cpu.hardReset();
+        }
+        run(30 * kSecond);
+        mem.pasteText("\rSTAT\r");              // pushes the old listing off, or proves life
+        run(8 * kSecond);
+        const bool alive = onScreen80(mem, "R/W, Space:");
+        std::printf("  after %s: %s\n", how, alive ? "CP/M runs STAT" : "no CP/M");
+        CHECK(alive);
+        if (!alive) { dump80(mem); return 0; }
+        for (int i = 0; i < 24; ++i) { mem.pasteText("\r"); run(kSecond / 2); }
+        CHECK(!onScreen80(mem, "R/W, Space:"));
+    }
     if (g_fail || std::getenv("POM2_DUMP")) dump80(mem);
     return 0;
 }

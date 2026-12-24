@@ -160,7 +160,7 @@ inline void goBackWithTimerInterrupts(TimerCard which, VideoStandard standard)
 // (the period re-timed: anchors set), a frame goes by, RATEINF again. The
 // anchors were not in the snapshot, so the restored chip re-cut the period
 // another way, and the SSI263 witness refused an exact replay. `base`: the
-// chip's registers ($C400 on the Cricket / Echo, $C440 on a Sound II).
+// chip's registers ($C400 on the SSI263 card, $C440 on a Sound II).
 inline bool ssiRateTwice(bool soundII, VideoStandard standard, uint8_t secondRate, uint8_t delayY,
                          uint8_t pad, bool& could)
 {
@@ -218,7 +218,7 @@ inline void goBackOverSsiRateAnchors()
                         bool could = false;
                         if (!ssiRateTwice(soundII, standard, rate, y, pad, could)) {
                             std::fprintf(stderr, "%s (%s) rate $%02X delay %u pad %u: an exact replay "
-                                         "was refused\n", soundII ? "Sound II" : "Cricket / Echo",
+                                         "was refused\n", soundII ? "Sound II" : "SSI263 card",
                                          standardName(standard), rate, y, pad);
                             assert(false);
                         }
@@ -226,7 +226,7 @@ inline void goBackOverSsiRateAnchors()
                     }
             assert(tried > 0 && "no placement left the way back open");
             std::printf("[P6] %s (%s): an SSI263 re-timed twice in a phoneme, %d placements: "
-                        "Step Back lands\n", soundII ? "Sound II" : "Cricket / Echo",
+                        "Step Back lands\n", soundII ? "Sound II" : "SSI263 card",
                         standardName(standard), tried);
         }
 }

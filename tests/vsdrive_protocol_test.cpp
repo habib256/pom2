@@ -152,6 +152,22 @@ int main()
     for (size_t i = 0; i < 512; ++i)
         assert(persisted[i] == static_cast<uint8_t>(i * 7));
 
+    // One bit of the data flipped on the line, the checksum intact and odd: the
+    // refusal must not equal the CLIENT's checksum, which is how vsdrivemain.asm
+    // WRITEBLK recognises a written block. Its xor + 1 did, for bit 0.
+    for (int bit = 0; bit < 8; ++bit)
+        for (uint8_t odd : { uint8_t{0}, uint8_t{1} }) {
+            auto hit = write;
+            hit[5] = static_cast<uint8_t>(hit[5] ^ odd);
+            hit.back() = xorBytes(hit.data() + 5, 512);
+            hit[100] ^= static_cast<uint8_t>(1u << bit);
+            reply.clear();
+            feed(host, hit, reply);
+            assert(reply.size() == 5 && reply[4] != hit.back());
+            assert(reply[4] != xorBytes(hit.data() + 5, 512));
+            assert(pom2::mediaWriteEpoch().load() == epochRejected);
+        }
+
     // Reject a corrupt envelope and recover for the next valid request.
     reply.clear();
     auto bad = read1;

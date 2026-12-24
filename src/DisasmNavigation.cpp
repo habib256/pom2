@@ -28,9 +28,9 @@ namespace {
 
 // The NMOS opcodes no data sheet lists that programs do use, because they
 // behave the same on every part (SLO RLA SRE RRA SAX LAX DCP ISC, ANC ALR
-// ARR AXS and SBC #): a demo's LAX is code. [E] The usual "stable" list, as
-// "No More Secrets — NMOS 6510 Unintended Opcodes" gives it, not checked here;
-// the unstable SHA, TAS, LAS, XAA and LAX # are left out. Only a listing
+// ARR AXS and SBC #): a demo's LAX is code. [E] masswerk.at's 6502
+// instruction set marks unstable only ANE (XAA), LXA (LAX #), SHA, SHX, SHY and
+// TAS; LAS ($BB), which it does not mark, is left out as a caution. A listing
 // heuristic: a wrong entry costs a line of the display, nothing the CPU does.
 bool stableUndocumented(uint8_t op)
 {

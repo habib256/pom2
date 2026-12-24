@@ -74,7 +74,7 @@ static void exercise(const std::string& rom)
     for (uint16_t base : {uint16_t{0xC098}, uint16_t{0xC0A8}}) {
         for (uint16_t off = 0; off < 8; ++off) {
             const uint8_t v = mem.memRead(uint16_t(base + off));
-            const uint8_t want = (off & 3) == 1 ? 0x70 : 0x00;
+            const uint8_t want = (off & 3) != 1 ? 0x00 : base == 0xC098 ? 0x50 : 0x10;
             if (v != want)
                 std::fprintf(stderr, "%s: $%04X = $%02X, want $%02X\n",
                              rom.c_str(), base + off, v, want);

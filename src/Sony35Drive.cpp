@@ -16,8 +16,9 @@
 
 // Port of MAME's Apple 3.5" Sony drive model (`applefdintf_device::add_35`
 // + `floppy_image_device` SENSE / phase decoder). The "phases-as-command"
-// protocol is documented in *Inside the Apple //gs* hardware reference
-// chapter 6 ("Sony Drive", [E]: not re-read); MAME's is
+// protocol is in Apple's 800K ERS 699-0452-A ([B], below). It is not in the
+// Apple IIGS Hardware Reference (Second Edition, OCR): ch. 6 is the Apple
+// Desktop Bus, and ch. 7 names the lines stepper motor phases. MAME's is
 // `mac_floppy_device::seek_phase_w` and `::wpt_r` in
 // `src/devices/imagedev/floppy.cpp:3242-3395 @ mame0289`. Where MAME would consult the loaded `floppy_image` for
 // per-track state (write-protect tab, disk-in-drive switch, etc.), POM2
@@ -591,7 +592,7 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
         return;
     }
 
-    const int     n      = cachedCellsPerRev_;
+    int           n      = cachedCellsPerRev_;
     // Same timeline as the read side: IWM ticks (CpuClock.h).
     const int64_t period = static_cast<int64_t>(cachedCyclesPerRev_) *
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
@@ -632,9 +633,8 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     // overlap, because bits advance at `bitTicks` and the anchor advances at
     // the cell period. Continue the arc instead whenever the window abuts
     // the previous one.
-    const int cellStart =
-        (writeCursorTick_ == startTick) ? writeCursorCell_
-                                        : cycleToCell(startTick);
+    const bool continued = writeCursorTick_ == startTick;
+    int cellStart = continued ? writeCursorCell_ : cycleToCell(startTick);
 
     // How many bit cells the controller laid down in this window. On the
     // grid-anchored path the window is measured on the medium's own grid,
@@ -649,6 +649,36 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
         span = (cellEnd - cellStart + n) % n;
     }
     if (span < 0) span = 0;
+    if (!continued) { writeArcTick_ = startTick; writeArcBits_ = 0; writeArcWhole_ = !countBits; }
+
+    // A write of a whole turn or more leaves nothing of the old track: the
+    // track is now as many cells as the controller lays in one turn, 77878 at
+    // 14 ticks against the nominal 76950 of zone 0. Kept at the nominal count,
+    // the write ended ~1000 cells away from the head's real angle.
+    // [C] //c Plus ROM bank 1 (roms/apple2cp.rom) and the UniDisk 3.5 ROM
+    // (roms/unidisk.bin) format a track in one write longer than a turn
+    // (81427 bits on the UniDisk's track 0); the //c Plus checks it at once
+    // from where the head is ($ECCF), so its FORMAT failed with $27.
+    // Pinned by `iicplus_format35` and `unidisk_control`.
+    if (countBits && writeArcBits_ + span >= (period + bitTicks / 2) / bitTicks) {
+        writeArcWhole_ = true;
+        const int turn = static_cast<int>((period + bitTicks / 2) / bitTicks);
+        if (turn != n) {
+            const int     old  = n;
+            const int64_t from = cellStart - writeArcBits_;   // of the arc, old grid
+            n = turn;
+            const int arcCell = cycleToCell(writeArcTick_);
+            std::vector<uint8_t> next(static_cast<std::size_t>(turn), 0);
+            // What earlier windows of this same write laid, as far as the turn goes.
+            for (int64_t j = std::max<int64_t>({0, writeArcBits_ + span - turn, writeArcBits_ - old});
+                 j < writeArcBits_; ++j)
+                next[static_cast<std::size_t>((arcCell + j) % turn)] =
+                    cells_[static_cast<std::size_t>(((from + j) % old + old) % old)];
+            cells_ = std::move(next);
+            cachedCellsPerRev_ = turn;
+            cellStart = static_cast<int>((arcCell + writeArcBits_) % turn);
+        }
+    }
 
     if (span >= n) {
         // A full revolution or more — clobber everything.
@@ -660,16 +690,22 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
 
     // Splice in the new flux transitions, one bit cell per controller bit.
     for (int i = 0; i < count; ++i) {
+        // A stamp before its own window (a damaged session's) has no cell in it.
+        if (fluxes[i] < startTick) continue;
         if (!countBits) {
             // Grid-anchored: the stamp names its own cell exactly.
             cells_[static_cast<std::size_t>(cycleToCell(fluxes[i]))] = 1;
             continue;
         }
-        int64_t k = (fluxes[i] - startTick + bitTicks / 2) / bitTicks;
-        if (k < 0) k = 0;
+        // The IWM's flux is half a bit into its cell. Rounded up, the last
+        // one of a window fell in the next window's first cell, erased by it.
+        const int64_t k = (fluxes[i] - startTick) / bitTicks;
+        // Past a turn, the head writes over the start of its own write.
+        if (k < span - n || k >= span) continue;
         cells_[static_cast<std::size_t>((cellStart + k % n) % n)] = 1;
     }
 
+    writeArcBits_   += span;
     writeCursorTick_ = endTick;
     writeCursorCell_ = static_cast<int>((cellStart + span % n) % n);
 

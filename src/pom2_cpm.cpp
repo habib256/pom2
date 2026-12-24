@@ -78,6 +78,9 @@ void usage()
         "  rm NAME                    delete\n"
         "\n"
         "  -u USER                    user area 0-15 (default 0)\n"
+        "  --unseen                   get, rm: the file `ls` marks UNSEEN BY CP/M, never\n"
+        "                             the one CP/M sees under the same name; get then\n"
+        "                             needs a HOSTFILE\n"
         "  --order dos|prodos|cpm     the image's sector order, whatever the\n"
         "                             extension says (settles an ambiguous disk)\n"
         "  --text                     convert: CR LF <-> LF, ^Z ends the text\n"
@@ -99,6 +102,7 @@ int main(int argc, char** argv)
     enum class TextMode { Auto, Text, Binary };
     TextMode textMode = TextMode::Auto;
     bool orderKnown = false;
+    bool unseen = false;
     pom2::cpmfs::SectorOrder order = pom2::cpmfs::SectorOrder::Dos;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
@@ -109,6 +113,7 @@ int main(int argc, char** argv)
         }
         if (a == "-h" || a == "--help") { usage(); return 0; }
         if (a == "--text")   { textMode = TextMode::Text;   continue; }
+        if (a == "--unseen") { unseen = true; continue; }
         if (a == "--binary") { textMode = TextMode::Binary; continue; }
         if (a == "--order") {
             const std::string v = i + 1 < argc ? argv[++i] : "";
@@ -136,6 +141,10 @@ int main(int argc, char** argv)
     if (args.size() < 2) { usage(); return 1; }
     const std::string imagePath = args[0];
     const std::string cmd = args[1];
+    if (unseen && !(cmd == "rm" || (cmd == "get" && args.size() == 4))) {
+        std::fprintf(stderr, "--unseen goes with rm NAME or get NAME HOSTFILE\n");
+        return 1;
+    }
 
     // Two tools at once on one image: this one waits (HostToolFiles.h).
     const pom2::hosttool::ImageTurn turn(imagePath, cmd);
@@ -158,6 +167,8 @@ int main(int argc, char** argv)
                      : disk.order() == pom2::cpmfs::SectorOrder::Cpm ? "CP/M" : "DOS");
     if (disk.orderAmbiguous())
         std::fprintf(stderr, "%s: warning: %s\n", imagePath.c_str(), disk.ambiguityNote().c_str());
+    if (const auto note = disk.strandedNote(); !note.empty())
+        std::fprintf(stderr, "%s: warning: %s\n", imagePath.c_str(), pom2::printableGuestName(note).c_str());
 
     // Checked BEFORE the work, not after — `CHECK_WRITABLE` from the Host
     // File Transfer Card (sbabcoc/ReplicApple2Plus, § 4.1), without its
@@ -202,9 +213,12 @@ int main(int argc, char** argv)
     if (cmd == "ls" && args.size() == 2) {
         for (const auto& f : disk.list()) {
             if (userSpecified && f.user != user) continue;
-            std::printf("%2d  %-12s %7u  %3d K%s%s\n", f.user, pom2::printableGuestName(f.name).c_str(),
+            std::printf("%2d  %-12s %7u  %3d K%s%s%s%s\n", f.user, pom2::printableGuestName(f.name).c_str(),
                         f.bytes, f.blocks, f.readOnly ? "  R/O" : "",
-                        f.system ? "  SYS" : "");
+                        f.system ? "  SYS" : "",
+                        f.overwritten ? "  UNSEEN BY CP/M, PARTLY OVERWRITTEN"
+                        : f.stranded ? "  UNSEEN BY CP/M" : "",
+                        f.firstByte ? (", FROM BYTE " + std::to_string(f.firstByte)).c_str() : "");
         }
         std::printf("%d K free\n", disk.freeBlocks());
         return 0;
@@ -228,7 +242,7 @@ int main(int argc, char** argv)
                          args[2].c_str());
             return 1;
         }
-        if (!disk.readFile(user, args[2], data, error)) {
+        if (!disk.readFile(user, args[2], data, error, unseen)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }
@@ -265,7 +279,7 @@ int main(int argc, char** argv)
     }
     if (cmd == "rm" && args.size() == 3) {
         if (!writable()) return 1;
-        if (!disk.removeFile(user, args[2], error)) {
+        if (!disk.removeFile(user, args[2], error, unseen)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }

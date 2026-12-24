@@ -193,6 +193,9 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
                 m.note = "Squeezed as " + guestText(e.storedName, false) + "; shown expanded." +
                          (e.checksumDiffers ? " Its checksum differs: the bytes may be damaged." : "");
             else if (e.compressedUnknown) m.note = "Flagged compressed in a form POM2 does not read: shown as stored.";
+            if (e.sparse)
+                m.note += std::string(m.note.empty() ? "" : " ") +
+                          "Flagged sparse: the file must be unpacked, which POM2 does not do.";
             if (!e.encrypted) m.data = std::move(e.data);
             result.members.push_back(std::move(m));
         }

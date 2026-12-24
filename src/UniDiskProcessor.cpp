@@ -221,6 +221,26 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
     return call(0xe67c) ? 0 : 0x27;
 }
 
+void UniDiskProcessor::clearCallStatus()
+{
+    // [C] UniDisk ROM $E837-$E842, run: a command other than STATUS clears RAM
+    // $56-$5C before it is dispatched; $5D is left alone.
+    // [B] Apple IIc Technical Reference Manual (Addison-Wesley, 1987) p. 132
+    // (page image): "The last four bytes of the status list are set only after
+    // a CONTROL call with control code = $05, and are 0 after any other call
+    // (STATUS calls do not clear the status bytes)." Its four take in $5D,
+    // which reads $FF at idle on the iron ([A], see start): the ROM decides.
+    std::fill_n(ram_.begin() + 0x56, 7, uint8_t{0});
+}
+
+void UniDiskProcessor::resetHooks()
+{
+    // [C] UniDisk ROM $ECF1 JMP $E7D9: CONTROL $00 puts back the hook vectors
+    // at $70-$8C and the mark tables at $8D-$A2, and nothing else.
+    // [B] Same manual p. 138 (OCR): "performs a warm reset of the device".
+    (void)call(0xe7d9);
+}
+
 void UniDiskProcessor::status(uint8_t* result) const
 {
     // [C] UniDisk ROM, STATUS $05: the drive sends its RAM $56-$5D, and
@@ -228,8 +248,12 @@ void UniDiskProcessor::status(uint8_t* result) const
     // Technical Reference 2nd ed. p. 242 (page image) agrees; the IIgs
     // Firmware Reference p. 143 shows A at byte 4, and POM2 followed it
     // until 2026-12-20. Both tables leave Y out; the Addison-Wesley IIc
-    // Technical Reference Manual (1987) p. 131 (page image) has A, X, Y, P
-    // at bytes 4-7. Three readings: the ROM decides.
+    // Technical Reference Manual (1987) p. 131 (page image) has $00, Error,
+    // Retries, $00, then A, X, Y, P at bytes 4-7. Three readings: the ROM
+    // decides. [B] Same manual p. 132 (page image), byte 1: bit 5 address
+    // mark or checksum, 4 data checksum, 3 bitslip, 2 seek; byte 2 is the
+    // number of address fields passed. Both stay 0 after a block call here:
+    // the block service reads the image, it does not search the track.
     std::copy_n(ram_.begin()+0x56, 8, result);
 }
 

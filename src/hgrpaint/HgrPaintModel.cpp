@@ -107,15 +107,10 @@ HgrColor colorAt(const uint8_t* page, int x, int y)
     if (x < 0 || x > 279 || y < 0 || y > 191) return HgrColor::Black;
     if (!pixelOn(page, x, y)) return HgrColor::Black;
 
-    // White heuristic: a lit pixel reads white when both horizontal neighbours are
-    // also lit (the dot pattern fills, so NTSC sees no isolated colour fringe).
-    // pixelOn() reads the neighbour across the byte boundary and bounds-checks the
-    // edges, so a white run crossing a byte boundary reads white on its bit-0/bit-6
-    // edge columns too (the same-byte-only test used to mis-label those as Violet/
-    // Green). For an interior bit this is identical to inspecting the two adjacent
-    // bits of the same byte; an isolated lit pixel still has both neighbours off and
-    // falls through to the chromatic classifier, so plotPage round-trips unchanged.
-    if (pixelOn(page, x - 1, y) && pixelOn(page, x + 1, y))
+    // [B] Blazing Paddles manual p. 26-27 (quoted in HgrPaintModel.h): two or
+    // more adjacent lit dots are white, a dot lit alone is a hue. pixelOn()
+    // reads the neighbours across the byte boundary and bounds-checks the edges.
+    if (pixelOn(page, x - 1, y) || pixelOn(page, x + 1, y))
         return HgrColor::White;
 
     // Chromatic classification: palette (byte high bit) + column parity.
@@ -534,12 +529,7 @@ int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPage
     // the canvas ends require two matching inward dots as evidence.
     constexpr int W = kHiresWidth, H = kHiresHeight;
     auto colour = [&](int px, int py) {
-        auto dot = [&](int i) {
-            if (!pixelOn(page, i, py)) return HgrColor::Black;
-            if (pixelOn(page, i - 1, py) || pixelOn(page, i + 1, py))
-                return HgrColor::White;
-            return colorAt(page, i, py);
-        };
+        auto dot = [&](int i) { return colorAt(page, i, py); };
         if (pixelOn(page, px, py)) return dot(px);
         const auto a = dot(px == 0 ? 3 : px - 1);
         if (a == HgrColor::Black || a == HgrColor::White) return HgrColor::Black;
@@ -712,6 +702,17 @@ int dlgrBlockColorAt(const uint8_t* pair, int bx, int by)
     int v = (by & 1) ? (pair[off] >> 4) : (pair[off] & 0x0F);
     if (!(bx & 1)) v = ((v << 1) | (v >> 3)) & 0x0F;   // undo the aux rotation
     return v;
+}
+
+void readHgrClip(const uint8_t* page, int x0, int y0, PaintClip& clip)
+{
+    clip.px.clear();
+    clip.pal.clear();
+    for (int y = y0; y < y0 + clip.h; ++y)
+        for (int x = x0; x < x0 + clip.w; ++x) {
+            clip.px.push_back(colorAt(page, x, y));
+            clip.pal.push_back(static_cast<int8_t>(page[hgrByteOffset(x, y)] >> 7));
+        }
 }
 
 void rotateClipCW(int& w, int& h, bool sixteen, bool blockMode,

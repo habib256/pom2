@@ -52,10 +52,10 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 //
 // Index 0 is 115,200 baud ON THIS CARD, and that is a correction: POM2 read
 // it as "unconstrained" and paced nothing.
-// [B] SSC manual, Table A-7 (p. 53): "Baud rate: $0 = 16 times external
+// [B] SSC manual, Table A-7 (p. 54): "Baud rate: $0 = 16 times external
 //     clock; $1-$F = decimal in Table 2-5". With code 0 the divider is
 //     bypassed, so the bit rate is the 16x clock itself / 16; on the SSC
-//     that clock is the card's own 1.8432 MHz crystal (p. 46: "It and the
+//     that clock is the card's own 1.8432 MHz crystal (p. 47: "It and the
 //     crystal at 3A form a 1.8432 MHz oscillator") — 115,200.
 // [C] ADTPro @ 3580637b53fa, src/client/prodos/serial/ssc.asm:130 —
 //     `BPSCTRL: .byte $1F,$10 ; 19200, 115200`: the driver programs $10 for
@@ -68,6 +68,10 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 constexpr int kInternalDivider[16] = {
     1, 2304, 1536, 1048, 856, 768, 384, 192, 96, 64, 48, 32, 24, 16, 12, 6
 };
+// [B] Schematic 050-0093-A sheet 4/5 (page image): the ORIGINAL //c board clocks
+// both 6551s with 14M / 8 (74LS161 UC7, pin 12) = 1.7898 MHz, 2.9 % slower, its
+// 1.8432 MHz crystal "optional"; the later boards have the crystal (2nd ed. TRM
+// pp. 410, 415, page images). Not modelled: TODO.md.
 constexpr double kSscXtalHz = 1843200.0;
 
 // Command bits 3-2. [B] Rockwell R6551, Controller Products Databook 1987
@@ -800,6 +804,7 @@ void SuperSerialCard::onReset()
 
 void SuperSerialCard::onUnplug()
 {
+    keyStrobes_ = nullptr;
     // Drop this slot's contribution to the wire-OR IRQ so the
     // aggregator doesn't keep the bit stuck once the card vanishes.
     irqState_ = 0;
@@ -811,9 +816,14 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // MAME `mos6551.cpp:346-391 @ mame0289`. `m_dtr` in MAME tracks the inverted pin
     // (output_dtr(!(cmd&1))), so dtrAsserted_ here = (cmd & 1) — the
     // "device ready, please interrupt me" state.
+    // The connector's DTR: the 6551's own on a card, its RTS* on a //c port
+    // (inputLinesLocked). RTS* is high only for bits 3-2 = 00.
+    const auto connectorDtr = [this](uint8_t c) { return (c & (builtInPort_ ? 0x0C : 0x01)) != 0; };
+    if (connectorDtr(cmdReg) && !connectorDtr(v)) ++dtrDrops_;
     cmdReg = v;
     const bool prevDtr = dtrAsserted_;
     dtrAsserted_ = (v & 0x01) != 0;
+    if (!dtrAsserted_) dsrHeld_ = false;
     rxIrqEnable_ = !((v >> 1) & 1) && dtrAsserted_;
     const int txCtl = (v >> 2) & 0x3;
     const bool txIrqEnable = kTxIrqEnableByCmd[txCtl] && dtrAsserted_;
@@ -861,7 +871,6 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // way (de-assert → assert) doesn't auto-resume: the driver writes new
     // bytes to TDR which we'll then send.
     if (prevDtr && !dtrAsserted_) {
-        ++dtrDrops_;
         // Leaving the CTS-held byte would let a later cable change transmit
         // stale data after the port was closed.
         tdrHeld_ = false;
@@ -871,6 +880,8 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
 
 uint8_t SuperSerialCard::receiveDataMask() const
 {
+    // [B] Rockwell R6551 (Jan 1981) p. 2 (page image), Receive Data Register:
+    // "Parity and all unused high-order bits are '0'".
     if (wordLength_ >= 8) return 0xFF;
     return static_cast<uint8_t>((1u << wordLength_) - 1u);
 }
@@ -923,10 +934,11 @@ void SuperSerialCard::applyControlReg(uint8_t v)
 
 void SuperSerialCard::applyProgrammedReset()
 {
-    // MAME `mos6551.cpp:316-323 @ mame0289`. Programmed reset clears OVERRUN +
-    // DCD/DSR IRQ sources, then write_command(cmd & ~0x1F) — preserves
-    // parity bits 5-7. The previous POM2 code wiped cmdReg entirely,
-    // leaving any parity config in undefined state.
+    // [B] Rockwell R6551 (Jan 1981) p. 3 (page image): Programmed Reset "is used
+    // to clear Bits 0 through 4 in the Command Register and Bit 2 in the Status
+    // Register"; [B] //c TRM 2nd ed. Fig. 11-43 p. 389 (Synertek's table), the same
+    // command bits. [D] MAME mos6551.cpp:316-323 @ mame0289 also drops a pending
+    // DCD/DSR interrupt, as here; the R6551 table marks bit 7 unchanged.
     statusErrors_ &= ~uint8_t{SR_OVERRUN};
     irqState_ &= ~uint8_t{IRQ_DCD | IRQ_DSR};
     applyCommandReg(cmdReg & ~uint8_t{0x1F});
@@ -985,8 +997,8 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
         // Only a real pin change interrupts: with the printer tap armed the
         // Auto cable already holds DCD/DSR up (`inputLinesLocked`), so a peer
         // coming or going changes neither pin — the //c printer port's
-        // default, which used to take a DCD|DSR interrupt per connection.
-        sources = static_cast<uint8_t>(sources | IRQ_DCD | IRQ_DSR);
+        // default. A //c port's DSR is not on its connector (inputLinesLocked).
+        sources = static_cast<uint8_t>(sources | IRQ_DCD | (builtInPort_ ? 0 : IRQ_DSR));
     }
     return sources;
 }
@@ -1016,6 +1028,11 @@ void SuperSerialCard::setCpuClock(double hz)
 
 void SuperSerialCard::advanceCycles(int cycles)
 {
+    // A //c's port 2: has a key been pressed?
+    if (builtInPort_ && slot == 2 && keyStrobes_) {
+        const uint32_t n = keyStrobes_->load(std::memory_order_acquire);
+        if (n != keyStrobesSeen_) { keyStrobesSeen_ = n; keyStrobe(); }
+    }
     // Drive the CPU IRQ line from a worker-thread-pending change. Runs on the
     // CPU thread (Memory::advanceCycles → SlotBus fan-out), so assertIrq() is
     // CPU-thread-only across the whole card.
@@ -1115,159 +1132,6 @@ void SuperSerialCard::setMode(Mode m)
     lastDip2 = (m == Mode::Printer) ? kDip2Printer : kDip2Communications;
 }
 
-namespace {
-struct CableName { SuperSerialCard::Cable cable; const char* key; };
-constexpr CableName kCableNames[] = {
-    { SuperSerialCard::Cable::Auto,           "auto" },
-    { SuperSerialCard::Cable::Nothing,        "none" },
-    { SuperSerialCard::Cable::PrinterReady,   "printer" },
-    { SuperSerialCard::Cable::PrinterOffline, "printer-offline" },
-    { SuperSerialCard::Cable::Modem,          "modem" },
-    { SuperSerialCard::Cable::NullModem,      "null-modem" },
-};
-}  // namespace
-
-const char* SuperSerialCard::cableKey(Cable c)
-{
-    for (const auto& n : kCableNames)
-        if (n.cable == c) return n.key;
-    return "auto";
-}
-
-bool SuperSerialCard::parseCableKey(std::string_view key, Cable& out)
-{
-    for (const auto& n : kCableNames) {
-        if (key == n.key) { out = n.cable; return true; }
-    }
-    return false;
-}
-
-void SuperSerialCard::setInputLinesForTest(bool dcd, bool dsr, bool cts)
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    const InputLines before = inputLinesLocked();
-    linesForTest_ = { dcd, dsr, cts };
-    linesForTestSet_ = true;
-    applyInputLineChangeLocked(before, inputLinesLocked());
-}
-
-void SuperSerialCard::clearInputLinesForTest()
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    const InputLines before = inputLinesLocked();
-    linesForTestSet_ = false;
-    applyInputLineChangeLocked(before, inputLinesLocked());
-}
-
-SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
-{
-    if (linesForTestSet_) return linesForTest_;
-    // A //c port wires only DCD to the connector (pin 5, "DSR" on the
-    // label): its CTS is grounded, and DSR is the disk port's EXTINT on
-    // port 1 and the keyboard strobe on port 2 ([B] //c Technical Reference
-    // 2nd ed., ch. 3 pp. 103-105 and Table 11-37; neither a cable signal).
-    // This rule is for an EXPLICIT cable; with the default Cable::Auto a
-    // built-in port still follows whether a device is attached, as a slot
-    // card does (the last lines of this function).
-    // Port 1's DSR is held inactive, as before. Port 2's reads ACTIVE
-    // (2026-12-08). [B] Apple IIc Technical Reference 2nd ed. (1987), App. E
-    // p. 346, "Using ACIA interrupts without the firmware": "Port 1 DSR line
-    // connected to the EXTINT line on the external disk port … Port 2 DSR
-    // line goes high when a key is pressed" — so port 2's DSR idles LOW,
-    // which is active (status bit 6: "0 = DSR* low", Fig. 11-33); and ch. 11
-    // p. 276: port 1's DSR is EXTINT*, "tied to +5V through a 3.3-KΩ pullup"
-    // — idle high, inactive; Table 11-19, pin 17 "KSTRB Keyboard strobe
-    // input (port 2 ACIA)" (all read on OCR, archive.org
-    // Apple_IIc_Technical_Reference_Manual). [C] ADTPro's Speediboot loader
-    // (grub2.dmp @ 2.1.0, the send loop at $73F6-$7405: LDA $C0A9 at $73FD,
-    // the slot patched in at $73FE / AND #$50 / CMP #$10 / BNE $73F6) sends
-    // only while DSR is active — what the software expects; held inactive,
-    // the loader hung at "LOADING MLI:" (adt_speediboot). [D] MAME (mame0287
-    // apple2e.cpp:5297-5301) takes the modem port's DSR from the cable, an
-    // active null modem included: the same answer for ADTPro, another
-    // reading of the wiring. [B] p. 346 has a key press take port 2's DSR
-    // high, and p. 339 (OCR) lists the strobe's clearing as an ACIA interrupt
-    // of its own: read as a level that follows the strobe. This (the //c's
-    // keyboard interrupt) is not modelled. [F] Not measured. Settled by: the
-    // status register read on a real //c's modem port during a key press.
-    if (builtInPort_ && cable_ != Cable::Auto) {
-        bool dcd = true;
-        switch (cable_) {
-            case Cable::Nothing:
-            case Cable::PrinterOffline: dcd = false; break;
-            case Cable::Modem:          dcd = connected.load() || forcedCarrier_; break;
-            case Cable::PrinterReady:   dcd = printerDtr_; break;   // setPrinterDtr
-            default:                    dcd = true; break;
-        }
-        return { dcd, slot == 2, true };
-    }
-    switch (cable_) {
-        // [B] SSC manual (1981) p. 48, "Data Input and Output": "Three of
-        // the received handshake lines (Clear To Send, Data Carrier Detect,
-        // and Data Set Ready) have 15K ohm pullup resistors so the SSC will
-        // work with devices that do not assert those signals." Schematic
-        // 050-0045-A sheet 2, read at 600 dpi: R6, R2 and R5 (15K) to +12 V
-        // on MC1489 (7A) inputs 1, 4 and 13, card-side of the jumper block
-        // (R2 sits on the 1489 side of SW1-7, so it pulls with SW1-7 OFF
-        // too). The step from there is electrical, not quoted: +12 V is
-        // RS-232 ON, the 1489 inverts, the 6551 sees /CTS /DCD /DSR LOW =
-        // ACTIVE. So with NOTHING plugged the card believes a ready device
-        // is there, and the Apple firmware's $CAF5 wait falls through.
-        // [D] MAME plugs an empty rs232_port (lines inactive) and AppleWin
-        // reports DCD/DSR inactive with no TCP client; POM2 copied that and
-        // hung PR#n in communications mode. A real SSC prints into the
-        // void and returns. `docs/audits/parite-a2ssc-2026-11-01.md`, 1.
-        case Cable::Nothing:        return { true,  true,  true  };
-        case Cable::PrinterReady:   return { printerDtr_, printerDtr_, true };  // setPrinterDtr
-        case Cable::PrinterOffline: return { false, false, true  };
-        case Cable::Modem:          return { connected.load() || forcedCarrier_, true, true };
-        case Cable::NullModem:      return { true,  true,  true  };
-        case Cable::Auto:           break;
-    }
-    bool up = deviceAttached() ||
-              modemLinesTied_.load(std::memory_order_relaxed);
-    // An ImageWriter on the tap holds its lines with its own DTR
-    // (setPrinterDtr) — not when a telnet peer or tied lines answer instead.
-    if (printerTap_ && !printerDtr_ && !connected &&
-        !modemLinesTied_.load(std::memory_order_relaxed))
-        up = false;
-    return { up, up, true };
-}
-
-SuperSerialCard::InputLines SuperSerialCard::inputLines() const
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    return inputLinesLocked();
-}
-
-SuperSerialCard::Cable SuperSerialCard::cable() const
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    return cable_;
-}
-
-void SuperSerialCard::setCable(Cable c)
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    const InputLines before = inputLinesLocked();
-    cable_ = c;
-    applyInputLineChangeLocked(before, inputLinesLocked());
-}
-
-void SuperSerialCard::applyInputLineChangeLocked(InputLines before, InputLines after)
-{
-    // When a DCD or DSR change interrupts: connectionEdgeSourcesLocked.
-    uint8_t edges = 0;
-    if (before.dcd != after.dcd) edges |= IRQ_DCD;
-    if (before.dsr != after.dsr) edges |= IRQ_DSR;
-    if (edges && lineEdgeInterruptsLocked()) raiseIrqSource(edges);
-    // CTS back: the byte parked in TDR goes out now.
-    if (after.cts && tdrHeld_) {
-        tdrHeld_ = false;
-        transmitByte(tdrHeldByte_);
-    }
-}
-
 const char* SuperSerialCard::modeKey(Mode m)
 {
     switch (m) {
@@ -1295,11 +1159,10 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
     // the actual register" — schematic 050-0045-A puts the SY6551's CS0
     // (pin 2, active high) on A3 and /CS1 (pin 3, active low) on A2, so the
     // ACIA answers at $C0n8-$C0nB ONLY. $C0nC-$C0nF select nothing and read
-    // the floating bus. **Not on a //c port**: there the 6551's CS0 is A4/A5
-    // and /CS1 is SER* from the GLU, whose address inputs are A0 and A3-A7
-    // with no A2 (//c Technical Reference, Table 11-10 and p. 276), and
-    // Tables 7-3/8-3 mark $C09C-$C09F only "Reserved" — so the built-in
-    // ports plausibly mirror, and the mirror is kept for them (not measured).
+    // $FF. **Not on a //c port**: [B] schematic 050-0093-A sheet 4/5 (page
+    // image): RS0/RS1 = A0/A1, CS0 = A4 (port 1) / A5 (port 2), /CS1 = SER* from
+    // the GLU PAL UD6, whose address pins are A0 and A3-A7. No A2 anywhere, so
+    // $C09C-$C09F and $C0AC-$C0AF cannot be told from $C098 / $C0A8. Not measured.
     // [D] MAME a2ssc.cpp (since
     // 810a143a, 2020-12-30) mirrors on `BIT(offset, 3)` alone and POM2
     // copied it; the mirror was not inert — a read of $C0nC popped a
@@ -1319,7 +1182,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
     //     PLAUSIBLE: not measured on a //c.
     if (low4 & 0x08) {
         if ((low4 & 0x04) && !builtInPort_)
-            return openBus();                   // SSC $C0nC-$C0nF: no chip select
+            return 0xFF;   // [B] 050-0045-A (page image): DEVSEL alone enables the LS245 onto a pulled-up bus
         const uint8_t reg = low4 & 0x03;
         switch (reg) {
             case 0x0: {  // RDR (data register)
@@ -1383,9 +1246,10 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // reads STATUS before RDR — so the check runs here, where the
                 // answer is still able to reach it.
                 evaluateRxFraming();
-                // The levels are live. [B] R6551, 1987 databook p. 2-114 (page
-                // image): after a DCD/DSR change they are held until this read,
-                // then a later change interrupts again. Not modelled.
+                // The levels are live, but for port 2's key strobe. [B] R6551, 1987
+                // databook p. 2-114 (page image): after a DCD/DSR change they are
+                // held until this read, then a later change interrupts again. Not
+                // modelled for a cable's lines, which do not pulse.
                 const InputLines lines = inputLinesLocked();
                 // TCP buffers TX, so the transmitter is empty the moment a
                 // byte lands — unless CTS is inactive, which parks the byte
@@ -1429,6 +1293,11 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // every IRQ-driven driver (ProTERM, MODEM.MGR, GS/OS
                 // SerialPort) spins forever waiting for the ACK.
                 clearIrqSource(0xFF);
+                if (dsrHeld_) {       // the strobe is over: DSR is back, a change too
+                    dsrHeld_ = false;
+                    raiseIrqSource(IRQ_DSR);
+                    pushIrqLine();
+                }
                 return s;
             }
             case 0x2: return cmdReg;
@@ -1440,8 +1309,8 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
     uint8_t result = 0xFF;
     if (!(low4 & 0x02)) result &= lastDip1;
     if (!(low4 & 0x01)) {
-        // [B] SSC manual, Table 4-5 (p. 46): the LS365 at 3B stores "state
-        //     of SW2 and state of CTS"; Table A-7 (p. 53), DIPSW2 bit 0:
+        // [B] SSC manual, Table 4-5 (p. 47): the LS365 at 3B stores "state
+        //     of SW2 and state of CTS"; Table A-7 (p. 54), DIPSW2 bit 0:
         //     "Clear To Send (CTS) is true (-) when 0". The bit is the PIN,
         //     not a switch — it was a constant of the settings file here,
         //     so `dsw2=0x53` could make $C0n2 say "CTS false" while the
@@ -1895,6 +1764,7 @@ void SuperSerialCard::buildRom()
 
 namespace {
 constexpr uint8_t kSscSnapMagic[4] = { 'S', 'S', 'C', '1' };
+constexpr uint8_t kSnapDsrHeld = 0x10;   // in the IRQ source byte; an older reader masks it off
 }
 
 void SuperSerialCard::appendSnapshotState(std::vector<uint8_t>& out) const
@@ -1915,7 +1785,7 @@ void SuperSerialCard::appendSnapshotStateLocked(std::vector<uint8_t>& out) const
     out.push_back(wordLength_);
     out.push_back(extraStop_ ? 1 : 0);
     out.push_back(baudIndex_);
-    out.push_back(irqState_.load());
+    out.push_back(static_cast<uint8_t>(irqState_.load() | (dsrHeld_ ? kSnapDsrHeld : 0)));
     // Appended 2026-09-17: the receive latch. A re-read of RDR with an empty
     // ring returns it, so a rewind kept the LIVE session's last byte.
     out.push_back(rdrLatch_);
@@ -1959,6 +1829,7 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // outside them can never be cleared by `clearIrqSource` (the read paths
     // clear named bits, and `irqState_ != 0` is what drives SR_IRQ and the
     // slot's IRQ line) — a stuck spurious bit holds the CPU interrupt down.
+    dsrHeld_ = builtInPort_ && slot == 2 && (data[p] & kSnapDsrHeld) != 0;
     irqState_.store(static_cast<uint8_t>(
         data[p++] & (IRQ_DCD | IRQ_DSR | IRQ_RDRF | IRQ_TDRE)));
     irqLineDirty_.store(true);   // CPU thread re-drives the line

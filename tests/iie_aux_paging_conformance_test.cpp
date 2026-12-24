@@ -30,6 +30,11 @@
 //   $2000-$3FFF      80STORE+HIRES on → PAGE2 picks aux/main; else RAMRD/RAMWRT
 //   $4000-$BFFF      RAMRD/RAMWRT
 //
+// [B] Sather, Understanding the Apple IIe p. 5-25 (OCR), the same table: with
+// 80STORE set RAMRD/RAMWRT do not affect $400-$7FF, nor $2000-$3FFF when
+// HIRES is set too; "PAGE2 set selects auxiliary card RAM"; with 80STORE reset
+// both ranges follow RAMRD/RAMWRT; ALTZP switches $0-$1FF and high RAM.
+//
 // Also: the $C000-$C00F paging switches are WRITE-only (a read must NOT toggle
 // them), and the exact (zp),Y pattern the decompressor uses must read the
 // right bank.

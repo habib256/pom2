@@ -99,14 +99,15 @@ bool safeClockState(const Blob& bytes)
     // and since 2026-11-07 a second one: DATA_OUT's pulse (level + cycles);
     // since 2026-11-30 a third, only under an accelerator: the fraction of a
     // standard-clock cycle not yet counted (ClockCard.h, an IEEE double that
-    // the canonical round trip checks).
+    // the canonical round trip checks). The request byte can be 2
+    // (ClockCard::appendSnapshotState).
     // The card's rewind loader accepts larger blobs and clamps invalid
     // timers; a session requires exact state.
     if ((bytes.size() != 36 && bytes.size() != 45 && bytes.size() != 54 && bytes.size() != 62) ||
         bytes[0] != 'C' ||
         bytes[1] != 'L' || bytes[2] != 'K' || bytes[3] != '1' ||
         bytes[11] > 7 || bytes[12] > 1 || bytes[33] > 1 || bytes[34] > 1 ||
-        bytes[35] > 1 || (bytes.size() >= 45 && bytes[36] > 1) ||
+        bytes[35] > 2 || (bytes.size() >= 45 && bytes[36] > 1) ||
         (bytes.size() >= 54 && bytes[45] > 1))
         return false;
     uint64_t offset = 0;

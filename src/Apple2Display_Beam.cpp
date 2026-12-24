@@ -264,6 +264,16 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 // 2026-12-16), TEXT / MIXED at hpos - 23. A -25 the comments below give for
 // PAGE2 or HIRES is the same placement in the old convention. Pinned by
 // raster_switch_kind_offset, ft_loader_sync and vbl_edge_phase.
+//
+// Not modelled: on a //e the 80-column / double-res picture starts 7 dots of
+// 14M LEFT of the 40-column one; POM2 draws both from the same x.
+// [A] Logic analyser on a real //e (Accurapple video_scanner/test_c_palhal.lac
+//     and test_n_palhal.lac @ 15ed7739): LDPS' falls ~345 ns after PHASE 0
+//     falls in both modes, and also ~835 ns after it in double-res — the aux
+//     byte, half a cycle before the main one.
+// [B] Sather, Understanding the Apple IIe, p. 8-26 (page image): the left
+//     blanking lasts 1/2 us longer than in DOUBLE-RES, until the motherboard
+//     pattern loads. The colour phase agrees (-7 = +1 mod 4). TODO.md § 2.
 static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
                            bool eightyColNow)
 {
@@ -413,11 +423,15 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         // [D] MAME apple2video.cpp @ mame0289: altcharset_w (:317) and an3_w
         //     (:283) delayed_update(1), scr_w (2), txt_w (3), less
         //     m_delay_bias 1 on a //e (:101).
-        // [F] 80 columns: MAME's TODO in that PR has ALTCHAR seven 14M later
-        //     on hardware in 80-column text, i.e. between a column's aux and
-        //     main halves, which a byte-column split cannot show: the switch
-        //     is placed here as in 40 columns. Settled by: the same
-        //     photograph's TXT80 rows read against a POM2 render.
+        // [B, inferred] 80 columns: the change starts at the MAIN half of
+        //     this column. Sather, Understanding the Apple IIe, p. 8-14 (page
+        //     image): the aux byte is on the video bus during PHASE 0, the
+        //     motherboard byte after it falls, and RA9/RA10 follow ALTCHRSET
+        //     with the IOU's propagation delay only (p. 8-13): a PHASE 0
+        //     write is too late for its own cycle's aux byte. [D] MAME's TODO
+        //     in that PR (seven 14M later) agrees. A byte-column split cannot
+        //     show it: the aux cell changes here too, one 80-column character
+        //     early. [F] unmeasured; settled by the photograph's TXT80 rows.
         // From hpos, so that one thrown in HBL lands at column 0 (as
         // `min(col + 1, 40)` on the clamped column it once landed at column
         // 1, bug hunt 2026-12-03).

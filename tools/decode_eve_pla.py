@@ -7,10 +7,14 @@
 # Layout (QF1928): 48 rows of 40 fuses — per PRODUCT TERM, 16 input pairs
 # (true, complement; fuse 0 = intact = connected) then 8 OR fuses (0 =
 # term feeds that output) — followed by 8 output-polarity fuses (0 =
-# active-high; F6 and F7 read active-low). The convention is fixed by
-# structure: it is the one that yields 48 clean terms, every one driving a
-# small output set, with the short TEXT-side terms (`I0 & I4`,
-# `/I0 & I4 & /I15`, `I4 & I9`) the 2026-09-01 research pass described.
+# active-high; F6 and F7 read active-low). "0 = intact" is fixed by
+# structure: the other reading contradicts itself. Which fuse of a pair is
+# the true literal is fixed only together with the signals' polarity: "even
+# = true" with active-high names, printed here, equals "even = complement"
+# with active-low signals, which is probably how the board is wired.
+#
+# The PLA is the card's colour decoder: F2 F4 F5 F1 = bits 0-3 of the lo-res
+# colour number, F3 = hold. [B] fuse map + board photos; pin roles inferred.
 #
 # docs/chatmauve_plan.md § 3.5 carries the decoded table and the reading of
 # it; this script is how to regenerate that table from the dump.

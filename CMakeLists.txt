@@ -694,6 +694,7 @@ set(SOURCES
     src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
+    src/ImageWriter_CItoh.cpp
     src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/imagewriter/ImageWriter_ImGui.cpp
@@ -798,6 +799,7 @@ set(SOURCES
     src/DiskCopy42.cpp
     src/SpeakerDevice.cpp
     src/SuperSerialCard.cpp
+    src/SuperSerialCard_Lines.cpp
     src/SuperSerialTcpTransport.cpp
     src/adtpro/VsDriveProtocol.cpp
     src/adtpro/AdtMachineTransport.cpp
@@ -857,6 +859,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
+    src/EchoPlusSpeechFilter.h
     src/MegaAudioSlot.h
     src/Sc01a.h
     src/AyInspector.h
@@ -975,6 +978,7 @@ set(POM2_DEVICES_SOURCES
     src/Ssi263Native.cpp
     src/Ssi263PhonemeData.cpp
     src/SuperSerialCard.cpp
+    src/SuperSerialCard_Lines.cpp
     src/UthernetCard.cpp
     src/UthernetIICard.cpp
     src/W5100Device.cpp
@@ -1048,6 +1052,7 @@ set(POM2_FOUNDATION_HEADERS
     src/PrinterSoundSink.h
     src/SerialPort.h
     src/LironCommand.h
+    src/SmartPortCallHandler.h
     src/SmartPortBusPort.h
     src/SettingsList.h
 )
@@ -1752,6 +1757,7 @@ set(POM2_RUNTIME_SOURCES
     src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
+    src/ImageWriter_CItoh.cpp
     src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/MachineSnapshot.cpp
@@ -1942,6 +1948,7 @@ set(HEADERS
     src/SmartPortHub.h
     src/Sony35Drive.h
     src/EchoPlusCard.h
+    src/EchoPlusSpeechFilter.h
     src/EchoPlusTMS5220Card.h
     src/EmulationController.h
     src/BlockWriteBackExecutor.h
@@ -2736,6 +2743,7 @@ set(POM2_CORE_SOURCES
     src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
+    src/ImageWriter_CItoh.cpp
     src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/Ssi263.cpp
@@ -2797,6 +2805,7 @@ set(POM2_CORE_SOURCES
     src/SnapshotIO.cpp
     src/SpeakerDevice.cpp
     src/SuperSerialCard.cpp
+    src/SuperSerialCard_Lines.cpp
     src/SuperSerialTcpTransport.cpp
     src/adtpro/VsDriveProtocol.cpp
     src/adtpro/AdtMachineTransport.cpp
@@ -3206,6 +3215,7 @@ add_executable(pom2_headless
     src/SoftCard2Protocol.cpp
     src/SoftCardZ80.cpp
     src/SuperSerialCard.cpp
+    src/SuperSerialCard_Lines.cpp
     src/SuperSerialTcpTransport.cpp
     src/SystemProfile.cpp
     # --test-port: the paravirtual test port (ARCH-017)

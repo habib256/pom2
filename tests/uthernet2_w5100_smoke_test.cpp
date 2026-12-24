@@ -859,6 +859,14 @@ void testHalfCloseWait()
     assert(readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnSr)) ==
            pom2::kW5100SnSrClosed);
 
+    // [B] W5100 data sheet v1.2.8 p. 30 (page image): in SOCK_CLOSED only OPEN
+    // does anything, so a second DISCON raises no Sn_IR bit.
+    const uint16_t snIr = static_cast<uint16_t>(base + pom2::kW5100SnIr);
+    assert((readAt(card, snIr) & pom2::kW5100SnIrDiscon) != 0);
+    writeAt(card, snIr, 0xFF);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrDiscon);
+    assert(readAt(card, snIr) == 0 && "DISCON on a CLOSED socket is no operation");
+
     std::printf("  half-close OK (CLOSE_WAIT, SEND after FIN, DISCON)\n");
 }
 
@@ -1281,6 +1289,10 @@ void testListenSurvivesAFailedAccept()
     assert(client >= 0);
     assert(::connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
 
+    // connect() can return before the listener has the client to accept. Under
+    // load the polls below then met an empty queue, and the client that came
+    // after them filled the backlog of one: the second connect() timed out.
+    ::usleep(100000);
     // No descriptor at or above the limit can be made: the lowest free one
     // is the limit, so accept() answers EMFILE.
     const int lowestFree = ::dup(client);

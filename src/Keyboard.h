@@ -133,6 +133,11 @@ public:
         pasteHeld_.store(false, std::memory_order_relaxed);
     }
 
+    /// Key strobes so far: one per character that enters the latch as a key
+    /// PRESS (live, injected or pasted), none for an auto-repeat. The //c's
+    /// port 2 watches it (SuperSerialCard::keyStrobe, the source is there).
+    const std::atomic<uint32_t>& strobeCount() const { return strobes_; }
+
     // The last latched character, low 7 bits, taken under the lock — the
     // value the IIe $C011/$C012/$C019 status reads fold into bit 0-6.
     uint8_t lastKey7() const {
@@ -401,6 +406,7 @@ private:
         pasteArmed_.store(!pasteQueue_.empty(), std::memory_order_relaxed);
     }
 
+    std::atomic<uint32_t> strobes_{0};
     mutable std::mutex   mtx_;
     bool                 lastPasteFull_ = false;   // pushChars: ran out of room
     uint8_t              lastKey_  = 0;

@@ -322,6 +322,9 @@ void testArchiveCatalogs()
     CHECK(archive.open(b2, "x/stuff.bny", error));
     CHECK(archive.format == "Binary II" && archive.volume == "stuff.bny (Binary II, 1 file)");
     CHECK(archive.members.size() == 3);
+    // Bit 0 of the data flags: the file "must be unpacked", so it is said.
+    CHECK(archive.open(binary2({{"HOLES", 0x06, 1, 0x01, false, 2, {'O', 'K'}, true}}), "x/s.bny", error));
+    CHECK(archive.members.size() == 1 && archive.members[0].note.find("sparse") != std::string::npos);
 
     pom2::DiskCatalog catalog;
     CHECK(catalog.openNested(b2, "stuff.bny", error));
@@ -517,6 +520,12 @@ void testBinSCII()
     const auto line = tiny.find("\r\n", tiny.find("T   ")) + 2;   // the data line
     tiny[line] = tiny[line] == 'A' ? 'B' : 'A';
     CHECK(pom2::binscii::decode(text(tiny), files, error) && files.size() == 1 && !files[0].dataCrcMatches);
+    // The part posted again: the good copy counts, whichever comes first.
+    const std::string fine = binsciiSegment("T", 0x04, 0, text("HELLO"), 0);
+    for (const std::string& both : {tiny + fine, fine + tiny}) {
+        CHECK(pom2::binscii::decode(text(both), files, error) && files.size() == 1);
+        CHECK(files[0].dataCrcMatches && files[0].data == text("HELLO"));
+    }
     std::string symbol = binsciiSegment("T", 0x04, 0, text("HELLO"), 0);
     symbol[symbol.find("\r\n", symbol.find("T   ")) + 3] = '!';
     CHECK(!pom2::binscii::decode(text(symbol), files, error));
@@ -857,7 +866,7 @@ void testLegacyCatalogs()
 
 } // namespace
 
-// ── An ambiguous CP/M directory, and a catalog read off the UI thread ──
+// ── An ambiguous CP/M directory, one name twice, and a catalog read off the UI thread ──
 
 // A CP/M directory that reads the same in the DOS and the ProDOS sector
 // orders refuses writes (CpmDiskFs.h, cpm_disk_fs's testOrderAmbiguity: the
@@ -878,6 +887,21 @@ void testCpmAmbiguityWarning()
     CHECK(catalog.openNested(amb, "amb.dsk", error));
     CHECK(catalog.warning().rfind("CP/M: ", 0) == 0);
     CHECK(catalog.warning().find("--order") != std::string::npos);
+    // FOO.TXT in slot 3 and another in slot 50, which CP/M does not read:
+    // two rows, each with its own bytes. In a .cpm image slots follow on.
+    Bytes twin(143360, 0xE5);
+    std::memcpy(entry + 1, "FOO     TXT", 11);
+    std::memcpy(twin.data() + 3 * 4096 + 3 * 32, entry, 32);
+    std::memset(twin.data() + 3 * 4096 + 2 * 1024, 'N', 128);
+    entry[16] = 40;
+    std::memcpy(twin.data() + 3 * 4096 + 50 * 32, entry, 32);
+    std::memset(twin.data() + 3 * 4096 + 40 * 1024, 'O', 128);
+    pom2::DiskCatalog both;
+    Bytes got;
+    CHECK(both.openNested(twin, "twin.cpm", error) && both.files().size() == 2);
+    CHECK(both.read("0/FOO.TXT", got, error) && got == Bytes(128, 'N'));
+    CHECK(both.read("0-unseen/FOO.TXT", got, error) && got == Bytes(128, 'O'));
+    CHECK(both.warning().find("--unseen") != std::string::npos);
 
     pom2::DiskCatalog plain;
     const auto volume = pom2::prodosfs::ProDOSDisk::format(280, "PLAIN", error);

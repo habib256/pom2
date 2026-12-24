@@ -66,6 +66,33 @@ bool valid(const Synth& s) {
     for (auto bit : s.toneOut) if (bit > 1) return false;
     return true;
 }
+/// The card's own latches and the speech filter, between the DC history and the
+/// final rate word: 'H', flags (1 /RS low, 2 a byte is held, 4 filter), the held
+/// byte, then the filter's two doubles if flag 4. Written only when a flag is
+/// set, so an idle card's blob is what 1.3.3 wrote; a blob without it is idle.
+constexpr uint8_t kRsLow = 1, kHeld = 2, kFilter = 4;
+void putLatches(std::vector<uint8_t>& out, bool rsHigh, bool heldValid, uint8_t held,
+                pom2::EchoPlusSpeechFilter::History f) {
+    const uint8_t flags = uint8_t((rsHigh ? 0 : kRsLow) | (heldValid ? kHeld : 0) |
+                                  (f.s1 != 0 || f.s2 != 0 ? kFilter : 0));
+    if (!flags) return;
+    out.insert(out.end(), {'H', flags, held});
+    if (flags & kFilter) { putDouble(out, f.s1); putDouble(out, f.s2); }
+}
+/// A tail that starts as ours must be whole: the DC history, the latches if
+/// they are there, then the prefix's rate again. A cut one refuses the blob, so
+/// a load never mixes the captured card with defaults. Bytes past the rate, or
+/// a tail of another kind, are a later version's and are ignored.
+constexpr size_t kDcBytes = 2 + 2 * 4 * 4;
+bool tailWhole(const uint8_t* tail, size_t size, uint32_t rate) {
+    const auto rateAt = [&](size_t at) {
+        return size >= at + 4 && pom2::byteio::Reader(tail + at, 4).u32() == rate;
+    };
+    if (size == 0 || tail[0] != 'D' || (size > 1 && tail[1] != 'C')) return true;
+    if (rateAt(kDcBytes)) return true;
+    if (size < kDcBytes + 3 || tail[kDcBytes] != 'H') return false;
+    return rateAt(kDcBytes + 3 + (tail[kDcBytes + 1] & kFilter ? 16 : 0));
+}
 constexpr size_t coreSize = 170;
 constexpr size_t snapshotSize = 4 + coreSize + pom2::Via6522::kSnapshotBytes + 2 +
     2 * pom2::Ay3_8910::kSnapshotBytes + 2 * 84 + 24 + 2 + 1 + 4;
@@ -100,6 +127,7 @@ void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
          kAudioSampleRate);
     out.insert(out.end(), {'D', 'C'});
     for (int i = 0; i < 2 * 4; ++i) pom2::byteio::putU32(out, 0);
+    putLatches(out, rsHigh_, heldValid_, held_, {});
     pom2::byteio::putU32(out, kAudioSampleRate);
 }
 void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
@@ -117,6 +145,7 @@ void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
             uint32_t bits; std::memcpy(&bits, &v, 4); pom2::byteio::putU32(out, bits);
         }
     }
+    putLatches(out, rsHigh_, heldValid_, held_, speechFilter_.history());
     pom2::byteio::putU32(out, rate_);
 }
 void EchoPlusTMS5220Card::appendReplayWitness(std::vector<uint8_t>& out) const {
@@ -134,6 +163,7 @@ void EchoPlusTMS5220Card::appendReplayWitness(std::vector<uint8_t>& out) const {
     via_.appendSnapshot(out);
     pom2::byteio::putU8(out, via_.t1Pb7); pom2::byteio::putU8(out, via_.latchA);
     for (const auto& chip : ay_) chip.appendWitness(out);
+    pom2::byteio::putU8(out, rsHigh_); pom2::byteio::putU8(out, heldValid_); pom2::byteio::putU8(out, held_);
     putDouble(out, viaPhase_);
     putDouble(out, speechPhase_);
 }
@@ -167,6 +197,7 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     std::vector<uint8_t> canonical;
     pack(canonical, speech, via, ay, synth, viaPhase, speechPhase, samplePhase, lastSpeech, lastWrite, rate);
     if (canonical.size() != size || !std::equal(canonical.begin(), canonical.end(), data)) return;
+    if (!tailWhole(data + size, fullSize - size, rate)) return;
     std::lock_guard<std::mutex> lock(mtx_);
     speech_ = speech; via_ = via;
     for (int i = 0; i < 2; ++i) { ay_[i] = ay[i]; synth_[i] = synth[i]; }
@@ -199,6 +230,22 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
         if (finite) {
             for (int i = 0; i < 2; ++i) { psgDc_[i].setRate(rate_); psgDc_[i].setHistory(h[i]); }
             dcRestored = true;
+        }
+    }
+    // The latches (putLatches); idle when the blob has none.
+    rsHigh_ = true; heldValid_ = false; held_ = 0; speechFilter_.reset();
+    constexpr size_t kLatchAt = snapshotSize + 2 + 2 * 4 * 4;
+    if (fullSize >= kLatchAt + 3 + 4 && data[snapshotSize] == 'D' && data[snapshotSize + 1] == 'C' &&
+        data[kLatchAt] == 'H') {
+        const uint8_t flags = data[kLatchAt + 1];
+        rsHigh_ = !(flags & kRsLow);
+        heldValid_ = (flags & kHeld) != 0;
+        held_ = heldValid_ ? data[kLatchAt + 2] : uint8_t(0);
+        if ((flags & kFilter) && fullSize >= kLatchAt + 3 + 16 + 4 && rate_ == rate) {
+            pom2::byteio::Reader t(data + kLatchAt + 3, 16);
+            const double s1 = getDouble(t), s2 = getDouble(t);
+            if (std::isfinite(s1) && std::isfinite(s2) && std::fabs(s1) <= 16 && std::fabs(s2) <= 16)
+                speechFilter_.setHistory({s1, s2});
         }
     }
     if (!dcRestored) for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }

@@ -197,7 +197,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "Applied Engineering Phasor: 2\xc3\x97 VIA, 4\xc3\x97 AY, mode soft-switch." },
 { PanelId::EchoPlus, "panel.echoplus", "Echo+", PanelGroup::DevSound,
   "show_echoplus", nullptr,
-  "Echo/Cricket SSI263 speech chip state." },
+  "SSI263 speech card: chip state." },
 
 // ── Devices ▸ Input ───────────────────────────────────────────────────────
 { PanelId::Keyboard, "panel.keyboard", "Apple Keyboard", PanelGroup::DevInput,

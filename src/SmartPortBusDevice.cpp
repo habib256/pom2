@@ -16,6 +16,8 @@
 
 #include "SmartPortBusDevice.h"
 
+#include "LironCommand.h"
+
 #include <algorithm>
 
 #include <cstdio>
@@ -36,7 +38,10 @@ constexpr uint8_t kCmdWrite   = 0x02;
 constexpr uint8_t kCmdFormat  = 0x03;
 constexpr uint8_t kCmdControl = 0x04;
 constexpr uint8_t kCmdInit    = 0x05;
+constexpr uint8_t kCmdReadCh  = 0x08;
 constexpr uint8_t kCmdWriteCh = 0x09;
+/// In pendingCmd_: the count was wrong (see the header).
+constexpr uint8_t kBadCountFlag = 0x80;
 
 bool dataFollows(uint8_t cmd)
 {
@@ -45,6 +50,7 @@ bool dataFollows(uint8_t cmd)
 
 // SmartPort result codes.
 constexpr uint8_t kErrBadCmd    = 0x01;
+constexpr uint8_t kErrBadPCnt   = 0x04;
 constexpr uint8_t kErrBadUnit   = 0x11;
 constexpr uint8_t kErrBadCtl    = 0x21;
 constexpr uint8_t kErrIo        = 0x27;
@@ -471,14 +477,23 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
     // $5A, and $C837 puts $5A on the wire as dest.
     const uint8_t cmd  = body[0];
     const uint8_t dev  = header[0];
-    const uint32_t block = body.size() >= 7
-        ? (static_cast<uint32_t>(body[4]) |
-           (static_cast<uint32_t>(body[5]) << 8) |
-           (static_cast<uint32_t>(body[6]) << 16))
+    // READ $08 and WRITE $09 have a byte count ahead of the block number.
+    const std::size_t at = (cmd == kCmdReadCh || cmd == kCmdWriteCh) ? 6 : 4;
+    const uint32_t block = body.size() >= at + 3
+        ? (static_cast<uint32_t>(body[at]) |
+           (static_cast<uint32_t>(body[at + 1]) << 8) |
+           (static_cast<uint32_t>(body[at + 2]) << 16))
         : 0;
+    // The drive checks the count, whatever the call ([C] kUniDiskParameterCounts).
+    // Not a synthetic hard disk: [F] what a real one does. Settled by its ROM.
+    SmartPortBusUnit* const called = unitFor(dev);
+    const bool uniDisk  = called && called->isUnidisk35();
+    const bool badCount = uniDisk && !uniDiskCountOk(cmd, body.size() > 1 ? body[1] : 0);
+    if (uniDisk && cmd != kCmdStatus) called->callAccepted();
     // [B] UniDisk TN #4: a swap leaves the previous geometry visible
     // until READ or WRITE. STATUS itself never samples the new disk.
-    if (cmd == kCmdRead || cmd == kCmdWrite) {
+    if (!badCount && (cmd == kCmdRead || cmd == kCmdWrite ||
+                      cmd == kCmdReadCh || cmd == kCmdWriteCh)) {
         const int bay = bayForChainNumber(dev);
         if (bay >= 0 && units_[bay]->hasMedia() && units_[bay]->isUnidisk35()) {
             if (units_[bay]->blockCount() == 800) singleSided_ |= 1u << bay;
@@ -496,13 +511,13 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         pendingWrite_ = true;
         pendingUnit_  = dev;
         pendingBlock_ = block;
-        const SmartPortBusUnit* target = unitFor(dev);
-        pendingMedia_ = target ? target->mediaIdentity() : 0;
+        pendingMedia_ = called ? called->mediaIdentity() : 0;
         // Dispatch the data frame using the command and medium that requested it.
         progress_.commandByte = cmd;
-        pendingCmd_ = cmd;
+        pendingCmd_ = badCount ? static_cast<uint8_t>(cmd | kBadCountFlag) : cmd;
         return;
     }
+    if (badCount && cmd != kCmdInit) { buildReply(kErrBadPCnt, nullptr, 0, false); return; }
 
     switch (cmd) {
     case kCmdInit: {
@@ -532,6 +547,17 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // old `ids_[assigned_++]` exactly.
         int next = assigned_;
         while (next < unitCount_ && !joins(next)) ++next;
+        // [C] UniDisk ROM $E892+5, $E947-$E94B: INIT takes a count of 2, else
+        // $04 and no number; a drive that has its number already answers $00.
+        // So a program's INIT to a drive ([1, unit]) is $04.
+        const auto* taker = next < unitCount_ ? units_[next] : called;
+        if (taker && taker->isUnidisk35()) {
+            const bool countOk = body.size() > 1 && uniDiskCountOk(cmd, body[1]);
+            if (!countOk || next >= unitCount_) {
+                buildReply(countOk ? 0x00 : kErrBadPCnt, nullptr, 0, false);
+                break;
+            }
+        }
         if (header[0] != 0 && next < unitCount_) {
             ids_[static_cast<std::size_t>(next)] = header[0];
             assigned_ = next + 1;
@@ -604,7 +630,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             // seven lines, no Y. [C] UniDisk ROM $ED96 sends RAM $56-$5D
             // (eight bytes) and [A] the SPCOMPARE capture (bug-hunt-2026-12-20)
             // returns eight: the manual drops Y. A/X/Y/P after a CONTROL
-            // EXECUTE in bytes 3-6.
+            // EXECUTE in bytes 3-6, which every other call but STATUS clears
+            // (callAccepted). Bytes 1-2, the soft error and the address
+            // fields passed, stay 0: no sector is searched for here.
             uint8_t unidisk[8] = {};
             unidisk[7] = 0xff; // [A] SPCOMPARE before EXECUTE, even offline
             u->driveStatus(unidisk); // real drive RAM supersedes the idle reply
@@ -616,15 +644,20 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         }
         break;
     }
-    case kCmdRead: {
-        SmartPortBusUnit* u = unitFor(dev);
-        uint8_t sector[kBlockBytes];
+    case kCmdRead:
+    case kCmdReadCh: {
+        SmartPortBusUnit* u = called;
+        const bool tagged = cmd == kCmdReadCh;       // 12 tags, then the block
+        if (tagged && !uniDisk)          { buildReply(kErrBadCmd, nullptr, 0, false); break; }
+        uint8_t packet[kUniDiskLongBlock] = {};      // tags 0: LironCommand.h
+        uint8_t* const sector = packet + kUniDiskTagBytes;
         if (!u)                          { buildReply(kErrBadUnit, nullptr, 0, false); break; }
         if (!u->hasMedia())              { buildReply(kErrOffline, nullptr, 0, false); break; }
         if (block >= u->blockCount())    { buildReply(kErrBadBlock, nullptr, 0, false); break; }
         if (!u->readBlock(block, sector)){ buildReply(kErrIo, nullptr, 0, false); break; }
         ++progress_.blocksRead;
-        buildReply(0x00, sector, kBlockBytes, true);
+        buildReply(0x00, tagged ? packet : sector,
+                   tagged ? kUniDiskLongBlock : kBlockBytes, true);
         break;
     }
     case kCmdFormat: {
@@ -637,9 +670,10 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         if (!u)                  { buildReply(kErrBadUnit, nullptr, 0, false); break; }
         if (!u->hasMedia())      { buildReply(kErrOffline, nullptr, 0, false); break; }
         if (u->writeProtected()) { buildReply(kErrWriteProt, nullptr, 0, false); break; }
-        // Nothing else to do: POM2's units are backed by an image whose
-        // geometry is fixed, and the blocks a format would zero are the ones
-        // the filesystem writes next anyway.
+        // POM2's policy: the image keeps its blocks. A real UniDisk does not:
+        // [C] drive ROM $E3B9-$E3C7 fills the sector buffer with $96 (GCR for
+        // 0) and $E365 writes it on every sector, so each block reads as
+        // zeros after a FORMAT (run to its end: $80, ~43 s).
         buildReply(0x00, nullptr, 0, false);
         break;
     }
@@ -655,16 +689,28 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
     const bool stale = staleWrite_;
     staleWrite_ = false;
     SmartPortBusUnit* u = unitFor(pendingUnit_);
+    const bool uniDisk = u && u->isUnidisk35();
+    // [C] UniDisk ROM $E861-$E86A: a wrong count is answered after the data
+    // packet has been received.
+    if (pendingCmd_ & kBadCountFlag) {
+        buildReply(u ? kErrBadPCnt : kErrBadUnit, nullptr, 0, false);
+        return;
+    }
     if (pendingCmd_ == kCmdControl) {
         // The command packet's parameters are the call's own list after the
         // unit — list pointer, then the code — so the code is the low byte
         // `serveCommand` decoded as a block number. EJECT on a UniDisk 3.5
         // takes the disk out, as the drive's motor does; a hard disk "should
         // simply return from this call without an error" (TN SmartPort #2).
-        // Code 0 (reset) is a no-op. Everything else is $21, as the Apple
-        // IIc Technical Reference gives it for the UniDisk 3.5: no DCB to
-        // set ($01), no newline ($02, character devices), no interrupts
-        // ($03). Codes $05-$07 access the intelligent drive processor.
+        // Code 0 (reset) is the drive's (driveReset); a hard disk has nothing
+        // to reset. Everything else is $21, as the Apple IIc Technical
+        // Reference gives it for the UniDisk 3.5: no DCB to set ($01), no
+        // newline ($02, character devices), no interrupts ($03), and [C]
+        // UniDisk ROM $ECC5-$ECCD for the codes from $08 up. Codes $05-$07
+        // access the intelligent drive processor.
+        // [F] What a Liron gets from code 0 on a real UniDisk: the ROM jumps
+        // to $E7D9 without receiving the list packet the host sends anyway.
+        // $00 is POM2's choice. Settled by: that call on the iron, A printed.
         if (!u) { buildReply(kErrBadUnit, nullptr, 0, false); return; }
         const uint8_t code = static_cast<uint8_t>(pendingBlock_ & 0xFF);
         // An EXECUTE may change the disk through the drive IWM.
@@ -674,8 +720,10 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         }
         if (code == 0x04) {
             if (u->isUnidisk35() && u->hasMedia()) u->requestEject();
-        } else if (code != 0x00) {
-            const uint8_t status = (u->isUnidisk35() && code >= 5 && code <= 7)
+        } else if (code == 0x00) {
+            if (uniDisk) u->driveReset();
+        } else {
+            const uint8_t status = (uniDisk && code >= 5 && code <= 7)
                 ? u->driveControl(code, body.size(), rx_, pendingUnit_) : kErrBadCtl;
             buildReply(status, nullptr, 0, false);
             return;
@@ -683,10 +731,10 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         buildReply(0x00, nullptr, 0, false);
         return;
     }
-    if (pendingCmd_ != kCmdWrite) {
-        // WRITE $09, the byte-count write a UniDisk 3.5 uses for 524-byte
-        // Macintosh blocks: not modelled, and refused like READ $08 is,
-        // after the data packet the firmware sends regardless.
+    // WRITE $09 is the UniDisk's 524-byte block; a hard disk refuses it like
+    // READ $08, after the data packet the firmware sends regardless.
+    const bool tagged = pendingCmd_ == kCmdWriteCh && uniDisk;
+    if (pendingCmd_ != kCmdWrite && !tagged) {
         buildReply(kErrBadCmd, nullptr, 0, false);
         return;
     }
@@ -700,13 +748,23 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
     // different disk (bug hunt 2026-10-16) — shows only in the identity.
     if (stale || (pendingMedia_ != 0 && u->mediaIdentity() != pendingMedia_))
                                            { buildReply(kErrIo, nullptr, 0, false); return; }
+    // [C] UniDisk ROM $E8B2-$E8BA, run: protection ($E5F0) is tested before
+    // the block's range ($E73E), so block 1600 of a protected disk is $2B.
+    // The synthetic hard disk keeps POM2's order.
+    if (uniDisk && u->writeProtected())    { buildReply(kErrWriteProt, nullptr, 0, false); return; }
     if (pendingBlock_ >= u->blockCount())  { buildReply(kErrBadBlock, nullptr, 0, false); return; }
     if (u->writeProtected())               { buildReply(kErrWriteProt, nullptr, 0, false); return; }
-    if (body.size() < kBlockBytes)         { buildReply(kErrIo, nullptr, 0, false); return; }
-    if (!u->writeBlock(pendingBlock_, body.data())) {
+    // A packet too short for the block is $27: [F], POM2's choice (the
+    // drive's receiver was not followed there). Settled by running the ROM.
+    const std::size_t head = tagged ? kUniDiskTagBytes : 0;
+    if (body.size() < head + kBlockBytes)  { buildReply(kErrIo, nullptr, 0, false); return; }
+    if (!u->writeBlock(pendingBlock_, body.data() + head)) {
         buildReply(kErrIo, nullptr, 0, false);
         return;
     }
+    if (std::any_of(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(head),
+                    [](uint8_t b) { return b != 0; }))
+        noteUniDiskTagsDropped();
     ++progress_.blocksWritten;
     buildReply(0x00, nullptr, 0, false);
 }

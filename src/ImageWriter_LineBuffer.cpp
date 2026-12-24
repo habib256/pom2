@@ -5,7 +5,7 @@
 // buffer makes observable, without a print buffer: CTRL-X (cancel the
 // current line) and the DC1 / DC3 software select.
 //
-// [B] ImageWriter II Technical Reference (Apple, 1985) p. 84 (OCR): "No text
+// [B] ImageWriter II Technical Reference (Apple, 1986) p. 84 (OCR): "No text
 // is printed until a print command (such as a carriage return) is received
 // or the buffer contains a full line of text. If any line of text contains
 // the 'cancel current line' command shown in Table 6-3, that line is
@@ -41,6 +41,12 @@
 //   confidence: it rests on what $275D does NOT touch.
 // Settled by: `ESC E A B C CAN D E F CR` on a real ImageWriter II — DEF at
 // elite (the ROM reading) or at pica (POM2's).
+//   The other C. Itoh heads cancel the text only, and POM2 does so on them:
+//   [B] ImageWriter User's Manual p. 56 (page image), "CONTROL-X does not
+//   cancel control codes; it cancels only ordinary text"; 8510A manual p. 42
+//   and NEC PC-8023A-C manual p. 39 (page images), a mode set before the CAN
+//   "remains valid"; Apple DMP guide, reference card (text), "Cancel Current
+//   Line (text only)". They lean towards the ROM reading for the II.
 //
 // DC1 / DC3 ([B] TR p. 88, Table 6-6, and p. 193): "Whether the printer
 // responds to the software select and deselect commands is determined by
@@ -53,8 +59,9 @@
 // [C] IW II ROM (iw2analysis @ d05862c0) $37CB-$37D4: DC3 acts only with
 // $AA6A bit $10 (A-5) clear, then $0449 clears port A bit 5; while so
 // deselected the byte consumer at $3C40-$3C49 dequeues each byte and loops
-// back unless it is $11 (DC1) — the bytes are read and dropped (medium
-// confidence: the entry to $3C40 was not traced). [D] web-a2e
+// back unless it is $11 (DC1) — the bytes are read and dropped ($37D2 sets
+// flag $A2, which $3C12 / $3C29 test to enter $3C40; $042E-$0432 clear it on
+// select; bytes re-read as uPD7807 code). [D] web-a2e
 // citoh-printer.js:202-208 @ 345455a2 drops them too. [F] Not seen on a
 // real printer. Settled by: DC3, text, DC1 sent with DTR ignored to a real
 // ImageWriter II.
@@ -121,22 +128,26 @@ void ImageWriter::cancelLine()
                     lineBand_.data(), lineBand_.size());
         ++revision_;
     }
-    // The unexecuted commands: every setting back to the line's start ([B]
-    // TR p. 84; the ROM restores less — see the head of this file).
+    // The II's unexecuted commands: every setting back to the line's start
+    // ([B] TR p. 84; the ROM restores less — see the head of this file).
     const LineState& s = lineStart_;
     curX_ = s.curX; curY_ = s.curY; formTopAbs_ = s.formTop;
-    cpi_ = s.cpi; actcpi_ = s.actcpi; columnCpi_ = s.columnCpi;
-    extraIntraSpace_ = s.extraIntraSpace; hmi_ = s.hmi; lineSpacing_ = s.lineSpacing;
-    leftMargin_ = s.leftMargin; pageHeightIn_ = s.pageHeight;
-    std::copy(std::begin(s.tabs), std::end(s.tabs), horiztabs_);
-    style_ = s.style; printRes_ = s.printRes; color_ = s.color;
-    switcha_ = s.switcha; switchb_ = s.switchb; numHorizTabs_ = s.numTabs;
-    verticalDot_ = s.verticalDot; customFont_ = s.customFont;
-    definedUnit_ = s.definedUnit; quality_ = s.quality;
-    crBeforeLf_ = s.crBeforeLf; mouseText_ = s.mouseText;
-    guestA8_ = s.guestA8;
-    updateSwitch();              // the charset map and B-6 from the switches
-    topMargin_ = s.topMargin; bottomMargin_ = s.bottomMargin;
+    if (model_ == IwModel::ImageWriterII) {
+        cpi_ = s.cpi; actcpi_ = s.actcpi; columnCpi_ = s.columnCpi;
+        extraIntraSpace_ = s.extraIntraSpace; hmi_ = s.hmi; lineSpacing_ = s.lineSpacing;
+        leftMargin_ = s.leftMargin; pageHeightIn_ = s.pageHeight;
+        std::copy(std::begin(s.tabs), std::end(s.tabs), horiztabs_);
+        style_ = s.style; printRes_ = s.printRes; color_ = s.color;
+        switcha_ = s.switcha; switchb_ = s.switchb; numHorizTabs_ = s.numTabs;
+        verticalDot_ = s.verticalDot; customFont_ = s.customFont;
+        definedUnit_ = s.definedUnit; quality_ = s.quality;
+        crBeforeLf_ = s.crBeforeLf; mouseText_ = s.mouseText;
+        guestA8_ = s.guestA8;
+        updateSwitch();              // the charset map and B-6 from the switches
+        topMargin_ = s.topMargin; bottomMargin_ = s.bottomMargin;
+    } else if (leftMargin_ != s.leftMargin) {
+        curX_ = leftMargin_;     // the new margin stands
+    }
     if (glyphTap_ && glyphTap_->size() > lineGlyphMark_) glyphTap_->resize(lineGlyphMark_);
     if (trace_) traceEvent("CAN  the current line cancelled");
     beginLine();                 // what follows is a fresh current line

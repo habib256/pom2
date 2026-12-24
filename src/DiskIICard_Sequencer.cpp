@@ -141,8 +141,8 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
 //         LS174 CP (pin 9) and 74LS323 CP (pin 12) — no edge while it is low;
 //       * through 74LS05 B2 pin 11 and Q3 (MPSU51) the +5 V of the P6 (pin
 //         20) and of the LS174 (pin 16), and the P6's E2 (pin 16).
-//     The phase latches are not on that net: the 74LS259 C2's Q0-Q3 (pins
-//     4-7) go straight to the cable (pins 2, 4, 6, 8) and its R (pin 15) is
+//     The phase latches are not on that net: the 9334 C2's Q0-Q3 (pins
+//     4-7; ECO 320: "9334 WAS 74LS259") go straight to the cable (pins 2, 4, 6, 8) and its R (pin 15) is
 //     RES (slot pin 31) only.
 // [B] Sather, Understanding the Apple II (1983), page images (archive.org
 //     `utaii`, UnderstandingTheAppleII_jp2.zip members _0241 = p. 9-12,

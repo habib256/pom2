@@ -14,8 +14,14 @@
 #include <type_traits>
 #include <vector>
 
+// The chip's status, as Street's drivers read it: twice, the second counts.
+uint8_t status(EchoPlusTMS5220Card& card) {
+    const uint8_t bus = card.deviceSelectRead(0);
+    assert(bus == 0xFF && "the first read of a pair finds the undriven bus");
+    return card.deviceSelectRead(0);
+}
 void writeAy(EchoPlusTMS5220Card& card, int chip, uint8_t reg, uint8_t value) {
-    const uint8_t select = uint8_t(8 << chip);
+    const uint8_t select = uint8_t(8 << chip);   // the OTHER chip's /CS stays high
     card.slotRomWrite(0, select | 4); card.slotRomWrite(1, reg);
     card.slotRomWrite(0, select | 7); card.slotRomWrite(0, select | 4);
     card.slotRomWrite(1, value); card.slotRomWrite(0, select | 6); card.slotRomWrite(0, select | 4);
@@ -66,9 +72,9 @@ void checkMachineClock() {
         std::vector<float> sound(8192);
         paced.audioSource()->fillAudioBuffer(sound.data(), int(sound.size()));
         assert(std::any_of(sound.begin(), sound.end(), [](float v) { return std::abs(v) > 0.001f; }));
-        const uint8_t status = paced.deviceSelectRead(0);
-        assert(status == speech.deviceSelectRead(0) && "the menu's pacing must not retime the speech chip");
-        statuses.push_back(status);
+        const uint8_t seen = status(paced);
+        assert(seen == status(speech) && "the menu's pacing must not retime the speech chip");
+        statuses.push_back(seen);
     }
     // The utterance moves on (its FIFO drains) inside the eight blocks.
     assert(std::adjacent_find(statuses.begin(), statuses.end(), std::not_equal_to<uint8_t>()) != statuses.end());
@@ -147,7 +153,96 @@ void checkWritesInsideASample() {
     std::printf("Echo+ volume writes off the sample grid: %.2f %% stray power\n", 100 * stray);
     assert(stray < 0.03);
 }
+// PB3/PB4 are the AYs' /CHIP SELECT (pin 24), active low. $07/$04/$06 is
+// Mockingboard code; $0F.. and $17.. are Street's LEFT and RIGHT.
+void checkChipSelect() {
+    struct Case { uint8_t ddrb, select; bool left, right; };
+    for (const Case& c : {Case{0x1F, 0x0C, true, false}, Case{0x1F, 0x14, false, true},
+                          Case{0xFF, 0x04, true, true}, Case{0x07, 0x04, true, true},
+                          Case{0x1F, 0x1C, false, false}}) {
+        EchoPlusTMS5220Card card;
+        card.slotRomWrite(3, 0xFF); card.slotRomWrite(0, 0x1C); card.slotRomWrite(2, c.ddrb);
+        const auto strobe = [&](uint8_t pa, uint8_t function) {
+            card.slotRomWrite(1, pa);
+            card.slotRomWrite(0, c.select | function); card.slotRomWrite(0, c.select);
+            card.slotRomWrite(0, 0x1C);
+        };
+        strobe(8, 3); strobe(15, 2);
+        assert((card.snapshot().ayRegs[0][8] == 15) == c.left);
+        assert((card.snapshot().ayRegs[1][8] == 15) == c.right);
+    }
+}
+constexpr std::array<uint8_t, 16> kVoice = {69,9,33,34,34,146,84,165,42,85,169,74,85,170,82,149};
+// The latches around the TMS5220: every $C0nX is its port, reads alternate,
+// /RES re-arms the first one, a byte sent to a full FIFO waits for room, and a
+// snapshot carries both, idle ones costing no byte.
+void checkSpeechPort() {
+    EchoPlusTMS5220Card card; card.setCpuClock(1000000);
+    std::vector<uint8_t> idle; card.appendSnapshotState(idle);
+    card.deviceSelectWrite(5, 0x60);
+    for (auto byte : kVoice) card.deviceSelectWrite(0x0F, byte);
+    assert(card.deviceSelectRead(3) == 0xFF && card.deviceSelectRead(9) == 0x9F);
+    (void)card.deviceSelectRead(0);
+    card.onReset();
+    assert(card.deviceSelectRead(0) == 0xFF && "/RES presets the /RS toggle");
+
+    // /RS is low now: a restore must not swap the pair.
+    std::vector<uint8_t> half; card.appendSnapshotState(half);
+    assert(half.size() == idle.size() + 3);
+    EchoPlusTMS5220Card twin; twin.setCpuClock(1000000);
+    twin.loadSnapshotState(half.data(), half.size());
+    std::vector<uint8_t> again; twin.appendSnapshotState(again); assert(again == half);
+    assert(twin.deviceSelectRead(0) == card.deviceSelectRead(0));
+
+    // A 17th byte goes in once the chip has read one: the same chip as when
+    // it is written after that.
+    const auto witness = [](EchoPlusTMS5220Card& c) {
+        std::vector<uint8_t> w; c.appendReplayWitness(w); return w;
+    };
+    const auto start = [](EchoPlusTMS5220Card& c) {
+        c.setCpuClock(1000000); c.deviceSelectWrite(0, 0x60);
+        for (auto byte : kVoice) c.deviceSelectWrite(0, byte);
+    };
+    EchoPlusTMS5220Card held, late, dropped;
+    start(held); start(late); start(dropped);
+    held.deviceSelectWrite(0, 0x11); held.deviceSelectWrite(0, 0xA5);   // the second replaces the first
+    std::vector<uint8_t> waiting; held.appendSnapshotState(waiting);
+    EchoPlusTMS5220Card resumed; resumed.setCpuClock(1000000);
+    resumed.loadSnapshotState(waiting.data(), waiting.size());
+    for (auto* c : {&held, &late, &dropped, &resumed}) c->advanceCycles(80000);   // three frames
+    late.deviceSelectWrite(0, 0xA5);
+    assert(witness(held) == witness(late) && "the byte held at /READY went into the FIFO");
+    assert(witness(held) != witness(dropped));
+    assert(witness(resumed) == witness(held) && "a restored card still delivers it");
+}
+// The board's low-pass (3.86 kHz) between the chip's 8 kHz steps and the ear:
+// their images above 8 kHz carry little of the speech.
+void checkSpeechFilter() {
+    EchoPlusTMS5220Card card; card.setCpuClock(1000000); card.setSampleRate(48000);
+    card.deviceSelectWrite(0, 0x60);
+    for (auto byte : kVoice) card.deviceSelectWrite(0, byte);
+    std::vector<float> x(4800);
+    card.advanceCycles(100000);
+    card.audioSource()->fillAudioBuffer(x.data(), int(x.size()));
+    double all = 0, high = 0;
+    for (int bin = 5; bin < 2400; bin += 5) {      // 10 Hz bins
+        double re = 0, im = 0;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const double at = 2 * 3.14159265358979 * bin * double(i) / 4800;
+            const double w = 0.5 - 0.5 * std::cos(2 * 3.14159265358979 * double(i) / 4800);
+            re += x[i] * w * std::cos(at); im += x[i] * w * std::sin(at);
+        }
+        const double p = re * re + im * im;
+        all += p; if (bin >= 800) high += p;
+    }
+    std::printf("Echo+ speech above 8 kHz: %.3f %%\n", 100 * high / all);
+    // 0.007 % with the filter, 0.68 % without.
+    assert(all > 0 && high / all < 0.0005 && "the 8 kHz steps are filtered");
+}
 int main() {
+    checkChipSelect();
+    checkSpeechPort();
+    checkSpeechFilter();
     checkLoadedEnvelope<EchoPlusTMS5220Card>();
     checkLoadedEnvelope<MockingboardCard>();
     checkLoadedEnvelope<PhasorCard>();
@@ -155,8 +250,7 @@ int main() {
     checkMachineClock();
     EchoPlusTMS5220Card card;
     card.setCpuClock(1000000);
-    assert(card.deviceSelectRead(0) == 0x7F);
-    assert(card.deviceSelectRead(1) == 0);
+    assert(status(card) == 0x7F);
     card.slotRomWrite(3, 0xFF); card.slotRomWrite(2, 0xFF);
     writeAy(card, 0, 0, 64); writeAy(card, 0, 7, 0x3E); writeAy(card, 0, 8, 15);
     assert(card.snapshot().ayRegs[0][8] == 15 && card.snapshot().ayRegs[1][8] == 0);
@@ -170,7 +264,9 @@ int main() {
     std::array<float, 882> left{}, right{};
     assert(card.audioSource()->fillAudioBufferStereo(left.data(), right.data(), int(left.size())));
     assert(*std::max_element(left.begin(), left.end()) > 0.05f);
-    assert(std::all_of(right.begin(), right.end(), [](float v) { return v == 0; }));
+    // The other side carries it too, through 200k against 68k (schematic).
+    for (std::size_t i = 0; i < left.size(); ++i)
+        assert(std::abs(right[i] - left[i] * 0.34f) < 1e-6f && "crossfeed 68/200");
     // Fractional speech/PSG clocks survive a state captured between samples.
     card.advanceCycles(791);
     std::vector<float> discard(8192); card.audioSource()->fillAudioBuffer(discard.data(), int(discard.size()));
@@ -194,7 +290,7 @@ int main() {
     // Reset is a low /RESET pin on PB2, applied to both selected or idle AYs.
     card.slotRomWrite(0, 0);
     assert(card.snapshot().ayRegs[0][8] == 0 && card.snapshot().ayRegs[1][11] == 0);
-    card.onReset(); assert(card.deviceSelectRead(0) == 0x7F);
+    card.onReset(); assert(status(card) == 0x7F);
     // Let each side's PSG DC blocker drain the step the reset just made
     // (left had a tone, right none) before listening to the speech alone.
     card.advanceCycles(500000);
@@ -203,7 +299,7 @@ int main() {
     const std::array<uint8_t, 16> voice = {69,9,33,34,34,146,84,165,42,85,169,74,85,170,82,149};
     card.deviceSelectWrite(0, 0x60);
     for (auto byte : voice) card.deviceSelectWrite(0, byte);
-    assert(card.deviceSelectRead(0) & 0x80);
+    assert(status(card) & 0x80);
     card.advanceCycles(100000);
     std::vector<float> speechLeft(4410), speechRight(4410);
     card.audioSource()->fillAudioBufferStereo(speechLeft.data(), speechRight.data(), 4410);
@@ -220,7 +316,7 @@ int main() {
     card.advanceCycles(4319); restoredVoice.advanceCycles(4319);
     card.audioSource()->fillAudioBuffer(a.data(), int(a.size()));
     restoredVoice.audioSource()->fillAudioBuffer(b.data(), int(b.size()));
-    assert(a == b && card.deviceSelectRead(0) == restoredVoice.deviceSelectRead(0));
+    assert(a == b && status(card) == status(restoredVoice));
     // Compare lazy VIA sync through the actual CPU/Memory/SlotBus path.
     auto controller = std::make_unique<EmulationController>();
     auto machine = controller->lockState();
@@ -264,11 +360,11 @@ int main() {
         const std::array<uint8_t, 16> lpc = {69,9,33,34,34,146,84,165,42,85,169,74,85,170,82,149};
         talker.deviceSelectWrite(0, 0x60);
         for (auto lpcByte : lpc) talker.deviceSelectWrite(0, lpcByte);
-        assert(talker.deviceSelectRead(0) & 0x80);          // TS: talking
+        assert(status(talker) & 0x80);          // TS: talking
         talker.onReset();
-        assert((talker.deviceSelectRead(0) & 0x80) && "Ctrl-Reset cut the speech");
+        assert((status(talker) & 0x80) && "Ctrl-Reset cut the speech");
         talker.onPowerCycle();
-        assert(!(talker.deviceSelectRead(0) & 0x80));
+        assert(!(status(talker) & 0x80));
     }
     // ── Bug hunt 2026-11-01 (audio and the sound chips) ─────────────────
     // G1: the PSG is AC-coupled. MAME high-passes the speaker the two AYs

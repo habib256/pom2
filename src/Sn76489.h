@@ -41,8 +41,11 @@
 //     takes it as its HIGH six bits; an attenuator or the noise control
 //     takes its low four bits (MAME; the data sheet only documents the
 //     two-byte tone form).
+//   * Tones and attenuation: [B] data sheet, "Operation" 1 (page image): the
+//     counters run at N/16, f = N/32n; attenuator weights 2, 4, 8 and 16 dB,
+//     all four = off. It states no power-on value and no meaning for divider 0.
 //   * Any write to R6 restarts the noise shift register and drops the noise
-//     output with it ([B] data sheet: "Whenever the noise control register
+//     output with it ([B] data sheet, "Operation" 2, page image: "Whenever the noise control register
 //     is changed, the shift register is cleared"; [D] MAME @ mame0289 :386
 //     re-seeds it with the feedback mask, latch or data byte alike, and
 //     @ 0392dc17 :390-391 also sets the output; the output side is

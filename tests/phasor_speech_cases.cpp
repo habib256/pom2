@@ -209,9 +209,42 @@ void testSpeechAudioTimeline()
         assert(energy > 0.1); // each independent chip, plus both, really speaks
     }
 }
+// [B] AE Phasor User's Manual v1.1 pp. 6, 24: the fitted chip speaks from one
+// channel, the second socket from the other. Left for $Cs40 is [F]
+// (PhasorCard.cpp). Both modes that decode speech; mono folds as the AYs do.
+void testEachChipSpeaksOnOneSide()
+{
+    for (const int mode : {0x0D, 0x08}) {
+        for (const int base : {0x40, 0x20, 0x60}) {
+            PhasorCard card(4), twin(4);
+            std::vector<float> left(512), right(512), mono(512);
+            double l = 0, r = 0;
+            for (PhasorCard* c : {&card, &twin}) {
+                c->deviceSelectWrite(static_cast<uint8_t>(mode), 0);
+                program(*c, base);
+            }
+            for (int block = 0; block < 20; ++block) {
+                card.advanceCycles(11870);
+                twin.advanceCycles(11870);
+                assert(card.audioSource()->fillAudioBufferStereo(left.data(), right.data(), 512));
+                twin.audioSource()->fillAudioBuffer(mono.data(), 512);
+                for (int i = 0; i < 512; ++i) {
+                    l += left[i] * left[i];
+                    r += right[i] * right[i];
+                    assert(std::abs(mono[i] - 0.5f * (left[i] + right[i])) < 1e-6f);
+                }
+            }
+            assert((l > 0.1) == ((base & 0x40) != 0));
+            assert((r > 0.1) == ((base & 0x20) != 0));
+            if (!(base & 0x40)) assert(l == 0);
+            if (!(base & 0x20)) assert(r == 0);
+        }
+    }
+}
 }
 void testPhasorSpeechCases()
 {
+    testEachChipSpeaksOnOneSide();
     testRequestsAndAliases();
     testWriteDecodeAndClocks();
     testSnapshotsAndReset();

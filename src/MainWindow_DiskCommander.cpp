@@ -234,10 +234,9 @@ std::unique_ptr<pom2::DiskCommander_ImGui> MainWindow::createDiskCommander()
             clip.sixteen=bytes.size()==16384;
             clip.w=clip.sixteen?140:280;
             clip.h=192;
-            for (int y=0;y<clip.h;++y) for (int x=0;x<clip.w;++x) {
-                if (clip.sixteen) clip.idx.push_back(int8_t(hgrpaint::dhgrColorAt(bytes.data(),x,y)));
-                else clip.px.push_back(hgrpaint::colorAt(bytes.data(),x,y));
-            }
+            if (!clip.sixteen) hgrpaint::readHgrClip(bytes.data(),0,0,clip);
+            else for (int y=0;y<clip.h;++y) for (int x=0;x<clip.w;++x)
+                clip.idx.push_back(int8_t(hgrpaint::dhgrColorAt(bytes.data(),x,y)));
             if (mode == Action::Paint) {
                 hgrPaintEditor->pasteSprite(std::move(clip),false);
                 show(pom2::PanelId::HgrPaint)=true;

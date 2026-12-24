@@ -348,23 +348,22 @@ void ImageWriter::execDiabloEscape()
         // immediately when received over the interface, unlike the
         // corresponding remote reset sequence ESC CR P which is queued along
         // with other commands. The Model 630 will default to the same
-        // conditions that exist at power-up." And § 3.9.4: ESC CR P "may also
+        // conditions that exist at power-up." [B] § 3.21.2 p. 3-25 (Rev A,
+        // 12/82, page image) lists them: "Vertical Position cleared to 0
+        // (paper does not move)". And § 3.9.4: ESC CR P "may also
         // be used here to cancel all optional format factors and return to
         // the format selected by the SPACING switch."
         //
         // POM2's input stream IS the queue, so the immediate/queued
         // distinction has no analogue and the two land on the same power-up
-        // path `ESC c` takes on the Epson head. Both used to consume their
-        // parameter and do nothing, so a driver that opened its job with a
-        // remote reset — the normal way to clear whatever the last job left
-        // — inherited the previous job's HMI, VMI, tab racks and styles.
+        // path, paper kept, as `ESC @` on the Epson head.
         //
         // ESC SUB's other sub-commands are deliberately untouched: R resets
         // error conditions POM2 has none of, SO is a memory test, and 1 / 3
         // request a status byte back over the serial line, which this head
         // has no return path for.
         if ((diabloCmd_ == 0x0D && p0 == 'P') || (diabloCmd_ == 0x1A && p0 == 'I'))
-            resetPrinter();
+            resetPrinter(/*keepPaper=*/true);
         break;
     default:
         break;

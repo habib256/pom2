@@ -489,7 +489,11 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
         // latch; on → table IX-1. Settled by: an owner — Purplesoft `& GR 6`
         // after `& GR 1` twice, then the same with `POKE -16208,0` (ENHRCPREG
         // off). Whether the other HR rows follow the latch is [F]: table IX-1
-        // alone decides them here.
+        // alone decides them here. The decoder gives this rule no support:
+        // [B] board photos + fuse map (plan § 3.5.1; wiring partly traced),
+        // ENHRCPREG reaches the PLA only on the text side of the '158 (I14),
+        // where no term reads it, and at HR 000 no term makes BW560. What
+        // feeds I14 on the graphics side was not traced.
         const bool hr1 = eveSwitch(HR1), hr2 = eveSwitch(HR2), hr3 = eveSwitch(HR3);
         if (!hr1 && !hr2 && !hr3)
             return (!eveSwitch(ENHRCPREG) && latch == RenderMode::BW560) ? DhgrMode::BW560
@@ -499,11 +503,12 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
         if (!hr1 &&  hr2 && !hr3) return DhgrMode::COL280B;
         if ( hr1 &&  hr2 && !hr3) return DhgrMode::Blank;
         if ( hr1 &&  hr2 &&  hr3) return DhgrMode::CP280;
-        // 001 (HR3 alone) and 101 are not in table IX-1 ([B] p. 118) and
-        // used by nobody we know of ([C] not by Purplesoft). [F] 001 is kept
-        // on BW560 and 101 falls back to COL140 — settled by: an owner.
-        if (!hr1 && !hr2 &&  hr3) return DhgrMode::BW560;
-        return DhgrMode::COL140;
+        // 001 (HR3 alone) and 101 are not in table IX-1 ([B] p. 118) nor
+        // used by Purplesoft [C]. [B] Eve PLA fuse map (roles inferred, plan
+        // § 3.5.1): with HR3 on (I5 = 0) the double hi-res terms left are
+        // T42 and T43, both needing HR2, so every output idles — the output
+        // word of a black hi-res dot.
+        return DhgrMode::Blank;
     }
     }
     return DhgrMode::COL140;
@@ -549,29 +554,38 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // [B] Table IX-1 (p. 118), AN3 on rows, confirmed by [C]
         // Purplesoft's `& GR 1..5` tables ($E06F-$E0A0): 1 HRAPPLEII = 000,
         // 2 HRSPEC1 = 100, 3 HRSPEC2 = 110 (SPEC2 builds on SPEC1), 4 HRDASH
-        // = 001, 5 HRBW = 011. [F] Where the rows' don't-cares overlap, the
-        // order below is POM2's: HRBW wins over the DASH row (011), SPEC2
-        // over SPEC1 (110; 111 with AN3 on), SPEC1 over DASH (101), HR2
-        // alone reads as SPEC2 — p. 118 describes HR2 as the white-dot rule
-        // only, HR1 a separate switch, so a third mode is likelier, but
-        // Purplesoft never selects it; settled by: an owner. AN3 off with 80COL off: [C] Purplesoft's `& GR 9` runs CP280
+        // = 001, 5 HRBW = 011. The switches add up (eveHgrRules): 101 and
+        // 111 dash too, HR2 alone is the white-dot rule only ([B] p. 118
+        // describes each switch by itself). Only 011 is a mode of its own
+        // ([B] p. 118 «HR2 et HR3 branchés et HR1 débranché»; PLA T29).
+        // [F] T29 has no dot input, like white text (T45), so the dot is
+        // gated after the PLA and a byte with bit 7 set may sit half a dot
+        // to the right in HRBW; POM2 draws no shift. Settled by: the
+        // board's wiring after F0, or an owner's capture of HRBW.
+        // AN3 off with 80COL off: [C] Purplesoft's `& GR 9` runs CP280
         // exactly so (its 80COL table at $E317-$E32A turns 80COL on for
         // modes 6, 7, 8, 10 and leaves it for 9 — off after `& TEXT 1`; [B]
         // p. 118: CP280 has Note 2 only, no 80COL requirement — the Eve IS
         // the aux memory and has the attribute byte whatever 80COL says).
         // [F] The other HR values with AN3 off and 80COL off are not in the
         // table: POM2 keeps the HGR decoder running — settled by: an Eve
-        // owner's capture in that state.
+        // owner's capture in that state. [A] (by report) fenarinarsa,
+        // AppleWin #764, comment 590543603 (2020-02-24), an Eve running the
+        // Apple RGB demo disk: AN3 off makes HGR monochrome on the Féline, "It
+        // doesn't activate that way on EVE" (the HR switches not stated).
         const bool hr1 = eveSwitch(HR1), hr2 = eveSwitch(HR2), hr3 = eveSwitch(HR3);
         if (!an3On && hr1 && hr2 && hr3) return HgrMode::Cp280;
         if (!hr1 &&  hr2 &&  hr3) return HgrMode::Mono;
-        if ( hr2)                 return HgrMode::Spec2;
-        if ( hr1)                 return HgrMode::Spec1;
-        if ( hr3)                 return HgrMode::Dash;
         return HgrMode::LcmColor;
     }
     }
     return HgrMode::LcmColor;
+}
+
+LeChatMauveCard::EveHgrRules LeChatMauveCard::eveHgrRules() const
+{
+    if (variant_ != Variant::Eve) return {};
+    return { eveSwitch(HR1), eveSwitch(HR2), eveSwitch(HR3) };
 }
 
 LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) const
@@ -605,11 +619,10 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         // [B] Eve manual IV-2.2, III-2: TXT16 on + 80COL off → 40-col colour
         // text, hi nibble = background. No AN3 condition (the manual's BASIC
         // recipe, `POKE -16199,16*F+C`, never touches it). [B] TXTGREEN
-        // (ch. IX): white → green, 40 and 80 col. [E] When both are on, POM2
-        // shows the colour text — reasoned from [B] the manual's ch. IX p.
-        // 119: TXTGREEN replaces «la visualisation monochrome blanche des
-        // écrans texte 40 et 80 colonnes», and TXT16's colour text is not
-        // one; the pair itself is never stated.
+        // (ch. IX): white → green, 40 and 80 col. Both on: the colour text.
+        // [B] Eve PLA (roles inferred, plan § 3.5.1): T44 = I0·I4 (TXT16)
+        // selects the attribute byte whatever I15 (TXTGREEN) says, and T45 /
+        // T46 (white, green) need /I0. The manual never states the pair.
         if (eveSwitch(TXT16) && !eightyCol) return TextMode::Color;
         if (eveSwitch(TXTGREEN))            return TextMode::Green;
         return TextMode::Plain;

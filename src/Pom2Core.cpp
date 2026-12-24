@@ -1500,7 +1500,7 @@ void Core::hardReset()
 {
     impl_->memory.setIicSmartPortArmed(false);
     impl_->memory.resetSoftSwitchesWarm();
-    impl_->memory.slotBus().reset();
+    impl_->memory.slotBus().hardReset();
     if (impl_->plus) {
         impl_->plus->iwm.reset();
         impl_->plus->hub.reset();

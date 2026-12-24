@@ -113,7 +113,7 @@ void EmulationController::hardResetLocked()
     // Pre-fix hardReset called resetSoftSwitches() unconditionally, which
     // forced TEXT+no NTSC on every F12 even on II/II+.
     mem.resetSoftSwitchesWarm();
-    mem.slotBus().reset();
+    mem.slotBus().hardReset();
     if (spk)    spk->reset();
     if (iwmDev) iwmDev->reset();
     // The Disk II keeps a shadow of the IWM's mode register; it goes with

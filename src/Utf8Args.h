@@ -32,8 +32,10 @@
 // the C runtime's to the letter: [B] Microsoft Learn, CommandLineToArgvW,
 // parses "in a way that is similar to the standard C run-time argv and argc
 // values", and names one difference itself — a command line that starts
-// with whitespace gives an empty first argument. [E] A `""` pair inside
-// quotes is reported to split differently too; settled by a run on Windows.
+// with whitespace gives an empty first argument. [B] Microsoft Learn,
+// "Parsing C command-line arguments": the C runtime reads a `""` pair inside
+// quotes as one escaped quote; the CommandLineToArgvW page has no such rule.
+// [F] What CommandLineToArgvW does with it. Settled by a run on Windows.
 // The conversion is pom2::utf8, so a lone surrogate in an argument (NTFS
 // holds one in a name) comes back as the three bytes fsPath reads back to
 // it, not as U+FFFD: [B] Microsoft Learn, WideCharToMultiByte — without

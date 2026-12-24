@@ -182,6 +182,29 @@ void testBitmapOutOfStep()
     CHECK(!disk.writeFile("EEE", FileType::Binary, std::vector<uint8_t>(10, 1), 0x2000, error));
     CHECK(error.find("cannot be trusted") != std::string::npos);
     CHECK(disk.image() == img);
+
+    // The same entry after the catalog's end (track byte 0), which DOS never
+    // reads: the disk is sound and takes files, one after the other.
+    uint8_t* first = sec(img, 17, 15) + 0x0B;
+    std::copy_n(first, 35, first + 35);
+    std::fill_n(first, 35, 0);
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(disk.writeFile("EEE", FileType::Binary, std::vector<uint8_t>(10, 1), 0x2000, error));
+    CHECK(disk.writeFile("FFF", FileType::Binary, std::vector<uint8_t>(10, 2), 0x2000, error));
+    CHECK(disk.readFile("EEE", raw, error) && raw.size() > 4 && raw[4] == 1);
+    CHECK(disk.readFile("FFF", raw, error) && raw.size() > 4 && raw[4] == 2);
+    // A whole file there keeps its sectors, whatever the bitmap says.
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("AAA", FileType::Binary, std::vector<uint8_t>(600, 0xAA), 0x2000, error));
+    const auto freeMap = blankVolume();
+    img = disk.image();
+    std::copy_n(freeMap.begin() + 17 * 16 * 256 + 0x38, 140, sec(img, 17, 0) + 0x38);
+    first = sec(img, 17, 15) + 0x0B;
+    std::copy_n(first, 35, first + 35);
+    std::fill_n(first, 35, 0);
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(disk.writeFile("EEE", FileType::Binary, std::vector<uint8_t>(600, 0xEE), 0x2000, error));
+    CHECK(disk.readFile("AAA", raw, error) && raw.size() >= 604 && raw[4] == 0xAA);
 }
 
 // GAME and Game are two files for DOS: each is reached by its own spelling,

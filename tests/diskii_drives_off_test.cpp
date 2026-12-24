@@ -21,7 +21,7 @@
 //     556's MOTOR ON output is the common clear (pin 1) of the 74LS174 A3 —
 //     the sequencer's four state flip-flops and the two read-pulse
 //     synchronisers — and gates the clock of it and of the 74LS323 data
-//     register. RES clears the 74LS259 (the switches) and the 556. The phase
+//     register. RES clears the 9334 C2 (the switches) and the 556. The phase
 //     latches are not on the MOTOR ON net.
 // [A] AppleWin issue #926 (2024-09-22/28, logic analyser on a real card):
 //     $C0E8 leaves PH0 alone.
@@ -40,6 +40,9 @@
 //  C. RESET turns the drive off at once and clears the sequencer (the
 //     register: zeroed, the same known divergence).
 //  D. An IWM host (the //c) clears the state like the Disk II.
+//  E. A drive enabled or selected acts on the phase latch as it stands
+//     (DiskIICard::driveSeesPhases has the schematics): head, write-protect
+//     sense and write gate, on a Disk II host.
 
 #include "TestTempPath.h"
 #include "DiskIICard.h"
@@ -296,6 +299,84 @@ void testIwmHost(const std::string& p6)
     check(r.card.sequencerCleared(), "at enable: state 0");
 }
 
+void testLiveLatch(const std::string& p6, bool iwm)
+{
+    std::printf("E. the live phase latch at enable and select (%s, %s host)\n",
+                p6.empty() ? "byte gate" : "P6", iwm ? "IWM" : "Disk II");
+    std::vector<fs::path> paths;
+    for (const char* n : { "pom2_live_a.nib", "pom2_live_b.nib" }) {
+        paths.push_back(pom2test::tempDir() / n);
+        const std::string data(35 * 6656, char(0xAA));
+        std::ofstream(paths.back(), std::ios::binary).write(data.data(), std::streamsize(data.size()));
+    }
+    auto rig = [&](DiskIICard& c) {
+        c.setIwmHost(iwm);
+        if (!p6.empty()) check(c.loadLssRom(p6), "load P6");
+        check(c.insertDisk(0, paths[0].string()) && c.insertDisk(1, paths[1].string()), "mount two disks");
+        c.setWriteBackEnabled(true);
+        for (int d : { 0, 1 }) c.setDriveHostWriteProtected(d, false);
+    };
+    auto rd = [](DiskIICard& c, int r) { return c.deviceSelectRead(uint8_t(r)); };
+    auto run = [](DiskIICard& c, long n) { for (; n > 0; n -= 64) c.advanceCycles(64); };
+    auto sense = [&](DiskIICard& c) {
+        rd(c, 0xD); c.advanceCycles(8);
+        const uint8_t v = rd(c, 0xE); c.advanceCycles(4); rd(c, 0xC);
+        return (v & 0x80) != 0;
+    };
+    {   // A phase raised with the drives off waits for the enable.
+        DiskIICard c(6); rig(c);
+        rd(c, 0x3); run(c, 20000);
+        check(c.getQuarterTrack(0) == 0, "phase 1 on, drives off: the head stays");
+        rd(c, 0x9); run(c, 20000);
+        check(c.getQuarterTrack(0) == 2, "enable: phase 1 pulls it to quarter-track 2");
+        check(sense(c), "and the sense reads protected");
+        rd(c, 0x8); run(c, 1500000);
+        rd(c, 0x9); run(c, 20000);
+        check(c.getQuarterTrack(0) == 2, "enabled again with the head in the well: no step");
+        // Head on phase 1, phase 3 alone at the next enable: pulled both ways.
+        rd(c, 0x8); run(c, 1500000);
+        rd(c, 0x2); rd(c, 0x7);
+        rd(c, 0x9); run(c, 20000);
+        check(c.getQuarterTrack(0) == 2, "the opposite phase on at enable: no step");
+        check(!sense(c), "phase 1 off: writable");
+    }
+    {   // Released with the drives off: writable, and the write goes in.
+        DiskIICard c(6); rig(c);
+        rd(c, 0x9); rd(c, 0x3); run(c, 20000);
+        rd(c, 0x8); run(c, 1500000);
+        rd(c, 0x2); rd(c, 0x1); run(c, 128);
+        rd(c, 0x9); run(c, 20000);
+        check(c.getQuarterTrack(0) == 0, "phase 0 for phase 1, drives off: the enable pulls the head back to track 0");
+        check(!sense(c), "phase 1 released with the drives off: writable");
+        rd(c, 0xD); c.deviceSelectWrite(0xF, 0xFF); c.advanceCycles(4); rd(c, 0xC);
+        for (int i = 0; i < 300; ++i) {
+            c.advanceCycles(28); c.deviceSelectWrite(0xD, 0xFF);
+            c.advanceCycles(4); rd(c, 0xC);
+        }
+        rd(c, 0xE);
+        int seen = 0, held = 0;
+        for (long i = 0; i < 214000; i += 4) {
+            c.advanceCycles(4);
+            const uint8_t b = rd(c, 0xC);
+            if (b == 0xFF && !held) ++seen;   // $AA elsewhere, never $FF
+            held = b & 0x80;
+        }
+        std::printf("  %d bytes read back\n", seen);
+        check(seen > 250, "the write reached the disk");
+    }
+    {   // The other drive.
+        DiskIICard c(6); rig(c);
+        rd(c, 0x9); rd(c, 0x3); run(c, 20000);
+        rd(c, 0xB); run(c, 20000);
+        check(c.getQuarterTrack(1) == 2 && sense(c), "drive 2 selected with phase 1 on: stepped, protected");
+        rd(c, 0x2); run(c, 128);
+        rd(c, 0xA); run(c, 20000);
+        check(c.getQuarterTrack(0) == 2 && !sense(c), "back on drive 1, phase 1 off: writable");
+    }
+    std::error_code ec;
+    for (const auto& p : paths) fs::remove(p, ec);
+}
+
 } // namespace
 
 int main()
@@ -311,6 +392,10 @@ int main()
     testReset({});
     if (!p6.empty()) testReset(p6);
     testIwmHost(p6);
+    for (bool iwm : { false, true }) {
+        testLiveLatch({}, iwm);
+        if (!p6.empty()) testLiveLatch(p6, iwm);
+    }
     if (failures) {
         std::printf("diskii_drives_off: %d failure(s)\n", failures);
         return 1;

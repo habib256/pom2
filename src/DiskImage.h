@@ -71,16 +71,17 @@ public:
 
     /// Nibbles on a SECTOR image's track: what one revolution holds. [B]
     /// Sather, Understanding the Apple II, ch. 9: 300 rpm, so 200 ms, and a
-    /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells. [F] How
+    /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells. [B] Apple
+    /// Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image): "Average
+    /// rotational delay: 100 msec", half that turn. [F] How
     /// far a Disk II drive is from 300 rpm: no figure with its unit found;
     /// settled by index-to-index timings on drives. POM2 lays 51 194, like
     /// most WOZ captures (51 200):
     /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector
     /// track, 5603 and 637 on a 13-sector one ([B] Beneath Apple DOS ch. 3,
     /// text layer, and [C] DOS 3.2 INIT $BEE2-$BEF0, a 36-cycle loop:
-    /// its own sync bytes are 9 cells, its 341-0010 P6 could not always see
-    /// two 0s; POM2's 10 are harmless because its 13-sector card reads with
-    /// the 16-sector P6). The slots from there to
+    /// its own sync bytes are 9 cells; POM2's 10 read the same through the
+    /// 16-sector P6 it runs and through the 341-0010). The slots from there to
     /// kNibblesPerTrack hold $00 and are not on the track. Until 2026-12-13
     /// they held sync bytes and a turn lasted 215 ms: ProDOS's formatter,
     /// which measures the drive, answered "DISK II DRIVE TOO SLOW"
@@ -151,7 +152,7 @@ public:
     /// a same-file re-read (DiskIICard::installDisk) must keep it.
     bool sectorOrderForced() const { return sectorOrderForced_; }
     /// 13-sector (pre-DOS-3.3) when true. Lets DiskIICard serve the
-    /// 341-0009 boot PROM + 341-0010 LSS instead of the 16-sector pair.
+    /// 341-0009 boot PROM instead of the 16-sector one.
     bool isNib() const { return nibFormat; }
     int  sectorsPerTrack() const { return sectorsPerTrack_; }
     bool is13Sector() const { return sectorsPerTrack_ == kSectorsPerTrack13; }

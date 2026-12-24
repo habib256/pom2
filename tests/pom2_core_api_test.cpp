@@ -1063,8 +1063,8 @@ void testIIcPlus(const std::string& sourceDir)
     };
     // STATUS: A = $00 on a writable disk, X/Y = 280 blocks — the article's
     // numbers. The ROM drops the four phases with the 3.5" side selected and
-    // reads the WP sense ($F485) once drive 1 is on: the IWM hands the drive
-    // it selects the phases as they stand (DiskIICard::iwmSelectsDrive).
+    // reads the WP sense ($F485) once drive 1 is on: the drive selected sees
+    // the phases as they stand (DiskIICard::driveSeesPhases).
     blockCall(0x00);
     assert(core.read(0x0330) == 0x00 && "STATUS on a writable disk");
     assert(core.read(0x0331) == 0x18 && core.read(0x0332) == 0x01);   // 280

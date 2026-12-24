@@ -201,6 +201,23 @@ void testAciaTiming()
     a.writeData(0x01); a.tick(a.frameTicks(), out);   // parity 1: framed
     a.writeData(0x03); a.tick(a.frameTicks(), out);   // parity 0: lost
     assert(out.size() == 2 && out[0].framed && !out[1].framed);
+    // Received 7-bit words read with data bit 7 zero ([B] Motorola 1983 8-Bit
+    // data book p. 3-500, text layer); 8-bit words whole.
+    a.writeControl(0x01);
+    a.receive(0xC1);
+    assert(a.readData() == 0x41);
+    a.writeControl(0x15);
+    a.receive(0xC1);
+    assert(a.readData() == 0xC1);
+    // The host-side queue is bounded, and a byte past it is an overrun.
+    for (std::size_t i = 0; i <= Mc6850Acia::kMaxQueued; ++i) a.receive(0x90);
+    assert((a.status() & 0x21) == 0x01);
+    a.receive(0x91);
+    assert((a.status() & 0x21) == 0x21);
+    (void)a.readData();
+    assert((a.status() & 0x21) == 0x01 && "reading the data clears OVRN");
+    a.writeControl(0x03);
+    a.writeControl(0x19);
     // Master reset drops what was waiting.
     a.writeData(0x11); a.writeData(0x22);
     a.writeControl(0x03);

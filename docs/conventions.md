@@ -267,7 +267,9 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
 - **A Disk II only grows IWM hooks on an IWM machine** — `$C0nE`/`$C0nF`
   (mode register) and the `$C0nC` write handshake exist because the //c and
   //c+ put an IWM behind those switches; a real Disk II controller has no mode
-  register. `DiskIICard::setIwmHost(bool)` gates them and `SlotCardFactory`
+  register. (What a drive sees of the phase latch at enable and select is not
+  one: it is the same on both, `driveSeesPhases`.)
+  `DiskIICard::setIwmHost(bool)` gates them and `SlotCardFactory`
   sets it from `profileConfig(...).noPhysicalSlots`. It **defaults to true**,
   so a hand-built card in a test keeps the old behaviour (`iicplus_boot35`
   relies on that); only the factory path (and the SDK's `Core::attachDiskII`,

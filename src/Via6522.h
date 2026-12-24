@@ -133,11 +133,12 @@ struct Via6522
     /// `6522via.cpp:85 @ mame0289` + `:595-631 @ mame0289`). The sheets
     /// disagree on DDRB: [B] MOS MCS6522 preliminary (Nov 1977) p. 7 NOTE,
     /// "PB7 will act as an output if DDRB7 = 1 or if ACR7 = 1" (this code's
-    /// reading, and [D] MAME's); [B] Rockwell R6522 p. 9 (page image) and [B]
-    /// Synertek SY6522, 1983 Data Book, note to Fig. 19 (text layer), "Both
+    /// reading, and [D] MAME's); [B] Rockwell R6522 p. 9 (page image; PDF
+    /// pages throughout this file, p. 9 is printed 2-38) and [B] Synertek
+    /// SY6522, 1983 Data Book p. 3-93, note to Fig. 19 (page image), "Both
     /// DDRB bit 7 and ACR bit 7 must be 1 for PB7 to function as the timer
-    /// output. If one is 1 and the other is 0, then PB7 functions as a normal
-    /// output pin, controlled by ORB bit 7". [A] The MOS part follows its own
+    /// output", else "PB7 functions as a normal output pin, controlled by
+    /// ORB bit 7". [A] The MOS part follows its own
     /// sheet: VICE testprogs VIC20/viavarious via10-via13, reference checked
     /// on a real VIC-20 (gpz), read the timer in ORB bit 7 under ACR = $80
     /// and $C0 with DDRB7 0 or 1; this code matches all 8192 samples. [F]
@@ -167,7 +168,10 @@ struct Via6522
         /// ANDed into reads of IRB / IRA / ORANH.
         uint8_t  portReadMask  = 0xFF;
         /// ORed into reads of IER: bit 7 reads 1 on a 6522 ([B] Rockwell
-        /// R6522 p. 14, Fig. 30 note 3, page image: "Bit 7 will be '1'").
+        /// R6522 p. 14, Fig. 30 note 3, page image: "Bit 7 will be '1'";
+        /// Synertek SY6522 p. 3-97, page image, the same; [C] AE's Phasor
+        /// TEST expects $80). [B] against: MOS MCS6522 preliminary (Nov
+        /// 1977) p. 13, page image: "Bit 7 will be read as a logic 0".
         uint8_t  ierReadBit7   = 0x80;
         /// T2 counter read-back: low byte ORed, high byte ANDed.
         uint8_t  t2ReadLoOr    = 0x00;
@@ -526,10 +530,10 @@ struct Via6522
             // T1 cases above carry (commit c58528a) — the visible counter
             // line is `written + 1 - elapsed`, because the counter loads on
             // the phi2 AFTER the CxH write. T2 is the identical load/
-            // decrement silicon ([B] W65C22 data sheet § 2.9, p. 19: T2 one-shot
-            // "is similar to T1"; § 2.6, p. 17: T1 "will start counting down on
-            // the next PHI2 clock following the load" — the same one-cycle load
-            // for T2 is inferred from "similar", not stated), so MAME's extra cycle is
+            // decrement silicon ([B] Synertek SY6522, 1983 Data Book p. 3-92,
+            // Fig. 18, page image: "T1 COUNT" and "T2 COUNT" on one time axis,
+            // both N in the first cycle after the write; [B] W65C22 § 2.9,
+            // p. 19: T2 one-shot "is similar to T1"), so MAME's extra cycle is
             // the same one-low divergence that made DIX rasters crawl on
             // T1; a beam-racer re-arming from a T2 read-back would drift
             // the same way. Unconditional, like T1, so the line stays
@@ -562,8 +566,9 @@ struct Via6522
         uint8_t events = 0;
         switch (reg & 0x0F) {
         case VIA_ORB: {
-            // [B] W65C22 data sheet §§ 2.2, 2.4 (PB handshakes on writes only,
-            //     via CB1/CB2; the R6522 sheet was not re-opened): an ORB store drives the output
+            // [B] W65C22 data sheet §§ 2.2, 2.4; Rockwell R6522 p. 5 and
+            //     Synertek SY6522 p. 3-89 (page images): port B handshakes
+            //     "on a write operation only". An ORB store drives the output
             //     pins from the new latch; a store of the SAME byte moves
             //     no pin, and the only write strobe the chip can emit is
             //     CB2 in handshake / pulse mode — which no card here wires
@@ -653,9 +658,9 @@ struct Via6522
             // Rev. 9, 1987) p. 9 (page image): "The interrupt flag can be
             // cleared by writing T1C-H or T1L-H, by reading T1C-L"; [B] WDC
             // W65C22 § 2.6 p. 17: "reset by either writing high order T1
-            // latch, or by reading low order T1 counter". The MOS MCS6522
-            // preliminary (Nov 1977) p. 7 lists T1C-H, T1C-L and the flag
-            // write only. [D] MAME 6522via.cpp:921-925 @ mame0289:
+            // latch, or by reading low order T1 counter"; [B] MOS MCS6522
+            // preliminary (Nov 1977) p. 6 table, "Reset T1 interrupt flag",
+            // and p. 13 (page images); its p. 7 prose omits this write. [D] MAME 6522via.cpp:921-925 @ mame0289:
             // `m_t1lh = data; clear_int(INT_T1);`; AppleWin's SY6522 too.
             t1Latch = (t1Latch & 0x00FF) | (static_cast<uint16_t>(v) << 8);
             ifr &= ~IFR_T1;
@@ -867,7 +872,9 @@ struct Via6522
             // Phasor, SMS); VICE ("contrary to the datasheet"), AppleWin and
             // MAME @ b4d7ff30e2 (since 33d8aca83c) agree. [B] Rockwell R6522
             // p. 8 Fig. 15 (page image) draws it too: one-shot, the counter
-            // goes 0, FFFF, then N again.
+            // goes 0, FFFF, then N again; so does [B] Synertek SY6522
+            // p. 3-92 Fig. 18 (page image). MOS 1977 p. 7 Fig. 5 (page image)
+            // draws it running on, FF, FE, FD: mb-audit's [A] decides.
             //
             // Period is latch + 2 — the 6522 free-run contract. French Touch
             // "MAD EFFECT" computes its latch as `20280 - 2`
@@ -888,7 +895,9 @@ struct Via6522
         // T2 advance — phase-2 mode only.
         // Same edge as T1: IFR.T2 rises on the cycle the counter shows
         // $FFFF (`t2Counter == 0`), mb-audit T6522_11; the counter itself
-        // just wraps and keeps counting.
+        // just wraps and keeps counting ([B] Synertek SY6522 p. 3-92 Fig. 18,
+        // page image: FFFF, FFFE, FFFD). Rockwell R6522 p. 10 Fig. 18 draws a
+        // reload to N, against that sheet's own text ("continue to decrement").
         if ((acr & 0x20) == 0) {
             const int32_t before = t2Counter;
             t2Counter -= cycles;

@@ -115,6 +115,8 @@ enum : uint8_t {
     WR5_DTR                 = 0x80,
 };
 
+enum : uint8_t { WR10_ABORT_ON_UNDERRUN = 0x04 };
+
 enum : uint8_t {
     WR9_CMD_MASK        = 0xc0,
     WR9_CMD_NORESET     = 0x00,
@@ -600,6 +602,10 @@ uint8_t Scc8530Device::doRr0(int index) const
         const uint8_t keep = static_cast<uint8_t>(~c.wr15) | WR15_WR7PRIME | WR15_STATUS_FIFO;
         rr0 = static_cast<uint8_t>((rr0 & keep) | (c.extIntStates & ~keep));
     }
+    // D1: "not latched", 1 while the count is 0, 0 with its IE clear ([B] AMD 1992
+    // § 3.8.3 p. 3-14, text layer): the last of the period's time constant + 2 counts.
+    rr0 &= static_cast<uint8_t>(~RR0_ZC);
+    if (c.brgTimerRate && (pclk_ - c.brgAcc) * (2u + unsigned((c.wr13 << 8) | c.wr12)) <= pclk_) rr0 |= RR0_ZC;
     return rr0;
 }
 
@@ -871,8 +877,11 @@ void Scc8530Device::doWr3(int index, uint8_t data)
     Channel& c = ch_[index];
     c.wr3 = data;
 
-    if ((c.wr3 & WR3_ENTER_HUNT_MODE) || ((c.wr3 & WR3_RX_ENABLE) == 0))
+    // [B] AMD 1992 § 3.8.1 p. 3-13 (page image): Sync/Hunt interrupts on both edges.
+    if (((c.wr3 & WR3_ENTER_HUNT_MODE) || !(c.wr3 & WR3_RX_ENABLE)) && !(c.rr0 & RR0_SYNC_HUNT)) {
         c.rr0 |= RR0_SYNC_HUNT;
+        raiseExtStatus(index, WR15_SYNC);
+    }
 
     updateSerial(index);
     // No receive_register_reset() (MAME): a byte-granular receiver has no partial state.
@@ -1032,7 +1041,7 @@ uint8_t Scc8530Device::dataRead(int channel)
         // ...but the FIFO is HELD only in modes 01 and 11, until Error Reset:
         // [B] Zilog 1992 §§ 2.4.7.3-2.4.7.5 p. 2-23 (page image), in mode 10
         // "a special receive condition does not lock the receive data FIFO".
-        // Zilog's own LocalTalk note AN0064 never issues Error Reset.
+        // Zilog's note AN0064 never issues Error Reset. [B] AMD 1992 § 4.7.3 p. 4-26 (image): the same.
         if (special && (mode == WR1_RX_INT_FIRST || mode == WR1_RX_INT_PARITY)) {
             // held until Error Reset
         } else {
@@ -1310,11 +1319,7 @@ void Scc8530Device::ctsW(int channel, bool state)
         // already in the shift register finishes; the next one is held back.
         resumeTransmit(index);
 
-        if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) && (c.wr15 & WR15_CTS)) {
-            triggerInterrupt(index, INT_EXTERNAL);
-            c.extIntLatch = 1;
-            c.extIntStates = c.rr0;
-        }
+        raiseExtStatus(index, WR15_CTS);
     }
 }
 
@@ -1333,11 +1338,7 @@ void Scc8530Device::dcdW(int channel, bool state)
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_DCD);
         else       c.rr0 |= RR0_DCD;
 
-        if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) && (c.wr15 & WR15_DCD)) {
-            c.extIntLatch = 1;
-            c.extIntStates = c.rr0;
-            triggerInterrupt(index, INT_EXTERNAL);
-        }
+        raiseExtStatus(index, WR15_DCD);
     }
 }
 
@@ -1356,11 +1357,7 @@ void Scc8530Device::syncW(int channel, bool state)
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_SYNC_HUNT);
         else       c.rr0 |= RR0_SYNC_HUNT;
 
-        if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) && (c.wr15 & WR15_SYNC)) {
-            c.extIntLatch = 1;
-            c.extIntStates = c.rr0;
-            triggerInterrupt(index, INT_EXTERNAL);
-        }
+        raiseExtStatus(index, WR15_SYNC);
     }
 }
 
@@ -1607,8 +1604,9 @@ void Scc8530Device::traComplete(int index)
         // SDLC (datasheet, not MAME): the transmitter has underrun. The
         // Tx Underrun/EOM latch still clear means End Of Message: the CRC
         // goes out, then the frame closes.
-        if (sdlc && !(c.rr0 & RR0_TX_UNDERRUN)) {
-            raiseTxUnderrun(index);
+        const bool endOfMessage = !(c.rr0 & RR0_TX_UNDERRUN);
+        if (sdlc) raiseTxUnderrun(index);
+        if (sdlc && endOfMessage && (c.wr5 & WR5_TX_CRC_ENABLE) && !(c.wr10 & WR10_ABORT_ON_UNDERRUN)) {
             // [B] 1992 § 2.4.8.1 p. 2-25 (page image): "When the last bit of
             // the CRC has cleared the Transmit Shift Register", TxIP and TBE
             // are set; 00-2057-03 p. 7-20 (page image), RR0 D2: "reset while
@@ -1621,6 +1619,10 @@ void Scc8530Device::traComplete(int index)
             checkDmaRequest(index);
             return;
         }
+        // [B] AMD 1992 §§ 4.8.4, 4.8.6 p. 4-28 (page image): with the latch still
+        // set, or WR5 D0 clear, a flag closes the frame with no CRC; with WR10 D2 an
+        // abort does. No receiver takes any of the three (their bits: not timed).
+        if (sdlc) c.txFrame.clear();
         // RTS bit reset: /RTS goes high once the transmitter has emptied.
         if (!c.rts) setRts(index, 1);
     }
@@ -1660,12 +1662,8 @@ void Scc8530Device::tick(uint64_t pclkCycles)
             c.brgAcc += pclkCycles * static_cast<uint64_t>(c.brgTimerRate);
             if (c.brgAcc >= pclk_) {
                 c.brgAcc %= pclk_;
-                // WR15's Zero Count IE arms the timer; WR1 D0 is the
-                // channel's External/Status master enable and gates the IP
-                // like every other ext/status source. MAME master
-                // `brg_tick` (z80scc.cpp:1183-1188 @ b84b1638).
-                if (c.wr1 & WR1_EXT_INT_ENABLE)
-                    triggerInterrupt(index, INT_EXTERNAL);
+                // One interrupt until Reset Ext/Status: [B] AMD 1992 p. 3-14 (text).
+                raiseExtStatus(index, WR15_ZEROCOUNT);
             }
         }
     }
@@ -1706,12 +1704,16 @@ void Scc8530Device::raiseTxUnderrun(int index)
     Channel& c = ch_[index];
     if (c.rr0 & RR0_TX_UNDERRUN) return;
     c.rr0 |= RR0_TX_UNDERRUN;
-    if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) &&
-        (c.wr15 & WR15_TX_EOM)) {
-        c.extIntLatch = 1;
-        c.extIntStates = c.rr0;
-        triggerInterrupt(index, INT_EXTERNAL);
-    }
+    raiseExtStatus(index, WR15_TX_EOM);
+}
+
+void Scc8530Device::raiseExtStatus(int index, uint8_t wr15Bit)
+{
+    Channel& c = ch_[index];
+    if (c.extIntLatch || !(c.wr1 & WR1_EXT_INT_ENABLE) || !(c.wr15 & wr15Bit)) return;
+    c.extIntLatch = 1;
+    c.extIntStates = c.rr0;
+    triggerInterrupt(index, INT_EXTERNAL);
 }
 
 void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
@@ -1739,23 +1741,21 @@ void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
         ((data[0] ^ c.syncPattern) & addrMask) != 0 && data[0] != 0xFF)
         return;
 
-    // The opening flag clears Sync/Hunt, and once cleared in SDLC it stays
-    // cleared until the receiver is disabled or Enter Hunt is commanded.
+    // The opening flag clears Sync/Hunt, until the receiver is disabled or Enter
+    // Hunt is commanded: [B] AMD Am8530H/Am85C30 Technical Manual 1992 p. 6-32. [F] Its
+    // p. 4-20 (both text layer) has an abort set it too, and every LLAP frame ends in one ([B]
+    // Inside AppleTalk 2nd ed. p. 1-9, image). Settled by: RR0 on a chip after a frame.
     if (c.rr0 & RR0_SYNC_HUNT) {
         c.rr0 &= static_cast<uint8_t>(~RR0_SYNC_HUNT);
-        if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) &&
-            (c.wr15 & WR15_SYNC)) {
-            c.extIntLatch = 1;
-            c.extIntStates = c.rr0;
-            triggerInterrupt(index, INT_EXTERNAL);
-        }
+        raiseExtStatus(index, WR15_SYNC);
     }
 
     // The two FCS bytes go into the FIFO too, End Of Frame and the CRC
     // verdict on the SECOND ("care must be exercised so that the processor
     // does not attempt to use the CRC bytes that are transferred as data",
     // [B] Zilog UM010902-0609 pp. 123-124; Zilog's LocalTalk note AN0064 reads
-    // both and backs its pointer up by two). CRC-CCITT as the line sends it:
+    // both and backs its pointer up by two; [B] AMD 1992 § 4.7.2.4 p. 4-22, page
+    // image: on the NMOS part they are "unavailable for use"). CRC-CCITT as sent:
     // reflected 0x8408, preset $FFFF, complemented, low byte first.
     uint16_t crc = 0xFFFF;
     for (std::size_t i = 0; i < len; ++i) {

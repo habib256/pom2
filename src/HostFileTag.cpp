@@ -45,10 +45,9 @@ std::string hostFileTag(std::uint8_t type, std::uint16_t aux)
 
 bool stripHostFileTag(std::string& name, std::uint8_t& type, std::uint16_t& aux)
 {
-    const std::size_t hash = name.rfind('#');
-    if (hash == std::string::npos || name.size() - hash != 7) return false;
-    for (std::size_t i = hash + 1; i < name.size(); ++i)
-        if (!std::isxdigit(static_cast<unsigned char>(name[i]))) return false;
+    const std::size_t length = hostFileTagLength(name);
+    if (length == 0) return false;
+    const std::size_t hash = name.size() - length;
     type = static_cast<std::uint8_t>(std::stoul(name.substr(hash + 1, 2), nullptr, 16));
     aux  = static_cast<std::uint16_t>(std::stoul(name.substr(hash + 3, 4), nullptr, 16));
     name.erase(hash);
@@ -131,7 +130,8 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
     if (strippedExtensionLength(name) != 0)
         return name + hostFileTag(type, aux);
     // A plain name must not READ as a tag: the DOS 3.3 file `A.B#062000`
-    // (B at $0000) left as `A.B#062000` and came back as `A.B` at $2000. Any
+    // (B at $0000) left as `A.B#062000` and came back as `A.B` at $2000, and
+    // `X#062000.bin` reads as NuLib2's spelling of X at $2000. Any
     // candidate the parse would strip a tag off goes out with its real tag
     // appended — `A.B#062000#060000` — which the parse takes apart exactly.
     const auto readsAsTag = [](const std::string& candidate) {

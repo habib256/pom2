@@ -38,6 +38,9 @@
 // ORA / IFR.CA1: MAME's `CLR_PA_INT()` (`6522via.cpp:99`) runs on ANY access
 // to register 1 (ORA) — read (:676) or write (:875) — clearing IFR.CA1 and,
 // unless CA2 is in independent-interrupt mode (`CA2_IND_IRQ`, :51), IFR.CA2.
+// [B] W65C22 data sheet, interrupt flag table p. 26 (text), the same: IFR0 and
+// IFR1 are cleared by "Read or write ORA", IFR0 not when CA2 is an
+// "independent" input; register $F is 'Same as Reg 1 except no "Handshake"'.
 // Register $F (ORANH) is side-effect-free (:690-700, :888-896). Since
 // setCa1NegativeEdge() can latch IFR.CA1 (Sound II SSI263 wiring), a driver
 // acking via the standard ORA access must not see a stuck IRQ.

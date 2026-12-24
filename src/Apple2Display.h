@@ -1151,7 +1151,7 @@ private:
     // (2-bit cell colour, 3-bit window — docs/chatmauve_plan.md § 3.2, pixel
     // for pixel AppleWin `UpdateHiResRGBCell`, RGBMonitor.cpp:652
     // @ d3c98bae), plain monochrome, or the
-    // Eve's SPEC1/SPEC2 variants. FgBg is not handled here (see
+    // Eve's own changes to it (eveHgrRules). FgBg is not handled here (see
     // renderHgrDuochrome).
     void renderHiResChatMauve80(Memory& mem, const Memory::DisplayState& state,
                                 int firstScanline, int lastScanline,

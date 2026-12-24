@@ -110,7 +110,8 @@ public:
     static constexpr int kRows       = 24;
     static constexpr int kPictureWidth  = 720;          ///< set_raw(..., 0, 720, ...) :200 @ dc524e15
     static constexpr int kPictureHeight = 216;          ///< set_raw(..., 0, 216) :200 @ dc524e15
-    /// HD6845S(config, m_crtc, 17.43_MHz_XTAL / 9) — :204 @ dc524e15.
+    /// [B] Videx Videoterm schematic V8010 (10 Aug 1980), p. 1 (page image):
+    /// Y1 is 17.430 MHz. [D] MAME HD6845S(..., 17.43_MHz_XTAL / 9) :204 @ dc524e15.
     static constexpr double kCharClockHz = 17.43e6 / 9.0;
 
     explicit VidexVideotermCard(int slot);

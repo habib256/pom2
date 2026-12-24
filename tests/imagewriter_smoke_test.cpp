@@ -1738,15 +1738,18 @@ static void testDmpSwallowsEscGBody()
 // ── Bug hunt #10: ESC/P proportional, master select, tab rack, A-8 ──────
 static void testEscPProportionalIsConsumed()
 {
-    auto run = [](pom2::IwModel m, bool escP) {
+    auto run = [](pom2::IwModel m, bool escP, bool escE = false) {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         iw.setModel(m);
         if (escP) { const uint8_t s[] = { 0x1B, 'p', 0x01 }; iw.printBytes(s, 3); }
+        if (escE) { const uint8_t s[] = { 0x1B, 'E' }; iw.printBytes(s, 2); }
         feed(iw, "X");
         return std::make_pair(inkPixels(iw.currentPage()), iw.status());
     };
     for (pom2::IwModel m : { pom2::IwModel::EpsonFX80, pom2::IwModel::EpsonRX80 }) {
-        const auto lone = run(m, false), withP = run(m, true);
+        // [B] FX-80 User's Manual (1983) p. 54 (page image): proportional
+        // "automatically prints in Emphasized Mode". The RX-80 has no ESC p.
+        const auto lone = run(m, false, m == pom2::IwModel::EpsonFX80), withP = run(m, true);
         assert(withP.first == lone.first &&
                "ESC p's parameter byte printed as a glyph");
         assert(withP.second.headX == lone.second.headX &&
@@ -1767,14 +1770,15 @@ static void testEscPMasterSelectMask()
         iw.printBytes(v.data(), v.size());
         return iw.status().styleText;
     };
-    assert(style({ 0x1B, '4', 0x1B, '!', 0x00 }).find("italic") == std::string::npos &&
-           "ESC ! 0 must clear an ESC 4 italic");
-    assert(style({ 0x1B, '!', 0x40 }).find("italic") != std::string::npos &&
-           "ESC ! $40 must italicise");
-    assert(style({ 0x1B, '!', 0x02 }).find("proportional") != std::string::npos &&
-           "ESC ! $02 must select proportional on the FX-80");
+    // [B] FX-80 User's Manual (1983) p. 62 Table 5-2 (page image): 2, 64 and
+    // 128 are not used; pp. 60 and 64: italic and underline are not its
+    // business, so what ESC 4 and ESC - set stays.
+    assert(style({ 0x1B, '!', '@' }) == "normal" && style({ 0x1B, '!', 0xC2 }) == "normal" &&
+           "the unused bits of ESC ! changed the style");
+    assert(style({ 0x1B, '4', 0x1B, '-', 1, 0x1B, '!', '8' }) == "bold double-width italic underline" &&
+           "ESC ! must leave italic and underline alone");
     // The heads without ESC !: imagewriter_escape, testEscPMasterSelectIsTheFx.
-    std::printf("  ESC ! masks italic and proportional: OK\n");
+    std::printf("  ESC ! is its five modes only: OK\n");
 }
 
 static void testTabRackOverflowStaysInsideTheCommand()

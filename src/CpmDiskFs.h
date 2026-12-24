@@ -18,11 +18,32 @@
 // host can list, extract, add and delete files without cpmtools.
 //
 // Geometry: the Microsoft SoftCard format, which the ALS CP/M Card's 16-
-// sector disks share (cpmtools `apple-do`):
+// sector disks share:
 //
 //   35 tracks × 16 sectors × 256 bytes, 3 reserved (system) tracks,
-//   1 KB blocks, 64 directory entries in blocks 0-1, 8-bit block numbers
-//   (16 per extent, EXM = 0, 128 records per extent).
+//   1 KB blocks, 48 directory entries in blocks 0-1 (CP/M never reads their
+//   last 512 bytes), 8-bit block numbers (16 per extent, EXM = 0, 128
+//   records per extent).
+//
+// [B] Microsoft, SoftCard II Programmer's Manual (1983, 1984) p. 18: "space
+//     allocated for 48 directory entries"; Installation and Operation Manual
+//     p. 110, STAT DSK: 1120 records, 140 KB, 48 entries, 128 records an
+//     extent, 8 a block, 32 a track, 3 reserved tracks (page images).
+// [C] The parameter block of cpm22.dsk ($2E93): SPT 32, BSH 3, BLM 7, EXM 0,
+//     DSM 127, DRM 47, AL $C0 $00, CKS 12, OFF 3. Seven other Apple II CP/M
+//     disks agree but for DSM (139 on the 56K/60K, SoftCard II and Premium
+//     systems). DRM is the number of entries less one: [B] DRI, CP/M
+//     Operating System Manual (July 1982) p. 147 (page image).
+// [D] cpmtools diskdefs `apple-do` says maxdir 64: do not follow it. A file
+//     whose entry sits in slots 48-63 is invisible to CP/M, which then hands
+//     its blocks to the next file.
+// [C] No Apple 5.25" CP/M with 64 entries was found: DRM is 47 too in the
+//     blocks of CP/AM 4.0B and 5.1, SoftCard 2.33, PCPI's Starcard, Franklin
+//     CP/M 2 and the 13-sector format. (CP/AM's 3.5" disk has 256 entries, its
+//     hard disk 512.) PCPI's master CP2-681-10107 keeps CODE in slots 48-63:
+//     what is no file entry there goes back byte for byte. So writes use slots 0-47 only, valid
+//     either way, while a file found in 48-63 is still listed, read and kept
+//     off the free blocks (`strandedNote`).
 //
 // CP/M's logical 256-byte sector n of a track is DOS 3.3 LOGICAL sector
 // kSkew[n] — its index in a DOS-order image (cpmtools `skewtab
@@ -35,7 +56,8 @@
 // logical sector n of a track at position n, i.e. already de-skewed.
 //
 // The data area is 32 tracks = 128 blocks. The 56K/60K sysgens go further:
-// cpm60k.dsk carries a user-31 "cp/m.sys" entry on blocks 128-139, whose
+// [B] the same p. 110 gives a 140 KB drive, i.e. 140 blocks; [C] DSM is $8B on
+// cpm60k, SoftCard II 2.28b and both Premium disks. cpm60k.dsk [C] carries a user-31 "cp/m.sys" entry on blocks 128-139, whose
 // track number wraps past 34 onto tracks 0-2 — the system tracks seen
 // through the file system. Reads follow that wrap; writes never allocate
 // past block 127, and every block any entry names (user 0-31) is in use.
@@ -57,7 +79,8 @@ enum class SectorOrder { Dos, Prodos, Cpm };
 inline constexpr std::size_t kImageBytes   = 35u * 16u * 256u;   // 143 360
 inline constexpr int         kReservedTracks = 3;
 inline constexpr int         kBlockBytes   = 1024;
-inline constexpr int         kDirEntries   = 64;
+inline constexpr int         kDirEntries   = 48;   // what CP/M reads (DRM + 1)
+inline constexpr int         kDirSlots     = 64;   // what blocks 0-1 have room for
 inline constexpr int         kDataBlocks   = 128;   // allocatable: 0..127
 inline constexpr int         kMaxReadBlock = 139;   // 60K system wrap
 
@@ -114,6 +137,9 @@ struct FileInfo {
     int         blocks = 0;
     bool        readOnly = false;
     bool        system = false;
+    bool        stranded = false;     // its entries are in slots 48-63: CP/M does not see it
+    uint32_t    firstByte = 0;        // stranded: where its first extent starts in the file
+    bool        overwritten = false;  // stranded, and another file holds one of its blocks
 };
 
 class CpmDisk
@@ -140,25 +166,39 @@ public:
     bool orderAmbiguous() const { return ambiguousOrders_ != 0; }
     /// Why writes are refused, and what settles it; empty when not ambiguous.
     std::string ambiguityNote() const;
+    /// Which files CP/M cannot see (`FileInfo::stranded`) and how to save
+    /// them; empty when there are none.
+    ///
+    /// The two halves of the directory never mix: a file CP/M sees is made of
+    /// entries in slots 0-47 only, as CP/M itself makes it, and entries of the
+    /// same user and name in slots 48-63 are a file apart, reached with
+    /// `unseen`. A file split between the halves is thus two rows: CP/M's,
+    /// cut where CP/M cuts it, and the rest, from `firstByte` on. The disk
+    /// does not say whether they were one file, so they are never joined.
+    std::string strandedNote() const;
 
     const std::vector<uint8_t>& image() const { return image_; }
     /// The same 140 KB laid out in another order — `.cpm` → `.dsk` for a
     /// Disk II, which only takes DOS or ProDOS order.
     std::vector<uint8_t> imageInOrder(SectorOrder order) const;
 
-    /// Files of user areas 0-15, directory order, one entry per file.
+    /// Files of user areas 0-15, directory order, one entry per file (two
+    /// when a name is in both halves of the directory, see strandedNote).
     std::vector<FileInfo> list() const;
     int freeBlocks() const;
 
-    /// `name` is "NAME.EXT" (case-insensitive). False when absent.
-    bool readFile(int user, const std::string& name,
-                  std::vector<uint8_t>& out, std::string& error) const;
+    /// `name` is "NAME.EXT" (case-insensitive). False when absent. `unseen`
+    /// takes the stranded file of that name, from its `firstByte`.
+    bool readFile(int user, const std::string& name, std::vector<uint8_t>& out,
+                  std::string& error, bool unseen = false) const;
     /// Creates or replaces. The data is padded with ^Z ($1A) to a whole
     /// 128-byte record, as CP/M itself does. All-or-nothing: on failure the
-    /// image is unchanged.
+    /// image is unchanged. A stranded file of that name is left alone.
     bool writeFile(int user, const std::string& name,
                    const std::vector<uint8_t>& data, std::string& error);
-    bool removeFile(int user, const std::string& name, std::string& error);
+    /// `unseen` removes only the stranded file of that name, R/O or not: CP/M
+    /// cannot clear the attribute of a file it does not see.
+    bool removeFile(int user, const std::string& name, std::string& error, bool unseen = false);
 
     /// "bterm.com" → "BTERM   COM" (11 bytes). False for a name CP/M
     /// cannot hold: empty, > 8.3, or a character CCP treats as a delimiter.
@@ -184,14 +224,16 @@ private:
     void loadDirectory();
     void storeDirectory();
     std::vector<bool> usedBlocks() const;
-    std::vector<int> entriesOf(int user, const std::string& name11) const;
+    std::vector<int> entriesOf(int user, const std::string& name11, bool unseen = false) const;
+    std::vector<int> locate(int user, const std::string& name, bool unseen, std::string& error) const;
+    std::string noSuchFile(int user, const std::string& name, bool unseen) const;
     bool firstRecordNeverWritten() const;
 
     std::vector<uint8_t> image_;
     SectorOrder order_ = SectorOrder::Dos;
     bool orderOverridden_ = false;
     uint8_t ambiguousOrders_ = 0;   // bit per SectorOrder that also fits
-    uint8_t dir_[kDirEntries][32] = {};
+    uint8_t dir_[kDirSlots][32] = {};
 };
 
 } // namespace pom2::cpmfs

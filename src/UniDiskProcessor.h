@@ -20,6 +20,10 @@ public:
     uint8_t control(uint8_t code, size_t count, const std::vector<uint8_t>& wire,
                     uint8_t unit, uint32_t lastBlock);
     void status(uint8_t* result) const;
+    /// Every call but STATUS clears the bytes STATUS $05 reports.
+    void clearCallStatus();
+    /// CONTROL $00: the ROM's own reset of its hook and mark tables.
+    void resetHooks();
     // Levels at the addressed drive while the host submits a CONTROL packet.
     void setBusInputs(bool last, bool enabled, bool request) {
         lastOnChain_ = last;

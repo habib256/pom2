@@ -1319,8 +1319,12 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     cpuAnchored_     = anchoredV;
 
     fluxWrite_.fill(0);
-    for (uint32_t i = 0; i < fwCount; ++i) fluxWrite_[i] = flux[i] * k;
-    fluxWriteCount_ = fwCount;
+    // The IWM stamps no flux before the window it opened (writeClockStart and
+    // flushWrite empty the buffer when they move the start): one that says so
+    // is not a machine's, and is dropped.
+    fluxWriteCount_ = 0;
+    for (const uint64_t stamp : flux)
+        if (stamp >= fluxStart) fluxWrite_[fluxWriteCount_++] = stamp * k;
 
     q3Clock_       = q3;
     q3ClockActive_ = q3Act != 0;

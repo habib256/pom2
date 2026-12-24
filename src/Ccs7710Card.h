@@ -15,9 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Ccs7710Card — California Computer Systems Model 7710 Asynchronous Serial
-// Interface: a Motorola 6850 ACIA in any slot. Catalog key `ccs7710`. [D] MAME
-// `ccs7710.cpp:88-96 @ mame0289`: the ACIA answers the whole $C0n0-$C0nF range on A0 alone —
-// even = control (write) / status (read), odd = transmit / receive data —
+// Interface: a Motorola 6850 ACIA in any slot. Catalog key `ccs7710`. [B]
+// CCS 7710 Owner's Manual § 4.1 p. 21 (page image): "The last address digit is
+// not decoded beyond even or odd"; § 5.4.1 p. 28: A0 alone selects. So
+// even = control (write) / status (read), odd = transmit / receive data
+// ([D] MAME `ccs7710.cpp:88-96 @ mame0289`: the same),
 // so the $C0nE/$C0nF a CP/M BIOS uses are the same two registers.
 //
 // What it is for in POM2: the "type 3" card of Microsoft's SoftCard II CP/M

@@ -1582,7 +1582,7 @@ void testAutoEchoDisconnectsTheTransmitter()
         writeReg(scc, A, 11, 0x52);
         writeReg(scc, A, 12, 0x06);
         writeReg(scc, A, 13, 0x00);
-        writeReg(scc, A, 5, 0x68);
+        writeReg(scc, A, 5, sdlc ? 0x69 : 0x68);       // an SDLC frame needs its CRC
         auto send = [&](uint8_t wr14, uint8_t byte) {
             writeReg(scc, A, 14, wr14);
             scc.dataWrite(A, byte);

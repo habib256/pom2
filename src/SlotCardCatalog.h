@@ -199,13 +199,10 @@ inline constexpr CardType kCardTypes[] = {
     // Starts in MB-compat mode (2 active AYs), software-switchable to
     // native (4 AYs, 12 voices, doubled chip clock), with stamped PSG audio.
     { "phasor",       "Phasor (AE)"       },
-    // Cricket / Echo-class SSI263 card — standalone SSI263 speech synth
-    // at $Cs00-$Cs04. Historically shipped under the "Echo+" label in
-    // POM2 settings (key stays "echoplus" for back-compat) but markadev's
-    // dumps confirm Street Electronics' actual Echo+ used 2× AY-3-8913
-    // + TMS5220, not the SSI263. The SSI263-based product line was the
-    // Cricket. Pairs with a Mockingboard A/C in another slot.
-    { "echoplus",     "Cricket / Echo (SSI263)" },
+    // A generic SSI263 speech card at $Cs00-$Cs04, no known product
+    // (EchoPlusCard.h). The key stays "echoplus" for saved settings.
+    // Pairs with a Mockingboard A/C in another slot.
+    { "echoplus",     "SSI263 speech card" },
     // Real Echo+: TSP5220C speech plus a single VIA driving two AY8913s.
     { "echoplus_tms", "Echo+ (TMS5220 + 2xAY)" },
     // Apple II Workstation Card — LocalTalk/AppleTalk, and a coprocessor:

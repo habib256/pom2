@@ -99,7 +99,8 @@ void HgrSpriteEditor::editSelection(const hgrpaint::PaintClip& clip, bool second
             const size_t i = size_t(y)*clip.w+x;
             const int v = clip.sixteen ? int(clip.idx[i]) : int(clip.px[i]);
             if (!v) continue;
-            const int group = clip.sixteen ? v : int(v >= int(HgrColor::Blue));
+            const int group = clip.sixteen ? v : clip.pal.size() == clip.px.size()
+                ? int(clip.pal[i]) : int(v >= int(HgrColor::Blue));   // white has no hue to tell
             if (first < 0) first = group;
             mixed |= first != group;
             hgrpaint::plotPage(scratch.data(), x, y, HgrColor::White);

@@ -380,7 +380,8 @@ for the first `Status`/DIB sweep to time out because the board is still booting
 **`transact()`.** Called on the CPU thread. Sends the request through whichever
 `SpTransport` is live, waits for a response with a bounded timeout (**default
 250 ms** for local calls, configurable 50 ms – 5 s; 5 s for selected remote
-host/directory operations and mounted-image block I/O, subject to an outer
+host/directory operations and mounted-image block I/O, 6 s for the first
+unanswered call to the peer's own N: device, subject to an outer
 call-budget cap), decodes frames, and **discards any
 response whose sequence number does not match the request** — the spec's stated
 purpose for the sequence number, and the reason a reset mid-call cannot desync

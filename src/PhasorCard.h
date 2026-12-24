@@ -23,7 +23,8 @@
 //
 //   * 2 × 6522 VIAs (identical to Mockingboard's 2-VIA layout)
 //   * 4 × AY-3-8913 PSGs (vs Mockingboard's 2)
-//   * 2 × SSI263AP speech chips (primary VIA2, secondary VIA1)
+//   * 2 × SSI263AP speech chips (primary VIA2, secondary VIA1); the card
+//     shipped with the primary only, and each speaks on one side
 //   * Mode register (3 bits) driven by reads/writes to $C0(8+s)X
 //
 // Address map (s = slot number) — AppleWin hardware model, pinned at
@@ -95,15 +96,31 @@
 // (kAyClockHz * 2), so periods produce notes one octave higher than the
 // same register values would on a Mockingboard. The chip-clock multiplier
 // is surfaced as `clockScale()` for the audio synthesiser to apply.
-// [D] AppleWin Mockingboard.cpp:894-910 @ 6c579da5bd94 (scale factor 2 in
-// PH_Phasor) and MAME a2mockingboard.cpp:551-563 @ mame0289 (`1022727*2`)
-// both double it. [B] The Phasor Owner's Manual (ReactiveMicro v1.4, 2024)
-// p. 26 gives Sound Builder's tone and envelope formulas — a four-chip, so
-// native-mode, program — with the 1 020 484 Hz clock ("Frequency =
-// 1,020,484 / (Pitch period x 16)"), which may be copied from Mockingboard
-// documentation. The sources disagree. [F] Settled by: a scope on an AY
-// CLOCK pin (pin 20) of a Phasor in native mode, or one Sound Builder note
-// measured on the card.
+// [C] Applied Engineering's own player (Phasor disks, 1986,
+// MUSIC/PLAY.BIN, org $4000) selects native mode (read of $C0nD) and
+// takes its periods from the table at $400E: 24 quarter tones, first
+// 4638, note n = table[n % 24] >> (n / 24). COMPOSER's staff code draws
+// note byte 78 (period 487.5) on the ledger line between the staves,
+// i.e. middle C: 2 040 968 / (16 x 487.5) = 261.7 Hz; at 1 020 484 Hz it
+// would be 130.8 Hz, an octave low. [D] AppleWin Mockingboard.cpp:894-910
+// @ 6c579da5bd94 and MAME a2mockingboard.cpp:551-563 @ mame0289 double it
+// too. [B] against: AE's User's Manual v1.1 p. 26 (text layer),
+// "Frequency = 1,020,484 / (Pitch period x 16)", an octave from what that
+// player needs. [F] Not scoped. Settled by: AY pin 20 in native mode.
+//
+// [C] AE's own software (same disks) also uses the decode above: native
+// mode by $C0nD, Mockingboard mode by $C0n8; VIA1 at $Cs10, VIA2 at $Cs80,
+// both written at $Cs90; PB4 low = a pair's primary AY, PB3 low = its
+// secondary; the fitted SSI 263 at $Cs40-$Cs44.
+//
+// DIP switches: [B] AE's User's Manual v1.1 p. 4 (text layer): switch 1
+// CLOSED = "Software selectable mode", the factory setting and the only one
+// modelled. OPEN = the mode is fixed by switch 2: open Echo+, closed
+// Mockingboard. 3 and 4 are "not used".
+//
+// Parts: rev. F board photo (Apple II Documentation Project): 2 x R6522P,
+// 4 x AY-3-8913, one SSI 263 AP, 2 x PAL16L8 (the "GAL" of this file), no
+// crystal, so every clock comes from the slot.
 //
 // Audio synth: 4-AY stereo mix
 // -----------------------------

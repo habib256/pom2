@@ -49,7 +49,9 @@ constexpr double kR53 = 10.0;  // summing point -> pin 7
 // current through R58 is a few % of R56's). Settled by a scope on Q9.
 constexpr double kR56 = 1.0, kR61 = 1.5, kR57 = 56.0, kR60 = 56.0;
 constexpr double kSupply = 10.0, kVceSat = 0.1;
-// [B] PAL: burst 0.3 V p-p (0.15 V amplitude) against 0.7 V of white.
+// [B] ITU-R BT.470-6 Table 2 item 2.15 (p. 13, page image): the PAL burst is
+// 3/7 of blanking-to-white peak to peak, +/-10 %: 0.3 V on 0.7 V, so 0.15 V
+// of amplitude.
 constexpr double kBurstAmplitude = 0.15 / 0.7;
 
 struct Model {

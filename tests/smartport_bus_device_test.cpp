@@ -33,6 +33,7 @@
 
 #include "SmartPortBusDevice.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -152,7 +153,7 @@ int main()
             assert(packet.size() > 6 && packet[3] == 0xc3);
             assert(packet[4] == 0x80 && packet[5] == 0x82 && packet[6] == 0x81);
         };
-        check(transact(bus, frame(2, 0, {5, 1})));
+        check(transact(bus, frame(2, 0, {5, 2})));
         auto data = transact(bus, frame(2, 0, {1, 3, 0, 8, 0, 0, 0}));
         check(data);
         assert(replyBody(data).size() == 512);
@@ -167,7 +168,7 @@ int main()
         bus.setUnit(0, &unit);
         bus.setUnitCount(1);
         bus.reset();
-        const auto init = frame(1, 0, {5, 1});
+        const auto init = frame(1, 0, {5, 2});
         assert(replyStatus(transact(bus, init)) == 0x40);
         const auto status = frame(1, 0, {0, 3, 0, 8, 0});
         const auto read = frame(1, 0, {1, 3, 0, 8, 0, 0, 0});
@@ -213,6 +214,46 @@ int main()
         const auto payload = frame(1, 2, std::vector<uint8_t>(512, 0xAC));
         assert(replyStatus(transact(bus, payload)) == 0);
         assert(!bus.active() && unit.blocks[0] == 0xAC);
+
+        // [C] UniDisk 3.5 drive ROM, run: the drive checks the parameter count
+        // against its own table ($E892) and answers $04; for a call with data,
+        // after the data packet. INIT: 2, and $00 from a numbered drive.
+        assert(replyStatus(transact(bus, frame(1, 0, {0, 2, 0, 8, 0}))) == 0x04);
+        assert(replyStatus(transact(bus, frame(1, 0, {1, 2, 0, 8, 0, 0, 0}))) == 0x04);
+        assert(replyStatus(transact(bus, frame(1, 0, {3, 3}))) == 0x04);
+        assert(replyStatus(transact(bus, frame(1, 0, {5, 1}))) == 0x04);
+        assert(replyStatus(transact(bus, init)) == 0x00);
+        assert(replyStatus(transact(bus, frame(1, 0, {6, 1}))) == 0x01);
+        assert(replyStatus(transact(bus, frame(1, 0, {8, 3, 0, 8, 12, 2, 0, 0, 0}))) == 0x04);
+        transact(bus, frame(1, 0, {2, 2, 0, 8, 0, 0, 0}), false);
+        {
+            // …and the wrong count survives a session saved between the two.
+            std::vector<uint8_t> mid;
+            bus.appendSnapshotState(mid);
+            bus.busReset();
+            assert(bus.loadSnapshotState(mid.data(), mid.size()) == mid.size());
+        }
+        assert(replyStatus(transact(bus, frame(1, 2, std::vector<uint8_t>(512, 0xAD)))) == 0x04);
+        assert(unit.blocks[0] == 0xAC);
+
+        // READ $08 / WRITE $09 ([B] UniDisk TN #4, [C] ROM $E96E / $E987): 524
+        // bytes, 12 tags first. A plain image has no tags: they read 0.
+        std::vector<uint8_t> longBlock(524, 0x5E);
+        for (int i = 0; i < 12; ++i) longBlock[i] = uint8_t(i + 1);
+        transact(bus, frame(1, 0, {9, 4, 0, 8, 12, 2, 1, 0, 0}), false);
+        assert(replyStatus(transact(bus, frame(1, 2, longBlock))) == 0x00);
+        assert(unit.blocks[511] == 0xAC && unit.blocks[512] == 0x5E &&
+               unit.blocks[1023] == 0x5E && unit.blocks[1024] == 0);
+        std::fill_n(longBlock.begin(), 12, uint8_t{0});
+        assert(replyBody(transact(bus, frame(1, 0, {8, 4, 0, 8, 0, 2, 1, 0, 0}))) == longBlock);
+
+        // [C] ROM $E8B2-$E8BA: past the end of a protected disk, $2B not $2D.
+        unit.wp = true;
+        transact(bus, frame(1, 0, {2, 3, 0, 8, 0x40, 0x06, 0}), false);
+        assert(replyStatus(transact(bus, payload)) == 0x2B);
+        unit.wp = false;
+        transact(bus, frame(1, 0, {2, 3, 0, 8, 0x40, 0x06, 0}), false);
+        assert(replyStatus(transact(bus, payload)) == 0x2D);
         transact(bus, frame(1, 0, {2, 3, 0, 8, 0, 0, 0}), false);
         refused(status);
         bus.busReset();

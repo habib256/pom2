@@ -1143,8 +1143,8 @@ public:
 
     // IIe modifier keys. Real //e wires Open Apple to PB0 ($C061),
     // Solid Apple to PB1 ($C062), and Shift to PB2 ($C063) only with the X6
-    // pad soldered (standard on the Platinum). [D] MAME `apple2e.cpp:2158-2160,
-    // 4104-4107 @ mame0289`: its "Shift key = SW2" configuration defaults Off. The host keyboard
+    // pad soldered ([B] Apple IIe Technical Note #9: closed on boards
+    // 820-0087-C and later; PaddleInputs.h). The host keyboard
     // handler can call these from a GLFW key callback when the IIe
     // ROM is loaded; they're OR'd into the joystick button states at
     // read time.
@@ -1154,6 +1154,7 @@ public:
     void setShiftKeyMod   (bool on)   { paddles_.setShiftKeyMod(on); }
     void setControlKey    (bool down) { if (!tapped(pom2::InputEvent::Kind::Control, 0, down))    paddles_.setControlKey(down); }
     void setGamePortConnected(bool on) { paddles_.setConnected(on); }
+    void setGamePortThirdButton(bool on) { paddles_.setThirdButton(on); }
     bool gamePortConnected() const { return paddles_.connected(); }
     void setJoyportMode(int mode) { joyport_.setMode(mode); }
     pom2::SiriusJoyport::Mode joyportMode() const { return joyport_.mode(); }
@@ -1761,7 +1762,8 @@ private:
     // Separate from the MF_INTCXROM softswitch ($C006/$C007/$C015): real
     // //e hardware sets this flip-flop when an access (read or write) hits $C300-$C3FF with
     // SLOTC3ROM=off (handing the //e 80-col firmware control over the
-    // 2 KB expansion ROM page so its $C800+ continuation routines run),
+    // 2 KB expansion ROM page so its $C800+ continuation routines run;
+    // [B] Sather UtA IIe p. 5-28, page image: "an unreadable soft switch"),
     // and clears it when an access (read or write) hits $CFFF (same mechanism that releases
     // the slot expansion-ROM owner). Without this, JSR $C300 lands in the
     // 80-col firmware OK, but the firmware's JMP $C803 / $C87C / $C9B4 /
@@ -1846,7 +1848,8 @@ private:
     // plus their mirrors at $C078-$C07D: even = SET, odd = CLR). Read of $C07E
     // returns bit 7 = `ioudis ? 0x80 : 0` OR'd with the floating bus's
     // bits 0-6, on //c-class only (MAME `c000_iic_r`). On a //e the writes
-    // are no-ops and a $C07E read is the bare floating bus (no IOU),
+    // are no-ops and a $C07E read is the bare floating bus (its IOU has no
+    // IOUDIS switch: [A] by report, Memory.cpp at the $C078-$C07F read),
     // whatever the shared reset state. POM2 used to leave this
     // unmodelled (C-1-3/D-1-2/D-3-2/D-4-1/E-4-3).
     bool ioudis = true;
@@ -1859,8 +1862,8 @@ private:
     // A12, so it selects the live 4 KB font (`charRomBankOffset`).
     // AN0 drives a Videx Videoterm's soft video switch (see
     // DisplayState::an0); AN0/AN1 also select the Sirius Joyport jack/axis.
-    // All three are cleared by `resetSoftSwitches` (the 74LS259's /CLR
-    // rides the reset line) and carried in the snapshot trailer. AN0 is
+    // All three are cleared by `resetSoftSwitches` (a //e's IOU drops them
+    // at RESET', a ][+'s latch only at power-on) and carried in the snapshot trailer. AN0 is
     // `display.an0` since 2026-09-29 (a Videx Videoterm watches it), AN2
     // `display.an2` since 2026-11-07 (painted per beam segment).
     bool an1 = false;

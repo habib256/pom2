@@ -466,7 +466,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                 if (e.directory || !e.readable) {d.message="Select individual files";break;}
                 if (!s.readPreview(e,d.bytes,d.message)) break;
                 if (cpm) {
-                    for (const auto& entry:cp.list()) if (entry.user==d.row && upper(entry.name)==name)
+                    for (const auto& entry:cp.list()) if (!entry.stranded && entry.user==d.row && upper(entry.name)==name)
                         d.message="CP/M name already exists";
                     if (!d.message.empty() || !cp.writeFile(d.row,name,d.bytes,d.message)) break;
                     if (!cp.readFile(d.row,name,d.second,d.message) || d.second.size()<d.bytes.size() ||
@@ -749,7 +749,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     show(show,"",0);
                     if (s.catalog_.cpmDisk()) for (int user=0;user<16;++user) {
                         const auto name=std::to_string(user);
-                        if (children.count(name) && ImGui::TreeNode(name.c_str())) {show(show,name,1);ImGui::TreePop();}
+                        for (const auto& area : {name, name+"-unseen"})
+                            if (children.count(area) && ImGui::TreeNode(area.c_str())) {show(show,area,1);ImGui::TreePop();}
                     }
                 } else for (size_t j=0;j<d.lines.size();++j) {
                     if (ImGui::Selectable(d.lines[j].c_str())) {s.jump(d.lines[j]);done=true;break;}
@@ -942,10 +943,12 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             exportBytes(services,"BOOT.po",out,d.message);
         }
     } else if (d.kind=="Recover deleted" && pro) {
-        ImGui::TextWrapped("Possible deleted files in this folder. A free block may have been reused. Export to a new host file.");
+        ImGui::TextWrapped("Possible deleted files in this folder. A free block may have been reused. Export to a new host file. \"Doubtful\": the disk does not say which reading or which file is right, so check the exported file.");
         if (ImGui::BeginChild("##recover",{width,em*10},ImGuiChildFlags_Borders)) {
             for (const auto& e:d.seeds) {
-                const auto label=e.name+" · block "+std::to_string(e.keyPointer);
+                const auto label=e.name+" · block "+std::to_string(e.keyPointer)+
+                    (e.doubtful ? " · doubtful" : "")+
+                    (e.doubtful && e.swappedIndex ? ", index read as ProDOS 1.3 or later leaves it" : "");
                 if (ImGui::Selectable(label.c_str()) && pro->readDeleted(e,d.bytes,d.message))
                     exportBytes(services,hostNameForGuestFile(e.name,e.fileType,e.auxType),d.bytes,d.message);
             }

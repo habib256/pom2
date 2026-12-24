@@ -309,6 +309,40 @@ void testZ80AccessStamps()
     assert(r->stamps == want);
 }
 
+// [B] Microsoft SoftCard rev E schematic (manual p. 2-36): the Z80's /IORQ
+// and /MREQ are not connected, so IN and OUT are Apple bus cycles at the
+// translated port address, every register form alike.
+void testPortsAreBusCycles()
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    auto owned = std::make_unique<SoftCardZ80>();
+    SoftCardZ80* card = owned.get();
+    card->setMemory(&mem);
+    card->setCpu(&cpu);
+    mem.slotBus().plug(4, std::move(owned));
+    //   LD BC,$F400 / LD A,$C1 / OUT (C),A       → Apple $0400
+    //   LD BC,$F401 / IN E,(C)                   ← Apple $0401
+    //   LD A,E / LD ($7000),A                    → Apple $8000
+    //   LD A,$70 / OUT ($02),A                   → Apple $8002 (A high)
+    //   LD BC,$E400 / OUT (C),A                  release the bus
+    const uint8_t prog[] = { 0x01, 0x00, 0xF4, 0x3E, 0xC1, 0xED, 0x79,
+                             0x01, 0x01, 0xF4, 0xED, 0x58, 0x7B, 0x32, 0x00, 0x70,
+                             0x3E, 0x70, 0xD3, 0x02, 0x01, 0x00, 0xE4, 0xED, 0x79 };
+    uint16_t a = 0x1000;
+    for (uint8_t b : prog) mem.memWrite(a++, b);
+    mem.memWrite(0x0400, 0x00);
+    mem.memWrite(0x0401, 0x5E);
+    mem.memWrite(0x8002, 0x00);
+    mem.memWrite(0xC400, 0x00);            // grant
+    assert(card->dmaActive());
+    (void)card->dmaRun(400);
+    assert(mem.memRead(0x0400) == 0xC1);
+    assert(mem.memRead(0x8000) == 0x5E);
+    assert(mem.memRead(0x8002) == 0x70);
+    assert(!card->dmaActive() && "OUT to $E400 toggles the bus like a store");
+}
+
 // Menu changes leave the same DMA budget and retired NOP count; the
 // hardware accelerator remains in the CPU-to-slot-bus conversion — both ways:
 // 0.2 is a FASTChip set to 0.20 MHz, where a bus cycle is a fifth of a CPU
@@ -429,6 +463,7 @@ int main()
     testStepRetiresOneInstruction();
     testStepsAdvanceTheBusExactly();
     testZ80AccessStamps();
+    testPortsAreBusCycles();
     testAcceleratorDoesNotSpeedTheZ80();
     testXlate();
     testToggleAndResume();

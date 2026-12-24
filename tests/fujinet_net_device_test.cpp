@@ -83,6 +83,8 @@ struct HttpStub {
     /// cases that are about what the device does with bytes it did not
     /// expect: a reply with no CRLFCRLF, and one over the size cap.
     bool         raw = false;
+    int          serve = 1;            ///< connections to answer, then stop
+    std::atomic<int> served{0};
     int          listenFd = -1;
     uint16_t     port     = 0;
     std::thread  th;
@@ -112,8 +114,10 @@ struct HttpStub {
         // thread gets its own copy; stop()'s close() still wakes it.
         const int lfd = listenFd;
         th = std::thread([this, lfd] {
+            while (served.load() < serve) {
             const int c = ::accept(lfd, nullptr, nullptr);
             if (c < 0) return;
+            ++served;
             pom2::disableSigpipe(c);
             char buf[2048];
             const ssize_t r = ::recv(c, buf, sizeof buf - 1, 0);
@@ -141,6 +145,7 @@ struct HttpStub {
                 }
             }
             ::close(c);
+            }
             done.store(true);
         });
         return true;
@@ -243,6 +248,14 @@ int main()
         check(!net.open("N:HTTPS://example.invalid/"),
               "refuses https (no TLS here) instead of pretending");
         check(!net.open("N:FTP://example.invalid/"), "refuses an unknown scheme");
+        // Raw TCP is a two-way stream; an HTTP request down it is a wrong answer.
+        check(!net.open("N:TCP://example.invalid:23/"), "refuses raw TCP");
+        for (const int mode : {5, 6, 8, 9, 13, 14, 0}) {
+            check(!net.open("N:HTTP://127.0.0.1:9/", static_cast<uint8_t>(mode)),
+                  "refuses an open mode that is not a GET");
+            check(net.lastError() == pom2::kNetErrNotImplemented, "as NOT IMPLEMENTED");
+        }
+        check(!net.open("N:HTTP://127.0.0.1:9/", 4, 4), "refuses the PETSCII translation");
         check(!net.open("N:"), "refuses an empty spec");
     }
 
@@ -333,7 +346,9 @@ int main()
 
         while (net.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         check(!net.isOpen(), "the blackholed host settles as a failure");
-        check(net.lastError() == pom2::kNetErrGeneral, "reported as GENERAL");
+        // A host with no route to TEST-NET-1 fails at once: NOT CONNECTED.
+        check(net.lastError() == pom2::kNetErrGeneral ||
+              net.lastError() == pom2::kNetErrNotConnected, "reported as GENERAL or NOT CONNECTED");
     }
 
     // ── Destroying the device mid-fetch must not wait for it ──────────────
@@ -420,12 +435,11 @@ int main()
         stub.stop();
     }
 
-    // ── Nothing listening: refused, and told apart from "no such host" ────
+    // ── Nothing listening, or no such host: NOT CONNECTED ─────────────────
     //
-    // The two error bytes are a contract with the guest, not an
-    // implementation detail: FILE NOT FOUND is how the firmware's table
-    // spells "no such host", and a guest that cannot tell a typo'd hostname
-    // from a dead server has nothing to show the user.
+    // [C] fujinet-firmware @ a42569f: a connection that never came up is the
+    // fake status 901 (mgHttpClient.cpp:702-706), NOT CONNECTED (HTTP.cpp
+    // :355-357); FILE NOT FOUND is a server's own 404 or 410.
     {
         HttpStub probe;              // bind, learn the port, then let it go
         if (!probe.start()) { std::printf("FAIL: stub bind\n"); return 2; }
@@ -438,8 +452,8 @@ int main()
         check(!openAndSettle(net,
                   "N:HTTP://127.0.0.1:" + std::to_string(deadPort) + "/"),
               "a refused connection fails the open");
-        check(net.lastError() == pom2::kNetErrGeneral,
-              "a reachable host with nothing listening is GENERAL");
+        check(net.lastError() == pom2::kNetErrNotConnected,
+              "a reachable host with nothing listening is NOT CONNECTED");
     }
     {
         // RFC 2606 reserves `.invalid` so it can never resolve.
@@ -451,8 +465,8 @@ int main()
               "an unresolvable name fails the open");
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - t0).count();
-        check(net.lastError() == pom2::kNetErrFileNotFound,
-              "a name that will not resolve is FILE NOT FOUND, not GENERAL");
+        check(net.lastError() == pom2::kNetErrNotConnected,
+              "a name that will not resolve is NOT CONNECTED");
         check(ms < 8000, "and the lookup is bounded, not the resolver's business");
         if (ms >= 8000) std::printf("      (took %lld ms)\n", (long long)ms);
     }
@@ -477,6 +491,117 @@ int main()
         net.status(st);
         check(st[2] == 0, "and STATUS stops claiming a connection");
         stub.stop();
+    }
+
+    // ── The server's verdict and its redirects ────────────────────────────
+    // [C] fujinet-firmware lib/network-protocol/HTTP.cpp:351-428 and
+    // lib/http/mgHttpClient.cpp:733-743, 817-843 @ a42569f.
+    {
+        const struct { const char* status; uint8_t error; } cases[] = {
+            { "200 OK", 1 }, { "404 Not Found", 170 }, { "403 Forbidden", 212 },
+            { "405 No", 146 }, { "408 Late", 138 }, { "451 Law", 167 },
+            { "418 Teapot", 214 }, { "500 Oops", 215 }, { "303 See Other", 144 },
+        };
+        for (const auto& c : cases) {
+            HttpStub stub;
+            stub.raw  = true;
+            stub.body = std::string("HTTP/1.1 ") + c.status + "\r\nX: y\r\n\r\npage";
+            if (!stub.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+            pom2::FujiNetNetDevice net;
+            net.setAllowLoopback(true);
+            (void)openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/");
+            uint8_t st[4];
+            net.status(st);
+            check(st[3] == c.error, c.status);
+            check(st[0] == 4 && st[2] == 1, "and the server's page is still readable");
+            stub.stop();
+        }
+    }
+    {
+        HttpStub second;
+        second.body = "arrived";
+        if (!second.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        HttpStub hop;
+        hop.raw  = true;
+        hop.body = "HTTP/1.0 301 Moved\r\nlocation: http://127.0.0.1:" +
+                   std::to_string(second.port) + "/b/c?d#frag\r\n\r\nmoved";
+        if (!hop.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        const std::string spec = "N:HTTP://127.0.0.1:" + std::to_string(hop.port) + "/a";
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        check(openAndSettle(net, spec), "a 301 is followed");
+        uint8_t got[16] = {};
+        check(net.read(got, sizeof got) == 7 && std::memcmp(got, "arrived", 7) == 0,
+              "to the page it names, its own body dropped");
+        check(second.seenRequest.rfind("GET /b/c?d HTTP/1.0", 0) == 0, "without the fragment");
+        hop.stop();
+        second.stop();
+    }
+    {
+        // The fence holds on every hop: the first address is let through, the
+        // redirect to loopback is refused and never dialled.
+        HttpStub secret, hop;
+        secret.body = "HOST-ONLY-SECRET";
+        if (!secret.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        hop.raw  = true;
+        hop.body = "HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:" +
+                   std::to_string(secret.port) + "/mem\r\n\r\n";
+        if (!hop.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        pom2::FujiNetNetDevice net;
+        net.setFirstHopLoopbackForTest(true);
+        check(!openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(hop.port) + "/"),
+              "a redirect to 127.0.0.1 is refused");
+        hop.stop();
+        check(!hop.seenRequest.empty(), "after the first server was reached");
+        secret.stop();
+        check(secret.seenRequest.empty(), "and the loopback server never saw a request");
+        check(net.lastError() == pom2::kNetErrNotConnected && net.available() == 0,
+              "NOT CONNECTED, nothing readable");
+    }
+    for (const char* target : { "https://example.invalid/", "ftp://127.0.0.1/", "" }) {
+        HttpStub hop;
+        hop.raw  = true;
+        hop.body = std::string("HTTP/1.0 302 Found\r\nLocation: ") + target + "\r\n\r\n";
+        if (!hop.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        check(!openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(hop.port) + "/"),
+              "a redirect to anything but plain HTTP is refused");
+        check(net.lastError() == pom2::kNetErrGeneral, "as GENERAL");
+        hop.stop();
+    }
+    {
+        // A server that redirects to itself for ever: 1 + 10 requests.
+        HttpStub loop;
+        loop.raw = true;
+        loop.serve = 40;
+        loop.body = "HTTP/1.0 302 Found\r\nLocation: next\r\n\r\n";
+        if (!loop.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        check(!openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(loop.port) + "/dir/x"),
+              "a redirect loop ends in an error");
+        loop.stop();
+        check(loop.served.load() == 11, "after ten redirects");
+        check(loop.seenRequest.rfind("GET /dir/next ", 0) == 0, "a relative target keeps the directory");
+    }
+    {
+        // The OPEN's translation, Apple II line ends.
+        const char* want[] = { "a\r\nb\n", "a\r\nb\n", "a\r\rb\r", "a\rb" };
+        for (uint8_t t = 0; t < 4; ++t) {
+            HttpStub stub;
+            stub.body = "a\r\nb\n";
+            if (!stub.start()) { std::printf("FAIL: stub bind\n"); return 2; }
+            pom2::FujiNetNetDevice net;
+            net.setAllowLoopback(true);
+            check(net.open("N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/", 12, t),
+                  "mode 12 is a GET too");
+            while (net.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            uint8_t got[16] = {};
+            const std::size_t n = net.read(got, sizeof got);
+            check(std::string(reinterpret_cast<char*>(got), n) == want[t], "line ends translated");
+            stub.stop();
+        }
     }
 
     // ── The loopback perimeter: the built-in N: is the third host-socket door ─

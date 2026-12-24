@@ -77,8 +77,13 @@
 //  - [B] p. 72: "Z80 interrupts to the 6502 are not allowed; there is no
 //    circuit path provided by the Apple IIe"; Programmer's Manual p. 31: no
 //    Z80 interrupts (no interrupt line on the AUX slot). [C] No Z80 I/O
-//    ports: CP/M 2.25's Z80 BIOS uses none. [F] A bus RESET clears the
-//    register: inferred, neither manual says.
+//    ports: CP/M 2.25's Z80 BIOS uses none.
+//  - Ctrl-Reset leaves the register and the Z80 as they are. [B] Apple IIe
+//    Technical Reference Manual, Table 7-21, pp. 198-199 (page images): the
+//    auxiliary slot has no RESET line. [B] Installation manual p. 66 (OCR
+//    text): Ctrl-Reset cold-starts CP/M, which its 6502 code does alone. [F]
+//    What the real board does: no schematic was found; reading $C07E's effect
+//    from the Monitor after a Ctrl-Reset would settle it.
 //
 // The card sits on SlotBus SLOT 0: the //e has no slot 0 (the language card
 // is built in, and Memory decodes $C080-$C08F itself), so the bus's slot 0
@@ -118,14 +123,15 @@ public:
 
     void onPlug() override   { if (mem_) mem_->setAuxSlotPort(this); }
     void onUnplug() override { if (mem_ && mem_->auxSlotPort() == this) mem_->setAuxSlotPort(nullptr); }
-    void onReset() override;
     /// Power off and on: the card's DRAM does not keep the last session.
-    /// Left to the default (onReset), its 1 KB at $0400 survived a cold boot, so the
-    /// card's own firmware could take it for a warm start (bug hunt
-    /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
+    /// The register clears and the Z80 is held in RESET until $C07E lets it
+    /// run. [F] Real DRAM powers up in no known pattern; the state
     /// of a freshly plugged card (all zero, the array's initialiser) stands
     /// in for it; POM2 does not model the decay.
-    void onPowerCycle() override { dram0400_.fill(0); onReset(); }
+    void onPowerCycle() override;
+    /// F12 is POM2's own key: a Z80 left running answers for the aux RAM at
+    /// $2000, under the next program's double hi-res or /RAM. Its RAM stays.
+    void onHardReset() override;
     void advanceCycles(int cycles) override;
     /// Refused outside [1e5, 1e9] Hz, the last clock kept: the Z80 owes
     /// kZ80Hz / hz T-states per 6502 cycle (ApplicardCard::setCpuClock).

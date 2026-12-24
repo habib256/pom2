@@ -54,6 +54,7 @@
 //
 //   read  $C0n0:
 //     bit 5  IRQ_ASSERTED (this card pulled the slot IRQ line — manual 5-3)
+//     bit 6  TP          (the chip's timing pulse — board schematic)
 //     bit 7  DATA_OUT    (LSB of shift register, sampled after CLK)
 //
 // Interrupts (TP / Timing-Pulse)
@@ -64,14 +65,14 @@
 // Per the ThunderClock Plus manual ch. V:
 //
 //   write $C0n0 bit 6 ($40)  enable interrupts   ("INTERRUPT CONTROL REG")
-//   write $C0n0 bit 6 = 0     disable + reset interrupt hardware
-//   LDA $C088,Y + LDA $C080,Y clears a pending request (manual 5-1, 5-3;
-//                             [F] POM2 clears on any $C0nX access)
-//   RESET                     disables interrupts
+//   write $C0n0 bit 6 = 0     disable: no new request, a pending one stays
+//   LDA $C088,Y               clears a pending request and holds it clear
+//   LDA $C080,Y               re-arms the card (deviceSelectRead has the sources)
+//   RESET                     disables interrupts and holds the request clear
 //
-// The manual (text layer) adds two rules POM2 does not enforce: the control
-// register "must always be addressed using the indexed-Y mode" (p. 5-2), and
-// the board's SET/PROTECT switch must be in SET to change the interrupt rate
+// "The THUNDERCLOCK CONTROL REGISTER must always be addressed using the
+// indexed-Y mode" (p. 5-2, text layer): the dummy read of STA $C080,Y re-arms
+// the card. A rule POM2 does not enforce: the board's SET/PROTECT switch must be in SET to change the interrupt rate
 // (p. 5-4, where setting the time also selects 64 Hz) — POM2's is always SET.
 //
 // The rate is the chip's TP rate, selected via the C0/C1/C2 mode field:
@@ -366,7 +367,8 @@ private:
     bool testMode_           = false;
 
     // DATA_OUT's pulse in REGISTER_HOLD (1 Hz) and TIME_READ (0.5 Hz): the
-    // level at mode entry and the timebase cycles since. In the snapshot since
+    // level the count starts from and the timebase cycles since; a Hold strobe
+    // does not restart them. In the snapshot since
     // 2026-11-07 (second optional tail): a restore used to restart the wave.
     bool     dataOutStart_  = false;
     uint64_t dataOutCycles_ = 0;
@@ -377,10 +379,11 @@ private:
     // MAME's `a2thunderclock.cpp` never binds the chip's tp_callback, so
     // the TP→IRQ path is not modelled upstream; the wiring here follows
     // the ThunderClock Plus manual ch. V. `irqEnabled_` is the $C0n0 bit-6
-    // enable latch; `irqPending_` is the request flip-flop clocked by TP
-    // and cleared by any device-select access.
+    // enable latch; `irqPending_` is the request flip-flop clocked by TP;
+    // `irqHeldClear_` is A3 of the last status read (1 = request held clear).
     bool irqEnabled_ = false;
     bool irqPending_ = false;
+    bool irqHeldClear_ = true;
 
     void buildRom();
 

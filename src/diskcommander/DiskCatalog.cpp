@@ -71,6 +71,13 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
     }
     return true;
 }
+
+// "3/NAME.EXT", and "3-unseen/NAME.EXT" for a file CP/M does not see: it may
+// share its name with one it does (CpmDisk::strandedNote).
+std::string cpmPath(const cpmfs::FileInfo& file)
+{
+    return std::to_string(file.user) + (file.stranded ? "-unseen/" : "/") + file.name;
+}
 }
 
 bool DiskCatalog::supportsPath(const std::string& path)
@@ -105,8 +112,9 @@ std::string DiskCatalog::warning() const
 {
     std::string said;
     for (const auto& view : views_)
-        if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view.disk); cpm && cpm->orderAmbiguous())
-            said += (said.empty() ? "" : "\n") + std::string("CP/M: ") + cpm->ambiguityNote();
+        if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view.disk))
+            for (const auto& note : {cpm->ambiguityNote(), cpm->strandedNote()})
+                if (!note.empty()) said += (said.empty() ? "" : "\n") + std::string("CP/M: ") + note;
     return said;
 }
 
@@ -404,9 +412,12 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         cpmfs::CpmDisk cpm;
         if (image.size() == 143360 && cpm.open(image, cpmfs::orderForPath("disk"+ext), error)) {
             std::vector<File> files;
-            for (const auto& e : cpm.list())
-                files.push_back({std::to_string(e.user)+"/"+e.name, e.bytes, 0, 0,
-                                 uint8_t(e.readOnly | (e.system << 1))});
+            for (const auto& e : cpm.list()) {
+                files.push_back({cpmPath(e), e.bytes, 0, 0, uint8_t(e.readOnly | (e.system << 1))});
+                if (e.stranded)
+                    files.back().note = e.overwritten ? "CP/M does not see this file and has written over part of it."
+                                                      : "CP/M does not see this file.";
+            }
             // An uninitialized track full of zeros also resembles an empty directory.
             if (!files.empty() || ext == ".cpm")
                 add("CPM", "CP/M", std::move(cpm), std::move(files));
@@ -497,7 +508,7 @@ bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std
     }
     if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view->disk)) {
         for (const auto& e : cpm->list())
-            if (std::to_string(e.user)+"/"+e.name == name) return cpm->readFile(e.user, e.name, bytes, error);
+            if (cpmPath(e) == name) return cpm->readFile(e.user, e.name, bytes, error, e.stranded);
         error = "File not found"; return false;
     }
     const auto& dos = std::get<dos33fs::Dos33Disk>(view->disk);

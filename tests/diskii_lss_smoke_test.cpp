@@ -761,6 +761,9 @@ bool testBlankTrackDoesNotHang() {
 // Test: weak-bit noise on a flux gap wider than MAME's
 // `m_amplifier_freakout_time` (floppy.cpp:297 @ mame0289, 16 µs).
 //
+// [B] The effect: Sather, Understanding the Apple II p. 9-11 (OCR), on a long
+// gap "the MC3470 starts putting out false read pulses". [D] The threshold and
+// the one blip a revolution are MAME's.
 // A read amplifier with nothing to lock onto follows its own noise, and MAME
 // models that as one hash-drawn blip per weak zone per REVOLUTION. Without
 // it, a long erased run read back byte-identical on every pass, so weak-bit

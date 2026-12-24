@@ -17,7 +17,7 @@
 //     next TOF; it does not eject a sheet. A sheet leaves the platen when the
 //     paper moves past its bottom perforation.
 //
-// [B] ImageWriter II Technical Reference (Apple, 1985), read on the OCR and
+// [B] ImageWriter II Technical Reference (Apple, 1986), read on the OCR and
 // the page images of an earlier pass: p. 61, ESC H nnnn "Set page length to
 // nnnn/144 inch ... The range of nnnn is from 0001 to 9999", with one-inch
 // mailing labels as its example; p. 69, ESC v "Sets TOF to current
@@ -237,8 +237,7 @@ void ImageWriter::lineFeed()
     if (modelProfile().lineage != IwLineage::CItoh) {
         // The other heads keep their own page model (their parsers set it):
         // a line that would not fit goes to the next form.
-        curY_ += lineSpacing_;
-        if (curY_ < 0.0) curY_ = 0.0;
+        curY_ += lineSpacing_;                   // below 0: above the TOF, ESC j
         if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
         else syncPaper(false);
         return;
@@ -255,7 +254,10 @@ void ImageWriter::lineFeed()
         // head is inside the top half inch on purpose, and its first line
         // feed is one line, not half an inch.
         const double formBefore = formTopAbs_;
-        if (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9 && curY_ < pageHeightIn_ - 1e-9) {
+        // Past a loaded format's bottom-of-form line (ImageWriter_CItoh.cpp).
+        const bool pastBof = vfuSkipIn_ > 0.0 && curY_ < pageHeightIn_ - 1e-9 &&
+                             curY_ > pageHeightIn_ - vfuSkipIn_ - 1e-9;
+        if (pastBof || (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9 && curY_ < pageHeightIn_ - 1e-9)) {
             formTopAbs_ += pageHeightIn_;
             curY_ = topMargin_;
         } else {

@@ -745,7 +745,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         // half-closed, the guest may still SEND (`sendData` allows it), and
         // a short write parks a tail here after SEND_OK. The HTTP/1.0 and
         // IRC shape — and DISCON used to drop that tail with the fd.
-        // [B] W5100 datasheet v1.1.6 § 4.2 Sn_SR: CLOSE_WAIT "can be closed
+        // [B] data sheet v1.2.8 § 4.2 Sn_SR p. 30 (page image): CLOSE_WAIT "can be closed
         // by receiving the DISCON or CLOSE commands"; FIN_WAIT and LAST_ACK
         // are listed among the statuses "shown in the process of connection
         // termination". [B] RFC 793 § 3.2 (state diagram): CLOSE from
@@ -757,6 +757,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
             sockets_[i].closeAfterTx = true;
             setSocketStatus(i, passive ? kW5100SnSrLastAck : kW5100SnSrFinWait);
         } else {
+            const bool open = sockets_[i].status != kW5100SnSrClosed;   // [B] v1.2.8 p. 30 (page image): CLOSED, "no operation occurs"
             closeSocket(i);
             // [B] W5100 datasheet § 4.2, Sn_IR bit 1: DISCON "is set as '1'
             // if connection termination is requested or finished" — the
@@ -766,7 +767,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
             // the way through `clearSocket`, so such a driver looped
             // forever. Raised after the close so it survives the clear.
             // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 3.
-            raiseSocketIrq(i, kW5100SnIrDiscon);
+            if (open) raiseSocketIrq(i, kW5100SnIrDiscon);
         }
         break;
     case kW5100SnCrSend:
@@ -788,7 +789,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         break;
     case kW5100SnCrRecv:
         updateRsr(i);
-        // [B] W5100 datasheet v1.1.6 § 4.2, Sn_IR bit 2: RECV "is set as '1'
+        // [B] data sheet v1.2.8 § 4.2 pp. 28-29 (text), Sn_IR bit 2: RECV "is set as '1'
         // whenever W5100 receives data. And it is also set as '1' if received
         // data remains after execute CMD_RECV command." POM2 raised it on
         // arrival only, so a driver written to the datasheet's own "First
@@ -1423,7 +1424,7 @@ void W5100Device::flushPendingTx(size_t i)
     Socket& s = sockets_[i];
     if (s.pendingTx.empty() || !s.host) return;
     // If the connection dies first: TIMEOUT, as in sendDataToSocket — and [B]
-    // data sheet v1.1.6 § 4.2 Sn_CR DISCON, for a DISCON waiting on this tail:
+    // data sheet v1.2.8 § 4.2 Sn_CR DISCON p. 27 (page image), for a DISCON waiting on this tail:
     // "If connection termination is failed, Timeout interrupt will occur."
 
     // Stream mode: this is a connected socket and the tail was already
@@ -1868,7 +1869,7 @@ void W5100Device::poll()
         if (sockets_[i].closeAfterTx && sockets_[i].pendingTx.empty()) {
             // The deferred half of DISCON: the tail is out, the FIN follows.
             // Raise DISCON as the immediate arm does — [B] W5100 datasheet
-            // v1.1.6 § 4.2 Sn_IR bit 1, "set as '1' if connection
+            // v1.2.8 § 4.2 pp. 28-29 Sn_IR bit 1, "set as '1' if connection
             // termination is requested or finished", and § 5.2.1.1's "First
             // method" waits on that bit. Closing here without it left such a
             // driver waiting for ever. After the clear, which zeroes Sn_IR.

@@ -256,9 +256,9 @@ void testStbRelatchesTime()
     assert(readSeconds() == 0x42);
 }
 
-// Reads across $C0n0-$C0nF all mirror DATA_OUT (MAME
-// `a2thunderclock.cpp:112-115` ignores `offset` on read). After
-// `onReset` the shift register is zero, so bit 7 = 0 on every offset.
+// Reads across $C0n0-$C0nF all mirror DATA OUT, TP and the request: only A3
+// is decoded, for the request ([B] schematic, ClockCard.cpp). A fresh card's
+// shift register is zero and its TP low.
 void testDataOutMirrorOnAllDeviceSelectOffsets()
 {
     ClockCard card(4);
@@ -452,6 +452,7 @@ void armTpInterrupts(ClockCard& card, uint8_t tpMode)
     card.deviceSelectWrite(0, modeShifted);              // set C0/C1/C2, STB low
     card.deviceSelectWrite(0, modeShifted | kBitStb);    // STB rising → program TP
     card.deviceSelectWrite(0, modeShifted);              // STB low
+    card.deviceSelectRead(0);                            // STA $C080,Y's dummy read: re-arm
     card.deviceSelectWrite(0, kBitIrqEnable);            // $40 → enable IRQs
 }
 
@@ -465,7 +466,8 @@ int countIrqPulses(ClockCard& card, int totalCycles)
         card.advanceCycles(kStep);
         if (card.slotIrqAsserted()) {
             ++count;
-            card.deviceSelectRead(8);     // clear via device-select read
+            card.deviceSelectRead(8);     // clear, then re-arm (manual C-2)
+            card.deviceSelectRead(0);
         }
     }
     return count;
@@ -558,7 +560,11 @@ void testMachineClockOwnsOscillators()
             reference->advanceCycles(61);
             paced->advanceCycles(61);
             assert(reference->slotIrqAsserted() == paced->slotIrqAsserted());
-            if (paced->slotIrqAsserted()) ++edges;
+            if (paced->slotIrqAsserted()) {
+                ++edges;
+                for (ClockCard* card : {reference.get(), paced.get()})
+                    card->deviceSelectRead(8);        // clear; the $C0n0 below re-arms
+            }
             assert((reference->deviceSelectRead(0) & 0x80) ==
                    (paced->deviceSelectRead(0) & 0x80));
         }
@@ -744,8 +750,9 @@ void testEnableLatchTracksBit6()
     assert(countIrqPulses(*card, kCpuHz) > 1900);
 }
 
-// The "interrupt asserted" flag (read $C0n0 bit 5) reflects a pending
-// request and is cleared by the read (manual 5-3 polling sequence).
+// Bit 5 of a status read is the request. [B] Board schematic (ClockCard.cpp):
+// a read with A3 = 0 and a write leave it pending; A3 = 1 clears it and holds
+// it clear until a read with A3 = 0. Bit 6 is TP.
 void testInterruptAssertedFlagBit5()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -754,20 +761,32 @@ void testInterruptAssertedFlagBit5()
     // Advance one full TP period (~500 cyc) so a pulse latches.
     card->advanceCycles(kCpuHz / 2048 + 4);
     assert(card->slotIrqAsserted());
-    assert(card->interruptPending());
+    assert((card->deviceSelectRead(0) & 0x20) != 0);
+    assert((card->deviceSelectRead(0) & 0x20) != 0 && "a poll clears nothing");
+    card->deviceSelectWrite(0, kBitIrqEnable);
+    card->deviceSelectWrite(4, 0x00);             // any offset: disables...
+    assert(!card->interruptsEnabled());
+    assert(card->slotIrqAsserted() && "a write clears nothing");
+    card->deviceSelectWrite(0, kBitIrqEnable);
 
-    // Reading $C0n0 returns bit 5 set, then clears the request.
-    const uint8_t reg = card->deviceSelectRead(0);
-    assert((reg & 0x20) != 0);                    // bit 5 = interrupt asserted
-    assert(!card->slotIrqAsserted());             // cleared by the read
-    assert(!card->interruptPending());
+    assert((card->deviceSelectRead(8) & 0x20) != 0);   // sampled, then cleared
+    assert(!card->slotIrqAsserted() && !card->interruptPending());
+    card->advanceCycles(kCpuHz / 100);
+    assert(!card->slotIrqAsserted() && "held clear until $C0n0 is read");
+    card->deviceSelectRead(0);
+    card->advanceCycles(kCpuHz / 2048 + 4);
+    assert(card->slotIrqAsserted());
 
-    // A second read now sees bit 5 clear.
-    assert((card->deviceSelectRead(0) & 0x20) == 0);
+    uint8_t seen = 0;
+    for (int i = 0; i < 40; ++i) {
+        card->advanceCycles(64);
+        seen |= (card->deviceSelectRead(0) & 0x40) ? 1 : 2;
+    }
+    assert(seen == 3 && "bit 6 follows TP");
 }
 
 // RESET must NOT lose a user-set time: the uPD1990AC on the ThunderClock+
-// is battery-backed (on-board NiCd; the chip's time counter keeps ticking
+// is battery-backed (two 1.5 V N cells, manual App. B; the chip's time counter keeps ticking
 // across power-off — uPD1990AC datasheet V_BATT operation, and MAME
 // `upd1990a.cpp` device_reset never touches the time counter). Only the
 // interrupt hardware and TP timer react to a bus RESET (manual 5-2).
@@ -1012,6 +1031,12 @@ void testResetStopsIrqButNotTp()
     card->advanceCycles(kCpuHz);
     assert(!card->slotIrqAsserted());             // disabled → no request
 
+    // RESET holds the request clear until a read with A3 = 0: an absolute STA
+    // has none (manual p. 5-2 forbids it), STA $C080,Y makes one.
+    card->deviceSelectWrite(0x0, 0x60);
+    card->advanceCycles(kCpuHz);
+    assert(!card->slotIrqAsserted());
+    card->deviceSelectRead(0x0);
     card->deviceSelectWrite(0x0, 0x60);           // enable + C2, no STB
     assert(card->tpRateHz() == 2048);             // C lines not latched
     assert(countIrqPulses(*card, kCpuHz) > 2000);
@@ -1023,6 +1048,7 @@ void testFreshCardTicksAt64HzOnEnable()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
     card->onReset();                              // as the bus does at boot
+    card->deviceSelectRead(0x0);                  // STA $C080,Y's dummy read
     card->deviceSelectWrite(0x0, 0x60);
     const int pulses = countIrqPulses(*card, kCpuHz);
     assert(pulses >= 62 && pulses <= 66);
@@ -1058,6 +1084,58 @@ void testC800ClaimFollowsTheEprom()
                "a ThunderClock with no EPROM must not latch $C800");
     }
     std::printf("  ok: the $C800 claim follows the EPROM\n");
+}
+
+// The held-clear state travels in the record's request byte: 0 for the state
+// RESET leaves and for an armed card with interrupts on, which 1.3.3 reads, 2
+// for the two others.
+void testHeldClearSurvivesSnapshot()
+{
+    auto a = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    armTpInterrupts(*a, 0x06);
+    std::vector<uint8_t> armed, held;
+    a->appendSnapshotState(armed);
+    a->deviceSelectRead(8);
+    a->appendSnapshotState(held);
+    assert(armed.size() == 54 && held.size() == 54 && armed[35] == 0 && held[35] == 2);
+    auto b = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    b->loadSnapshotState(held.data(), held.size());
+    assert(countIrqPulses(*b, kCpuHz / 10) == 0);
+    b->loadSnapshotState(armed.data(), armed.size());
+    assert(countIrqPulses(*b, kCpuHz) > 1900);
+
+    // Interrupts off: a fresh card writes 0, a polled one 2, and each comes
+    // back as it was: enabling without a read of $C0n0 ticks only if armed.
+    for (const bool polled : { false, true }) {
+        auto c = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+        if (polled) (void)c->deviceSelectRead(0);
+        std::vector<uint8_t> off, again;
+        c->appendSnapshotState(off);
+        assert(off[34] == 0 && off[35] == (polled ? 2 : 0));
+        b->loadSnapshotState(off.data(), off.size());
+        b->appendSnapshotState(again);
+        assert(again == off);
+        b->deviceSelectWrite(0, 0x40);
+        assert((countIrqPulses(*b, kCpuHz) > 0) == polled);
+    }
+}
+
+// [B] NEC application note p. 1116: Hold's 1 Hz comes off the divider that
+// clocks the time counter, so strobing Hold again does not move the pin.
+void testHoldStrobeKeepsThePhase()
+{
+    auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    strobe(*card, 0x00);
+    int edges = 0;
+    bool last = (card->deviceSelectRead(0) & 0x80) != 0;
+    for (int i = 0; i < 30; ++i) {                          // 3 s
+        card->advanceCycles(kCpuHz / 10);
+        strobe(*card, 0x00);
+        const bool now = (card->deviceSelectRead(0) & 0x80) != 0;
+        edges += now != last;
+        last = now;
+    }
+    assert(edges >= 5 && edges <= 7);
 }
 
 // DATA_OUT's free-running pulse travels with a snapshot (bug hunt
@@ -1110,6 +1188,8 @@ void testCraftedOffsetsAreDropped()
 int main()
 {
     testCraftedOffsetsAreDropped();
+    testHeldClearSurvivesSnapshot();
+    testHoldStrobeKeepsThePhase();
     testDataOutPhaseSurvivesSnapshot();
     std::printf("DATA_OUT pulse phase survives a snapshot: OK\n");
     testC800ClaimFollowsTheEprom();

@@ -342,6 +342,7 @@ void clockSessions()
         auto state = f.ctrl.lockState();
         clock->setCpuClock(pom2VideoTiming(state.memory().videoStandard()).cpuClockHz);
         state.memory().slotBus().plug(1, std::move(card));
+        clock->deviceSelectRead(0);        // STA $C080,Y's dummy read: re-arm
         clock->deviceSelectWrite(0, 0x20); // TP 64 Hz, STB low
         clock->deviceSelectWrite(0, 0x24); // latch timer
         clock->deviceSelectWrite(0, 0x40); // enable IRQ
@@ -382,6 +383,16 @@ void clockSessions()
         for (int i = 0; i < 8; ++i) bad.slots[1].state[13 + i] = 0x7F;
         reject(bad); // absurd time offset
         bad = saved; bad.slots[1].state[25] ^= 1; reject(bad); // timer/clock mismatch
+        bad = saved; bad.slots[1].state[35] = 3; reject(bad); // no such request state
+        clock->deviceSelectRead(8);        // held clear
+        Blob held, back;
+        clock->appendSnapshotState(held);
+        assert(held.size() == expected.size() && held[35] == 2);
+        auto good = saved; good.slots[1].state = held;
+        clock->onReset(); clock->deviceSelectRead(0);
+        assert(pom2::restoreSession(good, state.cpu(), state.memory(), f.ctrl.machineId(), f.error));
+        clock->appendSnapshotState(back);
+        assert(back == held);
     }
 }
 

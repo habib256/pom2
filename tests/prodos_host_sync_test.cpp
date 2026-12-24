@@ -247,6 +247,100 @@ static void testNameCollisionsRunOut()
 
 // Off until asked for, whatever images do; its tick is remembered for the next
 // folder and never becomes the bay's own flag.
+static std::set<std::string> leaves(const fs::path& dir)
+{
+    std::set<std::string> out;
+    for (const auto& e : fs::directory_iterator(dir)) out.insert(e.path().filename().string());
+    return out;
+}
+
+// Names `nulib2 -ee` writes (tag, then an extension): served under the tag's
+// type, saved in place, renamed to POM2's own spelling only by a retype.
+static void testNuLib2ExtendedNames()
+{
+    const fs::path dir = makeTempDir("nulib2ee");
+    writeFile(dir / "PIC#062000.bin",     {'p', 'i', 'c'});
+    writeFile(dir / "NOTES#040000.txt",   {'t', 'x', 't'});
+    writeFile(dir / "LETTER#1a0000.awp",  {'a', 'w', 'p'});
+    writeFile(dir / "PLAIN#123456.txt",   {'o', 'w', 'n'});   // no NuLib2 name: a user's own
+    const std::set<std::string> before = leaves(dir);
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    std::uint8_t* pic = findRootEntry(img, "PIC");
+    const std::uint8_t* notes = findRootEntry(img, "NOTES");
+    const std::uint8_t* letter = findRootEntry(img, "LETTER");
+    const std::uint8_t* plain = findRootEntry(img, "PLAIN.123456");
+    assert(pic && pic[0x10] == 0x06 && rd16(pic + 0x1F) == 0x2000);
+    assert(notes && notes[0x10] == 0x04);
+    assert(letter && letter[0x10] == 0x1A);
+    assert(plain && plain[0x10] == 0x04);
+
+    std::set<std::string> sticky;
+    const auto stamp = fs::last_write_time(dir / "PIC#062000.bin") + std::chrono::hours(24);
+    const auto save = [&] {
+        return pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get());
+    };
+    // Unchanged: nothing written, nothing renamed. The same without the map.
+    auto r = save();
+    assert(r.ok && r.filesWritten == 0 && leaves(dir) == before);
+    r = pom2::decodeVolumeToFolder(img, dir.string());
+    assert(r.ok && r.filesWritten == 0 && leaves(dir) == before);
+    // Changed bytes land in the same file, twice; the others keep theirs.
+    for (const char c : {'1', '2'}) {
+        img[rd16(pic + 0x11) * kBlockBytes] = static_cast<std::uint8_t>(c);
+        assert(save().ok && leaves(dir) == before);
+        assert(slurp(dir / "PIC#062000.bin") == std::string(1, c) + "ic");
+    }
+    assert(slurp(dir / "NOTES#040000.txt") == "txt" && slurp(dir / "LETTER#1a0000.awp") == "awp" &&
+           slurp(dir / "PLAIN#123456.txt") == "own");
+    // A new load address renames the file, bytes kept, and the next mount agrees.
+    pic[0x20] = 0x40;
+    assert(save().ok);
+    std::set<std::string> after = before;
+    after.erase("PIC#062000.bin");
+    after.insert("PIC#064000");
+    assert(leaves(dir) == after && slurp(dir / "PIC#064000") == "2ic");
+    std::vector<std::uint8_t> again;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", again).ok);
+    pic = findRootEntry(again, "PIC");
+    assert(pic && pic[0x10] == 0x06 && rd16(pic + 0x1F) == 0x4000);
+}
+
+// SET_EOF past 128K leaves a sapling a sapling (ProDOSVolume.cpp). One such
+// file made every save of the folder fail; its EOF now goes out, comes back
+// at the next mount, and goes out again.
+static void testSaplingWithALargeEof()
+{
+    const fs::path dir = makeTempDir("sapling_eof");
+    std::vector<std::uint8_t> bytes(3000);
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(i * 7 + 1);
+    writeFile(dir / "SAPL.bin", bytes);
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    std::uint8_t* e = findRootEntry(img, "SAPL");
+    assert(e && (e[0] >> 4) == 2);
+    e[0x15] = 200000 & 0xFF; e[0x16] = (200000 >> 8) & 0xFF; e[0x17] = 200000 >> 16;
+    bytes.resize(200000, 0);
+    const std::string want(bytes.begin(), bytes.end());
+    assert(pom2::decodeVolumeToFolder(img, dir.string()).ok);
+    assert(slurp(dir / "SAPL.bin") == want);
+
+    std::vector<std::uint8_t> again;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", again).ok);
+    e = findRootEntry(again, "SAPL");
+    assert(e && (e[0x15] | e[0x16] << 8 | e[0x17] << 16) == 200000);
+    const auto r = pom2::decodeVolumeToFolder(again, dir.string());
+    assert(r.ok && r.filesWritten == 0 && slurp(dir / "SAPL.bin") == want);
+
+    // A pointer outside the volume is still damage, not a hole.
+    e = findRootEntry(img, "SAPL");
+    std::uint8_t* index = img.data() + rd16(e + 0x11) * kBlockBytes;
+    index[1] = index[257] = 0xFF;
+    assert(!pom2::decodeVolumeToFolder(img, dir.string()).ok);
+    assert(slurp(dir / "SAPL.bin") == want);
+}
+
 static void testSyncIsAnOptIn()
 {
     pom2::ScopedMediaWriteDefault writable(true);
@@ -325,6 +419,8 @@ int main()
     testRetypeUnderConversion();
     testDirectoryInTheWay();
     testNameCollisionsRunOut();
+    testNuLib2ExtendedNames();
+    testSaplingWithALargeEof();
     testSyncIsAnOptIn();
     std::puts("prodos_host_sync: OK");
     return 0;

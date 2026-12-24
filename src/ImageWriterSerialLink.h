@@ -9,7 +9,7 @@
 // Card or the //c printer port (`SuperSerialCard::setPrinterDtr`,
 // `queuePrinterReply`).
 //
-// [B] ImageWriter II Technical Reference (Apple, 1985), Appendix E p. 193,
+// [B] ImageWriter II Technical Reference (Apple, 1986), Appendix E p. 193,
 // read on the page image:
 //   Hardware handshake — "Whenever the input buffer has room left for less
 //   than 30 characters, the printer sends a busy signal by setting the DTR

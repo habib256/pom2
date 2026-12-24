@@ -356,7 +356,8 @@ void testEchoPlusTms5220Registers()
     EchoPlusTMS5220Card b(2); b.loadSnapshotState(state.data(), state.size());
     assert(b.snapshot().ayRegs[0][7] == 0x3E);
     assert(b.snapshot().ayRegs[1][11] == 0xC4);
-    assert(b.deviceSelectRead(0) == a.deviceSelectRead(0));
+    // Two reads: the first finds the undriven bus, the second the chip.
+    for (int i = 0; i < 2; ++i) assert(b.deviceSelectRead(0) == a.deviceSelectRead(0));
     std::vector<uint8_t> roundTrip; b.appendSnapshotState(roundTrip); assert(state == roundTrip);
     b.loadSnapshotState(state.data(), state.size() - 1);
     roundTrip.clear(); b.appendSnapshotState(roundTrip); assert(state == roundTrip);

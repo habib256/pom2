@@ -21,8 +21,8 @@
 //     value, including a write mid-sample (time-weighted average). Clock
 //     441 kHz / 44.1 kHz = exactly 10 CPU cycles per sample.
 //  3. Through a real Memory + SlotBus + 6502: `STA $C0n0` stamps the cycle
-//     the store lands on, any $C0nX offset drives the DAC, and a read does
-//     nothing to it.
+//     the store lands on, any $C0nX offset drives the DAC, and a read latches
+//     the floating bus into it (the MEGA Audio's four DACs: writes only).
 //  4. The DC blocker drains a held level to silence; reset() empties the queue.
 
 #include "Dac8Audio.h"
@@ -110,7 +110,7 @@ int main()
         cpu.run(13);   // LDA#(2) STA(4) LDA abs(4) LDA#(2) STA(4) = 16; run past both stores
         cpu.run(20);
         expect(sam->dac().lastCode() == 0x40, "the second store reached the DAC");
-        expect(sam->dac().queuedWrites() == 2, "exactly two writes (the read did nothing)");
+        expect(sam->dac().queuedWrites() == 3, "two stores, and the read latched the bus between them");
         {
             // A rewind / snapshot load fans onTimeJump() out to the cards:
             // the queue holds the abandoned future's stamps and must go.
@@ -195,14 +195,14 @@ int main()
                "an accelerated write plays at the speed it was made");
     }
 
-    // $C0nX READS are not decoded (MAME a2sam.cpp defines only write_c0nx,
-    // and the a2bus base read_c0nx returns get_open_bus()): the floating bus,
-    // not a hard $FF, and the DAC is left alone (bug hunt 2026-11-01).
-    {
+    // $C0nX READS answer the floating bus, not a hard $FF. The original board
+    // has no R/W contact ([A] photo, SamCard.h), so its latch takes the bus on
+    // a read as on a write; the MEGA Audio's DACs are left alone.
+    for (const auto variant : {SamCard::Variant::Sam, SamCard::Variant::MegaAudio}) {
         SlotBus bus;
         int calls = 0;
         bus.setFloatingBusSource([&calls]() { ++calls; return static_cast<uint8_t>(0x10 + calls); });
-        auto card = std::make_unique<SamCard>(4);
+        auto card = std::make_unique<SamCard>(4, variant);
         SamCard* sam = card.get();
         bus.plug(4, std::move(card));
         const std::size_t queued = sam->dac().queuedWrites();
@@ -211,7 +211,12 @@ int main()
         const uint8_t b = bus.deviceSelectRead(0xC0C7);
         expect(calls > before, "a $C0nX read consults the floating bus");
         expect(a != 0xFF && b != 0xFF && a != b, "a $C0nX read is the floating bus, not $FF");
-        expect(sam->dac().queuedWrites() == queued, "a $C0nX read does not drive the DAC");
+        if (variant == SamCard::Variant::Sam) {
+            expect(sam->dac().queuedWrites() == queued + 2, "a $C0nX read latches the bus into the DAC");
+            expect(sam->code(0) == b, "the DAC holds the byte the read found");
+        } else {
+            expect(sam->dac().queuedWrites() == queued, "a MEGA Audio read does not drive a DAC");
+        }
     }
 
     std::printf("sam_card: %d failure(s)\n", failures);

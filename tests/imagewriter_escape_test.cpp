@@ -251,6 +251,82 @@ void testNecDotSpaceDigits()
     std::printf("  ok: NEC ESC 1-6 eats no text\n");
 }
 
+// The C. Itoh heads' vertical format unit, BS, CAN and the NEC's own ESC
+// letters: sources in ImageWriter_CItoh.cpp and ImageWriter_LineBuffer.cpp.
+void testCItohFormatUnitAndEdits()
+{
+    using M = pom2::IwModel;
+    constexpr double kLine = 1.0 / 6.0;
+    auto run = [](M m, const std::string& job) {
+        auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        iw->setAutoFeed(false);
+        iw->printBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        return iw;
+    };
+    auto line = [&](M m, const std::string& job) {
+        return run(m, job)->status().headY / kLine;
+    };
+    auto near = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+
+    // The default format: channel 2 every sixth line, then the top of form.
+    for (M m : { M::ImageWriterI, M::Prowriter8510A, M::NecPc8023A }) {
+        assert(near(line(m, "\x0B"), 6));
+        assert(near(line(m, "\n\x0B\x0B"), 12));
+        assert(near(line(m, "\x1F" "B"), 6));
+        assert(near(line(m, "\x1F" "3"), 3) && "bit 4 set is a line count");
+        assert(near(line(m, "\x1F" "H"), 0) && "bit 3 without bit 4: no command");
+        assert(near(line(m, "\n\n\x1F" "C"), 0) && "no stop: the next top of form");
+        assert(near(line(m, std::string(8, '\n') + "\x1Br\x0B"), 6) && "reverse feed");
+    }
+    // [B] The ImageWriter manual's own example, p. 63: a 12-line form.
+    const std::string form = "\x1D" "A@@@B@D@@@J@L@@@P@C@@@@@A@\x1E";
+    const M i1 = M::ImageWriterI;
+    assert(run(i1, form)->currentPageBlank() && "a format is not text");
+    assert(near(line(i1, form + "\x1F" "C"), 3));
+    assert(near(line(i1, form + "\x1F" "B\x1F" "B"), 5));
+    assert(near(line(i1, form + "\x1F" "A"), 9) && "A: the BOF or the TOF");
+    assert(near(line(i1, form + "\x1F" "F"), 9) && "a tab not in the form: the BOF line");
+    assert(near(line(i1, form + "\x0C"), 12) && "FF: the next form");
+    assert(near(line(i1, form + std::string(10, '\n')), 12) && "a line feed skips from the BOF");
+    assert(near(line(i1, form + "\x1B" "c\x1F" "E"), 8) && "ESC c keeps the tabs");
+    assert(near(line(i1, form + "\n\x1D" "0\x0B"), 7) && "GS 0: default, TOF here");
+    // A load that does not start or end with a TOF is refused, text prints on.
+    assert(near(line(M::Prowriter8510A, "\x1D" "B@\x0B"), 6));
+    assert(!run(M::Prowriter8510A, "\x1D" "A@@@A@X")->currentPageBlank());
+    // [C] The ImageWriter II swallows a load and takes its length; its VT and
+    // US 1-6 are micro-feeds.
+    const M i2 = M::ImageWriterII;
+    assert(run(i2, form)->currentPageBlank());
+    assert(near(line(i2, form + "\x0C"), 12));
+    assert(near(run(i2, "\x0B")->status().headY, 2.0 / 144.0));
+    assert(near(run(i2, "\x1F\x05")->status().headY, 16.0 / 144.0));
+    // The DMP's guide has no unit: as before.
+    assert(near(line(M::AppleDMP, "\x0B\x1F" "B"), 0));
+
+    for (M m : { M::Prowriter8510A, M::NecPc8023A }) {
+        const double two = run(m, "AB")->status().headX;
+        assert(near(run(m, "AB\x08")->status().headX, two) && "BS: incremental mode only");
+        assert(run(m, "\x1B[AB\x08")->status().headX < two - 0.05);
+        assert(near(run(m, "\x1B[AB\x18")->status().headX, two) && "CAN ignored there");
+    }
+    for (M m : { i1, M::AppleDMP, M::Prowriter8510A, M::NecPc8023A }) {
+        auto iw = run(m, "\x1BQAB\x18");
+        assert(iw->currentPageBlank() && iw->status().cpi > 16.0 && "CAN cancels text only");
+    }
+    assert(run(i2, "\x1BQAB\x18")->status().cpi < 13.0);
+
+    const std::string tab = "\x1B(020.";
+    const M nec = M::NecPc8023A;
+    const double home = run(nec, "")->status().headX;
+    assert(run(nec, tab + "\t")->status().headX > home + 1.0);
+    assert(near(run(nec, tab + "\x1B" "2\t")->status().headX, home) && "NEC ESC 2");
+    for (const char* sel : { "\x1B" "a", "\x1B" "b", "\x1B" "c", "\x1B" "d" })
+        assert(near(run(nec, "AB" + std::string(sel) + "C")->status().headX, home + 0.3) &&
+               "NEC ESC a-d: a device number, no parameter, no reset");
+    std::printf("  ok: C. Itoh format unit, BS, CAN, NEC ESC 2 / a-d\n");
+}
+
 // Diablo 90440-00A § 3.9.3 p. 3-18: "During proportional space mode, the HMI
 // affects only tabbing and word space size (space and backspace)"; § 3.24.7:
 // ESC BS is "a 1/120\" backspace movement of the carriage".
@@ -442,9 +518,102 @@ void testSwallowedDataCostsNothing()
     std::printf("  ok: swallowed data streams cost no mechanism time\n");
 }
 
+// The Epson and Diablo resets, pitches and MX heads against their manuals:
+// page numbers beside the code, ImageWriter_EscP.cpp and _Diablo.cpp.
+void testEpsonAgainstTheManuals()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    auto run = [](M m, const Bytes& job) {
+        auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        iw->setSpeed(ImageWriter::Speed::Instant);
+        iw->printBytes(job.data(), job.size());
+        return iw;
+    };
+    auto near = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+    const double home = ImageWriter::kHomeX;
+    constexpr uint8_t E = 0x1B, LF = 0x0A, FF = 0x0C, VT = 0x0B, SI = 0x0F;
+
+    // A guest reset moves no paper and makes the head's line the top of form.
+    for (const auto& [m, reset] : { std::pair<M, Bytes>{ M::EpsonFX80, { E, '@' } },
+                                    { M::LaserWriterDiablo, { E, 0x0D, 'P' } },
+                                    { M::LaserWriterDiablo, { E, 0x1A, 'I' } } }) {
+        Bytes job = { 'A', LF, LF, LF };
+        job.insert(job.end(), reset.begin(), reset.end());
+        job.push_back('B');
+        const auto iw = run(m, job);
+        assert(iw->sheetsEjected() == 0 && "a guest reset ejected the sheet");
+        assert(near(iw->status().headY, 0.5));
+        job.push_back(FF);
+        assert(run(m, job)->sheetsEjected() == 1 && near(run(m, job)->status().headY, 0.5));
+    }
+    // ESC C sets the top of form too: 10 lines, then a 5.5 in form from there.
+    Bytes c(10, LF);
+    c.insert(c.end(), { E, 'C', 33, FF });
+    assert(near(run(M::EpsonFX80, c)->status().headY, 10.0 / 6.0 + 5.5));
+    // ESC j goes above that top of form, and LF comes back down.
+    Bytes j(10, LF);
+    j.insert(j.end(), { E, 'C', 33, E, 'j', 72 });
+    assert(near(run(M::EpsonFX80, j)->status().headY, 10.0 / 6.0 - 72.0 / 216.0));
+    j.push_back(LF);
+    assert(near(run(M::EpsonFX80, j)->status().headY, 9.0 / 6.0));
+
+    // Elite > Proportional > Emphasized > Compressed, masked, not cancelled.
+    auto cpi   = [&](const Bytes& b) { return run(M::EpsonFX80, b)->status().cpi; };
+    auto style = [&](const Bytes& b) { return run(M::EpsonFX80, b)->status().styleText; };
+    assert(near(cpi({ SI }), 17.16) && near(cpi({ E, 'M', SI }), 12.0));
+    assert(near(cpi({ SI, E, 'M', E, 'P' }), 17.16) && "Compressed was cancelled, not masked");
+    assert(near(cpi({ SI, E, 'E' }), 10.0) && near(cpi({ SI, E, 'E', E, 'F' }), 17.16));
+    assert(style({ E, 'M', E, 'E' }) == "normal" && style({ E, 'M', E, 'E', E, 'P' }) == "bold");
+    assert(near(cpi({ SI, E, 'p', 1 }), 10.0));
+
+    // ESC ? reassigns a graphics letter, until a reset.
+    Bytes g = { E, '?', 'K', 1, E, 'K', 60, 0 };
+    g.insert(g.end(), 60, 0xFF);
+    assert(near(run(M::EpsonFX80, g)->status().headX, home + 0.5));
+    g.insert(g.begin() + 4, { E, '@' });
+    assert(near(run(M::EpsonFX80, g)->status().headX, home + 1.0));
+
+    // The MX heads: no Elite, VT is a line feed, the Type II's 7-bit ESC A.
+    for (M m : { M::EpsonMX80, M::EpsonMX80Graftrax }) {
+        assert(near(run(m, { E, 'M' })->status().cpi, 10.0));
+        assert(near(run(m, { VT })->status().headY, 1.0 / 6.0));
+    }
+    assert(near(run(M::EpsonFX80, { VT })->status().headY, 2.0 / 6.0));
+    assert(near(run(M::EpsonMX80, { E, 'B', 4, 0, VT })->status().headY, 4.0 / 6.0));
+    assert(near(run(M::EpsonMX80Graftrax, { E, 'B', 4, 0, VT })->status().headY, 1.0 / 6.0));
+    assert(near(run(M::EpsonMX80, { E, 'A', 134 })->status().lineSpacing, 6.0 / 72.0));
+    assert(run(M::EpsonMX80, { E, 'G', E, 'W', 1 })->status().styleText == "normal");
+
+    // The FX graphics carriage, inches a second (vol. 1 Table 11-1), and the
+    // half speed of Emphasized text.
+    auto seconds = [](const Bytes& b) {
+        ImageWriter iw(72);
+        iw.setModel(M::EpsonFX80);
+        iw.setSpeed(ImageWriter::Speed::Draft);
+        iw.queueBytes(b.data(), b.size());
+        double t = 0.0;
+        while (iw.busy() && t < 20.0) { iw.tick(0.001); t += 0.001; }
+        return t;
+    };
+    auto pass = [&](uint8_t mode, int columns) {
+        Bytes b = { E, '*', mode, static_cast<uint8_t>(columns & 255), static_cast<uint8_t>(columns >> 8) };
+        b.insert(b.end(), static_cast<size_t>(columns), 0x01);
+        return seconds(b);
+    };
+    assert(std::fabs(pass(0, 480) - 0.5) < 0.02 && std::fabs(pass(1, 960) - 1.0) < 0.02);
+    assert(std::fabs(pass(2, 960) - 0.5) < 0.02 && std::fabs(pass(5, 576) - 8.0 / 12.0) < 0.02);
+    Bytes text(64, 'X'), bold = { E, 'E' };
+    bold.insert(bold.end(), text.begin(), text.end());
+    assert(std::fabs(seconds(text) - 0.4) < 0.02 && std::fabs(seconds(bold) - 0.8) < 0.02);
+    std::printf("  ok: Epson and Diablo resets, pitches, MX heads, FX speeds\n");
+}
+
 int main()
 {
     testTabCancelAndPageFloor();
+    testEpsonAgainstTheManuals();
     testSwallowedDataCostsNothing();
     // ── The Diablo 630 tab racks are BOUNDED ─────────────────────────────
     // `ESC 1` (horizontal) and `ESC -` (vertical) cost no mechanism time, so
@@ -471,6 +640,7 @@ int main()
     testImageWriterManualDefaults();
     testDiabloEscSandX();
     testNecDotSpaceDigits();
+    testCItohFormatUnitAndEdits();
     testDiabloProportionalAndHalfBackspace();
     testDiabloRemoteReset();
     testEpsonControlsAndLists();

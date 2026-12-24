@@ -122,8 +122,9 @@ in `disks_5.4/chatmauve/` today.
 `LeChatMauveCard.cpp:332`), the exact in-cell dot position, the TTL-RGBI
 palette, the three Féline trim pots (R/G/B gain, manual p. 13), the
 //c-adapter quirk (P5), Color killer Rev 1 and the 4K→48K strapping RAM.
-**P3 stays closed as bounded**: the PLA is a dot-stream router, not the
-colour decoder.
+**P3 is done** (2026-12-24): the PLA is the colour decoder, and POM2 draws
+what its terms give (`docs/chatmauve_plan.md` § 3.5.1). One photograph of an
+Eve in `& GR 4` with `HCOLOR=1` would confirm it.
 
 <a id="display-012"></a>
 

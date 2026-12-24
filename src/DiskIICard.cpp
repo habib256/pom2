@@ -183,19 +183,16 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
         if (images[d].isLoaded() && images[d].is13Sector()) { any13 = true; break; }
     // A 13-sector disk flips the card to the 341-0009 boot PROM at $Cn00.
     // [D] MAME a2diskiing.cpp:91-99 @ mame0289 also runs its 13-sector card
-    // on the 341-0028 P6 (wozfdc.cpp:32-33). [B] Beneath Apple DOS ch. 3
-    // (text layer): a real 13-sector card carries 341-0010, which could not
-    // always see two 0 bits — so this is a hybrid card, kept on purpose.
-    // [F] Not compared on iron.
-    // The READ sequencer stays the 16-sector P6 (341-0028): the LSS is
-    // bit-level and encoding-agnostic — it recovers the 5-and-3 nibble
-    // stream (D5 AA B5 / translate5 bytes) just as well, and the 5-and-3
-    // *decode* is done in software by the 341-0009 boot / DOS 3.2 RWTS.
-    // (The raw 341-0010 dump doesn't drive POM2's wozfdc-port lssSync —
-    // it yields zero byte-ready — whereas the 16s P6 reads 13s correctly;
-    // verified by tests/dos32_boot_trace.cpp phase 0.) We force the
-    // bit-level LSS on because the 341-0009 read loop is tighter than the
-    // 16s-tuned legacy 32-cycle gate (which mis-frames the 5-and-3 read).
+    // on the 341-0028 P6 (wozfdc.cpp:32-33): a hybrid card. It reads the
+    // 5-and-3 nibbles, which the boot PROM and RWTS decode in software.
+    // A real 13-sector card has the 341-0010: [B] Sather, Understanding the
+    // Apple II, Fig. 9.10 p. 9-20 (page image), 13 READ bytes apart from
+    // Fig. 9.11's. The usual dump of it was read through the P5 socket:
+    // exchange address bits 5 and 7, reverse data bits 4-7 (C. Ericson, "P6
+    // ROM dump", retro.co.za), and it is that figure and boots DOS 3.2 here;
+    // as dumped it frames no nibble. [F] The hybrid is not compared on iron.
+    // We force the bit-level LSS on because the 341-0009 read loop is tighter
+    // than the 16s-tuned legacy 32-cycle gate (which mis-frames 5-and-3).
     const bool drive1Is13 = images[0].isLoaded() && images[0].is13Sector();
     serving13_ = drive1Is13 && bootRom13Loaded;
     if (warnMissing13Rom && drive1Is13 && !serving13_)
@@ -623,7 +620,7 @@ void DiskIICard::onReset()
     //     selected, Q6 and Q7 low; and p. 9-13, RESET "causes the delay timer
     //     to clear and turns off the drive almost immediately" — no 556
     //     coast. Apple drawing 050-0005-01 (page image) and Sather Fig. 9.8
-    //     agree: RES (slot pin 31) is the 74LS259 C2's R (pin 15) and the
+    //     agree: RES (slot pin 31) is the 9334 C2's R (pin 15) and the
     //     556 D2 delay half's RESET (pin 10). So MOTOR ON falls at once and
     //     the sequencer clears (clearSequencerFlipFlops). The data register
     //     is on neither net: the drawing says it keeps its byte, and POM2
@@ -1179,7 +1176,7 @@ uint8_t DiskIICard::legacyNoiseNibble() const
 // DiskIICard_Sequencer.cpp, which has the wiring): state 0, no pulse,
 // Q6 and Q7 as latched — and, unlike the card, a zeroed data register.
 // [B] Apple drawing 050-0005-01 and Sather Fig. 9.8 (p. 9-12), page images:
-//     the 74LS259 C2's Q6/Q7 (pins 11/12) ARE the P6's A2/A3 (pins 3/4) —
+//     the 9334 C2's Q6/Q7 (pins 11/12) ARE the P6's A2/A3 (pins 3/4) —
 //     latches that follow the CPU whether a drive is enabled or not; Sather
 //     p. 9-14 (OCR) names them the $C08C/$C08D and $C08E/$C08F switches.
 //     [D] MAME wozfdc.cpp:346-355 @ f34f0250 clears them here (`address &=
@@ -1583,13 +1580,12 @@ void DiskIICard::selectDrive(int newDrive)
         activeDrive = newDrive;
     }
     notePreWriteSelect(oldDrive);   // Q7 high: the write goes on here (DiskIICard_Cycles.cpp)
-    if (useBitLss ? active != MODE_IDLE : motorOn.load()) iwmSelectsDrive();
+    if (useBitLss ? active != MODE_IDLE : motorOn.load()) driveSeesPhases();
     pushIwmFloppy();
 }
 
-void DiskIICard::iwmSelectsDrive()
+void DiskIICard::driveSeesPhases()
 {
-    if (!iwmHost_) return;
     int mask = 0;
     for (int i = 0; i < 4; ++i) if (phaseOn[i]) mask |= (1 << i);
     seekPhaseW(mask);
@@ -1597,8 +1593,8 @@ void DiskIICard::iwmSelectsDrive()
 
 // MAME `wozfdc_device::control(offset)`, ported. POM2's own additions are
 // marked where they are: the F9334 phase latch inline (phaseOn[i] +
-// seekPhaseW on the 4-bit mask), the burst committed before a step, the IWM
-// host's drive hand-over (iwmSelectsDrive), the 556/IWM coast length
+// seekPhaseW on the 4-bit mask), the burst committed before a step, the live
+// phases at enable and select (driveSeesPhases), the 556/IWM coast length
 // (motorOffCycles, iwmTimerOff), the pre-write record (notePreWriteTrack)
 // and endWriteBurst.
 void DiskIICard::control(int offset)
@@ -1633,7 +1629,7 @@ void DiskIICard::control(int offset)
                 case MODE_IDLE:
                     motorOn = true;
                     active  = MODE_ACTIVE;
-                    iwmSelectsDrive();
+                    driveSeesPhases();
                     // UNCONDITIONAL, as in MAME (`wozfdc.cpp` case 0x9:
                     // `if(floppy) lss_start();`). There `floppy` is the
                     // selected DRIVE — a device that exists whether or not a
@@ -1793,7 +1789,7 @@ void DiskIICard::switchAccess(uint8_t low4)
                 if (!motorOn) {
                     cycleAccum = 0;
                     motorOn = true;
-                    iwmSelectsDrive();
+                    driveSeesPhases();
                     if (sound_) sound_->motor(true, images[activeDrive].isLoaded());
                     if (debugEnabled() && !trace.sawMotorOn) {
                         trace.sawMotorOn = true;

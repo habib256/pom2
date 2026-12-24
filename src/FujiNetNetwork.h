@@ -54,15 +54,23 @@ enum : uint8_t {
 };
 
 /// `N:` STATUS error bytes, as FujiNetNetDevice already reports them.
-/// 1 = success, 144 = general failure, 170 = not found (the guest reads that
-/// last one as "no such host"). 136 = end of file: all read, no error.
+/// 136 = end of file: all read, no error. 170 is the server's 404 or 410; a
+/// host that does not resolve or refuses the connection is 207 ([C] the fake
+/// status 901, lib/http/mgHttpClient.cpp:702-706 and HTTP.cpp:355-357 @ a42569f).
 /// [C] fujinet-firmware lib/network-protocol/HTTP.cpp:443-444 @ 4597d3f9 and
 /// status_error_codes.h:15. A guest's read loop needs it: fujinet-lib's
 /// network_read_nb() polls until bytes come or the error is above 1.
 constexpr uint8_t kNetErrSuccess      = 1;
 constexpr uint8_t kNetErrEndOfFile    = 136;
+constexpr uint8_t kNetErrTimeout      = 138;
 constexpr uint8_t kNetErrGeneral      = 144;
+constexpr uint8_t kNetErrNotImplemented = 146;
+constexpr uint8_t kNetErrAccessDenied = 167;
 constexpr uint8_t kNetErrFileNotFound = 170;
+constexpr uint8_t kNetErrNotConnected = 207;
+constexpr uint8_t kNetErrBadLogin     = 212;
+constexpr uint8_t kNetErrClient       = 214;   ///< the other 4xx
+constexpr uint8_t kNetErrServer       = 215;   ///< 5xx
 
 class FujiNetNetwork
 {
@@ -70,8 +78,10 @@ public:
     virtual ~FujiNetNetwork() = default;
 
     /// Open a devicespec, e.g. "N:HTTP://THEOLDNET.COM/". False on failure;
-    /// `status()` then carries the error code the guest reads back.
-    virtual bool open(const std::string& devicespec) = 0;
+    /// `status()` then carries the error code the guest reads back. `mode` and
+    /// `translation` are the OPEN list's first two bytes (4 = GET; 0 = none).
+    virtual bool open(const std::string& devicespec, uint8_t mode = 4,
+                      uint8_t translation = 0) = 0;
     virtual void close() = 0;
     virtual bool isOpen() const = 0;
 
@@ -91,7 +101,7 @@ public:
 class NullFujiNetNetwork final : public FujiNetNetwork
 {
 public:
-    bool open(const std::string&) override { return false; }
+    bool open(const std::string&, uint8_t = 4, uint8_t = 0) override { return false; }
     void close() override {}
     bool isOpen() const override { return false; }
     void status(uint8_t out[4]) const override

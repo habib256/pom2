@@ -180,8 +180,7 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
       &kBankStdFixed, &kBankStdProp, &kBankDraft, &kBankNlqFixed, &kBankNlqProp,
       // 250 cps draft and 45 NLQ, Apple's published figures ([B] OM Table
       // C-1 p. 84); correspondence's 180 is kCorrespondenceCps (byteCost
-      // picks the face that fires). d20871c3 once put 180 here as the
-      // draft rate, and every draft print took 39 % too long.
+      // picks the face that fires).
       12.0, 2, 96, 250.0, 45.0, IwLineage::CItoh, 0, nullptr, 0 },
     // ImageWriter I — mono, one face, powers up at Elite 12 cpi.
     { "ImageWriter I", false, false,
@@ -209,20 +208,20 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     { "NEC PC-8023A", false, false,
       &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
       10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0 },
-    // Epson MX-80 (1980, pre-Graftrax) — ESC/P before it was ESC/P. Single
-    // density graphics (ESC K) and nothing else: no ESC L/Y/Z, no ESC *, no
-    // italics, no master select, no scripts, no proportional. 80 cps, Pica.
-    { "Epson MX-80", false, false,
+    // Epson MX-80 Type II, without Graftrax ([B] its Operation Manual pp.
+    // 56-57, page images): ESC K / L graphics; what it lacks is in mxLacks
+    // (ImageWriter_EscP.cpp). 80 cps, Pica.
+    { "Epson MX-80 Type II", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
       10.0, 1, 80, 80.0, 80.0, IwLineage::EscP,
       kEscPSkipPerf, nullptr, 0 },
-    // Epson MX-80 Graftrax-Plus (1981 ROM upgrade) — the other graphics
-    // densities, italics and the scripts arrive. `ESC *` and proportional
-    // still do not; those are FX-generation.
+    // Epson MX-80 Graftrax-Plus — italics, scripts, double-strike, ESC 3; no
+    // Elite, ESC Y / Z, ESC * or proportional ([B] FX-80 User's Manual, 1983,
+    // pp. 277-278 Table G-1, page images).
     { "Epson MX-80 Graftrax+", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
       10.0, 1, 80, 80.0, 80.0, IwLineage::EscP,
-      kEscPGraphicsLYZ | kEscPItalics | kEscPScripts | kEscPSkipPerf,
+      kEscPItalics | kEscPScripts | kEscPSkipPerf,
       nullptr, 0 },
     // Epson RX-80 (1983) — the FX-80's cheaper sibling, 100 cps: no ESC p, and
     // no ESC ! ([B] page images: Epson RX manual P8394006-0 p. H-1 lists none;
@@ -305,8 +304,7 @@ inline int paramDigit(uint8_t p)
 // Procedures ImageWriter II, Basics 1.2 (rev. Aug 87), "Changed Features":
 // "Feeds paper at 4.0 inches per second" (the ImageWriter: 1.67). So the
 // carriage crosses cps/10 inches per second and paper moves 24/6 = 4 in/s.
-// (This said 12 cpi
-// and 5 in/s, both unsourced.) [F] Graphics passes at half that rate (taken
+// [F] Graphics passes at half that rate (taken
 // as unidirectional) and the 0.02 s draft CR are estimates. Settled by:
 // timing an `ESC G 0576` line and a CR on a real ImageWriter II.
 constexpr double kQuotedCpi = 10.0;
@@ -499,7 +497,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     diabloTabs_.clear(); diabloVTabs_.clear();
     // Reference sets STYLE_BOLD here to fatten a thin TrueType face; on a
     // dot-matrix cell that smears every glyph — see ImageWriter.h.
-    style_        = 0; epsonWide_ = epsonLineWide_ = false;
+    style_        = 0; epsonWide_ = epsonLineWide_ = false; epsonGfxMode_ = { 0, 1, 2, 3 };
     extraIntraSpace_ = 0.0;
     hmi_          = -1.0;
     // US charset, A-5 and A-7 closed (Table A-5 defaults; see the constants).
@@ -526,7 +524,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     switchb_      = ' ' | kSwitchBPerforationSkip;
     verticalDot_  = 0;
     numHorizTabs_ = 0;
-    numVertTabs_  = 0;
+    incremental_  = false;               // logic seeking (ImageWriter_CItoh.cpp)
     // Re-arm the CR/LF detector. `ESC c` is "initialize printer" — a new
     // job announcing itself — and it is the ONLY thing a guest can send
     // that re-arms this. Leaving the latch here scoped it to the host
@@ -545,6 +543,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     selectDefaultMap();
     updateMetrics();
     updateSwitch();
+    vfuReset(softReset);                 // ImageWriter_CItoh.cpp
 
     // The guest's `ESC c` moves no paper: [B] TR p. 87 / Table A-2 ("Top of
     // form: Unchanged"); the only motion named is "moving the print head all
@@ -649,7 +648,10 @@ void ImageWriter::updateMetrics()
     // (imagewriter.cpp:394-425) with the FreeType point maths dropped —
     // only `actcpi` survives into a dot-matrix cell.
     actcpi_ = cpi_;
-    if (!(style_ & kStyleProp)) {
+    if (modelProfile().lineage == IwLineage::EscP) {
+        // [B] FX Series User's Manual vol. 1 p. 55 (page image): 17.16 cpi.
+        if (effectiveStyle() & kStyleCondensed) actcpi_ = 17.16;
+    } else if (!(style_ & kStyleProp)) {
         if (cpi_ == 10.0 && (style_ & kStyleCondensed)) actcpi_ = 17.14;
         if (cpi_ == 12.0 && (style_ & kStyleCondensed)) actcpi_ = 20.0;
     } else if (style_ & kStyleCondensed) {
@@ -794,9 +796,7 @@ double ImageWriter::glyphAdvance(uint8_t ch) const
     if (!g) return 0.0;
     // THE point of a proportional face: the advance is the glyph's own
     // escapement, measured in the dot units the pitch command established
-    // (`ESC p` = 144/in, `ESC P` = 160/in). Before the ROMs landed, POM2
-    // selected the pitch and then advanced by a fixed cell anyway, so
-    // proportional text came out monospaced.
+    // (`ESC p` = 144/in, `ESC P` = 160/in).
     const double unit = (definedUnit_ > 0) ? static_cast<double>(definedUnit_)
                                            : 144.0;
     // MouseText has no proportional face: [A] Apple's "ImageWriter II PRINT
@@ -818,14 +818,13 @@ double ImageWriter::glyphAdvance(uint8_t ch) const
 // "print head wires 4-7" only, subscript "the bottom five print wires",
 // superscript "the top five". Two passes of n wires 1/144" apart are 2n
 // rows, so the font's rows land 1/144" apart from the first wire, cut after
-// 2n. POM2 drew them at 1/108" (two thirds, not half) on the baseline.
-// [F] Which glyph row the 8-row half-height cell loses (the font has 9) is
-// inferred, not printed. Settled by: a half-height "gy" on a real
+// 2n. [F] Which glyph row the 8-row half-height cell loses (the font has 9)
+// is inferred. Settled by: a half-height "gy" on a real
 // ImageWriter II. The ESC/P head keeps its own two-thirds cell.
 void ImageWriter::scriptCell(double& top, double& dotH, int& rowLimit,
                              int rows) const
 {
-    const uint16_t sup = style_ & kStyleSuperscript, sub = style_ & kStyleSubscript;
+    const uint16_t st = effectiveStyle(), sup = st & kStyleSuperscript, sub = st & kStyleSubscript;
     if (!(sup || sub || (style_ & kStyleHalfHeight))) return;
     if (modelProfile().lineage != IwLineage::CItoh) {
         dotH *= 2.0 / 3.0;
@@ -861,8 +860,8 @@ void ImageWriter::renderGlyph(uint8_t ch)
     // Bold on a real head is a second pass shifted half a dot — here the
     // dot is simply 1.5x wide, which is what that pass leaves on paper.
     // Double strike (Epson ESC G) is the second pass shifted DOWN: taller.
-    const double inkW = (style_ & kStyleBold) ? dotW * 1.5 : dotW;
-    const double inkH = (style_ & kStyleDoubleStrike) ? dotH * 1.5 : dotH;
+    const double inkW = (effectiveStyle() & kStyleBold) ? dotW * 1.5 : dotW;
+    const double inkH = (effectiveStyle() & kStyleDoubleStrike) ? dotH * 1.5 : dotH;
     const double shearSpan = (rows > 1) ? 1.0 / (rows - 1) : 0.0;
 
     if (g) {
@@ -1376,12 +1375,14 @@ double ImageWriter::byteCost(uint8_t ch) const
     // p. 84 / TR p. 184, "Draft 250 cps, Correspondence 180 cps, NLQ 45
     // cps" (TR p. 39 the same), and "The printer runs at half speed during
     // boldface printing" (TR p. 52; p. 107 for graphics). A single-face head
-    // has one speed. The host's Speed setting multiplies the result
-    // (speedMultiplier) — it used to pick draft or NLQ pacing whatever the
-    // guest printed.
+    // has one speed. The host's Speed setting multiplies the result.
     const IwModelProfile& mp = modelProfile();
     const Quality face = effectiveQuality();
-    const double half = ((style_ & kStyleBold) && mp.lineage == IwLineage::CItoh) ? 0.5 : 1.0;
+    // Epson: [B] FX Series vol. 1 p. 67 (page image), Emphasized, Double-Strike
+    // and Proportional print "in Half-Speed"; MX-80 Type II p. 65, 40 cps.
+    const uint16_t slow = mp.lineage == IwLineage::CItoh ? kStyleBold
+                        : mp.lineage == IwLineage::EscP ? kStyleBold | kStyleDoubleStrike : 0;
+    const double half = (effectiveStyle() & slow) ? 0.5 : 1.0;
     double cps = mp.draftCps;
     if (mp.qualityTiers)
         cps = face == Quality::NLQ ? mp.nlqCps
@@ -1399,7 +1400,8 @@ double ImageWriter::byteCost(uint8_t ch) const
         // Graphics owe nothing to the font: the draft carriage, halved in
         // bold, times the host's multiplier.
         const double gfxIps = mp.draftCps * half * speedMultiplier() / kQuotedCpi;
-        const double colsPerSec = (gfxIps * 0.5) * bitGraph_.horizDens;
+        const double colsPerSec = bitGraph_.horizDens *
+            (bitGraph_.ips > 0.0 ? bitGraph_.ips * speedMultiplier() : gfxIps * 0.5);
         const double perColumn  = (colsPerSec > 0.0) ? 1.0 / colsPerSec : 0.0;
         const uint8_t perCol    = bitGraph_.bytesColumn ? bitGraph_.bytesColumn : 1;
         const bool    wide      = (style_ & kStyleDoubleWidth) &&
@@ -1418,7 +1420,7 @@ double ImageWriter::byteCost(uint8_t ch) const
     // Technical Reference ch. 7: download data are dot columns).
     if (escSeen_ || fsSeen_ || numParam_ < neededParam_ ||
         epsonNeed_ > 0 || diabloNeed_ > 0 || customLoad_ != CustomLoad::Off ||
-        epsonSkip_ > 0 || epsonListCmd_ != 0)
+        epsonSkip_ > 0 || epsonListCmd_ != 0 || vfuPhase_ != 0)
         return 0.0;
 
     switch (ch & 0x7F) {
@@ -1427,8 +1429,7 @@ double ImageWriter::byteCost(uint8_t ch) const
             // sweep), so a CR costs only the direction change; NLQ is
             // unidirectional and pays the full slew back — at the carriage's
             // slew, the draft rate, not at the 45 cps it prints at: the head
-            // returns without printing. (Charged at the print rate it doubled
-            // an NLQ page, hunt 2026-12-09.) [F] both, as above.
+            // returns without printing. [F] both, as above.
             const double slewIps = mp.draftCps * speedMultiplier() / kQuotedCpi;
             // ESC > asks for the same return pass in every face ([B] TR
             // p. 63-64, Table 5-5: "Unidirectional printing").
@@ -1601,7 +1602,7 @@ void ImageWriter::setupBitImage(uint8_t dens, uint32_t numCols)
     if (dens > 15) return;              // reference logs and drops
 
     bitGraph_.horizDens   = kBitImageHorizDpi[dens];
-    bitGraph_.swallow     = false;
+    bitGraph_.swallow     = false; bitGraph_.ips = 0.0;
     bitGraph_.vertDens    = (dens < 8) ? 72 : 216;
     bitGraph_.adjacent    = true;
     bitGraph_.bytesColumn = (dens < 8) ? 1 : 3;
@@ -1633,16 +1634,12 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // BUSY for columns that never reached the paper. `rightMargin_` is the
     // 8-inch line from home ([B] TR p. 184 "Printed Line Length: 8 inches
     // maximum"), or the paper edge if narrower. DISCARDED, not wrapped.
-    // [F] What the head does with the excess is not in the manual: TR p. 106
-    // allows only "one full line's worth of data", and pp. 63 and 79 say a
-    // carriage return "is always executed automatically when the printer
-    // receives enough text or graphics data to fill an entire line" — read
-    // literally, the rest would overprint from the left margin. [C] A lead
-    // the other way, not verified: the uPD7810 listing of a 32 KB ImageWriter
-    // II ROM (github.com/RealDeuce/iw2analysis @ d05862c0,
-    // disasm/iw2_upd7810_full.lst, 0x3419-0x3446) appears to flush the line
-    // and then read and drop the remaining count. Settled by: an `ESC G 1300`
-    // at 160 dpi on a real ImageWriter II.
+    // [C] IW II ROM (RealDeuce/iw2analysis @ d05862c0, iw2_upd7810_full.lst,
+    // bytes re-read as uPD7807 code): the column loop at $3365 compares the
+    // head with the right bound $AA60; at the bound $3387 flushes the line,
+    // then $343C-$3446 reads and drops each remaining byte of the count. The
+    // automatic carriage return of TR p. 63 does not make the rest overprint.
+    // Not seen on a real printer: an `ESC G 1300` at 160 dpi would show it.
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1742,6 +1739,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // only when used immediately following a carriage return" ([B] TR p. 35).
     const bool lfFfLive = (switcha_ & kSwitchAPrintOnLfFf) || wasCr;
 
+    if (vfuPhase_ && vfuByte(ch)) return true;     // GS … RS (ImageWriter_CItoh.cpp)
+
     // ── Phase 0: US n — the byte after US IS the count ──────────────────
     //
     // The byte after US encodes the line count or VFU channel.
@@ -1752,13 +1751,13 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         escCmd_   = 0;
         numParam_ = neededParam_ = 0;
         // [C] IW II ROM $3748 (RealDeuce/iw2analysis @ d05862c); [B] C. Itoh 8510A p. 59: bit 4
-        // set = feed the low nibble's count, clear = a VFU channel; then the carriage returns.
+        // set = feed the low nibble's count, clear = a channel (usChannel); the carriage returns.
         const int n = (ch & 0x10) ? (ch & 0x0F) : 0;
         if (trace_) traceEvent("CMD  US  %c ($%02X)  feed %d line%s",
                                (ch >= 0x20 && ch < 0x7F) ? ch : '?', ch, n,
                                n == 1 ? "" : "s");
         for (int i = 0; i < n; ++i) lineFeed();
-        if (n) curX_ = leftMargin_;
+        if (n || (!(ch & 0x10) && usChannel(ch & 0x0F))) curX_ = leftMargin_;
         beginLine();
         return true;
     }
@@ -1768,14 +1767,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         escCmd_ = ch;
         escSeen_ = fsSeen_ = false;
         numParam_ = 0;
-        // [B] NEC PC-8023A-C §13(5), Apple supplement §2.6: binary
-        // SOH..ACK insert dot spaces. The 8510A §7-11 uses ASCII.
-        if (model_ == IwModel::NecPc8023A) {
-            // [F] What a real NEC does with an ASCII digit here: POM2 ignores
-            // it, and the text after it prints. Settled by: the printer's ROM.
-            if (ch >= '1' && ch <= '6') { escCmd_ = 0; neededParam_ = 0; return true; }
-            if (ch >= 1 && ch <= 6) escCmd_ = '0' + ch;
-        }
+        if (prowriterEsc(ch)) { escCmd_ = 0; neededParam_ = 0; return true; }
+        escCmd_ = ch;
 
         switch (escCmd_) {
         case 0x21: case 0x22: case 0x24: case 0x26: case 0x2b: case 0x2e:
@@ -1859,6 +1852,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         case 0x00: return true;                 // NUL ignored
         case 0x07: return true;                 // BEL
         case 0x08: {                            // BS
+            // [B] 8510A p. 42 (page image): "Effective only in incremental print
+            // mode"; the NEC supplement p. 31 the same.
+            if (isProwriter() && !incremental_) return true;
             const double step = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
             if (curX_ - step >= leftMargin_) curX_ -= step;
             return true;
@@ -1880,21 +1876,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             return true;
         }
         case 0x0b:                              // VT
-            if (numVertTabs_ == 0) {
-                curX_ = leftMargin_;            // all tabs cancelled → CR
-            } else {
-                double moveTo = -1.0;              // nearest stop below —
-                for (uint8_t i = 0; i < numVertTabs_; ++i)   // see HT above
-                    if (verttabs_[i] > curY_ &&
-                        (moveTo < 0.0 || verttabs_[i] < moveTo))
-                        moveTo = verttabs_[i];
-                if (moveTo > bottomMargin_ - lineSpacing_ || moveTo < 0.0) {
-                    newPage(true, false);
-                } else {
-                    curY_ = moveTo;
-                    syncPaper(false);      // a form longer than the sheet
-                }
-            }
+            if (lfFfLive) verticalTab();        // ImageWriter_CItoh.cpp
             return true;
         case 0x0c:                              // FF
             if (!lfFfLive) return true;
@@ -1953,8 +1935,11 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             softSelectByte(ch);                 // ImageWriter_LineBuffer.cpp
             return true;
         case 0x14: return true;                 // DC4
-        case 0x18: cancelLine(); return true;   // CAN (ImageWriter_LineBuffer.cpp)
+        case 0x18:                              // CAN (ImageWriter_LineBuffer.cpp);
+            if (!incremental_) cancelLine();    // ignored in incremental mode, 8510A p. 42
+            return true;
         case 0x1b: escSeen_ = true;  return true;   // ESC
+        case 0x1d: vfuBegin();       return true;   // GS
         case 0x1f: fsSeen_  = true;  return true;   // US
         // An unassigned control is ignored, not drawn as CP437 art.
         default:   return ch < 0x20;            // printable from $20 up
@@ -2188,6 +2173,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             pageHeightIn_ = param4() / 144.0;
             bottomMargin_ = pageHeightIn_;
             topMargin_    = 0.0;
+            vfuDefault();
             updateSwitch();
         }
         break;
@@ -2457,7 +2443,7 @@ ImageWriter::Status ImageWriter::status() const
         { kStyleHalfHeight,  "half-height"  },
     };
     for (const auto& n : kNames) {
-        if (!(style_ & n.bit)) continue;
+        if (!(effectiveStyle() & n.bit)) continue;
         if (!s.styleText.empty()) s.styleText += ' ';
         s.styleText += n.name;
     }

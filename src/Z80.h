@@ -86,7 +86,8 @@ public:
     virtual uint8_t z80MemRead (uint16_t addr) = 0;
     virtual void    z80MemWrite(uint16_t addr, uint8_t v) = 0;
     /// 16-bit port address on the bus (B in the high byte for the
-    /// register forms). The SoftCard decodes no I/O — default open bus.
+    /// register forms). The default is a port nothing answers, $FF; a
+    /// card with ports overrides it.
     virtual uint8_t z80IoRead (uint16_t /*port*/) { return 0xFF; }
     virtual void    z80IoWrite(uint16_t /*port*/, uint8_t /*v*/) {}
     /// Side-effect-free read for an observer (the OS-call trace). A bus whose

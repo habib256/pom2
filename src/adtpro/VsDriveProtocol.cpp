@@ -574,7 +574,13 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
         // must not cross it (CLAUDE.md). A real Apple II is not rewound.
         if (ok && notesMachineWrites_) noteMediaWrite();
         replies.insert(replies.end(), packet_.begin(), packet_.begin() + 4);
-        replies.push_back(static_cast<uint8_t>(dataXor + !ok));
+        // [C] ADTPro vsdrivemain.asm WRITEBLK @ 3580637b53fa: the client takes the
+        // block as written when this byte equals ITS checksum. After a line error
+        // that is packet_[517], or dataXor if the checksum itself was hit: the
+        // refusal differs from both (dataXor + 1 alone acknowledged a lost block).
+        uint8_t answer = static_cast<uint8_t>(dataXor + !ok);
+        if (!ok && answer == packet_[517]) ++answer;
+        replies.push_back(answer);
     }
 }
 

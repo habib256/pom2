@@ -199,12 +199,9 @@ void HgrSpriteEditor::floodFill(int x, int y, HgrColor c)
 {
     const int W = wpx(), H = hRows_;
     if (x < 0 || x >= W || y < 0 || y >= H) return;
-    // RAW BITS, not artifact colour — the same rule the transforms follow. The
-    // flood used colorAt() for connectivity, which calls a lit pixel with a
-    // dark horizontal neighbour "Violet"/"Green": the shape's own edge columns
-    // (column 0, whose left neighbour is off the page; column wpx()-1, whose
-    // right neighbour is the blank byte PAST the sprite) never joined the
-    // region, so a fill stopped one pixel short on each side (bug hunt #11).
+    // RAW BITS, not artifact colour — the same rule the transforms follow:
+    // colorAt() calls a pixel lit alone "Violet"/"Green", and a flood by colour
+    // would stop there (bug hunt #11).
     // The pure flood lives in HgrSpriteBlit so hgr_sprite_blit pins it.
     auto before = snapshotRegion();
     if (hgrsprite::floodFillMono(scratch.data(), W, H, x, y, c != HgrColor::Black) == 0)
@@ -258,7 +255,7 @@ void HgrSpriteEditor::transformFlipH()
     std::vector<HgrColor> g(static_cast<size_t>(W) * H);
     // Sprites are a monochrome bit shape (pencil/fill draw White, which
     // plotPage writes without parity-snapping). Transform the raw bits, NOT
-    // the artifact colour: colorAt() classifies isolated/edge pixels as a
+    // the artifact colour: colorAt() classifies isolated pixels as a
     // chromatic Violet/Green, and re-plotting that through plotPage would snap
     // the pixel back onto the colour's required column parity — shifting it
     // ±1 whenever the flip changes its parity.

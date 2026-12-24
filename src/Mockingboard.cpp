@@ -1212,11 +1212,12 @@ void MockingboardCard::resetCard(bool powerCycle)
     // [B] T. Arnold's clone schematic v1.0 (2010-05-17, wiki.reactivemicro.com
     // Mockingboard_Schematic_Arnold.pdf) ties pin 18 to the chip's own TP1
     // (pin 3), not to the RST net.
-    // The AYs above are reset on EVERY variant. [E] ReactiveMicro wiki
-    // (Mockingboard page, citing M. J. Mahon, CALL-A.P.P.L.E. 12/1983, not
-    // read): "some early slot-based Mockingboard designs" send no /RESET to
-    // the AYs, which keep sounding after a reset; the original Mockingboard
-    // C and the clones add a 1N4148 from each AY's pin 21 to the bus /RESET.
+    // The AYs above are reset on EVERY variant. [A] (by report) M. J. Mahon,
+    // comp.sys.apple2, 2023-06-15, on the original design: "if it's making a
+    // sound and you reset the Apple, it continues"; they cured it with a
+    // 1N4148 from the 6522's /RESET pin 34 to its pin 12, the 8910's reset
+    // (their article, CALL-A.P.P.L.E. 12/1983, not read). [E] ReactiveMicro
+    // wiki: the original Mockingboard C and the clones have the diodes.
     // Not modelled (no early variant here). Settled by: Mahon's article and
     // Sweet Micro's schematics per revision.
     // The SC-01A plays on through RESET: [B] its 22 pins hold no reset

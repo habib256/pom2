@@ -25,6 +25,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -55,7 +56,7 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string, uint16_t,
 
 void FujiNetNetDevice::harvest() {}
 
-bool FujiNetNetDevice::open(const std::string& devicespec)
+bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t, uint8_t)
 {
     close();
     error_       = kNetErrGeneral;
@@ -93,7 +94,6 @@ namespace {
 // this implementation — a fake N: has to report the same ones.
 constexpr uint8_t kErrSuccess      = kNetErrSuccess;
 constexpr uint8_t kErrGeneral      = kNetErrGeneral;
-constexpr uint8_t kErrFileNotFound = kNetErrFileNotFound;
 
 std::string upper(std::string s)
 {
@@ -117,7 +117,8 @@ bool parseSpec(const std::string& spec, std::string& host, uint16_t& port,
     }
     const std::string us = upper(s);
     if (us.rfind("HTTP://", 0) == 0)       s = s.substr(7);
-    else if (us.rfind("TCP://", 0) == 0)   s = s.substr(6);
+    // N:TCP:// is a raw two-way stream in the firmware ([C] lib/network-protocol/
+    // TCP.cpp @ a42569f), not HTTP: refused below with every other scheme.
     else if (us.rfind("HTTPS://", 0) == 0) return false;   // no TLS, see header
     else if (us.find("://") != std::string::npos) return false;
 
@@ -191,6 +192,10 @@ using SteadyPoint = std::chrono::steady_clock::time_point;
 constexpr unsigned kFetchSaidUnresolved = 1u << 0;
 constexpr unsigned kFetchSaidRefused    = 1u << 1;
 constexpr unsigned kFetchSaidFailed     = 1u << 2;
+constexpr unsigned kFetchSaidRedirect   = 1u << 3;
+
+/// Redirects one OPEN follows; source at fetchInto.
+constexpr int kMaxRedirects = 10;
 
 /// Destination policy, the same one W5100Device::checkDestination applies and
 /// for the same reason — see the loopback-perimeter rule in CLAUDE.md. The
@@ -226,57 +231,91 @@ int msLeft(SteadyPoint deadline)
                                 deadline - now).count());
 }
 
-}  // namespace
+/// One request and its reply, on the fetch worker.
+struct HttpReply {
+    bool    complete = false;          ///< the whole reply arrived; else `error`
+    uint8_t error    = kNetErrGeneral;
+    int     code     = 200;            ///< a headerless reply counts as 200
+    std::string          location;     ///< a redirect's target, as sent
+    std::vector<uint8_t> body;
+};
+using SayOnce = std::function<void(unsigned cause, const std::string& line)>;
 
-FujiNetNetDevice::~FujiNetNetDevice() { close(); }
-
-std::atomic<int>& FujiNetNetDevice::inFlightFetches()
+/// The guest's error byte for an HTTP status. [C] fujinet-firmware
+/// lib/network-protocol/HTTP.cpp:351-428 (fserror_to_error) and
+/// status_error_codes.h @ a42569f.
+uint8_t errorForHttpStatus(int code)
 {
-    static std::atomic<int> count{0};
-    return count;
+    if ((code >= 200 && code <= 208) || code == 226) return kNetErrSuccess;
+    switch (code) {
+    case 401: case 402: case 403: case 407: return kNetErrBadLogin;
+    case 404: case 410:                     return kNetErrFileNotFound;
+    case 405:                               return kNetErrNotImplemented;
+    case 408:                               return kNetErrTimeout;
+    case 423: case 451:                     return kNetErrAccessDenied;
+    default: break;
+    }
+    if (code >= 400 && code <= 431) return kNetErrClient;
+    if (code >= 500 && code <= 511) return kNetErrServer;
+    return kNetErrGeneral;
 }
 
-void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
-                                 std::string path, int deadlineMs,
-                                 bool allowLoopback)
+/// Read the status line and `Location` out of a reply's header block.
+void parseHeaders(const std::string& head, HttpReply& reply)
 {
-    /// Publish a verdict into the shared block. `done` is set by the caller
-    /// of fetchInto, AFTER this has run, so a harvest can never see half a
-    /// result.
-    const auto finishFetch = [&out](bool ok, uint8_t error,
-                                    std::vector<uint8_t> body = {}) {
-        std::lock_guard<std::mutex> lk(out.mtx);
-        out.ok    = ok;
-        out.error = error;
-        out.body  = std::move(body);
-    };
+    if (head.rfind("HTTP/", 0) != 0) return;
+    const std::size_t sp = head.find(' ');
+    if (sp != std::string::npos) {
+        const long code = std::strtol(head.c_str() + sp + 1, nullptr, 10);
+        reply.code = (code >= 100 && code <= 999) ? static_cast<int>(code) : 0;
+    }
+    for (std::size_t p = head.find("\r\n"); p != std::string::npos; ) {
+        const std::size_t start = p + 2;
+        p = head.find("\r\n", start);
+        const std::string line = head.substr(start, p == std::string::npos ? p : p - start);
+        if (upper(line.substr(0, 9)) != "LOCATION:") continue;
+        const std::size_t v = line.find_first_not_of(" \t", 9);
+        if (v != std::string::npos)
+            reply.location = line.substr(v, line.find_last_not_of(" \t") - v + 1);
+        return;
+    }
+}
 
-    /// A failure line, said once per device and cause: the guest's retry
-    /// loop would otherwise write one per OPEN. `out.quiet` is read-only
-    /// here; what this fetch said goes back through `out.said`.
-    unsigned said = 0;
-    const auto sayOnce = [&out, &said](unsigned cause, const std::string& line) {
-        if ((out.quiet | said) & cause) return;
-        said |= cause;
-        log().warn("FujiNet", line + " (said once)");
-        std::lock_guard<std::mutex> lk(out.mtx);
-        out.said |= cause;
-    };
+/// Where a redirect leads. False when it is nothing this device may fetch:
+/// another scheme than plain HTTP (https included: no TLS here), no target.
+/// [B] RFC 9110 § 10.2.2: Location may be relative to the request's URL.
+bool nextHop(std::string target, std::string& host, uint16_t& port, std::string& path)
+{
+    target.resize(std::min(target.find('#'), target.size()));   // the fragment stays home
+    if (target.empty()) return false;
+    if (target.rfind("//", 0) == 0) target = "http:" + target;
+    if (upper(target.substr(0, 7)) == "HTTP://")
+        return parseSpec("N:" + target, host, port, path);
+    if (target.find(':') < target.find_first_of("/?")) return false;   // a scheme
+    if (target[0] != '/') {
+        const std::string dir = path.substr(0, path.find('?'));
+        target = dir.substr(0, dir.rfind('/') + 1) + target;
+    }
+    for (const unsigned char c : target) if (c <= 0x20 || c == 0x7F) return false;
+    path = target;
+    return true;
+}
 
-    const SteadyPoint deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(deadlineMs);
-
+HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& path,
+                    SteadyPoint deadline, bool allowLoopback,
+                    const std::atomic<bool>& cancel, const SayOnce& sayOnce)
+{
+    HttpReply reply;
     addrinfo* res = nullptr;
     if (!resolveBounded(host, std::to_string(port), msLeft(deadline), &res)) {
-        // The guest reads FILE NOT FOUND as "no such host".
-        finishFetch(false, kErrFileNotFound);
+        reply.error = kNetErrNotConnected;
         sayOnce(kFetchSaidUnresolved, "built-in N: cannot resolve \"" + host + "\"");
-        return;
+        return reply;
     }
 
     socket_t fd = kInvalidSocket;
     for (addrinfo* a = res; a; a = a->ai_next) {
-        if (out.cancel.load()) break;
+        if (cancel.load()) break;
         if (!destinationAllowed(a, allowLoopback)) {
             sayOnce(kFetchSaidRefused, "built-in N: refusing \"" + host +
                                        "\" — it resolves onto the host's own "
@@ -284,10 +323,14 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
             continue;
         }
         const int budget = std::min(kConnectTimeoutMs, msLeft(deadline));
-        if (connectBounded(a, budget, fd, &out.cancel)) break;
+        if (connectBounded(a, budget, fd, &cancel)) break;
     }
     ::freeaddrinfo(res);
-    if (!isValidSocket(fd)) { finishFetch(false, kErrGeneral); return; }
+    if (!isValidSocket(fd)) {
+        // The whole budget spent dialling stays the general error of a timeout.
+        if (msLeft(deadline) > 0) reply.error = kNetErrNotConnected;
+        return reply;
+    }
 
     // HTTP/1.0 on purpose: it ends the body at EOF, so there is no chunked
     // transfer-encoding to unpick. `Connection: close` says the same thing to
@@ -301,26 +344,23 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     std::size_t sent = 0;
     while (sent < req.size()) {
         const int left = msLeft(deadline);
-        if (left <= 0 || out.cancel.load()) {
+        if (left <= 0 || cancel.load()) {
             closeHostSocketValue(fd);
-            finishFetch(false, kErrGeneral);
-            return;
+            return reply;
         }
         const WaitResult ww = waitSocket(fd, SocketWait::Write,
                                          std::min(left, kWaitSliceMs));
         if (ww == WaitResult::Timeout) continue;      // deadline re-checked
         if (ww != WaitResult::Ready) {
             closeHostSocketValue(fd);
-            finishFetch(false, kErrGeneral);
-            return;
+            return reply;
         }
         const iolen_t w = sendNoSignal(fd, req.data() + sent, req.size() - sent);
         if (w > 0) { sent += static_cast<std::size_t>(w); continue; }
         const int e = lastSocketError();
         if (!errWouldBlock(e) && !errInterrupted(e)) {
             closeHostSocketValue(fd);
-            finishFetch(false, kErrGeneral);
-            return;
+            return reply;
         }
     }
 
@@ -330,7 +370,7 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     for (;;) {
         const int left = msLeft(deadline);
         if (left <= 0) { truncated = true; break; }
-        if (out.cancel.load()) { truncated = true; break; }
+        if (cancel.load()) { truncated = true; break; }
         const WaitResult wr = waitSocket(fd, SocketWait::Read,
                                          std::min(left, kWaitSliceMs));
         if (wr == WaitResult::Timeout) continue;      // deadline re-checked
@@ -353,23 +393,94 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     // cannot tell from a whole one is the one failure nobody can diagnose from
     // the Apple II side, so say so instead.
     if (truncated) {
-        finishFetch(false, kErrGeneral);
         log().warn("FujiNet", "built-in N: incomplete response from " + host + path +
                               " — " + std::to_string(raw.size()) +
                               " bytes before the deadline or the size cap; refusing to"
                               " hand the guest a half page");
-        return;
+        return reply;
     }
 
     // Hand the guest the BODY only. Guest-side browsers parse HTML, not
     // response headers, and the FujiNet's own N: does the same split.
     static const uint8_t kCrLfCrLf[4] = { '\r', '\n', '\r', '\n' };
-    auto it = std::search(raw.begin(), raw.end(), kCrLfCrLf, kCrLfCrLf + 4);
-    std::vector<uint8_t> body;
-    if (it != raw.end()) body.assign(it + 4, raw.end());
-    else                 body = std::move(raw);   // headerless: pass it through
+    const auto it = std::search(raw.begin(), raw.end(), kCrLfCrLf, kCrLfCrLf + 4);
+    if (it != raw.end()) {
+        parseHeaders(std::string(raw.begin(), it), reply);
+        reply.body.assign(it + 4, raw.end());
+    } else {
+        reply.body = std::move(raw);   // headerless: pass it through
+    }
+    reply.complete = true;
+    return reply;
+}
 
-    finishFetch(true, kErrSuccess, std::move(body));
+}  // namespace
+
+FujiNetNetDevice::~FujiNetNetDevice() { close(); }
+
+std::atomic<int>& FujiNetNetDevice::inFlightFetches()
+{
+    static std::atomic<int> count{0};
+    return count;
+}
+
+void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
+                                 std::string path, int deadlineMs,
+                                 bool allowLoopback, bool firstHopLoopback)
+{
+    /// Publish a verdict into the shared block. `done` is set by the caller
+    /// of fetchInto, AFTER this has run, so a harvest can never see half a
+    /// result.
+    const auto finishFetch = [&out](bool ok, uint8_t error,
+                                    std::vector<uint8_t> body = {}) {
+        std::lock_guard<std::mutex> lk(out.mtx);
+        out.ok    = ok;
+        out.error = error;
+        out.body  = std::move(body);
+    };
+
+    /// A failure line, said once per device and cause: the guest's retry
+    /// loop would otherwise write one per OPEN. `out.quiet` is read-only
+    /// here; what this fetch said goes back through `out.said`.
+    unsigned said = 0;
+    const SayOnce sayOnce = [&out, &said](unsigned cause, const std::string& line) {
+        if ((out.quiet | said) & cause) return;
+        said |= cause;
+        log().warn("FujiNet", line + " (said once)");
+        std::lock_guard<std::mutex> lk(out.mtx);
+        out.said |= cause;
+    };
+
+    // One deadline for the whole chain of redirects, not one each.
+    const SteadyPoint deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(deadlineMs);
+
+    for (int redirects = 0;; ++redirects) {
+        // Every hop comes through here, so every hop is resolved again and
+        // meets destinationAllowed: a server cannot send the guest where the
+        // guest could not have gone itself.
+        const bool loopback = allowLoopback || (firstHopLoopback && redirects == 0);
+        HttpReply r = fetchOnce(host, port, path, deadline, loopback, out.cancel, sayOnce);
+        if (!r.complete) { finishFetch(false, r.error); return; }
+
+        // [C] fujinet-firmware lib/http/mgHttpClient.cpp:733-743, 817-843
+        // @ a42569f: 301 and 302 are followed, 10 at most (:245), the
+        // redirect's own body thrown away; the others are not followed.
+        if (r.code == 301 || r.code == 302) {
+            if (redirects >= kMaxRedirects ||
+                !nextHop(r.location, host, port, path)) {
+                finishFetch(false, kNetErrGeneral);
+                sayOnce(kFetchSaidRedirect, "built-in N: cannot follow a redirect from " +
+                                            host + " (too many, or not plain HTTP)");
+                return;
+            }
+            continue;
+        }
+        // An HTTP error is an ERROR BYTE with the server's page still
+        // readable, not a failed fetch.
+        finishFetch(true, errorForHttpStatus(r.code), std::move(r.body));
+        return;
+    }
 }
 
 void FujiNetNetDevice::harvest()
@@ -396,6 +507,12 @@ void FujiNetNetDevice::harvest()
     // must not leave partial bytes reachable.
     if (ok) body_ = std::move(body);
     else    body_.clear();
+    // The OPEN's end-of-line translation, for an Apple II (EOL = $0D).
+    // [C] fujinet-firmware lib/network-protocol/Protocol.cpp:201-239
+    // @ a42569f: 1 = CR (nothing to change here), 2 = LF to CR, 3 = CR LF,
+    // where every LF is dropped.
+    if (translation_ == 2) std::replace(body_.begin(), body_.end(), uint8_t{'\n'}, uint8_t{'\r'});
+    if (translation_ == 3) body_.erase(std::remove(body_.begin(), body_.end(), uint8_t{'\n'}), body_.end());
 
     description_ = spec_ + (ok ? " — " + std::to_string(body_.size()) + " B"
                                : " — failed");
@@ -411,20 +528,34 @@ void FujiNetNetDevice::harvest()
     }
 }
 
-bool FujiNetNetDevice::open(const std::string& devicespec)
+bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
+                            uint8_t translation)
 {
     close();
+    translation &= 0x7F;
+
+    // Only a GET is served. [C] fujinet-firmware lib/network-protocol/HTTP.cpp
+    // :127-147 @ a42569f: 4 and 12 are GET, 8 PUT, 5 and 9 DELETE, 13 and 14
+    // POST / PUT, anything else "not implemented"; 6 and 7 list a directory.
+    // Answering a DELETE with a fetch would tell the guest it was done.
+    // Translation 4 (PETSCII) is refused the same way.
+    if ((mode != 4 && mode != 12) || translation > 3) {
+        error_       = kNetErrNotImplemented;
+        description_ = devicespec + " — open mode " + std::to_string(mode) +
+                       (translation > 3 ? ", text translation" : "") + " not served";
+        return false;
+    }
 
     std::string host, path;
     uint16_t port = 80;
     if (!parseSpec(devicespec, host, port, path)) {
         error_ = kErrGeneral;
-        description_ = devicespec + " — unsupported (HTTP over TCP only)";
+        description_ = devicespec + " — unsupported (plain http:// only)";
         // Once per device: the guest's OPEN retry loop runs on the CPU thread
         // under stateMutex, and the panel's description_ keeps the latest.
         if (!specWarned_)
             log().warn("FujiNet", "built-in N: cannot open \"" + devicespec +
-                                  "\" — only HTTP over plain TCP is served here "
+                                  "\" — only plain http:// is served here "
                                   "(said once)");
         specWarned_ = true;
         return false;
@@ -449,17 +580,20 @@ bool FujiNetNetDevice::open(const std::string& devicespec)
         return false;
     }
     spec_        = devicespec;
+    translation_ = translation;
     error_       = kErrSuccess;   // nothing has gone wrong yet
     description_ = devicespec + " — fetching";
     auto f = std::make_shared<Fetch>();
     f->quiet = fetchWarned_;   // before the worker exists: no lock needed
     const int budget = deadlineMs_;
     const bool allowLoopback = allowLoopback_;
+    const bool firstHopLoopback = firstHopLoopbackForTest_;
     inFlightFetches().fetch_add(1);
     try {
-        std::thread([f, host, port, path, budget, allowLoopback] {
+        std::thread([f, host, port, path, budget, allowLoopback, firstHopLoopback] {
             pom2::runGuarded("FujiNetN", [&] {
-                fetchInto(*f, host, port, path, budget, allowLoopback);
+                fetchInto(*f, host, port, path, budget, allowLoopback,
+                          firstHopLoopback);
             });
             // Outside runGuarded on purpose: an exception that escaped the
             // fetch must still end it, or a guest polls STATUS for ever.

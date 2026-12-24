@@ -82,6 +82,11 @@ uint64_t SlotPeripheral::busVideoAccessCycle() const
     return bus_ ? bus_->videoAccessCycle() : 0;
 }
 
+const std::atomic<uint32_t>* SlotPeripheral::busKeyStrobes() const
+{
+    return bus_ ? bus_->keyStrobeRef() : nullptr;
+}
+
 const uint8_t* SlotPeripheral::busAuxRam() const
 {
     return bus_ ? bus_->auxRamRef() : nullptr;

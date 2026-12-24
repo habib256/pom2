@@ -12,6 +12,101 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Twenty more passes against the documents
+
+Two more rounds of ten, the third one also trying to refute the second.
+Report: [docs/audits/bug-hunt-2026-12-24-rounds-2-3.md](docs/audits/bug-hunt-2026-12-24-rounds-2-3.md).
+
+Disks and files:
+
+- **A //c Plus can format a 3.5" disk.** FORMAT ended in an I/O error after
+  wiping the first blocks: a write longer than a turn merged both turns, and
+  the track kept its old length (`iicplus_format35`, `unidisk_control`).
+- **CP/M**: POM2 writes only the 48 directory entries CP/M reads, not 64. A
+  file past them was invisible to CP/M, which could write over it; such files
+  are now pointed out in `ls` and the Disk Commander (`cpm_disk_fs`).
+- **Recover deleted**: ProDOS 1.3 and later exchange the halves of an index
+  block when they delete. Both layouts are read, and a file that fits both is
+  offered as doubtful (`disk_file_import`).
+- **Host folder**: a file whose end the guest moved past 128K is read, with
+  zeros for the missing part; it made every save of the folder report a failure
+  (`prodos_host_sync`). Names written by `nulib2 -ee` (`PIC#062000.bin`) keep
+  their type and address (`host_file_tag`).
+- **DOS 3.3**: garbage after the catalog's end no longer blocks adding a file
+  (`dos33_disk_fs`). **BinSCII**: a part posted again replaces a damaged first
+  copy. **Binary II**: sparse files are labelled (`disk_archive`).
+- **ADTPro VSDrive**: a block damaged on the serial line is no longer
+  acknowledged as written.
+- **Disk II**: a drive follows the stepper phases already set when it is
+  switched on or selected. A writable disk read as protected when phase 1 had
+  been released while the drive was off (`diskii_drives_off`).
+- **UniDisk 3.5 and Liron**: parameter counts, INIT, STATUS `$05` and CONTROL
+  `$00` answer as the ROMs do; 524-byte READ and WRITE work, their 12 tag bytes
+  not stored (`smartport_liron_parity`, `unidisk_control`). **CFFA**: a transfer
+  that crosses the end moves the sectors that exist (`ata_block_device`).
+
+Picture:
+
+- **Le Chat Mauve Eve**: HR1, HR2 and HR3 each change the picture on their own,
+  read off the card's decoder. HRDASH (`& GR 4`) draws dotted colour; HR3
+  without HR2 in double hi-res is black. The pin roles are inferred
+  (`chatmauve_dot_rules`).
+- **Flashing text on a //e** switches between the character ROM's two glyph
+  sets instead of inverting the dots (`videx_lowercase_char_rom`).
+- **HGR Paint**: copied white keeps its shape at an odd offset, and the
+  eyedropper reads a two-dot white as white (`hgr_paint_editor`).
+
+Sound and speech:
+
+- **Echo+**: the music chips are selected as on the board, so programs that
+  drive all of port B are heard; the speech port keeps a byte sent to a full
+  buffer; crossfeed and low-pass follow the schematic (`echoplus_tms5220`). The
+  "Cricket / Echo (SSI263)" entry is now "SSI263 speech card": the Cricket was a
+  serial box.
+- **Phasor**: speech comes from one side; a second speech chip plays on the
+  other. On a mono output it is half as loud as before (`phasor_card_smoke`).
+- **S.A.M.**: reading `$C0nX` loads the DAC too (`sam_card`).
+
+Printers and clocks:
+
+- **Epson**: `ESC @` no longer ejects the sheet; `ESC !` and the priority of the
+  pitches follow the FX-80 manual; the MX-80 profiles take the commands of their
+  own manuals, and "Epson MX-80" now reads "Epson MX-80 Type II". **Diablo**: a
+  reset keeps the paper (`imagewriter_escape`).
+- **ImageWriter, 8510A, NEC**: form set-ups and vertical tabs work instead of
+  printing as text; CAN keeps the settings; backspace, `ESC 2` and `ESC a`-`d`
+  follow the manuals.
+- **ThunderClock**: only a read of `$C0n8`-`$C0nF` clears an interrupt request;
+  polling lost it (`clock_card_smoke`).
+
+Cards, serial and network:
+
+- **SoftCard**: the Z80's IN and OUT reach the Apple bus. **Appli-Card** and
+  **Premium SoftCard**: Ctrl-Reset leaves the Z80 alone, a power cycle clears it;
+  F12, POM2's own key, stops the Premium's too
+  (`softcard_toggle`, `applicard_card`, `premium_softcard`).
+- **Z8530**: an underrun without CRC delivers no frame, Enter Hunt interrupts,
+  Zero Count shows in RR0 (`scc8530_smoke`). **Super Serial Card**:
+  `$C0nC`-`$C0nF` read `$FF`. **Passport MIDI**: a bounded input queue.
+- **Game port**: a controller's third button can be fitted (Machine menu). The
+  144 addresses `$C000`-`$C08F` are checked against photographs of a real
+  enhanced //e (`input_io_smoke`).
+- **//c**: `PR#2` with nothing plugged returns instead of waiting for ever; a key
+  press interrupts through the second port, so the firmware's type-ahead works;
+  the ports hang up on RTS, as wired (`iic_printer_port`, `ssc_acia_smoke`).
+- **FujiNet**, the built-in N: device: an HTTP error reaches the program,
+  301 and 302 are followed with every hop behind the loopback fence, and what
+  POM2 does not do (TCP, DELETE, rename, mkdir, JSON...) is refused instead of
+  answered OK. An external FujiNet gets 6 s for a network call; a silent one
+  stops the machine for 6.5 s, once, then is dropped (`fujinet_net_device`,
+  `fujinet_card`).
+- **Uthernet II**: DISCON on a closed socket does nothing. **Built-in NAT**: an
+  IPv6 packet with hop limit 0 for the gateway is answered (`builtin_nat`).
+
+Not changed, waiting for the owner: the length of the TransWarp's slow window
+after a slot access, FORMAT writing zeros on POM2's own SmartPort bus drive, and
+a `X.SYSTEM` file without a tag in a host folder.
+
 ## 2026-12-24 — Ten passes against the documents
 
 Ten slices of the emulator read against data sheets, schematics, photographs

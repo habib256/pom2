@@ -132,7 +132,8 @@ public:
 
     /// Is THIS device the one the host last addressed? Register 6 bit 4 (DRV
     /// / IDE_DEVICE_HEAD_DRV) picks master (0) or slave (1) on the shared
-    /// cable, and POM2 fits exactly one device — the master. MAME
+    /// cable, and POM2 fits exactly one device — the master ([B] ATA-2 rev 4c
+    /// § 8.7 says what then answers for the slave: see cs0_r). MAME
     /// `ata_hle_device_base::device_selected()` ([D] machine/atahle.h:79 @
     /// mame0289) compares that bit against the device's own cable position
     /// and `command_r` reads status 0 when they differ; POM2 read the bit nowhere, so the CFFA firmware's
@@ -197,6 +198,8 @@ private:
     /// the device/head nibble, or CHS through the latched geometry) and the
     /// sector count counts down, so a driver that reads them back after a multi-sector transfer sees the last sector and 0.
     void nextSector();
+    /// ID NOT FOUND at the sector the taskfile names; the transfer ends there.
+    void failPastEnd();
 
     Block512Backing backing_;
 

@@ -907,10 +907,11 @@ void FujiNetCard::answerDeviceCount(uint16_t payloadAddr)
 
 namespace {
 /// General-status byte for the built-in N:. Bits, per the IIgs Firmware
-/// Reference ch. 7: b6 write allowed, b5 read allowed, b4 online. b7 (block
-/// device) and b3 (format allowed) stay CLEAR — this is a character device
-/// and there is nothing to format.
-constexpr uint8_t kGeneralStatusChar = 0x70;
+/// Reference ch. 7: b5 read allowed, b4 online. b7 (block device), b6 (write
+/// allowed) and b3 (format allowed) stay CLEAR — this is a character device
+/// that is only read here. [C] fujinet-firmware lib/device/iwm/network.cpp
+/// :59-84 @ a42569f answers the same byte.
+constexpr uint8_t kGeneralStatusChar = 0x30;
 }  // namespace
 
 uint8_t FujiNetCard::builtInNetUnit() const
@@ -936,6 +937,31 @@ uint8_t FujiNetCard::builtInNetUnit() const
     const_cast<FujiNetCard*>(this)->netUnit_ =
         static_cast<uint8_t>(std::min<std::size_t>(next, 254));
     return netUnit_;
+}
+
+/// Whether a CONTROL code other than OPEN and CLOSE may be answered OK. [C]
+/// fujinet-firmware lib/device/iwm/network.cpp @ a42569f, iwm_ctrl :769-877:
+/// a command it carries out and that fails answers $27 (SP_ERR_IOERROR; :281,
+/// :298, :315, :874-875), so the ones POM2 does not carry out answer that. A
+/// code it does NOT know is logged and answered OK (:845-846), as here.
+static bool netControlIsServed(uint8_t code, const std::vector<uint8_t>& list,
+                               uint8_t openMode)
+{
+    const auto arg = [&list](std::size_t i) { return i < list.size() ? list[i] : uint8_t{0}; };
+    switch (code) {
+    case 0x20: case 0x21: case 0x2A:   // rename, delete, mkdir (:266-318)
+    case 0x2C:                         // set prefix (:196-242)
+    case 0xFD: case 0xFE:              // login, password (:247-264)
+    case kNetWrite:
+    case 'P': case 'Q':                // JSON parse and query (:860-866)
+        return false;
+    case 0xFC:                         // channel mode (:320-337): 1 = JSON; 0 is
+        return arg(0) != 1;            // the only mode here, others do nothing there
+    case 'M':                          // HTTP channel mode (HTTP.cpp:59-100): only
+        return openMode <= 8 || arg(1) == 0;   // for open modes above 8, 0 = body
+    default:
+        return true;
+    }
 }
 
 bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
@@ -972,6 +998,19 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
         if (d.unit == unit && d.name != "NETWORK" && d.type != kSpTypeNetwork)
             return false;
 
+    // The N1:-N8: number. [C] fujinet-lib bus/apple2/sp_read_nw.s and
+    // sp_status_control_dispatch.s @ a0eeb24b, fujinet-firmware
+    // lib/device/iwm/network.cpp:532-536, 685-690, 777-781 @ a42569f: a
+    // parameter count of 4 (STATUS, CONTROL) or 5 (READ) says it follows the
+    // code or the byte count; the older counts mean N1:. ONE connection is
+    // served here, so N2: and up get an error: opening them on it closed N1:
+    // and gave both the same bytes.
+    const std::size_t numberAt = command == kSpRead ? 2 : 1;
+    const bool numbered = (command == kSpRead || command == kSpControl || command == kSpStatus) &&
+        params >= 4 && readGuest(static_cast<uint16_t>(params - 4)) == numberAt + 3;
+    const bool otherConnection = numbered && paramsSafe(numberAt + 1) &&
+        readGuest(static_cast<uint16_t>(params + numberAt)) > 1;
+
     switch (command) {
     case kSpControl: {
         if (!paramsSafe(1) || !rangeIsSafe(payload, 2)) { finish(kSpIoError); return true; }
@@ -984,6 +1023,8 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
             finish(kSpIoError);
             return true;
         }
+        // Nothing to close on a connection that could not be opened.
+        if (otherConnection) { finish(code == kNetClose ? kSpOk : kSpIoError); return true; }
         switch (code) {
         case kNetOpen: {
             if (std::getenv("POM2_TRACE_FUJINET")) {
@@ -1006,19 +1047,20 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
                              list.size() - specOff);
             const std::size_t nul = spec.find('\0');
             if (nul != std::string::npos) spec.resize(nul);
-            finish(net_->open(spec) ? kSpOk : kSpIoError);
+            const uint8_t mode        = specOff ? list[0] : uint8_t{4};
+            const uint8_t translation = specOff ? list[1] : uint8_t{0};
+            const bool opened = net_->open(spec, mode, translation);
+            netOpenMode_ = opened ? mode : 0;
+            finish(opened ? kSpOk : kSpIoError);
             return true;
         }
         case kNetClose:
             net_->close();
+            netOpenMode_ = 0;
             finish(kSpOk);
             return true;
         default:
-            // Everything else the guest asks of N: — channel mode, EOL
-            // translation, parse/query — is accepted and ignored. Saying "no"
-            // makes guest code give up on the device entirely; saying "fine"
-            // costs a plain HTTP fetch nothing.
-            finish(kSpOk);
+            finish(netControlIsServed(code, list, netOpenMode_) ? kSpOk : kSpIoError);
             return true;
         }
     }
@@ -1044,7 +1086,7 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
             std::memset(dib + 5, ' ', 16);
             std::memcpy(dib + 5, kName, sizeof(kName) - 1);
             dib[21] = kSpTypeNetwork;
-            dib[23] = 0x01;
+            dib[24] = 0x01;   // version $00 $01: [C] network.cpp:75-84 @ a42569f
             if (!writeGuestBlock(payload, dib, sizeof dib)) { finish(kSpIoError); return true; }
             finish(kSpOk, static_cast<uint8_t>(sizeof dib), 0x00);
             return true;
@@ -1062,13 +1104,14 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
         }
         uint8_t st[4];
         net_->status(st);
+        if (otherConnection) { st[0] = st[1] = st[2] = 0; st[3] = kNetErrNotImplemented; }
         if (!writeGuestBlock(payload, st, sizeof st)) { finish(kSpIoError); return true; }
         finish(kSpOk, static_cast<uint8_t>(sizeof st), 0x00);
         return true;
     }
 
     case kSpRead: {
-        if (!paramsSafe(5)) { finish(kSpIoError); return true; }
+        if (!paramsSafe(5) || otherConnection) { finish(kSpIoError); return true; }
         const uint16_t count = readGuest16(params);
         // Check the DESTINATION before touching the cursor. net_->read()
         // CONSUMES, and a write refused afterwards left those bytes gone for

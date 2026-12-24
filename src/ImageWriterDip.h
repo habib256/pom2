@@ -5,7 +5,7 @@
 // the factory settings and what each switch decides at power-on. Applied by
 // `ImageWriter::applyDipDefaults` (ImageWriter_Panel.cpp).
 //
-// [B] ImageWriter II Technical Reference (Apple, 1985) ch. 2, Table 2-1 pp.
+// [B] ImageWriter II Technical Reference (Apple, 1986) ch. 2, Table 2-1 pp.
 // 22-23 and Table A-3 pp. 136-137 (OCR, cross-read against each other and
 // against the Owner's Manual Table C-2):
 //   SW1-1..1-3  language: American (all open), Italian, Danish, British,

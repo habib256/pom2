@@ -570,7 +570,26 @@ bool isRemoteFujiCall(uint8_t command, uint8_t code)
         || code == 0xD8 || code == 0xD7;  // copy file, mount all
 }
 constexpr int kRemoteFujiTimeoutMs = 5000;
+// One call to the peer's own N: device. [C] fujinet-firmware v1.5.2 a42569f:
+// lib/device/iwm/network.cpp opens inside CONTROL 'O', and TCP.cpp:335 lets the
+// connect run 5000 ms, so its refusal comes just after five seconds; HTTP.cpp
+// runs its transaction inside STATUS, READ or CLOSE. A 20 s HTTP stall
+// (mgHttpClient.h:14) is NOT waited out: the machine is stopped meanwhile.
+constexpr int kNetworkTimeoutMs = 6000;
 }  // namespace
+
+bool SpOverSlipLink::isNetworkCall(uint8_t command, uint8_t unit, uint8_t code) const
+{
+    // General status and the DIB are answered from memory, as are INIT and OPEN.
+    if (command == kSpStatus ? (code == 0x00 || code == 0x03)
+                             : command != kSpControl && command != kSpRead &&
+                               command != kSpWrite && command != kSpClose)
+        return false;
+    std::lock_guard<std::mutex> lk(stateMtx_);
+    for (const SpDevice& d : devices_)
+        if (d.unit == unit) return d.type == kSpTypeNetwork || d.name == "NETWORK";
+    return false;
+}
 
 SpOverSlipLink::Response
 SpOverSlipLink::transact(uint8_t command, uint8_t paramCount, uint8_t unit,
@@ -651,6 +670,11 @@ SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit
     const bool networkCall = isRemoteFujiCall(command, fields[0]) || mountedBlockIo;
     int budgetMs = networkCall
         ? std::max(configuredMs, kRemoteFujiTimeoutMs) : configuredMs;
+    // Once per silence: after an unanswered call the next ones get the local
+    // budget until the peer speaks, so a dead peer costs the guest 6 s plus two
+    // local budgets (6.5 s by default) before the link drops it, not 18 s.
+    if (consecutiveTimeouts_ == 0 && isNetworkCall(command, unit, fields[0]))
+        budgetMs = std::max(budgetMs, kNetworkTimeoutMs);
     if (maxBudgetMs > 0) budgetMs = std::min(budgetMs, maxBudgetMs);
     t->setWriteDeadlineMs(budgetMs);
 

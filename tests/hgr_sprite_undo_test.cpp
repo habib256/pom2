@@ -433,6 +433,13 @@ struct HgrSpriteEditorTestAccess {
         assert(e.frames_.size() == 3 && e.wBytes_ == 2 && e.hRows_ == 1);
         assert(e.page2_ && e.palGroup1_ && e.scratch[1] == 1 && e.takeFocusRequest());
         assert(!e.takeFocusRequest());
+        // White has no hue: the frame's palette is bit 7 of the bytes copied.
+        for (int bit7 : {0, 1}) {
+            c.px[6] = c.px[7] = HgrColor::White;
+            c.pal.assign(8, static_cast<int8_t>(bit7));
+            e.editSelection(c, true);
+            assert(e.palGroup1_ == (bit7 != 0));
+        }
     }
 
     static void testEmptyLoad()

@@ -227,7 +227,10 @@ public:
     /// 1.99 × Φ0 on NTSC, so at Q3 a POST Apple shipped would fail on every
     /// US card (POM2's did, halting at `$C174`); with more than 4 the
     /// transmit loop above (61 + 2w cycles a byte) underruns at 2.04 MHz.
-    /// 1 is the smallest value that passes. Settled by: a logic analyser on
+    /// 1 is the smallest value that passes, and gives the firmware's back-off
+    /// slot (`$DF36-$DF43`, 188 + 14w cycles) 98.8 us, 91.9 without and 105.6
+    /// with 2, for the 100 us of [B] Inside AppleTalk 2nd ed. p. B-3 (page
+    /// image): an indication, not a proof. Settled by: a logic analyser on
     /// U10 pins 2 (RDY) and 37 (Φ0IN) and the Z85C30's /RD and /WR (U1 pins
     /// 36 and 35) during the POST on a real card.
     static constexpr int kSccAccessWaitCycles = 1;

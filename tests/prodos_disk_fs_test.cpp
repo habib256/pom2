@@ -887,6 +887,27 @@ void testHostile()
             CHECK(!d.verify(err));
         }
     }
+    {   // SET_EOF past 128K leaves a sapling: zeros after its 256 entries.
+        ProDOSDisk d;
+        if (openOk(d, fresh(280))) {
+            auto want = pattern(3000, 1);
+            CHECK(d.writeFile("S", 0x06, 0, want, err));
+            auto img = d.image();
+            const long off = rawEntry(img, 2, "S");
+            CHECK((img[off] >> 4) == 2);
+            wr16(img, off + 0x15, 200000 & 0xFFFF);
+            img[off + 0x17] = 200000 >> 16;
+            want.resize(200000, 0);
+            ProDOSDisk h;
+            if (openOk(h, img)) {
+                CHECK_MSG(h.verify(err), err);
+                CHECK_MSG(h.readFile("S", data, nullptr, err), err);
+                CHECK(data == want);
+                compareWithDecoder(h, "sapling past 128K");
+                CHECK_MSG(h.removeFile("S", err), err);
+            }
+        }
+    }
     {   // A sapling whose index points past the end of the volume.
         ProDOSDisk d;
         if (openOk(d, fresh(280))) {

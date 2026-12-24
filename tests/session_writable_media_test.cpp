@@ -500,8 +500,85 @@ void sonyPartialWrite() {
     Blob after; next.appendSessionWriteState(after); assert(after == b);
     std::filesystem::remove(path);
 }
+// One write longer than a turn, cut in two by the IWM's full buffer, with the
+// session saved between: the track takes the controller's cell count and the
+// bits of both halves, one cell a bit, restored or not.
+void sonyWholeTurnWrite(int first) {
+    const auto path = makeDisk("pom2-session-sony-turn.po", pom2::Disk35Image::kBytesPerImage);
+    pom2::Disk35Image image, restored;
+    image.setWriteBackEnabled(true); assert(image.loadFile(path));
+    pom2::Sony35Drive drive, next;
+    drive.setImage(&image); drive.notifyMediaChange();
+    drive.seekPhaseW(2); drive.seekPhaseW(10); drive.seekPhaseW(2); // MotorOn
+    drive.writeStart();
+    constexpr int bits = 81427;
+    const auto lay = [&](pom2::Sony35Drive& d, int from, int to) {
+        std::vector<int64_t> flux;                      // half a bit in, as the IWM's
+        for (int b = from; b < to; ++b) if (b % 3 == 0) flux.push_back(int64_t(b) * 14 + 7);
+        d.writeFlux(int64_t(from) * 14, int64_t(to) * 14, flux.data(), int(flux.size()), 0, 14);
+    };
+    lay(drive, 0, first);
+    Blob media, mechanism, writeState; std::string error;
+    assert(image.appendSessionMedia(media, error));
+    drive.appendSnapshotState(mechanism); drive.appendSessionWriteState(writeState);
+    assert(writeState[3] == 2);
+    assert(restored.loadSessionMedia(media.data(), media.size(), error, true));
+    next.setImage(&restored);
+    assert(next.loadSnapshotState(mechanism.data(), mechanism.size()));
+    for (const size_t cut : {size_t(1), size_t(16)}) {
+        const Blob brief(writeState.begin(), writeState.end() - std::ptrdiff_t(cut));
+        assert(!next.loadSessionWriteState(brief.data(), brief.size(), false));
+    }
+    assert(next.loadSessionWriteState(writeState.data(), writeState.size()));
+    lay(drive, first, bits); lay(next, first, bits);
+    const auto cells = drive.debugCellStream();
+    const int turn = int((drive.ticksPerRev() + 7) / 14);
+    assert(int(cells.size()) == turn && turn > 77000 && turn < 78500);
+    for (int b = bits - turn; b < bits; ++b) assert(cells[size_t(b % turn)] == (b % 3 == 0));
+    assert(next.debugCellStream() == cells);
+    Blob after; drive.appendSessionWriteState(after);
+    assert(after[3] == 1);          // whole: the record 1.3.3 reads
+    std::filesystem::remove(path);
+}
+// A stamp earlier than the window it is in: no real IWM makes one, a damaged
+// session can. It lands nowhere (it wrote before the cells), and the loader
+// drops it; the ones a machine writes, the window's first tick included, stay.
+void fluxBeforeItsWindow() {
+    const auto path = makeDisk("pom2-session-early-flux.po", pom2::Disk35Image::kBytesPerImage);
+    pom2::Disk35Image image, same;
+    image.setWriteBackEnabled(true); assert(image.loadFile(path));
+    same.setWriteBackEnabled(true);  assert(same.loadFile(path));
+    pom2::Sony35Drive drive, clean;
+    drive.setImage(&image); clean.setImage(&same);
+    for (auto* d : {&drive, &clean}) {
+        d->notifyMediaChange();
+        d->seekPhaseW(2); d->seekPhaseW(10); d->seekPhaseW(2);   // MotorOn
+        d->writeStart();
+    }
+    const int64_t start = 1000 * 14, flux[] = {0, start - 700, start - 7, start + 7, start + 35};
+    drive.writeFlux(start, start + 140, flux, 5, 0, 14);
+    clean.writeFlux(start, start + 140, flux + 3, 2, 0, 14);
+    assert(drive.debugCellStream() == clean.debugCellStream());
+
+    pom2::IWMDevice iwm;
+    Blob blob; iwm.appendSnapshotState(blob);
+    const auto put = [](Blob& b, size_t at, uint64_t v, int n) { for (int i = 0; i < n; ++i) b[at + size_t(i)] = uint8_t(v >> (8 * i)); };
+    // Header: magic, eight u64 (the window's start is the seventh), the count.
+    put(blob, 4 + 6 * 8, 5000, 8);
+    put(blob, 4 + 8 * 8, 4, 4);
+    Blob stamps(32);
+    const uint64_t ticks[] = {4999, 5000, 5007, 5021};
+    for (size_t i = 0; i < 4; ++i) put(stamps, i * 8, ticks[i], 8);
+    blob.insert(blob.begin() + 72, stamps.begin(), stamps.end());
+    assert(iwm.loadSnapshotState(blob.data(), blob.size()));
+    Blob again; iwm.appendSnapshotState(again);
+    assert(again[68] == 3 && std::equal(stamps.begin() + 8, stamps.end(), again.begin() + 72));
+    std::filesystem::remove(path);
+}
 }
 int main() {
-    framing(); diskII(); diskIIPreWrite(); diskIIHeadStep(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
+    framing(); diskII(); diskIIPreWrite(); diskIIHeadStep(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite(); sonyWholeTurnWrite(70000);
+    sonyWholeTurnWrite(77500);      // past the nominal 76950 cells, short of the turn
+    fluxBeforeItsWindow();
     std::puts("writable session media: all passed");
 }

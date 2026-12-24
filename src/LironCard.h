@@ -389,6 +389,8 @@ private:
         void driveStatus(uint8_t* result) const override {
             if (processor_) processor_->status(result);
         }
+        void callAccepted() override { if (processor_) processor_->clearCallStatus(); }
+        void driveReset() override { if (processor_) processor_->resetHooks(); }
         /// A UniDisk's EJECT: the card's owner takes the 3.5" out.
         void requestEject() override
         {

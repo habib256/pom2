@@ -98,6 +98,18 @@ void HardwareMenu::wiring(SystemProfile profile) const
                 "PRESSED (their pull-downs are in the joystick; the //e has its\n"
                 "own). On by default: most games would see fire held down.");
     }
+    if (!cfg.noPhysicalSlots) {
+        bool third = settings.getBool("game_port_third_button", false);
+        if (ImGui::MenuItem(ICON_FA_GAMEPAD "  Controller has a third button ($C063)", nullptr, &third)) {
+            settings.setBool("game_port_third_button", third);
+            applyWiring(&Memory::setGamePortThirdButton, third);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "A third button wired as Apple's manual says: $C063 reads 0 at\n"
+                "rest and 1 pressed. Off = the usual two-button controller:\n"
+                "that input floats and reads 1. A Shift key mod on $C063 wins.");
+    }
     if (!cfg.iieMode) {
         // The ][ / ][+ Shift-key mods: MAME apple2.cpp's three wirings.
         static const char* const kWirings[] = {

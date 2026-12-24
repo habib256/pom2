@@ -32,6 +32,8 @@
 #ifndef TEXTPAINT_TEXT_PAGE_FILES_H
 #define TEXTPAINT_TEXT_PAGE_FILES_H
 
+#include "HostFileTag.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -52,14 +54,8 @@ inline std::string pageTag(uint16_t base)
     return t;
 }
 
-/// Length of a "#TTAAAA" tag at the end of `name` ('#' and six hex digits), or 0.
-inline std::size_t tagLength(const std::string& name)
-{
-    if (name.size() < 7 || name[name.size() - 7] != '#') return 0;
-    return std::all_of(name.end() - 6, name.end(),
-                       [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; })
-               ? 7 : 0;
-}
+/// Length of the tag at the end of `name`, or 0 (HostFileTag.h's rule).
+inline std::size_t tagLength(const std::string& name) { return pom2::hostFileTagLength(name); }
 
 /// The name without its "#TTAAAA" tag.
 inline std::string untagged(std::string name)

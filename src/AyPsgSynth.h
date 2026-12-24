@@ -174,8 +174,15 @@ struct ChipSynthState {
     // MAME reads the AY-3-8910's noise output as `m_rng & 1`
     // (`ay8910.h:284 @ mame0289 noise_output()`, non-expanded branch — `m_noise_out`
     // is the AY8930-only path), and `ay8910_reset_ym` seeds `m_rng = 1`.
-    // So the noise output is HIGH from the very first base tick after a
-    // reset. Seeding this cache to 0 held the noise channel LOW for the
+    // POM2's 8910 follows that [D] seed: HIGH until the first shift, then
+    // LOW for sixteen. The better sources disagree with it and on the level:
+    // [B] the 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:640-652)
+    // clears the register and inverts its output: HIGH for 17 shifts, then
+    // the complement of MAME's stream. [A] An 8913 (frozen-signal @ 189282fd,
+    // circuit-notes/noise-start-after-reset.md): LOW for 17 shifts, first
+    // high at clock 273-274 with R6 = 1, eight warm starts; the Ay8913
+    // voicing does that. [F] A real 8910's level. Settled by: a scope on its
+    // channel A, noise only, after /RESET. Seeding this cache to 0 held the noise channel LOW for the
     // first 2*NP-1 base ticks after every /RESET strobe (up to 61 ticks =
     // 477 us at NP=31), clipping the attack of a drum hit fired straight
     // after the reset a music driver issues at init.

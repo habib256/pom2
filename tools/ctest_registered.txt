@@ -287,6 +287,7 @@ iic_rom_bank_slice
 iic_smartport_six_units
 iicplus_accelerator
 iicplus_boot35
+iicplus_format35
 iie_aux_paging_conformance
 iie_c8xx_smoke
 iie_langcard_writeenable

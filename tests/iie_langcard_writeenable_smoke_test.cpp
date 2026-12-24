@@ -21,6 +21,10 @@
 //   - any WRITE clears prewrite only — write-enable is left UNCHANGED;
 //   - first odd READ arms prewrite, a second consecutive odd READ commits
 //     write-enable.
+// [B] Sather, Understanding the Apple IIe p. 5-23 (OCR), the same rules:
+// PRE-WRITE "is reset by even read access or any write access in the $C08X
+// range"; HRAMWRT' is set (writing off) by even access; "Any other type of
+// access causes HRAMWRT' to hold its current state."
 //
 // The previous POM2 formula (`writeEnable = odd && prevPrewrite`, recomputed
 // every access) diverged: it dropped/re-armed write-enable on repeated odd
@@ -28,7 +32,7 @@
 // that streams data into LC RAM while toggling banks — the Nox Archaist
 // city/save decompressor (into aux LC at $D000) corrupted its own $D000 code
 // and crashed (PC ran into a bogus zero-page trampoline). Found by diffing
-// POM2 against MAME (project "MAME source of truth" rule).
+// POM2 against MAME (MAME agrees with Sather here).
 //
 // Test is behavioural: enable LC RAM, write a byte, read it back. write-enable
 // state is observed through whether the write to $D000 persisted.

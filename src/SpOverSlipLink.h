@@ -61,7 +61,8 @@
 // SmartPort call, under EmulationController's stateMutex — except the
 // enumeration's INIT and DIB STATUS, which the worker sends with no
 // stateMutex (`enumerateDevices`) — blocking, bounded by
-// `timeoutMs()` (250 ms by default for local calls; TNFS operations get 5 s).
+// `timeoutMs()` (250 ms by default for local calls; TNFS operations get 5 s,
+// a call to the peer's N: device 6 s).
 // See docs/fujinet_plan.md § 9 for why
 // blocking there is the right answer and not a compromise.
 //
@@ -225,6 +226,8 @@ private:
                             const uint8_t* data, std::size_t dataLen,
                             int maxBudgetMs);
 
+    /// A call the peer's own N: device may answer only after a remote host does.
+    bool isNetworkCall(uint8_t command, uint8_t unit, uint8_t code) const;
     void workerLoop();
     void enumerateDevices();
     /// Peer teardown. TWO forms on purpose: `transact()` discovers the loss

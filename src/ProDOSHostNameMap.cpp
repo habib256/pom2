@@ -193,9 +193,11 @@ std::string reserveHostName(std::unordered_set<std::string>& used,
     std::string stem = name;
     std::uint8_t type = 0;
     std::uint16_t aux = 0;
-    if (!stripHostFileTag(stem, type, aux))
-        stem.resize(name.size() - strippedExtensionLength(name));
-    const std::string tail = name.substr(stem.size());
+    const bool tagged = stripHostFileTag(stem, type, aux);
+    if (!tagged) stem.resize(name.size() - strippedExtensionLength(name));
+    // The tag alone, without the extension `nulib2 -ee` adds after it: one that
+    // repeats the name's own would no longer match it behind `.1`.
+    const std::string tail = name.substr(stem.size(), tagged ? 7 : std::string::npos);
     for (int i = 1; i < 10000; ++i) {
         std::string cand = stem + "." + std::to_string(i) + tail;
         if (take(cand)) return cand;

@@ -18,12 +18,19 @@
 // and the four-DAC S.A.M. a2heaven's MEGA Audio emulates.
 // [D] Port of MAME `src/devices/bus/a2bus/a2sam.cpp` @ mame0289 (R. Belmont, BSD-3-Clause).
 //
-// Variant::Sam — the whole card, per MAME: ANY write to its $C0nX window
-// drives an 8-bit DAC (`write_c0nx(...) { m_dac->write(data); }`,
-// a2sam.cpp:44), routed to its own speaker at 0.5 (a2sam.cpp:55-56,
-// `DAC_8BIT_R2R`, "unknown DAC"). No ROM, no reads (MAME defines no
-// `read_c0nx`, so the bus sees the default — POM2's open bus), nothing in
-// $Cn00 or $C800. The speech itself is software: S.A.M. computes the
+// Variant::Sam — the whole card. [A] Photos of a real one (mirrors.apple2.org.za,
+// Interface Cards/Speech/Don't Ask Software Automated Mouth/Photos, "SAM -
+// Front.jpg" and "SAM - Back.jpg"): one 74LS273 latch, an MC1408-8N 8-bit DAC,
+// an LM386, no other logic; a single-sided board whose only contacts are, by
+// position, pins 26 (GND), 33 (-12 V), 41 (/DEVSEL), 42-49 (D7-D0) and 50
+// (+12 V). No address line: every $C0nX is the one DAC. No R/W (pin 18):
+// a READ latches the bus too, and answers the floating bus. No /RES: a reset
+// leaves the DAC alone. [F] The latch's clock trace is not legible; /DEVSEL is
+// the only strobe on the board. Settled by: LDA $C0n0 in a loop on a card, or
+// a meter from pin 41 to the 74LS273's pin 11. Another version (DAC-08,
+// LM380N, speaker on the board) was seen from the front only.
+// [D] Level: routed to its own speaker at 0.5 (a2sam.cpp:55-56,
+// `DAC_8BIT_R2R`). Nothing in $Cn00 or $C800. The speech itself is software: S.A.M. computes the
 // waveform on the 6502 and streams samples to the port, so the card's
 // fidelity is entirely the write timing — every write is stamped with the
 // exact CPU cycle it lands on (bus counter + the in-flight instruction's
@@ -33,7 +40,7 @@
 //
 // Variant::MegaAudio (catalog `megaaudio_sam`, 2026-11-29) — the S.A.M. as
 // the MEGA Audio emulates it. [B] MEGA Audio User's Guide v0.01 (a2heaven,
-// 2017-11-26) p. 6: "MEGA Audio have 4 DAC's independently assigned to
+// 2017-11-26) p. 7: "MEGA Audio have 4 DAC's independently assigned to
 // C0X0..C0X3 therefore you can make 4 audio shapes in same time – 4
 // channels of S.A.M."; p. 4: "4 x S.A.M.-cards (4 x DAC)". A card of its
 // own and not a setting of `sam`, by the rule `megaaudio` follows: it
@@ -106,6 +113,9 @@ public:
     void setCpu(M6502* cpu) { cpu_ = cpu; }
 
     void deviceSelectWrite(uint8_t low4, uint8_t v) override;
+    /// The floating bus; the original S.A.M. also latches it (header). The
+    /// MEGA Audio is an FPGA: [F] its reads are taken as not decoded.
+    uint8_t deviceSelectRead(uint8_t low4) override;
     /// Writes are stamped on the STOCK timeline (StockTimeline.h: emulated
     /// time, counted at the machine clock) and the DACs replay at the stock
     /// rate times the speed menu's pacing k (HostPacing.h).

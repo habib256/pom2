@@ -70,15 +70,22 @@ distinguishes ASCII and binary proportional spacing commands. See
 by feature across MX → RX → FX, so `IwModelProfile` gained `escPFeatures` and
 the parser gates on it:
 
-| | MX-80 | MX-80 Graftrax+ | RX-80 | FX-80 |
+| | MX-80 Type II | MX-80 Graftrax+ | RX-80 | FX-80 |
 |---|---|---|---|---|
-| `ESC K` 60 dpi | ✅ | ✅ | ✅ | ✅ |
-| `ESC L/Y/Z` | — | ✅ | ✅ | ✅ |
+| `ESC K` 60, `ESC L` 120 dpi | ✅ | ✅ | ✅ | ✅ |
+| `ESC Y/Z`, Elite `ESC M/P` | — | — | ✅ | ✅ |
+| `ESC @`, `ESC 1/3`, `ESC G/H`, `ESC J`, `ESC -`, `ESC W` | — | ✅ | ✅ | ✅ |
+| sets `ESC R` | ✅ | — | ✅ | ✅ |
 | `ESC *` generic density | — | — | ✅ | ✅ |
 | italics `ESC 4/5` | — | ✅ | ✅ | ✅ |
 | master select `ESC !` | — | — | — | ✅ |
 | scripts `ESC S/T` | — | ✅ | ✅ | ✅ |
 | proportional | — | — | — | ✅ |
+
+The MX columns are [B]: *MX-80 Type II Operation Manual* pp. 56-57 and *FX-80
+User's Manual* (1983) pp. 277-278, Table G-1 (page images). The setting saved
+as "Epson MX-80" is the Type II since 2026-12-24: the first MX-80 of 1980 had
+no graphics at all, and no manual describes one with `ESC K` alone.
 
 A command the fitted head lacks is treated exactly like an unknown ESC —
 dropped with its ESC, following bytes printing as text — except the command's

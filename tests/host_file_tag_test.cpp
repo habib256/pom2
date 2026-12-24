@@ -90,6 +90,32 @@ void testTagRoundTrip()
     CHECK(odd == "A#B" && t == 0x06 && a == 0x2000);
 }
 
+// `nulib2 -ee` puts an extension after the tag. Read when it is one NuLib2
+// writes (the name's own repeated, or the type's name), else no tag at all.
+void testNuLib2ExtendedNames()
+{
+    struct Case { const char* host; const char* apple; int type; int aux; };
+    for (const Case& c : { Case{ "foo.txt#040000.txt", "foo.txt", 0x04, 0x0000 },
+                           Case{ "PIC#062000.bin",     "PIC",     0x06, 0x2000 },
+                           Case{ "HELLO#fc0801.BAS",   "HELLO",   0xFC, 0x0801 },
+                           Case{ "LETTER#1a0000.AWP",  "LETTER",  0x1A, 0x0000 },
+                           Case{ "MAIN.S#b00000.S",    "MAIN.S",  0xB0, 0x0000 },
+                           Case{ "A#B#062000.BIN",     "A#B",     0x06, 0x2000 } }) {
+        std::string name = c.host;
+        std::uint8_t t = 0; std::uint16_t a = 0;
+        CHECK(stripHostFileTag(name, t, a));
+        CHECK(name == c.apple && t == c.type && a == c.aux);
+    }
+    for (const char* n : { "NOTES#123456.txt", "PIC#062000.txt", "PIC#062000.", "PIC#062000.png",
+                           "MAIN.S#b00000.C", "X#000000.NON", "PIC#062000bin", "PIC#06200.bin",
+                           "A.LONGX#062000.LONGX", "IMG#e00005i.PO", "PIC#062000.BIN.BIN" }) {
+        std::string name = n;
+        std::uint8_t t = 0xAA; std::uint16_t a = 0x5555;
+        CHECK(!stripHostFileTag(name, t, a));
+        CHECK(name == n && t == 0xAA && a == 0x5555);
+    }
+}
+
 // The property the convention exists for: compose, then import, and get the
 // same type and aux back. Checked over every type an extension can name and
 // every type it cannot.
@@ -99,7 +125,8 @@ void testComposeParses()
         for (std::uint16_t ax : { 0x0000, 0x0801, 0x2000, 0xBEEF }) {
             for (const char* apple : { "GAME", "HELLO.BAS", "NOTES.TXT",
                                        "PIC", "A.B", "DATA.XYZ",
-                                       "A.B#062000", "X#062000" }) {
+                                       "A.B#062000", "X#062000",
+                                       "X#062000.BIN", "X.S#B00000.S" }) {
                 const std::string host =
                     hostNameForType(apple, std::uint8_t(ty), ax);
                 std::string back; std::uint8_t rt = 0; std::uint16_t ra = 0;
@@ -141,7 +168,8 @@ void testPrefersExtensions()
     // `A.B#062000` (B at $0000) left plain and came back as `A.B` at $2000.
     CHECK(hostNameForType("A.B#062000", 0x06, 0x0000) == "A.B#062000#060000");
     CHECK(hostNameForType("X#062000", 0x00, 0x0000) == "X#062000#000000");
-    CHECK(hostNameForType("X#062000", 0x06, 0x0000) == "X#062000.bin");   // safe as is
+    // `X#062000.bin` is what `nulib2 -ee` calls X at $2000.
+    CHECK(hostNameForType("X#062000", 0x06, 0x0000) == "X#062000#060000");
 }
 
 void testDos33Map()
@@ -241,6 +269,7 @@ int main()
     testDefaultNameIsNoPath();
     testGuestDotName();
     testTagRoundTrip();
+    testNuLib2ExtendedNames();
     testComposeParses();
     testPrefersExtensions();
     testDos33Map();

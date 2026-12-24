@@ -76,14 +76,16 @@ using namespace pom2::a2disp;
 // § 3.2. [A] fenarinarsa, every bit combination on the //c adapter
 // (AppleWin #764, 2020-02-24) and a Féline (PR #837); [D] pixel for pixel
 // AppleWin `RGBMonitor.cpp` `UpdateHiResRGBCell` @ 7fd7fd7c (pinned by
-// chatmauve_dot_rules against a port of it). [F] The Eve's HRAPPLE is
-// presumed the same (fenarinarsa: «I can only guess it's the same for EVE»).
+// chatmauve_dot_rules against a port of it). [B] The Eve's HRAPPLE: its
+// PLA's fuse map (docs/Chat_Mauve_eve_PLA.jed, T10-T27; pin roles inferred,
+// plan § 3.5.1) gives the same rule on every dot, mixed bit 7 included.
 //
 //   1. The 280 dots of a line are 140 CELLS of 2 bits, aligned to the line
 //      (a cell straddles every other byte boundary). `01` → colour 1, `10`
 //      → colour 2; the bank (violet/green vs blue/orange) is bit 7 of the
-//      byte the DOT lives in — not the byte the cell started in ([D]
-//      AppleWin's choice — an implementation detail, not a measurement).
+//      byte the DOT lives in — not the byte the cell started in. [B] Eve
+//      PLA: I6 / I7, the dot's own two 14 MHz samples, pick the bank. [D]
+//      AppleWin the same, for the Féline.
 //   2. Each dot is judged with its two neighbours (the dot before the first
 //      and after the last are 0): `010` or `101` → the dot takes its cell's
 //      colour; anything else → white if 1, black if 0.
@@ -91,20 +93,20 @@ using namespace pom2::a2disp;
 // No half-dot shift, no fringing, no NTSC: runs of 1s are white at the full
 // 280-dot sharpness. Each HGR dot becomes 2 dots of `frame80`.
 //
-// The Eve's decoder variants ([B] table IX-1 p. 118, manual IV-3.1: SPEC1
-// «HR std + pts noirs/fond blanc», SPEC2 «… pts blancs/fond noir») sit on
-// the same rule:
-//   HRSPEC1  an isolated colour dot on WHITE (`11011`) → black;
-//   HRSPEC2  SPEC1, plus an isolated colour dot on BLACK (`00100`) → white;
-//   HRBW     everything → its own bit ([B] IV-3.1; the `Mono` path, shared
-//            with the Féline's AN3-off state).
-// [F] "Isolated" needs the 5-dot window — POM2's reading of the manual's
-// prose, which the PLA cannot settle (P3 closed): inside an alternating run
-// (`01010`) the same 3-dot patterns occur and the run stays coloured — that
-// reading is what leaves SPEC2 distinct from HRBW. Settled by: a
-// schematic, a trace of the public board photos, or an owner's capture.
-// HRDASH ([B] IV-3.1, "coloured horizontal lines drawn dotted") is P3 and
-// renders as LcmColor for now.
+// The Eve's switches ([B] table IX-1 p. 118, manual IV-3.1) each change the
+// rule on their own (LeChatMauveCard::eveHgrRules):
+//   HR1  «pts noirs/fond blanc»: the unlit dot of `11011` → black (HRSPEC1);
+//   HR2  «pts blancs/fond noir»: the lit dot of `00100` → white (HRSPEC2 is
+//        HR1 + HR2);
+//   HR3  HRDASH, «les surfaces de couleur … apparaissent pointillées
+//        horizontalement»: every unlit dot → black, the lit ones keep their
+//        colour;
+//   HR2 + HR3 without HR1 is HRBW: everything → its own bit (the `Mono`
+//        path, shared with the Féline's AN3-off state).
+// [B] Eve PLA fuse map + board photos (roles inferred, wiring partly
+// traced, plan § 3.5.1): T16-T27 colour the gap if I5 (= /HR3), unless
+// I10·I11·I15 (far dots lit, HR1); T28 whitens I7 with I1, I2, I10 and I11
+// dark (HR2). An alternating run stays coloured under HR1 and HR2.
 void Apple2Display::renderHiResChatMauve80(Memory& mem,
                                            const Memory::DisplayState& state,
                                            int firstScanline,
@@ -120,8 +122,8 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
     const uint8_t* ram = mem.data();
 
     const bool monochrome = (hm == HgrMode::Mono);
-    const bool spec1 = (hm == HgrMode::Spec1 || hm == HgrMode::Spec2);
-    const bool spec2 = (hm == HgrMode::Spec2);
+    const LeChatMauveCard::EveHgrRules eve =
+        chatMauve ? chatMauve->eveHgrRules() : LeChatMauveCard::EveHgrRules{};
 
     uint8_t  pixels[kWidth + 4];   // 280 raw HGR bits, 2 zero guards each side
     uint8_t  msbHigh[40];          // per-byte palette-bank flag
@@ -152,8 +154,9 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
             const bool lone1 = ( ctr && !l && !r);      // 010
             const bool lone0 = (!ctr &&  l &&  r);      // 101
             bool colour = lone1 || lone0;
-            if (colour && spec1 && lone0 && px[i - 2] && px[i + 2]) colour = false;  // 11011
-            if (colour && spec2 && lone1 && !px[i - 2] && !px[i + 2]) colour = false; // 00100
+            if (lone0 && eve.dash) colour = false;
+            if (lone0 && eve.whiteBg && px[i - 2] && px[i + 2]) colour = false;    // 11011
+            if (lone1 && eve.blackBg && !px[i - 2] && !px[i + 2]) colour = false;  // 00100
             uint32_t rgb;
             if (colour) {
                 const int      pair = i & ~1;
@@ -383,12 +386,8 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
             // and p. 121, the 4-bit code on XRGB1/2/4/8 (page images; IV-6 is p. 46);
             // [E] that the Péritel's analogue output comes from that code
             // alone. Code 12, the manual's "vert" (pp. 28, 46; 4 is
-            // "vert foncé") — [F]. The fuse map does NOT give the code: the PLA's term for
-            // green text drives the same output pair as one of its hi-res
-            // terms, but those outputs are not shown to be the code's bits
-            // (docs/chatmauve_plan.md § 3.5). Until 2026-12-04 this was
-            // rgb(0x33, 0xFF, 0x33), a colour in no palette [E].
-            // Settled by: a capture of an Eve with TXTGREEN on.
+            // "vert foncé"): [B] Eve PLA T46 (text, TXTGREEN) drives F1 + F5
+            // = XRGB8 + XRGB4 (roles inferred, docs/chatmauve_plan.md § 3.5.1).
             tintText(state, scanY0, scanY1, chatMauvePalette()[12], 0, x0, x1);
         else if (tm == LeChatMauveCard::TextMode::Tinted)
             tintText(state, scanY0, scanY1,
@@ -421,7 +420,7 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
 }
 
 // Text in one colour: Eve TXTGREEN ([B] Eve manual ch. IX: "blanc → vert",
-// 40 and 80 columns; the shade is palette code 12, [F] — see textTintPass)
+// 40 and 80 columns; the shade is palette code 12, [B] — see textTintPass)
 // and the RVB Graph's CT. The text
 // painters put pure white on pure black, so remapping white in the text
 // rows of the band is the whole effect.
@@ -474,9 +473,9 @@ void Apple2Display::tintText(const Memory::DisplayState& state, int scanY0, int 
 
 // GR + MIXED with the card's colour text (Video-7 F/B, Eve TXT16 — 80COL
 // off): the lo-res rows as usual, bridged to 560, and rows 20-23 through
-// the fg/bg painter, as [D] MAME's `text_update` @ e1479b7a does for the
-// mixed rows (render_line_color_array). The 280-wide legacy path painted them white
-// on black.
+// the fg/bg painter. [B] Video-7 64K RGB Interface Manual § 7.3 p. 35 and
+// App. A row 9 (page images): lo-res mixes with F/B text; § 7.5 p. 36, F/B
+// hi-res the same. [D] MAME `text_update` @ e1479b7a, the same.
 bool Apple2Display::renderChatMauveGrMixed(Memory& mem, const Memory::DisplayState& state,
                                            int scanY0, int scanY1)
 {

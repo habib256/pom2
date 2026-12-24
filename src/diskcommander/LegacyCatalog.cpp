@@ -125,6 +125,9 @@ bool LegacyCatalog::appendPascal(std::string name,const std::vector<uint8_t>& by
 // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): directory at block 2,
 // maxdir 77, volume id ≤ 7, title ≤ 15, dlastblk = block after the last,
 // dlastbyte 1..512, filekind 0..8.
+// [B] Apple Pascal Operating System Reference Manual, Filer Z(ero, "DUPLICATE
+// DIR ?" (OCR text): "The Apple Pascal system does not support duplicate
+// directories": the directory is blocks 2-5 and the first file is at 6.
 // [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/PascalVolume.cpp:84-121
 // IsFound (an EOV past the disk is clamped: Wizardry IV says 2048) and
 // :469-521 ReadEntries (a bad entry is listed as damaged).

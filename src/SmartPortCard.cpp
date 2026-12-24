@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "SlotRomAsm.h"
+#include "SmartPortCallHandler.h"
 
 #include "FloppySoundSink.h"
 #include "Logger.h"
@@ -681,7 +682,11 @@ uint8_t SmartPortCard::deviceSelectRead(uint8_t low4)
                  ? spResult_[spResultPos_++] : uint8_t{0x00};
         case 0xB: return static_cast<uint8_t>(spResult_.size() & 0xFF);
         case 0xC: return static_cast<uint8_t>(spResult_.size() >> 8);
-        case 0xD: return spPushPages_;        // WRITE data pages (0 or 2)
+        case 0xD: return spPushPages_ & 0x0F; // WRITE data pages (0, 2 or 3)
+        // The handler's buffer pointer, and the index its first page starts at.
+        case 0x1: return static_cast<uint8_t>(spBufferPointer());
+        case 0x2: return static_cast<uint8_t>(spBufferPointer() >> 8);
+        case 0x8: return longPush() ? uint8_t{256 - kUniDiskTagBytes} : uint8_t{0};
         case 0xE: return spExecute();         // EXECUTE → error code
         case 0xF:                             // post-stream error re-poll
             // Only a stream THIS call armed may be reported here. `ioError_`
@@ -704,6 +709,15 @@ uint8_t SmartPortCard::deviceSelectRead(uint8_t low4)
                  ? uint8_t{0x27} : uint8_t{0x00};
         default:  return 0xFF;
     }
+}
+
+// The caller's buffer. For WRITE $09 the first page pushed is a short one: it
+// starts at index 244 of a pointer 244 lower, so the handler's whole-page loop
+// sends 12 + 256 + 256 bytes and never reads past the 524 it was given.
+uint16_t SmartPortCard::spBufferPointer() const
+{
+    const int buffer = spCollect_[3] | (spCollect_[4] << 8);
+    return static_cast<uint16_t>(buffer - (longPush() ? 256 - int(kUniDiskTagBytes) : 0));
 }
 
 uint8_t SmartPortCard::blockCountByte(int which) const
@@ -747,6 +761,7 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             const int bay = numberedBay(static_cast<int>(v) + 1);
             activeAbsent_ = bay < 0;
             absentError_  = false;
+            spPushPages_ &= 0x0F;               // tags an abandoned WRITE $09 never sent
             const size_t u = activeAbsent_ ? 0 : static_cast<size_t>(bay);
             activeUnit_ = u;
             // A unit-select starts a fresh transfer: drop any half-streamed
@@ -903,6 +918,11 @@ uint8_t SmartPortCard::readDataByte()
 
 void SmartPortCard::writeDataByte(uint8_t v)
 {
+    if (spPushPages_ & 0xF0) {         // WRITE $09's 12 tags, ahead of the block
+        spPushPages_ = static_cast<uint8_t>(spPushPages_ - 0x10);
+        if (v) noteUniDiskTagsDropped();
+        return;
+    }
     if (activeAbsent_) { absentError_ = true; return; }
     const size_t u = activeUnit_;
     if (u >= static_cast<size_t>(unitCount_)) {
@@ -1259,14 +1279,7 @@ void SmartPortCard::buildRom()
 // $CnFF=$0A / dispatch $Cn0D convention) jumps here. The 6502 stub does
 // ALL guest-memory movement — cards have no Memory access — and drives
 // the C++ engine through device-select registers:
-//   write 0xE  BEGIN (resets the collector)
-//   write 0x7  push byte (cmd first, then the 10 param-list bytes)
-//   read  0xE  EXECUTE → A = SmartPort error code ($00 = ok)
-//   read  0x9  pull next result byte (STATUS payloads, READ data)
-//   read  0xB/0xC  result count lo / hi (bytes to pull via 0x9)
-//   read  0xD  push page count (2 for WRITE — data streams into reg 0x3,
-//              the legacy write machinery commits + latches errors)
-//   read  0xF  post-stream error re-poll ($27 on a failed WRITE commit)
+//   (the list is in SmartPortCallHandler.h, with the code)
 // ZP $42-$45 are saved/restored around the call (SmartPort firmware
 // convention). Assembled offline with verified branch offsets; the reg
 // operand lo-bytes are emitted as 0x80+reg and patched to the slot's
@@ -1276,49 +1289,6 @@ void SmartPortCard::buildC800()
     c800_.fill(0xFF);
     if (lironLoaded_)
         std::memcpy(c800_.data(), lironRom_.data() + 2048, 2048);
-
-    static constexpr uint8_t kHandler[] = {
-        // As the Liron ($CBFF php / sei, $CBE6 cld): the caller's P saved, no
-        // IRQ mid-transfer (a handler using $42-$45 moved the live pointer),
-        // and the return-address ADC in binary whatever the caller's D (bug
-        // hunt 2026-12-09). PLP at the exit, before the carry is computed.
-        0x08, 0x78, 0xD8,         // PHP / SEI / CLD
-        // $42-$45 saved by a loop ($45 first): 4 bytes shorter than four
-        // LDA/PHA pairs, so the whole handler stays within the 176 bytes it
-        // always took — the bank past it is the real Liron firmware, which
-        // the //c's own SmartPort code runs (2026-12-10: 3 bytes more and
-        // the //c corpus titles never booted).
-        0xA2, 0x03,               // LDX #3
-        0xB5, 0x42, 0x48,         // LDA $42,X / PHA
-        0xCA, 0x10, 0xFA,         // DEX / BPL -6
-        0xBA, 0xBD, 0x06, 0x01, 0x85, 0x42, 0xBD, 0x07, 0x01, 0x85, 0x43, 0x8D,
-        0x8E, 0xC0, 0xA0, 0x01, 0xB1, 0x42, 0x8D, 0x87, 0xC0, 0xC8, 0xB1, 0x42,
-        0x85, 0x44, 0xC8, 0xB1, 0x42, 0x85, 0x45, 0xBA, 0x18, 0xBD, 0x06, 0x01,
-        0x69, 0x03, 0x9D, 0x06, 0x01, 0xBD, 0x07, 0x01, 0x69, 0x00, 0x9D, 0x07,
-        0x01, 0xA0, 0x00, 0xB1, 0x44, 0x8D, 0x87, 0xC0, 0xC8, 0xC0, 0x0A, 0xD0,
-        0xF6, 0xAD, 0x8E, 0xC0, 0xD0, 0x49, 0xA0, 0x02, 0xB1, 0x44, 0xAA, 0xC8,
-        0xB1, 0x44, 0x85, 0x45, 0x86, 0x44, 0xAE, 0x8C, 0xC0, 0xA0, 0x00, 0xE0,
-        0x00, 0xF0, 0x0D, 0xAD, 0x89, 0xC0, 0x91, 0x44, 0xC8, 0xD0, 0xF8, 0xE6,
-        0x45, 0xCA, 0xD0, 0xF3, 0xAE, 0x8B, 0xC0, 0xF0, 0x09, 0xAD, 0x89, 0xC0,
-        0x91, 0x44, 0xC8, 0xCA, 0xD0, 0xF7, 0xAE, 0x8D, 0xC0, 0xE0, 0x00, 0xF0,
-        0x0F, 0xA0, 0x00, 0xB1, 0x44, 0x8D, 0x83, 0xC0, 0xC8, 0xD0, 0xF8, 0xE6,
-        0x45, 0xCA, 0xD0, 0xF3, 0xAD, 0x8F, 0xC0, 0xAA, 0x68, 0x85, 0x42, 0x68,
-        0x85, 0x43, 0x68, 0x85, 0x44, 0x68, 0x85, 0x45,   // $42 first: the loop pushed $45 first
-        // The exit, as the Liron's own ($CDC1 in liron-if.asm): A = error,
-        // carry set iff A != 0, and X / Y = the byte count transferred, low /
-        // high ($C0nB/$C0nC, the reply's size). The handler used to return
-        // the error in X too and whatever the copy loop left in Y — 25 after
-        // a DIB, read by a caller as a count of 6400 (bug hunt 2026-10-23).
-        0x8A, 0x28,               // TXA / PLP         ; the error code, caller's P
-        0xAE, 0x8B, 0xC0,         // LDX $C0nB         ; count, low
-        0xAC, 0x8C, 0xC0,         // LDY $C0nC         ; count, high
-        0xC9, 0x01, 0x60,         // CMP #1 / RTS
-    };
-    // Register-operand lo bytes (0x80+reg placeholders) → this slot's base.
-    static constexpr size_t kRegPatch[] =
-        { 23, 30, 65, 73, 90, 99, 112, 117, 126, 137, 148, 166, 169 };   // the prologue + the push loop
-    static_assert(sizeof(kHandler) <= 176,
-                  "the $CE00 handler must stay within the 176 bytes it always took: the Liron firmware follows");
 
     // ── ProDOS media pre-flight ($CD00) and STATUS ($CD10) ─────────────
     // Both are reached from the slot page's ProDOS driver, which is what
@@ -1356,9 +1326,10 @@ void SmartPortCard::buildC800()
 
         // STATUS (ProDOS cmd $00): no media → $2F / $28 ($C0n7), else CLC with the total
         // block count in X (low) / Y (high) so a volume scanner (BITSY,
-        // ONLINE) can size the device. Write-protect is WRITE's job ($2B)
-        // and a bit in $C0n4; answering it here made ON_LINE skip a locked
-        // 3.5" the way the HDV driver used to.
+        // ONLINE) can size the device. Write-protect is WRITE's job ($2B).
+        // [B] UniDisk 3.5 Technical Note #3 (Nov. 1988, text layer), "STATUS
+        // Call Bug": no $2B on STATUS, and the ][+ / //e interface "has never
+        // been modified". [C] Liron ROM $CD93-$CD9D tests bit 4 (online) only.
         const uint8_t st[] = {
             0xAD, noMedia, 0xC0,   // LDA $C0n7   ; 0, or $2F / $28 with no medium
             0xF0, 0x02,            // BEQ +2      ; media present
@@ -1520,9 +1491,9 @@ void SmartPortCard::buildC800()
     }
 
     constexpr size_t kHandlerOff = 0x600;   // $CE00
-    std::memcpy(c800_.data() + kHandlerOff, kHandler, sizeof(kHandler));
+    std::memcpy(c800_.data() + kHandlerOff, kSmartPortHandler, sizeof(kSmartPortHandler));
     const uint8_t base = static_cast<uint8_t>(0x80 + slot_ * 16);
-    for (size_t off : kRegPatch) {
+    for (size_t off : kSmartPortHandlerRegs) {
         const uint8_t reg = c800_[kHandlerOff + off] & 0x0F;
         c800_[kHandlerOff + off] = static_cast<uint8_t>(base + reg);
     }
@@ -1549,7 +1520,6 @@ uint8_t SmartPortCard::spExecute()
     const uint8_t cmd    = spCollect_[0];
     const uint8_t pcount = spCollect_[1];
     const uint8_t unitNo = spCollect_[2];
-    // Trace de chantier, armee par l'environnement — voir 2026-08-30.
     static const bool trace = std::getenv("POM2_SP_TRACE") != nullptr;
     if (trace)
         std::fprintf(stderr, "[sp] cmd=%02X pcount=%u unit=%u collectN=%u "
@@ -1574,8 +1544,8 @@ uint8_t SmartPortCard::spExecute()
     // the caller's parameter count is checked on unit 0 only, FIRST: $04
     // BADPCNT against the table at $CDE3 (low bits: 3 3 3 1 3 1 1 1 3 3),
     // before BADUNIT ([C] roms/liron.rom; smartport_liron_parity runs the
-    // real EPROM: READ unit 0 with a count of 2 is $04, not $11 — bug hunt
-    // 2026-12-09). To a drive it is passed on unchecked.
+    // real EPROM: READ unit 0 with a count of 2 is $04, not $11). For a drive
+    // the firmware passes the count on, and the drive checks it (below).
     if (cmd >= kLironParameterCounts.size()) return fail(0x01);
     if (unitNo == 0 && pcount != kLironParameterCounts[cmd]) return fail(0x04);
     if (unitNo == 0 && cmd != 0x00 && cmd != 0x04 && cmd != 0x05)
@@ -1625,17 +1595,26 @@ uint8_t SmartPortCard::spExecute()
         return fail(0x06);
     }
 
+    // From here on the DRIVE answers. A UniDisk's ROM checks the count against
+    // its own table first ([C], kUniDiskParameterCounts in LironCommand.h).
+    // [F] The hard disk and SuperDrive mode do not: settled by their firmware.
+    const bool uniDisk = unitNo != 0 && !superDriveMode_ &&
+                         unitFor(unitNo)->kindKey() == SmartPort35Unit::kKindKey;
+    if (uniDisk && !uniDiskCountOk(cmd, pcount)) return fail(0x04);
+    const bool longBlock = uniDisk && (cmd == 0x08 || cmd == 0x09);
+
     switch (cmd) {
         case 0x00: {                                   // STATUS
             const uint8_t code = spCollect_[5];
             if (unitNo == 0) {
                 if (code != 0x00) return fail(0x21);   // bad status code
-                // Controller status (TN SmartPort #2): device count, then the
-                // interrupt status — bit 6 SET means "no interrupt", and no
-                // unit here ever interrupts (the UniDisk 3.5 sets it too);
-                // a zero told an interrupt handler polling the chain that
-                // this card wanted service — then vendor $0000
-                // ("undetermined"), interface version, two reserved.
+                // Controller status (TN SmartPort #2): device count, interrupt
+                // status, vendor $0000, interface version, two reserved.
+                // [B] Apple IIc Technical Reference Manual (Addison-Wesley, 1987)
+                // p. 130 (page image): "Bit 6 clear = interrupt sent"; the UniDisk
+                // 3.5 "cannot generate interrupts". [B] SmartPort Technical Note
+                // #2 (1993 set, text layer): the same, "bit 6 set". [C] CFFA 2.0 firmware $C95F: $40.
+                // [C] Liron ROM $CCA0-$CCAD: $00, a deliberate divergence.
                 spResult_ = { static_cast<uint8_t>(numberedLength()),
                               0x40, 0, 0, 0, 0, 0, 0 };
                 return ok();
@@ -1701,21 +1680,29 @@ uint8_t SmartPortCard::spExecute()
             // defined: BADCTL, as the manual gives it for the UniDisk 3.5.
             return fail(0x21);
         }
+        case 0x08: case 0x09:                          // READ, WRITE: 524 bytes
+            if (!longBlock) return fail(0x01);
+            [[fallthrough]];
         case 0x01:                                     // READ BLOCK
         case 0x02: {                                   // WRITE BLOCK
             SmartPortUnit* u = unitFor(unitNo);
             if (!u) return fail(0x28);
             const size_t idx = static_cast<size_t>(bayOf(unitNo));
             if (!guestLoaded(idx)) return fail(0x2F);   // device offline
-            const uint32_t block = static_cast<uint32_t>(spCollect_[5])
-                                 | static_cast<uint32_t>(spCollect_[6]) << 8
-                                 | static_cast<uint32_t>(spCollect_[7]) << 16;
+            const size_t at = longBlock ? 7 : 5;       // after the byte count, if any
+            const uint32_t block = static_cast<uint32_t>(spCollect_[at])
+                                 | static_cast<uint32_t>(spCollect_[at + 1]) << 8
+                                 | static_cast<uint32_t>(spCollect_[at + 2]) << 16;
             if (u->kindKey() == SmartPort35Unit::kKindKey)
                 singleSided_[idx] = u->blockCount() == 800;
+            // [C] UniDisk ROM $E8B2-$E8BA: a WRITE tests protection, then range.
+            const bool write = cmd == 0x02 || cmd == 0x09;
+            if (write && uniDisk && u->isWriteProtected()) return fail(0x2B);
             if (block >= u->blockCount()) return fail(0x2D);  // bad block
-            if (cmd == 0x01) {
-                spResult_.resize(kBlockBytes);
-                if (!u->readBlock(block, spResult_.data())) {
+            if (!write) {
+                const size_t tags = longBlock ? kUniDiskTagBytes : 0;   // zeros
+                spResult_.assign(tags + kBlockBytes, 0);
+                if (!u->readBlock(block, spResult_.data() + tags)) {
                     spResult_.clear();
                     return fail(0x27);                 // I/O error
                 }
@@ -1723,6 +1710,9 @@ uint8_t SmartPortCard::spExecute()
                 return ok();
             }
             if (u->isWriteProtected()) return fail(0x2B);
+            // Fewer bytes than the block: $27, [F] as SmartPortBusDevice says.
+            if (longBlock && (spCollect_[5] | spCollect_[6] << 8) < int(kUniDiskLongBlock))
+                return fail(0x27);
             // Arm the legacy reg-0x3 streaming machinery: the 6502 pushes
             // 512 bytes, writeDataByte commits at wrap + latches ioError_.
             activeUnit_          = idx;
@@ -1731,7 +1721,7 @@ uint8_t SmartPortCard::spExecute()
             streamOffset_[idx]   = 0;
             writeBufPrimed_[idx] = false;
             ioError_[idx] = abortStream_[idx] = false;  // a cut stream ends here
-            spPushPages_         = 2;                  // 512 bytes
+            spPushPages_ = longBlock ? uint8_t{kUniDiskTagBytes << 4 | kLongPush} : uint8_t{2};
             return ok();
         }
         case 0x03: {                                   // FORMAT
@@ -1741,7 +1731,10 @@ uint8_t SmartPortCard::spExecute()
             if (!u) return fail(0x28);
             if (!guestLoaded(static_cast<size_t>(bayOf(unitNo)))) return fail(0x2F);
             if (u->isWriteProtected()) return fail(0x2B);
-            return ok();  // "need only lay down address marks if required" ([B] ProDOS 8 TRM ch. 6)
+            // "need only lay down address marks if required" ([B] ProDOS 8 TRM ch. 6).
+            // The blocks are kept, POM2's policy; [C] a UniDisk's FORMAT writes zeros
+            // in each one (ROM $E3B9-$E3C7, buffer filled with $96, GCR for 0).
+            return ok();
         }
         case 0x04: {                                   // CONTROL
             // Code 0 (device reset) is a no-op success. Code 4 is EJECT
@@ -1774,10 +1767,10 @@ uint8_t SmartPortCard::spExecute()
             return ok();
         }
         case 0x05:                                     // INIT
-            // Unit 0 only. The Liron firmware passes another number on to
-            // the drive as an INIT and reports what that drive answers,
-            // which depends on the chain; $28 here is POM2's own choice.
-            if (unitNo != 0) return fail(0x28);
+            // For another unit the firmware reports the drive's own answer:
+            // [C] UniDisk ROM $E892+5, count 2 or $04 (above); $E947-$E94B, a
+            // drive that has its number answers $00. [F] $28 for the others.
+            if (unitNo != 0) return uniDisk ? ok() : fail(0x28);
             chainStale_ = true;                        // INIT numbers the chain
             return ok();
         default:

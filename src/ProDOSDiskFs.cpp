@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -185,9 +186,10 @@ std::string entryName(const uint8_t* e)
 }
 
 /// Index entry `i` of an index block: [B] TRM § B.3.7 — low byte at i,
-/// high byte at i + 256.
-uint32_t indexEntry(const uint8_t* idx, unsigned i)
+/// high byte at i + 256. `swapped`: as DESTROY leaves it (removeFileImpl).
+uint32_t indexEntry(const uint8_t* idx, unsigned i, bool swapped = false)
 {
+    if (swapped) return uint32_t(idx[256 + i]) | (uint32_t(idx[i]) << 8);
     return uint32_t(idx[i]) | (uint32_t(idx[256 + i]) << 8);
 }
 void setIndexEntry(uint8_t* idx, unsigned i, uint32_t block)
@@ -591,7 +593,7 @@ bool ProDOSDisk::resolveParent(const std::string& path, DirRef& dir, std::string
 }
 
 bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
-                            std::string& error) const
+                            std::string& error, bool swappedIndex) const
 {
     blocks.clear();
     const uint8_t storage = static_cast<uint8_t>(e[eStorage] >> 4);
@@ -611,7 +613,7 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
     auto walkIndex = [&](uint32_t idxBlock, bool isMaster) {
         const uint8_t* idx = blockPtr(idxBlock);
         for (unsigned i = 0; i < 256; ++i) {
-            const uint32_t p = indexEntry(idx, i);
+            const uint32_t p = indexEntry(idx, i, swappedIndex);
             if (p == 0) continue;
             if (!inRange(p, isMaster ? "index block" : "data block")) return false;
             blocks.push_back(p);
@@ -627,7 +629,7 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
         if (type == kTree) {
             const uint8_t* master = blockPtr(root);
             for (unsigned g = 0; g < 256; ++g) {
-                const uint32_t sub = indexEntry(master, g);
+                const uint32_t sub = indexEntry(master, g, swappedIndex);
                 if (sub == 0) continue;
                 if (!inRange(sub, "index block")) return false;
                 blocks.push_back(sub);
@@ -984,7 +986,7 @@ bool ProDOSDisk::reorder(const std::string& directory, const std::vector<std::st
     return false;
 }
 
-bool ProDOSDisk::deletedFiles(const std::string& directory, std::vector<Entry>& files, std::string& error) const
+bool ProDOSDisk::deletedFiles(const std::string& directory, std::vector<DeletedFile>& files, std::string& error) const
 {
     files.clear();
     std::vector<std::string> comps;
@@ -992,31 +994,60 @@ bool ProDOSDisk::deletedFiles(const std::string& directory, std::vector<Entry>& 
     DirRef dir;
     if (!verify(error) || !splitPath(directory, comps, error) ||
         !descend(comps, comps.size(), dir, error) || !dirChain(dir.key, dir.isRoot, chain, error)) return false;
-    std::set<uint16_t> seen, ambiguous;
+    std::map<uint32_t, std::set<unsigned>> claims;   // block -> the entries that name it
+    unsigned entry = 0;
     for (auto b : chain) for (unsigned i = b == dir.key ? 1 : 0; i < blockPtr(dir.key)[4+hEntriesPerBlock]; ++i) {
         const auto* e = entryPtr({b,i});
         if (e[0] || !e[1] || rd16(e+eHeaderPtr) != dir.key) continue;
-        auto candidate = decodeEntry(e);
+        DeletedFile candidate;
+        static_cast<Entry&>(candidate) = decodeEntry(e);
         candidate.name.assign(reinterpret_cast<const char*>(e+1), 15);
         candidate.name.resize(candidate.name.find('\0') == std::string::npos ? 15 : candidate.name.find('\0'));
         // Deletion clears the storage nibble. Only infer the standard layout
         // if its allocation count and every surviving pointer agree.
         candidate.storageType = candidate.eof <= 512 ? kSeedling :
                                 candidate.eof <= 256*512 ? kSapling : kTree;
-        std::vector<uint32_t> blocks;
-        if (!isValidName(candidate.name) || !deletedBlocks(candidate,blocks)) continue;
-        for (auto block : blocks) if (!seen.insert(block).second) ambiguous.insert(block);
-        files.push_back(candidate);
+        if (!isValidName(candidate.name)) continue;
+        // Exchanged pages first: what every ProDOS since 1.3 leaves. Both
+        // often fit on a large, mostly empty volume, and nothing on the disk
+        // says which is right. One that fits but for a reused block is no
+        // longer offered, yet it still casts the doubt.
+        std::vector<uint32_t> swapped, plain;
+        candidate.swappedIndex = true;
+        const bool swappedFits = deletedBlocks(candidate,swapped);
+        const bool swappedChain = deletedChain(candidate,swapped);
+        candidate.swappedIndex = false;
+        const bool plainFits = deletedBlocks(candidate,plain);
+        const bool plainChain = deletedChain(candidate,plain);
+        if (!swappedFits && !plainFits) continue;
+        ++entry;
+        candidate.doubtful = swappedChain && plainChain && swapped != plain;
+        const auto add = [&](const std::vector<uint32_t>& blocks, bool isSwapped) {
+            candidate.swappedIndex = isSwapped;
+            for (auto block : blocks) claims[block].insert(entry);
+            files.push_back(candidate);
+        };
+        if (swappedFits && swapped != plain) add(swapped,true);
+        if (plainFits) add(plain,false);
     }
-    files.erase(std::remove_if(files.begin(), files.end(), [&](const Entry& e) {
+    // Two deleted files on one block: at most one still has its bytes, and the
+    // disk does not say which. ProDOS takes the first free block, so a file
+    // just deleted often sits on an older one's: both are offered, doubtful.
+    for (size_t i = 0; i < files.size(); ++i) {
         std::vector<uint32_t> blocks;
-        return !deletedBlocks(e,blocks) || std::any_of(blocks.begin(),blocks.end(),
-            [&](uint32_t block) { return ambiguous.count(block); });
-    }), files.end());
+        deletedBlocks(files[i],blocks);
+        for (auto block : blocks) if (claims[block].size() > 1) files[i].doubtful = true;
+    }
     return true;
 }
 
-bool ProDOSDisk::deletedBlocks(const Entry& file, std::vector<uint32_t>& blocks) const
+bool ProDOSDisk::deletedBlocks(const DeletedFile& file, std::vector<uint32_t>& blocks) const
+{
+    return deletedChain(file,blocks) &&
+           std::all_of(blocks.begin(),blocks.end(),[&](uint32_t b){return isFree(b);});
+}
+
+bool ProDOSDisk::deletedChain(const DeletedFile& file, std::vector<uint32_t>& blocks) const
 {
     if (file.fileType == kDirFileType || file.storageType < kSeedling || file.storageType > kTree ||
         !file.keyPointer || file.keyPointer >= totalBlocks_ || !isFree(file.keyPointer) ||
@@ -1025,18 +1056,19 @@ bool ProDOSDisk::deletedBlocks(const Entry& file, std::vector<uint32_t>& blocks)
     raw[eStorage] = file.storageType << 4;
     wr16(raw+eKey,file.keyPointer);
     std::string error;
-    if (!fileBlocks(raw,blocks,error) || blocks.size() != file.blocksUsed) return false;
-    std::sort(blocks.begin(),blocks.end());
-    return std::adjacent_find(blocks.begin(),blocks.end()) == blocks.end() &&
-           std::all_of(blocks.begin(),blocks.end(),[&](uint32_t b){return isFree(b);});
+    // `blocks` stays in file order: deletedFiles compares two readings.
+    if (!fileBlocks(raw,blocks,error,file.swappedIndex) || blocks.size() != file.blocksUsed) return false;
+    auto sorted = blocks;
+    std::sort(sorted.begin(),sorted.end());
+    return std::adjacent_find(sorted.begin(),sorted.end()) == sorted.end();
 }
 
-bool ProDOSDisk::readDeleted(const Entry& file, std::vector<uint8_t>& data, std::string& error) const
+bool ProDOSDisk::readDeleted(const DeletedFile& file, std::vector<uint8_t>& data, std::string& error) const
 {
     data.clear();
     std::vector<uint32_t> blocks;
     if (!deletedBlocks(file,blocks)) { error = "Blocks unavailable"; return false; }
-    return readData(file,DirRef{},data,error);
+    return readData(file,DirRef{},data,error,file.swappedIndex);
 }
 
 // -------------------------------------------------------------------- reads
@@ -1086,7 +1118,7 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
 }
 
 bool ProDOSDisk::readData(const Entry& ent, const DirRef& dir, std::vector<uint8_t>& data,
-                          std::string& error) const
+                          std::string& error, bool swappedIndex) const
 {
     const auto& leaf = ent.name;
     const uint32_t key = ent.keyPointer;
@@ -1129,14 +1161,12 @@ bool ProDOSDisk::readData(const Entry& ent, const DirRef& dir, std::vector<uint8
         // A seedling with EOF past 512 is sparse beyond its one block.
         if (eof > 0) copyBlock(0, key);
     } else if (ent.storageType == kSapling) {
-        if (nBlocks > 256) {
-            error = leaf + ": a sapling cannot hold an EOF of " + std::to_string(eof);
-            data.clear();
-            return false;
-        }
+        // [C] ProDOS 1.1.1 to 2.4.3, run: SET_EOF past 128K leaves a sapling
+        // a sapling, and the part its 256 entries do not reach reads as zeros
+        // (ProDOSVolume.cpp decodes it the same way).
         const uint8_t* idx = blockPtr(key);
-        for (uint32_t i = 0; i < nBlocks; ++i) {
-            const uint32_t p = indexEntry(idx, i);
+        for (uint32_t i = 0; i < std::min<uint32_t>(nBlocks, 256); ++i) {
+            const uint32_t p = indexEntry(idx, i, swappedIndex);
             if (p == 0) continue;                       // [B] TRM § B.3.6 hole
             if (!claim(p, "data block")) return false;
             copyBlock(i, p);
@@ -1144,10 +1174,10 @@ bool ProDOSDisk::readData(const Entry& ent, const DirRef& dir, std::vector<uint8
     } else {
         const uint8_t* master = blockPtr(key);
         for (uint32_t i = 0; i < nBlocks; ++i) {
-            const uint32_t sub = indexEntry(master, i / 256);   // i/256 <= 127
+            const uint32_t sub = indexEntry(master, i / 256, swappedIndex);   // i/256 <= 127
             if (sub == 0) { i |= 255; continue; }       // a whole hole of 256 blocks
             if (i % 256 == 0 && !claim(sub, "index block")) return false;
-            const uint32_t p = indexEntry(blockPtr(sub), i % 256);
+            const uint32_t p = indexEntry(blockPtr(sub), i % 256, swappedIndex);
             if (p == 0) continue;
             if (!claim(p, "data block")) return false;
             copyBlock(i, p);
@@ -1440,6 +1470,15 @@ bool ProDOSDisk::removeFileImpl(const std::string& path, std::string& error)
     // [B] TRM § B.2.4: an inactive entry has a first byte of zero. Only that
     // byte is cleared — the rest is left as it was, which is what lets an
     // undelete utility find the file again.
+    // The index blocks are left as they were too, where ProDOS changes them:
+    // [B] Worth & Lechner, Supplement to Beneath Apple ProDOS 1.2 and 1.3,
+    //     p. 146 (page image): since 1.3 the discarded index blocks are written
+    //     back with their two pages exchanged; before, they were zeroed.
+    // [C] A sapling and a tree deleted under 1.1.1, 1.2 (Sep 86), 1.9, 2.0.3
+    //     and 2.4.3 (its loop: file offset $2D97): up to 1.2 every POINTER of
+    //     an index block but its first is zeroed; from 1.3 the pages are
+    //     exchanged. `deletedFiles` reads a plain and an exchanged index, and
+    //     `deletedChain`'s block count refuses a zeroed one.
     e[eStorage] = 0;
     return adjustFileCount(dir.key, -1, error);
 }

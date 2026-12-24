@@ -15,7 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // DOS 3.2 (13-sector) end-to-end boot trace. Boots a real DOS 3.x .d13
-// master through the 341-0009 boot PROM + 341-0010 LSS + POM2's 5-and-3
+// master through the 341-0009 boot PROM, the P6 the card runs (the
+// 16-sector 341-0028; the 341-0010 is loaded, not run) and POM2's 5-and-3
 // GCR nibblizer, then verifies the boot PROM decoded logical sector 0 of
 // track 0 into $0800 (the same milestone disk_boot_smoke_test.cpp checks
 // for the 16-sector path). It also runs longer and scrapes the text page

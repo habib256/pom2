@@ -224,7 +224,7 @@ int testStatusReads()
                rom + ": RDVBLMSK did not report the cleared mask");
     }
 
-    // A plain //e answers neither: no IOU, so both fall out to the bus.
+    // A plain //e answers neither: its IOU has no IOUDIS, so both fall out to the bus.
     const std::string iie = firstExisting("roms/apple2e.rom");
     if (!iie.empty()) {
         Memory mem; M6502 cpu(&mem);

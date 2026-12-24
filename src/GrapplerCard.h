@@ -23,9 +23,14 @@
 //   expansion-ROM window at $C800-$CFFF 2 KB at a time (A0 selects the bank),
 //   so Grappler-aware
 //   software detects the card via its ROM fingerprint.
-// * MAME-faithful $C0(8+s)X register decode (`a2bus_grapplerplus_device`,
-//   MAME `bus/a2bus/grappler.cpp` — pinned line ranges cited at each
-//   ported block in the .cpp; smoke test `grappler_card_smoke`): data
+// * The $C0(8+s)X register decode. [B] Grappler+ Operator's Manual pp. 11-12,
+//   "Custom drivers" (text layer): $C080,Y status / output, $C081,Y ROM bank
+//   2, $C082,Y reset interrupt, $C084,Y output + interrupt on ACK, a read of
+//   $CNxx bank 1; status b7 interrupt, b6-4 printer type, b3 BUSY, b2 paper
+//   empty, b1 select, b0 ACK. [A] (by report) The Rev A board as traced by M. Aikens
+//   (markadev/AppleII-RevEng @ c98d14e8, page image) agrees gate by gate.
+//   [D] MAME `bus/a2bus/grappler.cpp`, `a2bus_grapplerplus_device`, line
+//   ranges in the .cpp; test `grappler_card_smoke`. Data
 //   latch + strobe on offsets with
 //   `!(offset & 3)` ($0/$4/$8/$C — spooled to the host buffer), A0 selects
 //   the high 2 KB ROM bank at $C800, A1/A2 disable/enable the ACK IRQ.
