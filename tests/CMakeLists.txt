@@ -14216,7 +14216,7 @@ endif()
 
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_block_autosave
-    NAME block_autosave TIMEOUT 20 PORTABLE
+    NAME block_autosave TIMEOUT 40 PORTABLE
     SOURCES block_autosave_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()

@@ -23,6 +23,12 @@ static std::vector<uint8_t> readFile(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
+/// The first byte, or -1 while the file cannot be read: Windows refuses to open
+/// a file in the instant POM2 replaces it.
+static int firstByte(const fs::path& p) {
+    const auto bytes = readFile(p);
+    return bytes.empty() ? -1 : bytes[0];
+}
 static std::array<uint8_t, 512> pattern(uint8_t v) {
     std::array<uint8_t, 512> bytes; bytes.fill(v); return bytes;
 }
@@ -196,10 +202,12 @@ int main() {
             st.memory().slotBus().plug(7, std::move(cffa));
             st.memory().slotBus().plug(6, std::move(sp));
         }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (readFile(path)[0]!=0xB1 || readFile(ataPath)[0]!=0xB2 || readFile(spPath)[0]!=0xB3) {
+        // Longer than one retry (5 s): on Windows this reader, caught with the
+        // file open, makes POM2's replacement fail once.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (firstByte(path) != 0xB1 || firstByte(ataPath) != 0xB2 || firstByte(spPath) != 0xB3) {
             assert(std::chrono::steady_clock::now() < deadline);
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         std::string error;
         assert(c.syncBlockMedia(error));
