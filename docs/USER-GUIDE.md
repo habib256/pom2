@@ -1996,16 +1996,23 @@ first, and keeps the old one if the save fails (a running profile keeps its
 personal layouts). Use **Save session** to capture the running
 program and memory as well.
 
-**Basic** is built in, first in the list, for beginners: the standard machine
-and its default cards, the composite display at normal speed with sound, the
-Apple II screen large with the drives beside it, and no developer tools.
-**Simple setup for beginners** in the Welcome window selects it, and
-`POM2 --config-profile Basic` opens it (any letter case). Your changes stay in
-it like in any profile; **Restore original…** in the Open dialog moves them to
-`deleted-profiles`, and the next opening starts from the original Basic again.
-ROMs, disks and saves are found as in your usual configuration. If you already
-had a profile of your own called "Basic", it is kept: `--config-profile Basic`
-opens yours, and the built-in one stays in the list as **Basic (built in)**.
+Two profiles are built in, first in the list, for beginners:
+
+- **Basic //e**: an Apple //e Enhanced, 128 KB, NTSC, with the composite
+  picture, a Mockingboard, a hard disk, two 3.5" drives and two 5.25" drives.
+- **Basic //c**: a PAL Apple //c with the RGB picture, a Mockingboard 4c, a
+  hard disk, a 3.5" drive and 5.25" drives.
+
+Both run at normal speed with sound, show the Apple II screen large with the
+drives beside it, and open no developer tools. **Simple setup for beginners**
+in the Welcome window offers them, and `POM2 --config-profile "Basic //e"` or
+`"Basic //c"` opens one (any letter case). Your changes stay in it like in any
+profile; **Restore original…** in the Open dialog moves them to
+`deleted-profiles`, and the next opening starts from the original again. ROMs,
+disks and saves are found as in your usual configuration. The single **Basic**
+of POM2 1.3.3 stays in the list, with your changes, if you had opened it. A
+profile of your own with one of these names is kept, and `--config-profile`
+opens yours.
 
 To delete a profile, select it in **Machine → Open configuration profile…**,
 click **Delete…**, then confirm with **Delete profile**. To delete the

@@ -187,18 +187,19 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::SameLine();
     if (ImGui::Button("Thank you...")) { showThanks_ = true; }
 #ifndef __EMSCRIPTEN__
-    // The built-in "Basic" profile (ConfigProfileStore.h), offered where a
+    // The built-in Basic profiles (ConfigProfileStore.h), offered where a
     // newcomer looks first; the Open dialog says what it is and restarts.
     // Not in a settings-read-only session (a --kiosk launch, even toggled
     // to the GUI): Machine ▸ Open configuration profile and its palette
     // command are disabled there, and this button was the way round them.
-    if (!settingsReadOnly() && pom2::builtinConfigDir() != pom2::userConfigDir()) {
+    if (!settingsReadOnly() && !pom2::usingBuiltinConfig()) {
         ImGui::SameLine();
         if (ImGui::Button("Simple setup for beginners"))
             configProfilePickBasic_ = configProfileOpenRequested_ = true;
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Restart POM2 in the built-in Basic profile: the standard machine,\n"
-                              "the screen large, the drives beside it, no developer tools.\n"
+            ImGui::SetTooltip("Choose a ready machine and restart POM2 in it: a //e or a //c with\n"
+                              "sound, a hard disk and 3.5\" drives, the screen large, no\n"
+                              "developer tools.\n"
                               "Your own configuration is not changed.");
     }
 #endif

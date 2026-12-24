@@ -69,8 +69,8 @@ std::vector<DrivePicture> captureDriveRack(EmulationController& controller,
             drives.push_back(std::move(row));
         }
     }
-    // Physical mechanisms first, then slots in descending order and
-    // drives in ascending order. This is display order, not boot priority.
+    // Physical mechanisms, then slots in descending order and drives in
+    // ascending order; the 5.25" drives go in front at the end. This is display order, not boot priority.
     // Copy values under the machine lock. Card pointers never survive it;
     // artwork decode/upload and drawing take place afterwards.
     {
@@ -115,6 +115,10 @@ std::vector<DrivePicture> captureDriveRack(EmulationController& controller,
             }
         }
     }
+    // The 5.25" drives first (owner, 2026-12-24): what most disks are, and a
+    // hard disk or a 3.5" drive in a higher slot used to push them out of view.
+    std::stable_partition(drives.begin(), drives.end(),
+                          [](const DrivePicture& d) { return d.kind == Kind::DiskII; });
     if (measureUsage) {
         auto state = controller.lockState();
         for (const auto& dev : inspector::devices(state, controller)) {

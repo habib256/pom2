@@ -461,7 +461,7 @@ int main(int argc, char* argv[])
 #endif
     if (helpRequested) return 0;
     if (!plan)         return 1;
-    // A user's profile of that name, else the built-in "Basic" (created on
+    // A user's profile of that name, else a built-in one (created on
     // its first opening, ConfigProfileStore.h).
     if (std::string why; !plan->configProfile.empty() &&
                          !pom2::openConfigProfile(plan->configProfile, why)) {

@@ -122,11 +122,11 @@ allow POM2.
    (insert and boot)** lists up to 12 images, newest first. Identical names
    show their folders. To change disks without rebooting, use **F2**.
 
-New to the Apple II? **Machine → Open configuration profile → Basic (built in)**
-(or **Simple setup for beginners** in the Welcome window, or
-`POM2 --config-profile Basic`) restarts POM2 on the standard machine with
-the screen large and the drives beside it, and leaves your own configuration
-alone.
+New to the Apple II? **Machine → Open configuration profile** has two ready
+machines, **Basic //e** and **Basic //c** (or **Simple setup for beginners** in
+the Welcome window, or `POM2 --config-profile "Basic //e"`). POM2 restarts on
+one with sound, a hard disk and 3.5" drives, the screen large and the drives
+beside it, and leaves your own configuration alone.
 
 POM2 reads `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.nb2`, `.woz`, `.moof`, `.2mg`,
 `.hdv` and `.image` (a raw 400K/800K/1.44 MB 3.5" image, or a larger hard-disk volume). A `.zip`, `.7z` or `.gz` holding

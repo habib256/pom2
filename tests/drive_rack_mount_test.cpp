@@ -98,8 +98,11 @@ int main() {
                error.find("Eject it first") != std::string::npos);
         assert(error.find("one.dsk") != std::string::npos); // current disk, not stale picker path
         const auto drives = pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe, true);
-        assert(drives.size() >= 6 && drives.front().slot == 7);
-        const auto& last = drives.back();
+        // The 5.25" drives first, whatever slot a hard disk stands in.
+        assert(drives.size() >= 6 && drives.front().slot == 6 && drives[4].slot == 7);
+        for (std::size_t i = 0; i < drives.size(); ++i)
+            assert((drives[i].kind == pom2::DrivePictureKind::DiskII) == (i < 4));
+        const auto& last = drives[3];
         assert(last.slot == 4 && last.bay == 1 && last.path == floppy && last.loaded);
         assert(!pom2::mountNamedDrive(controller, storage, 4, 1, other, error, floppy));
         assert(error.find("just booted") != std::string::npos);
@@ -109,7 +112,7 @@ int main() {
         assert(pom2::mountNamedDrive(controller, storage, 4, 1, other, error));
         assert(!pom2::swapRackDisk(controller, settings, storage, last, floppy, error));
         assert(controller.getMode() == mode);
-        assert(pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe).back().path == other);
+        assert(pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe)[3].path == other);
 
         target.slot = 5; target.bay = 0; target.kind = pom2::DrivePictureKind::Floppy35;
         target.label = "Slot 5,1 · UniDisk 3.5\"";

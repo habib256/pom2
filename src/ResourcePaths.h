@@ -85,7 +85,7 @@ bool usingNamedConfig();
 bool useNamedConfig(const std::string& name);
 /// Remove a profile from the picker by moving it to deleted-profiles.
 bool deleteNamedConfig(const std::string& name, std::string& error);
-/// The same for a profile directory given by path (the built-in "Basic",
+/// The same for a profile directory given by path (the built-in Basic profiles,
 /// ConfigProfileStore.h): never the one in use.
 bool retireConfigDir(const std::filesystem::path& dir, std::string& error);
 /// The base configuration directory, whatever profile is selected — the
