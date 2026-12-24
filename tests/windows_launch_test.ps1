@@ -99,8 +99,9 @@ function Shot([string] $name) {
 }
 # No redirection: it is what a double-click does, and a redirected stream
 # would hide a console POM2 failed to let go of.
-function Start-Pom2([string] $dir, [string[]] $cli = @()) {
+function Start-Pom2([string] $dir, [string[]] $cli = @(), [string] $log = '') {
     $more = @{}
+    if ($log) { $more.RedirectStandardError = $log; $more.RedirectStandardOutput = "$log.out" }
     if ($cli) { $more.ArgumentList = $cli }
     $p = Start-Process -FilePath (Join-Path $dir 'POM2.exe') -WorkingDirectory $dir -PassThru @more
     $null = $p.Handle      # keeps ExitCode readable after the exit
@@ -263,6 +264,7 @@ if ($p.ExitCode -ne 0) { throw "session end: exit status $($p.ExitCode)" }
 $media = Join-Path $root 'media'
 $hdv = Join-Path $media 'data.hdv'; $nib = Join-Path $media 'floppy.nib'
 $api = 'http://127.0.0.1:6599'
+$pomLog = Join-Path $root 'pom2.log'
 $program = '78ADEAC0ADE9C0A000A200CAD0FD88D0FA' +                       # SEI; drive 1, motor on, wait
     'ADEDC0ADEEC0A9FFA0008DEFC0CDECC0' + '4868EAEAEAEAEAEA8DEDC0CDECC088D0EF' + # write mode, 256 bytes
     'ADEEC0ADECC0ADE8C0' +                                                # read mode, motor off
@@ -282,7 +284,7 @@ function Start-WithUnsavedDisks {
         [IO.File]::WriteAllBytes($hdv, (New-Object byte[] 1048576))
         [IO.File]::WriteAllBytes($nib, [byte[]] (, 0xAA * 232960))
         $script:p = Start-Pom2 $mesa @('--ai-control=6599', '--slot', '7=hdv',
-            '--mount', "`"s7d1:$hdv`"", '--mount', "`"s6d1:$nib`"")
+            '--mount', "`"s7d1:$hdv`"", '--mount', "`"s6d1:$nib`"") $pomLog
         $script:w = Wait-Window $script:p 60 { $_.Title -like 'POM2 v*' }
         if (-not $script:w) { throw 'disks: no POM2 window' }
         $ready = $false
@@ -306,11 +308,21 @@ function Start-WithUnsavedDisks {
         }
         if (-not $done) { Shot '4-program'; throw 'disks: the 6502 program did not finish' }
         $early = (Hdv-Written $hdv) -or (Nib-Written $nib)
-        if (-not $early) { return }
+        if (-not $early) {
+            $st = Invoke-RestMethod "$api/status" -TimeoutSec 5
+            Write-Host "disks before the end: $($st.block_storage | ConvertTo-Json -Compress) $($st.floppy_storage | ConvertTo-Json -Compress)"
+            return
+        }
         Write-Host "disks: attempt $($try): the autosave came first"
         Stop-Process -Id $script:p.Id -Force; $script:p.WaitForExit()
     }
     throw 'disks: the autosave came first four times'
+}
+# What POM2 said and what lies in the folder: the reason of a failure below.
+function Fail-Disks([string] $why) {
+    Get-ChildItem $media | ForEach-Object { Write-Host "  $($_.Name) $($_.Length) bytes, $($_.LastWriteTime.ToString('HH:mm:ss.fff'))" }
+    foreach ($l in $pomLog, "$pomLog.out") { if (Test-Path $l) { Get-Content $l | ForEach-Object { Write-Host "  POM2: $_" } } }
+    throw $why
 }
 function Copies([string] $stem) { @(Get-ChildItem $media -Filter "$stem.guest-*" -ErrorAction SilentlyContinue) }
 
@@ -322,8 +334,8 @@ if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyCont
 $p.WaitForExit()
 $h = Hdv-Written $hdv; $f = Nib-Written $nib
 Write-Host "disks: hard disk saved: $h, floppy saved: $f, answered in $ms ms"
-if (-not $h -or -not $f) { throw 'disks: the guest writes were not in the files when WM_ENDSESSION returned' }
-if ((Copies 'data').Count -or (Copies 'floppy').Count) { throw 'disks: a rescue copy was made of a disk that was saved' }
+if (-not $h -or -not $f) { Fail-Disks 'disks: the guest writes were not in the files when WM_ENDSESSION returned' }
+if ((Copies 'data').Count -or (Copies 'floppy').Count) { Fail-Disks 'disks: a rescue copy was made of a disk that was saved' }
 
 # 4b. Both files held open by another program (no delete sharing): neither can
 # be replaced. The files stay as they were, a copy of each holds the writes.
@@ -338,9 +350,9 @@ try {
 } finally { $held | ForEach-Object { $_.Dispose() } }
 $ch = Copies 'data'; $cf = Copies 'floppy'
 Write-Host "disks held: copies $(($ch + $cf | ForEach-Object Name) -join ', '), answered in $ms ms"
-if ((Hdv-Written $hdv) -or (Nib-Written $nib)) { throw 'disks held: the files were written: the case tests nothing' }
-if ($ch.Count -ne 1 -or $cf.Count -ne 1) { throw 'disks held: not one rescue copy of each disk' }
-if (-not (Hdv-Written $ch[0].FullName) -or -not (Nib-Written $cf[0].FullName)) { throw 'disks held: a copy lacks the guest writes' }
+if ((Hdv-Written $hdv) -or (Nib-Written $nib)) { Fail-Disks 'disks held: the files were written: the case tests nothing' }
+if ($ch.Count -ne 1 -or $cf.Count -ne 1) { Fail-Disks 'disks held: not one rescue copy of each disk' }
+if (-not (Hdv-Written $ch[0].FullName) -or -not (Nib-Written $cf[0].FullName)) { Fail-Disks 'disks held: a copy lacks the guest writes' }
 if ($ms -gt 5000) { throw "disks held: $ms ms, over Windows' 5 s" }
 
 # 5. Windows closes the program itself: the real messages, in their order.
@@ -350,7 +362,7 @@ if ($e -ne 0) { Shot '5-restart-manager'; throw "Restart Manager: error $e" }
 if (-not $p.WaitForExit(20000)) { Shot '5-stuck'; $p.Kill(); throw 'Restart Manager: POM2 did not close' }
 $h = Hdv-Written $hdv; $f = Nib-Written $nib
 Write-Host "closed by Windows: hard disk saved: $h, floppy saved: $f, exit status $($p.ExitCode)"
-if (-not $h -or -not $f) { throw 'Restart Manager: the guest writes were lost' }
+if (-not $h -or -not $f) { Fail-Disks 'Restart Manager: the guest writes were lost' }
 if ($p.ExitCode -ne 0) { throw "Restart Manager: exit status $($p.ExitCode)" }
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen, saved geometries included; the end of a session saves'
