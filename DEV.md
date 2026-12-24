@@ -17733,7 +17733,8 @@ closes normally. A disk whose last save fails goes to a rescue copy there too:
 `EmulationController::rescueUnsavedMedia` asks every card
 (`SlotPeripheral::rescueUnsavedMedia`, which each card's destructor also calls)
 and the //c+ drives; a disk once rescued is not rescued again, so a process
-left alive makes no second copy (`media_rescue`, case 4c).
+left alive makes no second copy (`media_rescue`, case 4c). The ADTPro server is
+stopped there as well, which saves or rescues the volumes it serves.
 
 The same script sends both messages and reads `state.cfg` when the second
 returns. It then has a 6502 program write to a hard disk and a floppy, through

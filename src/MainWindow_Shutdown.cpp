@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "MainWindow.h"
+#include "adtpro/AdtProServer_ImGui.h"
 
 #include "AiControlServer.h"
 #include "EmulationController.h"
@@ -64,6 +65,9 @@ void MainWindow::saveForSessionEnd()
 
 void MainWindow::saveTakesForSessionEnd()
 {
+    // A real Apple II's VSDrive volumes: the server's stop lands its last
+    // writes, or rescues them (AdtEngine::close).
+    if (adtProServer_) adtProServer_->stop();
     saveAudioTakesAtQuit();
     saveMidiTakeAtQuit();
     finishPrinterAtQuit();
