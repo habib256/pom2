@@ -48,7 +48,7 @@ namespace pom2 {
 FujiNetNetDevice::~FujiNetNetDevice() = default;
 
 void FujiNetNetDevice::fetchInto(Fetch& out, std::string, uint16_t,
-                                 std::string, int, bool)
+                                 std::string, int, bool, bool)
 {
     std::lock_guard<std::mutex> lk(out.mtx);
     out.error = kNetErrGeneral;
