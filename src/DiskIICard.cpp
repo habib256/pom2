@@ -1031,7 +1031,7 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
                         mediaIdentityHash(images[d].getPath()) != want) {
                         apply = false;
                         pom2::log().warn("DiskII",
-                            "rewind media snapshot skipped: drive " +
+                            "rewind left the disk as it is: drive " +
                             std::to_string(d) +
                             " holds a different disk than the one recorded");
                     }
