@@ -25,6 +25,9 @@ marker and the previous one.
 - **A corrupt JPEG no longer overflows a signed integer** in `stb_image`
   (local patch; same pixels on 3000 altered copies of one file, decoded with
   zeroed memory: 2.30 also reads uninitialised memory on a corrupt file).
+- **Two test runs on one computer no longer share their files.** Fixed names
+  in the temporary folder now live under `pom2test::tempDir()`, a folder per
+  process removed at a normal exit (about 190 test files).
 
 ## 2026-12-24 — Two Basic profiles, the 5.25" drives first
 

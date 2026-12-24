@@ -12,6 +12,7 @@
 // every recovered file is loaded by DiskImage, which must find nothing to
 // warn about.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "WozRecover.h"
 
@@ -39,7 +40,7 @@ int failures = 0;
 
 fs::path workDir()
 {
-    static const fs::path dir = fs::temp_directory_path() / "pom2_woz_recover";
+    static const fs::path dir = pom2test::tempDir() / "pom2_woz_recover";
     fs::create_directories(dir);
     return dir;
 }

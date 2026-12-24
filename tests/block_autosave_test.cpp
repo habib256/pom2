@@ -1,4 +1,5 @@
 // POM2 — GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "BlockWriteBackExecutor.h"
 #include "EmulationController.h"
 #include "ProDOSHardDiskCard.h"
@@ -26,7 +27,7 @@ static std::array<uint8_t, 512> pattern(uint8_t v) {
     std::array<uint8_t, 512> bytes; bytes.fill(v); return bytes;
 }
 int main() {
-    auto dir = fs::temp_directory_path() / ("pom2-autosave-" + std::to_string(
+    auto dir = pom2test::tempDir() / ("pom2-autosave-" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(dir);
     auto path = dir / "disk.hdv";

@@ -48,6 +48,7 @@
 //   E. internal 3.5" boots (iicplus_boot35's case) with an external device
 //      present: ProDOS lists both slot-5 units.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "IIcExternalSmartPort.h"
 #include "IWMDevice.h"
@@ -137,7 +138,7 @@ Outcome run(const std::string& rom, const std::string& disk525,
     // the bus traffic selects drive 2 (the rear connector) and enables the
     // motor — bytes the Disk II must never see as flux.
     const std::filesystem::path scratch =
-        std::filesystem::temp_directory_path() / "pom2_iic_ext_sp_d2.po";
+        pom2test::tempDir() / "pom2_iic_ext_sp_d2.po";
     std::error_code ec;
     std::filesystem::copy_file(disk525, scratch,
                                std::filesystem::copy_options::overwrite_existing, ec);
@@ -226,7 +227,7 @@ Outcome runPlus(const std::string& rom, const std::string& internal35,
         // bus traffic shares this IWM, and the Disk II must not see it.
         const std::string disk525 = pom2::findResource("disks_5.4/dsk/ProDOS_2_4_3.po");
         const std::filesystem::path scratch =
-            std::filesystem::temp_directory_path() / "pom2_iicp_ext_sp_d1.po";
+            pom2test::tempDir() / "pom2_iicp_ext_sp_d1.po";
         std::error_code ec;
         if (!disk525.empty())
             std::filesystem::copy_file(disk525, scratch,
@@ -385,7 +386,7 @@ int main()
     // second one bay 2's disk — renumbered from the bays as they stood, it
     // saw three, and its unit 2 was the empty drive in bay 1.
     {
-        const auto dir = std::filesystem::temp_directory_path() / "pom2_iic_chain_snapshot";
+        const auto dir = pom2test::tempDir() / "pom2_iic_chain_snapshot";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         auto image = [&](const char* tag) {

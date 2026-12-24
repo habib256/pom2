@@ -19,6 +19,7 @@
 // SlotBus owns every card. The coordinator may return an ephemeral view to a
 // caller holding the machine lock, but must never cache it across a re-plug.
 
+#include "TestTempPath.h"
 #include "SyncGapWrite.h"
 #include "CffaCard.h"
 #include "Disk35Image.h"
@@ -56,7 +57,7 @@ namespace {
 std::string writeImage(const std::string& name, std::size_t bytes,
                        std::uint8_t fill)
 {
-    const auto path = std::filesystem::temp_directory_path() / name;
+    const auto path = pom2test::tempDir() / name;
     const std::vector<std::uint8_t> contents(bytes, fill);
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     stream.write(reinterpret_cast<const char*>(contents.data()),
@@ -73,7 +74,7 @@ std::string writeImage(const std::string& name, std::size_t bytes,
 void testResolvePersistedMediaPath()
 {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "pom2_resolve_persisted";
+    const fs::path root = pom2test::tempDir() / "pom2_resolve_persisted";
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root / "build" / "tests");
@@ -107,7 +108,7 @@ int main()
     // end, so any future non-read-only Settings here fails the test instead
     // of wiping a developer's profile.
     const std::filesystem::path sandboxHome =
-        std::filesystem::temp_directory_path() / "pom2_storage_coordinator_home";
+        pom2test::tempDir() / "pom2_storage_coordinator_home";
     {
         std::error_code ec;
         std::filesystem::remove_all(sandboxHome, ec);
@@ -556,7 +557,7 @@ int main()
         // Each file sector holds its own index, so the two orders lay a
         // track down differently; going back must restore the first layout.
         {
-            const auto orderPath = std::filesystem::temp_directory_path() / "pom2_sector_order.dsk";
+            const auto orderPath = pom2test::tempDir() / "pom2_sector_order.dsk";
             {
                 std::vector<std::uint8_t> img(35u * 16u * 256u);
                 for (std::size_t i = 0; i < img.size(); ++i)
@@ -806,7 +807,7 @@ int main()
         // write-back rewrites a sibling temp file and renames it over the
         // target, which needs a writable directory.
         {
-            const auto dirtyDir = std::filesystem::temp_directory_path() /
+            const auto dirtyDir = pom2test::tempDir() /
                                   "pom2_storage_baytype";
             {
                 std::error_code ec;
@@ -910,7 +911,7 @@ int main()
             // read-only to force a save failure, which must not touch the
             // other fixtures sharing the temp directory.
             const auto lironDir =
-                std::filesystem::temp_directory_path() / "pom2_storage_liron";
+                pom2test::tempDir() / "pom2_storage_liron";
             {
                 std::error_code ec;
                 std::filesystem::permissions(
@@ -1406,7 +1407,7 @@ int main()
         // whatever one particular image happens to contain.
         const auto tempWoz =
             pom2::test::writeSyntheticWoz35("pom2_storage_convert.woz");
-        const auto tempPo = std::filesystem::temp_directory_path() /
+        const auto tempPo = pom2test::tempDir() /
             "pom2_storage_convert.po";
         std::error_code fileError;
         std::filesystem::remove(tempPo, fileError);
@@ -1625,7 +1626,7 @@ int main()
             }
 #ifndef _WIN32
             // Another spelling of the same file is the same file.
-            const auto alias = std::filesystem::temp_directory_path() / "pom2_same_disk_alias.dsk";
+            const auto alias = pom2test::tempDir() / "pom2_same_disk_alias.dsk";
             std::error_code aec;
             std::filesystem::remove(alias, aec);
             std::filesystem::create_symlink(diskPath, alias, aec);
@@ -1698,7 +1699,7 @@ int main()
     // both reported as written. Same hazard the file-image path closes in
     // `Block512Backing::adoptImage`; the synth path must re-synthesise.
     {
-        const auto folder = std::filesystem::temp_directory_path() /
+        const auto folder = pom2test::tempDir() /
                             "pom2_storage_samefolder";
         {
             std::error_code ec;
@@ -1851,7 +1852,7 @@ int main()
     // next save reverted its first one (bug hunt 2026-09-29).
     {
         namespace fs = std::filesystem;
-        const auto folder = fs::temp_directory_path() / "pom2_samefolder_remount";
+        const auto folder = pom2test::tempDir() / "pom2_samefolder_remount";
         std::error_code ec;
         fs::remove_all(folder, ec);
         fs::create_directories(folder);

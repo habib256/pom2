@@ -20,6 +20,7 @@
 //      byte for byte, and the same disk sent back to the folder.
 // SKIP (77) without roms/apple2e_unenh.rom or ADTPro's files.
 
+#include "TestTempPath.h"
 #include "CassetteDevice.h"
 #include "DiskIICard.h"
 #include "HostIoEpoch.h"
@@ -524,7 +525,7 @@ int scenario(const fs::path& work)
 
 int main()
 {
-    const fs::path work = fs::temp_directory_path() / "pom2_adt_cassette_test";
+    const fs::path work = pom2test::tempDir() / "pom2_adt_cassette_test";
     std::error_code ec;
     fs::remove_all(work, ec);
     fs::create_directories(work / "folder", ec);

@@ -11,6 +11,7 @@
 // skipped (77) where curl is not installed or never reached the proxy.
 
 #define STB_IMAGE_IMPLEMENTATION
+#include "TestTempPath.h"
 #include "LibretroPreview.h"
 // Match ScreenshotExport.cpp's warning scope for the vendor encoder.
 #if defined(__GNUC__) || defined(__clang__)
@@ -42,7 +43,7 @@ int main(int argc, char**)
 {
     namespace fs = std::filesystem;
     using Clock = std::chrono::steady_clock;
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         ("pom2-libretro-preview-" + std::to_string(Clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     struct Cleanup {

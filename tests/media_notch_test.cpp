@@ -10,6 +10,7 @@
 // and on-board 3.5"; (4) a legacy per-card `disk_writeback_slotN = false`
 // becomes the notch on that card's disk, once, and the flag reverts.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "Disk35Image.h"
@@ -41,7 +42,7 @@ namespace {
 
 fs::path scratch(const char* name, std::size_t bytes)
 {
-    const fs::path p = fs::temp_directory_path() / name;
+    const fs::path p = pom2test::tempDir() / name;
     std::error_code ec;
     fs::remove(p, ec);
     std::vector<char> zeros(bytes, 0);

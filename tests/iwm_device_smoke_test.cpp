@@ -31,6 +31,7 @@
 // they need a real flux source from DiskImage and would belong in a
 // dedicated flux-replay smoke test.
 
+#include "TestTempPath.h"
 #include "IWMDevice.h"
 
 #include <cassert>
@@ -228,7 +229,7 @@ void testMemoryMirror()
     rom[0x3BBF] = 0x05;  // //c+ marker (//c-class probe at 0x3BC0 is implicit 0)
     rom[0x3FFC] = 0x62; rom[0x3FFD] = 0xFA;
     rom[0x7FFC] = 0x88; rom[0x7FFD] = 0xC7;
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_iwm_mirror_smoke.rom";
     {
         std::ofstream f(tmp, std::ios::binary);

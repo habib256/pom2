@@ -23,6 +23,7 @@
 // real SlotBus, because the snoop hooks live in those two files and a test
 // that called the card directly would pin the card and not the wiring.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SlotBus.h"
@@ -629,7 +630,7 @@ void testRomReloadUnderShadow()
 
     // A 12 KB image ($D000-$FFFF) whose every byte is $3E.
     const std::filesystem::path rom =
-        std::filesystem::temp_directory_path() / "pom2_transwarp_reload.rom";
+        pom2test::tempDir() / "pom2_transwarp_reload.rom";
     {
         std::ofstream f(rom, std::ios::binary | std::ios::trunc);
         const std::vector<char> body(12288, 0x3E);

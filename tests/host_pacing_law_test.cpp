@@ -26,6 +26,7 @@
 // A host "frame" renders 882 samples (50 Hz at 44.1 kHz) while the machine
 // runs k frames' worth of its cycles, which is what the worker does.
 
+#include "TestTempPath.h"
 #include "AlfMusicCard.h"
 #include "CassetteDevice.h"
 #include "CpuClock.h"
@@ -797,7 +798,7 @@ void testPrinterNoise()
 void testCassetteDeckPacing()
 {
     namespace fs = std::filesystem;
-    const fs::path wav = fs::temp_directory_path() / "pom2-pacing-deck.wav";
+    const fs::path wav = pom2test::tempDir() / "pom2-pacing-deck.wav";
     {
         const uint32_t n = kSr * 2;                       // 2 s of 441 Hz
         std::vector<int16_t> pcm(n);

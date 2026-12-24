@@ -49,6 +49,7 @@
 // Skips (77) without apple2.rom / disk2.rom / diskii_p6.rom / the DOS 3.3
 // master image.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -299,7 +300,7 @@ int main()
     }
 
     std::error_code ec;
-    const fs::path scratch = fs::temp_directory_path() / "pom2_diskii_unformatted";
+    const fs::path scratch = pom2test::tempDir() / "pom2_diskii_unformatted";
     fs::create_directories(scratch, ec);
     const fs::path master = scratch / "master.dsk";
     const fs::path fresh  = scratch / "fresh.dsk";

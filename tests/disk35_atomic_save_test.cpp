@@ -35,6 +35,7 @@
 // Part 3 re-checks the 2IMG envelope (header + trailing comment) survives
 // the rewritten save path.
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 
 #include <cassert>
@@ -90,7 +91,7 @@ std::vector<std::uint8_t> readFile(const fs::path& p)
 
 int main()
 {
-    const fs::path base = fs::temp_directory_path() / "pom2_disk35_atomic";
+    const fs::path base = pom2test::tempDir() / "pom2_disk35_atomic";
     fs::remove_all(base);
     fs::create_directories(base);
 

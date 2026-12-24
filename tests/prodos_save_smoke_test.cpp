@@ -25,6 +25,7 @@
 // runs at startup (BITSY BYE? a custom launcher?). The test is written
 // to fail loudly with a screen dump so the maintainer can adapt it.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -112,7 +113,7 @@ int main() {
         return 77;   // ctest SKIP_RETURN_CODE
     }
 
-    fs::path scratch = fs::temp_directory_path() / "pom2_prodos_save_scratch.po";
+    fs::path scratch = pom2test::tempDir() / "pom2_prodos_save_scratch.po";
     if (!copyFile(masterPath, scratch)) {
         std::fprintf(stderr, "cannot copy master to %s\n", scratch.string().c_str());
         return 1;

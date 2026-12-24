@@ -34,6 +34,7 @@
 //   2. 2MG header WP flag set: status bit6=WP; the write is dropped and the
 //      block reads back unchanged (real write-protect still honoured).
 
+#include "TestTempPath.h"
 #include "MediaWritePolicy.h"
 #include "ProDOSHardDiskCard.h"
 
@@ -96,7 +97,7 @@ int main()
 {
     // ── Case 1: raw .hdv, write-back OFF → R/W volume, file untouched ────
     {
-        const fs::path p = fs::temp_directory_path() / "pom2_hdv_rw_1.hdv";
+        const fs::path p = pom2test::tempDir() / "pom2_hdv_rw_1.hdv";
         std::vector<uint8_t> file(3 * kBlock, 0);
         for (size_t i = 0; i < file.size(); ++i)
             file[i] = static_cast<uint8_t>(i & 0xFF);
@@ -135,7 +136,7 @@ int main()
 
     // ── Case 2: 2MG header WP flag → real write-protect honoured ─────────
     {
-        const fs::path p = fs::temp_directory_path() / "pom2_hdv_rw_2.2mg";
+        const fs::path p = pom2test::tempDir() / "pom2_hdv_rw_2.2mg";
         std::vector<uint8_t> file(64 + 2 * kBlock, 0);
         file[0] = '2'; file[1] = 'I'; file[2] = 'M'; file[3] = 'G';
         file[8] = 64;                       // header_len

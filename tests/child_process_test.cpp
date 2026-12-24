@@ -33,6 +33,7 @@
 // POSIX uses /bin/sh as the stand-in helper.  Win32 re-launches this test
 // binary in a child mode whose console handler records receipt of Ctrl+C.
 
+#include "TestTempPath.h"
 #include "ChildProcess.h"
 #include "TestTimeScale.h"
 
@@ -293,7 +294,7 @@ void testStartFailures()
     // TMPDIR, not a hard-coded /tmp: a CI job with a per-job TMPDIR expects
     // its scratch files inside the tree it cleans up.
     std::string badExeTmpl =
-        (std::filesystem::temp_directory_path() / "pom2_bad_exec_XXXXXX")
+        (pom2test::tempDir() / "pom2_bad_exec_XXXXXX")
             .string();
     std::vector<char> badExeBuf(badExeTmpl.begin(), badExeTmpl.end());
     badExeBuf.push_back('\0');
@@ -362,7 +363,7 @@ void testFindOnPathIgnoresWritableDirs()
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path evil = fs::temp_directory_path() /
+    const fs::path evil = pom2test::tempDir() /
                           ("pom2_path_shadow_" + std::to_string(::getpid()));
     fs::remove_all(evil, ec);
     fs::create_directories(evil, ec);
@@ -401,7 +402,7 @@ void testFindOnPathGroupWritable()
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
                          ("pom2_path_group_" + std::to_string(::getpid()));
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
@@ -639,7 +640,7 @@ void testDrainDetachedKillsTheGroup()
 void testRelativeExecutableWithWorkingDirectory()
 {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() /
+    const fs::path root = pom2test::tempDir() /
         ("pom2_child_relative_" + std::to_string(::getpid()));
     fs::create_directories(root / "work");
     fs::create_symlink("/bin/sh", root / "helper");

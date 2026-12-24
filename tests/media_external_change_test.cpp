@@ -19,6 +19,7 @@
 // never divert, trust the file time alone, accept a partly decoded track,
 // forget the damaged track records.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "MediaAutosave.h"
 #include "MediaNotch.h"
@@ -58,7 +59,7 @@ int failures = 0;
 fs::path workDir()
 {
     static const fs::path dir = [] {
-        fs::path d = fs::temp_directory_path() /
+        fs::path d = pom2test::tempDir() /
                      ("pom2_media_external_change_" + std::to_string(std::rand()));
         fs::remove_all(d);
         fs::create_directories(d);

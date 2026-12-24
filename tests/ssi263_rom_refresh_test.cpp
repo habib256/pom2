@@ -19,6 +19,7 @@
 // Fails before the fix: `Ssi263::refreshVoice` did not exist (the build
 // breaks), and with restore's one-shot path a second look never happened.
 
+#include "TestTempPath.h"
 #include "Sha256.h"
 #include "Ssi263.h"
 #include "Ssi263Native.h"
@@ -79,7 +80,7 @@ int main()
     const std::string sha = pom2::sha256Hex(image.data(), image.size());
 
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "pom2_ssi263_rom_refresh";
+    const fs::path dir = pom2test::tempDir() / "pom2_ssi263_rom_refresh";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

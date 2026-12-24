@@ -25,6 +25,7 @@
 // enhanced //e, card in slot 4: "PCPI Ver 2.0" and `A>` on the 80-column
 // screen, then DIR lists the disk.
 
+#include "TestTempPath.h"
 #include "ApplicardCard.h"
 #include "DiskIICard.h"
 #include "M6502.h"
@@ -213,7 +214,7 @@ int testBoot()
     const std::string master = findFirst({ "disks_5.4/dsk/applicard_cpm22.dsk" });
     if (rom.empty() || prom.empty() || z80rom.empty() || master.empty())
         return 77;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_applicard.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_applicard.dsk";
     std::error_code ec;
     fs::copy_file(master, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "FAIL: copy %s\n", master.c_str()); ++g_fail; return 0; }
@@ -319,7 +320,7 @@ int main()
     testSnapshot();
     const int boot = testBoot();
     std::error_code ec;
-    fs::remove(fs::temp_directory_path() / "pom2_applicard.dsk", ec);
+    fs::remove(pom2test::tempDir() / "pom2_applicard.dsk", ec);
     if (g_fail) {
         std::fprintf(stderr, "applicard_card: %d failure(s)\n", g_fail);
         return 1;

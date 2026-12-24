@@ -46,7 +46,7 @@ namespace {
 void testHostFolderLeavesHdvPathAlone()
 {
     const std::string image =
-        (std::filesystem::temp_directory_path() / "pom2_hostfolder_guard.hdv").string();
+        (pom2test::tempDir() / "pom2_hostfolder_guard.hdv").string();
     {
         std::vector<char> bytes(2 * 512, 0);
         std::ofstream f(image, std::ios::binary);

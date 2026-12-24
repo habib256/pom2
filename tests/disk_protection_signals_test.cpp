@@ -27,6 +27,7 @@
 // This catches dropped pulses and phase-dependent batching errors, but is
 // not a comparison against real hardware or a second silicon model.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "DiskIICard.h"
 #include "DiskIIRoms.h"
@@ -73,7 +74,7 @@ struct Fixture {
     Fixture(int obt, const std::vector<int>& lengths) : cellTicks(obt / 4) {
         const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
         for (int i = 0; ; ++i) {
-            directory = fs::temp_directory_path() /
+            directory = pom2test::tempDir() /
                 ("pom2-protection-" + std::to_string(nonce) + "-" + std::to_string(i));
             if (fs::create_directory(directory)) break;
         }

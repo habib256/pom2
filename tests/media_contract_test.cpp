@@ -25,6 +25,7 @@
 //     cards); the raw leaves' eject() drops the buffer and the caller owns
 //     the save. Stated per row by `ejectSaves`.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -77,7 +78,7 @@ const fs::path& scratchDir()
     static const fs::path dir = [] {
         const auto stamp = std::chrono::steady_clock::now()
                                .time_since_epoch().count();
-        fs::path d = fs::temp_directory_path() /
+        fs::path d = pom2test::tempDir() /
                      ("pom2_media_contract_" + std::to_string(stamp));
         std::error_code ec;
         fs::create_directories(d, ec);
@@ -715,7 +716,7 @@ void runOne(const Leaf& L, void* self)
 void testSuperDriveTwoUnitsKeepsKeys()
 {
     const std::filesystem::path image =
-        std::filesystem::temp_directory_path() / "pom2_superdrive_clamp_800k.po";
+        pom2test::tempDir() / "pom2_superdrive_clamp_800k.po";
     {
         std::ofstream f(image, std::ios::binary | std::ios::trunc);
         const std::vector<char> zeros(819200, 0);

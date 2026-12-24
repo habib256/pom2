@@ -72,7 +72,7 @@ void check(bool cond, const char* what)
 
 fs::path writeBlob(const char* name, const std::vector<uint8_t>& bytes)
 {
-    const auto p = fs::temp_directory_path() / name;
+    const auto p = pom2test::tempDir() / name;
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(bytes.data()),
             static_cast<std::streamsize>(bytes.size()));
@@ -159,7 +159,7 @@ void testFirstFailureShortCircuits()
     }
     std::vector<pom2::CliAction> acts;
     acts.push_back(loadAction(0x2000,
-                              fs::temp_directory_path() / "pom2_no_such_file.bin"));
+                              pom2test::tempDir() / "pom2_no_such_file.bin"));
     pom2::CliAction run{};
     run.kind = pom2::CliAction::Kind::Run;
     run.addressI = 0x2000;
@@ -180,7 +180,7 @@ void testFirstFailureShortCircuits()
 // the bytes read back; with the LC banked in read/write it succeeds.
 void testLoadAboveCfffMustReadBack()
 {
-    const fs::path blob = fs::temp_directory_path() / "pom2_cli_lc.bin";
+    const fs::path blob = pom2test::tempDir() / "pom2_cli_lc.bin";
     {
         std::ofstream f(blob, std::ios::binary | std::ios::trunc);
         const unsigned char b[] = { 0xAA, 0xBB, 0xCC, 0xDD };
@@ -383,7 +383,7 @@ void testHoldGivesTheMachineBack()
     check(ctrl.getMode() == EmulationController::Mode::Running,
           "a --load alone leaves a running machine running");
     std::vector<pom2::CliAction> failing{
-        loadAction(0x0300, fs::temp_directory_path() / "pom2_no_such_part.bin")};
+        loadAction(0x0300, pom2test::tempDir() / "pom2_no_such_part.bin")};
     pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x0300;
     failing.push_back(run);
     pom2::runDeferredActions(failing, ctrl);
@@ -477,7 +477,7 @@ void testStopEndsTheSequenceStopped()
 // refused and stops the sequence.
 void testLoadTakesTheAddressFromTheName()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_cli_tagged";
+    const fs::path dir = pom2test::tempDir() / "pom2_cli_tagged";
     fs::create_directories(dir);
     const fs::path tagged = dir / "PART5#066000";
     const fs::path plain  = dir / "part5.bin";
@@ -836,7 +836,7 @@ void testRunRefusedByARebuildSaysWhatIsLoaded()
         if (tap.raise && line.rfind("--load wrote", 0) == 0) tap.ctrl->beginMachineRebuild();
         if (line.rfind("--run", 0) == 0) tap.run = line;
     };
-    const fs::path blob = fs::temp_directory_path() / "pom2_cli_rebuild.bin";
+    const fs::path blob = pom2test::tempDir() / "pom2_cli_rebuild.bin";
     { std::ofstream f(blob, std::ios::binary | std::ios::trunc); f.put(static_cast<char>(0x60)); }
     pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::Load;
     load.addressI = 0x6000; load.pathS = pom2::utf8(blob);

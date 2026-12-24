@@ -26,6 +26,7 @@
 // Full ProDOS-boot parity is covered by the MAME oracle
 // (`mame apple2ee -sl7 cffa2 -hard1 <img>`), not this lean pin.
 
+#include "TestTempPath.h"
 #include "CffaCard.h"
 #include "Memory.h"
 
@@ -238,7 +239,7 @@ int main() {
 
         std::vector<uint8_t> fresh(8u * kBlk, 0x5A);
         const std::string freshPath =
-            (std::filesystem::temp_directory_path() / "pom2_cffa_adopt.hdv")
+            (pom2test::tempDir() / "pom2_cffa_adopt.hdv")
                 .string();
         {
             std::ofstream f(freshPath, std::ios::binary);

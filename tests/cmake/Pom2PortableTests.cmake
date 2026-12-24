@@ -11,6 +11,9 @@ set(_pom2_portable_cases
     # the exclusive publish (MoveFileExW without REPLACE_EXISTING) and the
     # failing saves it rescues from, on the file system that matters most.
     media_rescue
+    # Hard disk images saved over a file already there (2026-12-24): a stream
+    # left open on the image made every such save fail on Windows alone.
+    block_autosave media_contract
     # Windows paths, proven where Windows runs (2026-11-29): UTF-8 names in
     # non-ASCII folders through every helper of src/Utf8Path.h, with the
     # runner's ANSI code page left as it is (no manifest on a test binary);
@@ -51,6 +54,6 @@ endif()
 # The two whose full-suite registration names the source tree.
 target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-if(NOT _pom2_portable_count EQUAL 18)
+if(NOT _pom2_portable_count EQUAL 20)
     message(FATAL_ERROR "Update the portable suite count with its case list")
 endif()

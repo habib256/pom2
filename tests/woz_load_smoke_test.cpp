@@ -48,6 +48,7 @@
 // 0xFF. bit_count = 32 (just the 4 bytes — keeps the test fast: each
 // LSS revolution is ~256 cycles).
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskIIRoms.h"
 #include "DiskImage.h"
@@ -197,7 +198,7 @@ std::vector<uint8_t> buildMinimalWoz2(const std::vector<uint8_t>& bitData,
 std::string writeTempFile(const std::vector<uint8_t>& bytes,
                           const char* tag)
 {
-    const auto p = fs::temp_directory_path()
+    const auto p = pom2test::tempDir()
         / (std::string("pom2_woz_") + tag + ".woz");
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp WOZ for writing");

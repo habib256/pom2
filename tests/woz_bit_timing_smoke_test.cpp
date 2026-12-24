@@ -36,6 +36,7 @@
 // Building on the helpers in woz_load_smoke_test.cpp, but kept self-
 // contained so this TU compiles independently in CI bisects.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "WozBitTiming.h"
 
@@ -116,7 +117,7 @@ std::vector<uint8_t> buildWoz2WithBitTiming(uint8_t optimalBitTiming,
 }
 
 std::string writeTempFile(const std::vector<uint8_t>& bytes, const char* tag) {
-    const auto p = fs::temp_directory_path()
+    const auto p = pom2test::tempDir()
         / (std::string("pom2_woz_bt_") + tag + ".woz");
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp WOZ for writing");

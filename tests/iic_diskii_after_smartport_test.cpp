@@ -58,6 +58,7 @@
 //
 // Skips (77) without the 32 KB //c ROM or the ProDOS 2.4.3 disk.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "IIcExternalSmartPort.h"
 #include "IWMDevice.h"
@@ -178,7 +179,7 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
 {
     const char* tag = scenarioName(sc);
     std::error_code ec;
-    const fs::path scratch = fs::temp_directory_path() / "pom2_iic_diskii_after_sp";
+    const fs::path scratch = pom2test::tempDir() / "pom2_iic_diskii_after_sp";
     fs::remove_all(scratch, ec);
     fs::create_directories(scratch / "empty", ec);
     const fs::path floppy = scratch / "prodos.po";
@@ -462,7 +463,7 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
 int portClaimsOnlyDrive2()
 {
     namespace fs = std::filesystem;
-    const fs::path hdv = fs::temp_directory_path() / "pom2_iic_port_claim.hdv";
+    const fs::path hdv = pom2test::tempDir() / "pom2_iic_port_claim.hdv";
     {
         std::vector<char> blocks(512 * 280, 0);
         std::ofstream f(hdv, std::ios::binary | std::ios::trunc);

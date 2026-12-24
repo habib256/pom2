@@ -13,6 +13,7 @@
 // Skips (77) without apple2.rom / disk2.rom / diskii_p6.rom / the DOS 3.3
 // master / the ThunderClock+ dump.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -92,7 +93,7 @@ int main()
         std::printf("clock_card_dos_driver SKIP: no ThunderClock+ dump\n");
         return 77;
     }
-    const fs::path master = fs::temp_directory_path() / "pom2_clock_dos_master.dsk";
+    const fs::path master = pom2test::tempDir() / "pom2_clock_dos_master.dsk";
     std::error_code ec;
     fs::copy_file(masterPath, master, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "cannot copy master\n"); return 1; }

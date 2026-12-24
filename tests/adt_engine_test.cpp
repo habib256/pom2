@@ -9,6 +9,7 @@
 // (`CommsThread.java`). The real client is run against it by the
 // `adt_speediboot_probe` (it needs ADTPro's disk); this test needs nothing.
 
+#include "TestTempPath.h"
 #include "adtpro/AdtBootstrap.h"
 #include "adtpro/AdtEngine.h"
 #include "adtpro/AdtNibble.h"
@@ -235,7 +236,7 @@ void testFolderCopy(const fs::path& root)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_adt_engine_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_adt_engine_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "SUB");
 

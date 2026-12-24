@@ -26,6 +26,7 @@
 // Pins, per machine: the model line the audit prints, no E-code anywhere,
 // and the END line.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -86,7 +87,7 @@ int audit(const Machine& m, const std::string& disk)
     const std::string rom  = findFirst({ m.rom });
     const std::string prom = findFirst({ "roms/disk2.rom" });
     if (rom.empty() || prom.empty()) return 77;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_a2audit.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_a2audit.dsk";
     std::error_code ec;
     fs::copy_file(disk, tmp, fs::copy_options::overwrite_existing, ec);
 
@@ -156,7 +157,7 @@ int main()
     int skipped = 0;
     for (const Machine& m : machines) if (audit(m, disk) == 77) ++skipped;
     std::error_code ec;
-    fs::remove(fs::temp_directory_path() / "pom2_a2audit.dsk", ec);
+    fs::remove(pom2test::tempDir() / "pom2_a2audit.dsk", ec);
     if (g_fail) {
         std::fprintf(stderr, "a2audit: %d failure(s)\n", g_fail);
         return 1;

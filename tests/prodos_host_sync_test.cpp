@@ -1,6 +1,7 @@
 // The host-folder sync (DEV.md § ProDOS host folder): what it never overwrites
 // on the host, how it numbers a name, and that it is an opt-in.
 
+#include "TestTempPath.h"
 #include "EmulationController.h"
 #include "ProDOSHardDiskCard.h"
 #include "ProDOSHostNameMap.h"
@@ -43,7 +44,7 @@ static void writeFile(const fs::path& path, const std::vector<std::uint8_t>& dat
 
 static fs::path makeTempDir(const std::string& tag)
 {
-    fs::path dir = fs::temp_directory_path() / ("pom2_prodos_sync_" + tag);
+    fs::path dir = pom2test::tempDir() / ("pom2_prodos_sync_" + tag);
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

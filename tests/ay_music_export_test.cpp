@@ -22,6 +22,7 @@
 // backwards) must find the same register writes at the same 44.1 kHz sample
 // positions. Then the YM5 frame view, the WAV writer and the capture ring.
 
+#include "TestTempPath.h"
 #include "FullDisk.h"
 #include "AyMusicExport.h"
 #include "AyTraceReplay.h"
@@ -436,7 +437,7 @@ void testYmCaptureEnd()
 void testWav()
 {
     const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path() / ("pom2_wav_test_" + std::to_string(run));
+    const fs::path dir = pom2test::tempDir() / ("pom2_wav_test_" + std::to_string(run));
     assert(fs::create_directory(dir));
     const fs::path path = dir / "take.wav";
     pom2::WavFileWriter w;
@@ -502,7 +503,7 @@ void testWav()
 
 void testWavRecovery()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_wav_recovery_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_wav_recovery_test";
     fs::remove_all(dir);
     fs::create_directories(dir);
     // An existing directory makes publishing fail on every platform, without
@@ -542,7 +543,7 @@ void testWavRecovery()
 void testWavOnAFullDisk()
 {
     if (!pom2test::FullDisk::available) return;
-    const fs::path dir = fs::temp_directory_path() / "pom2_wav_full_disk_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_wav_full_disk_test";
     fs::remove_all(dir);
     fs::create_directories(dir);
     pom2::WavFileWriter w;
@@ -574,7 +575,7 @@ void testWavOnAFullDisk()
 void testWavSizeLimit()
 {
     const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path() / ("pom2_wav_limit_" + std::to_string(run));
+    const fs::path dir = pom2test::tempDir() / ("pom2_wav_limit_" + std::to_string(run));
     assert(fs::create_directory(dir));
     pom2::WavFileWriter w(400);               // 100 stereo frames of 16 bits
     std::string err;
@@ -612,7 +613,7 @@ void testRing()
     ring.push(in, 2, rate);
     ring.push(in + 4, 2, rate);        // room for one: the fourth frame is dropped
     assert(ring.droppedFrames() == 1);
-    const fs::path path = fs::temp_directory_path() / "pom2_ring_test.wav";
+    const fs::path path = pom2test::tempDir() / "pom2_ring_test.wav";
     pom2::WavFileWriter w;
     std::string err;
     assert(w.open(path, rate, 2, err));

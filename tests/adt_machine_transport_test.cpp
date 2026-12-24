@@ -11,6 +11,7 @@
 //     the CPU thread) still reaches the guest through the card;
 //   * the window's view of it: SuperSerialCard::adtEngine, its status.
 
+#include "TestTempPath.h"
 #include "SuperSerialCard.h"
 #include "adtpro/AdtMachineTransport.h"
 #include "adtpro/AdtVolumeClaim.h"
@@ -61,7 +62,7 @@ void send(SuperSerialCard& card, const Bytes& bytes)
 int main()
 {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
                          ("pom2_adt_machine_" + std::to_string(static_cast<long>(
                               std::chrono::steady_clock::now().time_since_epoch().count() & 0xFFFFFF)));
     fs::create_directories(dir);

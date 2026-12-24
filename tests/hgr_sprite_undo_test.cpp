@@ -1,4 +1,5 @@
 // POM2 — GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "hgrsprite/HgrSpriteEditor.h"
 #include "hgrsprite/HgrSpriteAsmExport.h"
 #include "hgrsprite/HgrSpriteLayout.h"
@@ -268,7 +269,7 @@ struct HgrSpriteEditorTestAccess {
         };
         HgrSpriteEditor editor(nullptr);
         const auto before = editor.encodeProject();
-        const auto path = std::filesystem::temp_directory_path() /
+        const auto path = pom2test::tempDir() /
             ("pom2-sheet-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".png");
         {
             std::ofstream out(path, std::ios::binary);
@@ -442,7 +443,7 @@ struct HgrSpriteEditorTestAccess {
         editor.commitStroke();
         const auto before = editor.scratch;
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto path = std::filesystem::temp_directory_path() /
+        const auto path = pom2test::tempDir() /
                           ("pom2-empty-sprite-" + std::to_string(stamp) + ".hgrspr");
         { std::ofstream file(path, std::ios::binary); assert(file.good()); }
         editor.performFileAction(HgrSpriteEditor::FileAction::LoadSprite, path.u8string());
@@ -618,7 +619,7 @@ struct HgrSpriteEditorTestAccess {
 
         // A read error must preserve the picture and both history stacks.
         namespace fs = std::filesystem;
-        const auto dir = fs::temp_directory_path() /
+        const auto dir = pom2test::tempDir() /
             ("pom2-sprite-read-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         assert(fs::create_directory(dir));

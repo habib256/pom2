@@ -10,6 +10,7 @@
 // image: 34-39 ms before the fix, under a millisecond after; the floor here
 // is one PAL frame.
 
+#include "TestTempPath.h"
 #include "EmulationController.h"
 #include "MediaWritePolicy.h"
 #include "Settings.h"
@@ -189,7 +190,7 @@ void testMediaChangeEndsInputRecording(const fs::path& dir)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_storage_lock_budget";
+    const fs::path dir = pom2test::tempDir() / "pom2_storage_lock_budget";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

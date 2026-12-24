@@ -4,6 +4,7 @@
 // The libretro core's private disk copies: pom2/disks/<game>/<disk>, a
 // second game whose names match gets its own copy, and a copy an older core
 // named by hashes moves to its new name with the player's progress.
+#include "TestTempPath.h"
 #include "disk_storage.hpp"
 #include "portable_name.hpp"
 #include "pom2/core.hpp"
@@ -57,7 +58,7 @@ std::string sha(const std::string& text)
 
 int main()
 {
-    const auto work = fs::temp_directory_path() / ("pom2_disk_storage_" + std::to_string(std::rand()));
+    const auto work = pom2test::tempDir() / ("pom2_disk_storage_" + std::to_string(std::rand()));
     fs::remove_all(work);
     const auto saves = work / "saves";
     const auto disks = fs::weakly_canonical(fs::absolute(saves)) / "pom2" / "disks";

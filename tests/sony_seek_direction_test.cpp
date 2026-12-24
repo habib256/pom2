@@ -26,6 +26,7 @@
 // Drives Sony35Drive directly through its public seekPhaseW() the way the
 // IWM would (CA0-2 = register, PH3/LSTRB = strobe), and checks track().
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "Sony35Drive.h"
 
@@ -89,7 +90,7 @@ public:
 bool testFirmwareEjectDefersItsWriteBack()
 {
     namespace fs = std::filesystem;
-    const fs::path img = fs::temp_directory_path() / "pom2_sony_eject.po";
+    const fs::path img = pom2test::tempDir() / "pom2_sony_eject.po";
     {
         std::vector<uint8_t> bytes(pom2::Disk35Image::kBytesPerImage, 0x11);
         std::ofstream f(img, std::ios::binary | std::ios::trunc);

@@ -16,6 +16,7 @@
 
 // SlotCardFactory ROM policy and deterministic resource-adapter contract.
 
+#include "TestTempPath.h"
 #include "CffaCard.h"
 #include "Cffa3000Card.h"
 #include "DiskIICard.h"
@@ -133,7 +134,7 @@ int main()
 
     const auto token = std::chrono::steady_clock::now()
                            .time_since_epoch().count();
-    const auto temp = std::filesystem::temp_directory_path() /
+    const auto temp = pom2test::tempDir() /
         ("pom2-slot-card-factory-" + std::to_string(token));
     std::filesystem::create_directories(temp);
 

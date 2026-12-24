@@ -21,6 +21,7 @@
 // ([B] MOS MCS6500 programming manual, appendix: LDX # 2, DEX 2, BNE 2 / 3
 // taken, JMP abs 3); the registers are the ones going IN to each line.
 
+#include "TestTempPath.h"
 #include "Debugger.h"
 #include "DebuggerSymbols.h"
 #include "InstructionTrace.h"
@@ -80,7 +81,7 @@ void testKnownLoop()
     cpu.setProgramCounter(0x0800);
     const uint8_t p0 = cpu.getStatusRegister(), sp0 = cpu.getStackPointer(), a0 = cpu.getAccumulator();
 
-    const fs::path path = fs::temp_directory_path() / "pom2_trace_test.txt";
+    const fs::path path = pom2test::tempDir() / "pom2_trace_test.txt";
     InstructionTrace trace;
     std::string err;
     assert(trace.open(path, "%PC %BANK %BYTES %DIS A=%A X=%X P=%P SP=%SP %CYC", cpu, mem, err));

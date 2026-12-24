@@ -52,6 +52,7 @@
 //   4. AN UNPLUG IS REPORTED, NOT SPUN ON. Closing the master is what an
 //      unplugged USB device looks like to the slave side.
 
+#include "TestTempPath.h"
 #include "SerialPort.h"
 #include "TestTimeScale.h"
 #include "Utf8Path.h"
@@ -82,7 +83,7 @@ namespace portable {
 void testSysfsSerialPortPresent()
 {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "pom2_serial_sysfs_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_serial_sysfs_test";
     std::error_code ec;
     fs::remove_all(dir, ec);
     const auto port = [&dir](const char* name, const char* type) {

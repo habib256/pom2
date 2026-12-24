@@ -21,6 +21,7 @@
 //   - transitions 4 cells apart → Invalid; no transitions → NoFlux;
 //   - the raster paints a non-standard slice in the orange scale.
 
+#include "TestTempPath.h"
 #include "DiskFormatMap.h"
 #include "DiskImage.h"
 #include "DiskSurfaceMap.h"
@@ -45,7 +46,7 @@ void expect(bool ok, const char* what)
 
 fs::path writeImage(const char* name, std::size_t bytes)
 {
-    const auto path = fs::temp_directory_path() / name;
+    const auto path = pom2test::tempDir() / name;
     std::vector<char> data(bytes);
     uint32_t x = 0x2545F491u;   // every byte value, deterministically
     for (auto& c : data) {

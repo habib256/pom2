@@ -32,6 +32,7 @@
 // `test_calibration_disk_iic --shots DIR` also writes every screen as a PPM
 // (RGB monitor, //c PAL composite, //c NTSC composite) for contact sheets.
 
+#include "TestTempPath.h"
 #include "DiskBuilder.h"
 #include "pom2/core.hpp"
 
@@ -898,7 +899,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "directBoot: %s\n", refusal.c_str());
         return 1;
     }
-    const fs::path dir = fs::temp_directory_path() / "pom2_calibration_disk_iic_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_calibration_disk_iic_test";
     fs::create_directories(dir);
     const std::string disk = (dir / "calib_iic.dsk").string();
     std::ofstream(disk, std::ios::binary)

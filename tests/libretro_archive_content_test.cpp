@@ -7,6 +7,7 @@
 // image and a raw one of the same name (GAME.dc42, GAME.po), which the rule
 // for a core of v1.2.4 to v1.3.0 (NAME.dc42 unpacked as NAME.po) once took
 // for one disk: GAME.2mg was deleted with its writes on the second load.
+#include "TestTempPath.h"
 #include "archive_content.hpp"
 
 #include <chrono>
@@ -147,7 +148,7 @@ std::vector<std::string> playlist(const fs::path& path)
 
 int main()
 {
-    const auto work = fs::temp_directory_path() /
+    const auto work = pom2test::tempDir() /
         ("pom2_archive_content_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(work);
     const auto archive = work / "set.zip";

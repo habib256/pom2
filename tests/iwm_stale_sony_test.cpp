@@ -26,6 +26,7 @@
 // internal drive still selected (cells must change — the detector works),
 // one after the reroute (no Sony attached, cells byte-identical).
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "IWMDevice.h"
 #include "DiskImage.h"
@@ -49,7 +50,7 @@ namespace {
 
 std::string makeImage(const char* leaf, uint8_t fill)
 {
-    const fs::path p = fs::temp_directory_path() / leaf;
+    const fs::path p = pom2test::tempDir() / leaf;
     std::vector<uint8_t> b(pom2::Disk35Image::kBytesPerImage, fill);
     b[2 * 512] = 0; b[2 * 512 + 1] = 0; b[2 * 512 + 4] = 0xF3;   // a vol-dir key block
     std::ofstream f(p, std::ios::binary | std::ios::trunc);

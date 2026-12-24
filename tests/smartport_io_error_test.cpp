@@ -30,6 +30,7 @@
 // re-validates the dispatch BEQ-write offset (the WRITE positive control
 // actually writes the block).
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SmartPortCard.h"
@@ -52,7 +53,7 @@ constexpr size_t kBlockBytes = 512;
 constexpr size_t kBlocks     = 1600;       // 800 K 3.5" → valid blocks 0..1599
 
 std::string writeSyntheticPo() {
-    const auto p = fs::temp_directory_path() / "pom2_sp_ioerror.po";
+    const auto p = pom2test::tempDir() / "pom2_sp_ioerror.po";
     std::vector<uint8_t> img(kBlocks * kBlockBytes);
     for (size_t b = 0; b < kBlocks; ++b)
         std::memset(img.data() + b * kBlockBytes,

@@ -29,6 +29,7 @@
 //      looking again. A block written during the commit was gone, and the
 //      eject reported success. Phase 3 captures again and commits inline.
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "EmulationController.h"
 
@@ -73,7 +74,7 @@ void writeBlankImage(const fs::path& po, char fill)
 // bytes happen to look like a header is not stripped.
 void testMacBinaryWrapped35()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_macbinary35";
+    const fs::path dir = pom2test::tempDir() / "pom2_macbinary35";
     std::error_code ec;
     fs::create_directories(dir, ec);
     std::vector<uint8_t> payload(pom2::Disk35Image::kBytesPerImage);
@@ -118,7 +119,7 @@ void testMacBinaryWrapped35()
 int main()
 {
     testMacBinaryWrapped35();
-    const fs::path dir = fs::temp_directory_path() / "pom2_disk35_remount";
+    const fs::path dir = pom2test::tempDir() / "pom2_disk35_remount";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir);

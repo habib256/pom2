@@ -23,6 +23,7 @@
 //   • SnapshotReader(ptr,len) reads it back faithfully, including a clean
 //     EOF and a graceful (non-good) result on an empty blob.
 
+#include "TestTempPath.h"
 #include "SnapshotIO.h"
 
 #include <cassert>
@@ -55,7 +56,7 @@ int main()
     assert(!blob.empty());
 
     // ── Write the same content to a file, compare byte-for-byte ───────────
-    const fs::path tmp = fs::temp_directory_path() / "pom2_snapshot_mem_parity.snap";
+    const fs::path tmp = pom2test::tempDir() / "pom2_snapshot_mem_parity.snap";
     {
         pom2::SnapshotWriter w(tmp.string());
         assert(w.good());

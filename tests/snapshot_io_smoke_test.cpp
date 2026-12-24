@@ -17,6 +17,7 @@
 // Round-trip smoke test for POM2's SnapshotIO. Writes a synthetic file
 // with two named sections, re-opens it, verifies header + payload bytes.
 
+#include "TestTempPath.h"
 #include "SnapshotIO.h"
 
 #include <cassert>
@@ -30,7 +31,7 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_snapshot_smoke.snap";
+    const fs::path tmp = pom2test::tempDir() / "pom2_snapshot_smoke.snap";
 
     const std::vector<uint8_t> cpuPayload = { 0x12, 0x34, 0x56, 0x78 };
     const std::vector<uint8_t> memPayload(8192, 0xAA);
@@ -100,7 +101,7 @@ int main()
         return f;
     };
 
-    const fs::path bad = fs::temp_directory_path() / "pom2_snapshot_bad.snap";
+    const fs::path bad = pom2test::tempDir() / "pom2_snapshot_bad.snap";
 
     // (a) Huge length (0xFFFFFFFF), zero payload → would be a 4 GB allocation.
     writeRaw(bad, withSection({'E','V','I','L'}, 0xFFFFFFFFu, 0));
@@ -208,7 +209,7 @@ int main()
     // success, and the loser's finish() failed. tempSiblingPath is unique per
     // process and per call.
     {
-        const fs::path both = fs::temp_directory_path() / "pom2_snapshot_two_writers.snap";
+        const fs::path both = pom2test::tempDir() / "pom2_snapshot_two_writers.snap";
         std::error_code ec;
         fs::remove(both, ec);
         const std::vector<uint8_t> aBytes(92, 0x41), bBytes(40000, 0x42);

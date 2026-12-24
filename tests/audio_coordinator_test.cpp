@@ -16,6 +16,7 @@
 
 // AudioCoordinator slot-topology and immutable-snapshot contract.
 
+#include "TestTempPath.h"
 #include "AudioCoordinator.h"
 #include "DriveSoundPolicy.h"
 #include "AudioDevice.h"
@@ -377,7 +378,7 @@ int main()
         audio.persist(cfg, speaker, tape, fs525, fs35, printer);
         assert(cfg.getString("mechanical_sound_bank") == "virtual2");
 
-        const auto root = std::filesystem::temp_directory_path() / "pom2_vii_coord";
+        const auto root = pom2test::tempDir() / "pom2_vii_coord";
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
         auto put = [](const std::filesystem::path& path) {

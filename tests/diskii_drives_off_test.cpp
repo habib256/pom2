@@ -41,6 +41,7 @@
 //     register: zeroed, the same known divergence).
 //  D. An IWM host (the //c) clears the state like the Disk II.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -94,7 +95,7 @@ fs::path writeWoz(const std::string& name)
     put16(trks, 8 + 6648, 6400 * 8);
     put16(trks, 8 + 6650, 0xFFFF);
     f.insert(f.end(), trks.begin(), trks.end());
-    const fs::path p = fs::temp_directory_path() / name;
+    const fs::path p = pom2test::tempDir() / name;
     std::ofstream o(p, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(f.data()), std::streamsize(f.size()));
     return p;
@@ -192,7 +193,7 @@ void testSenseOff(const std::string& p6, bool woz)
     card.setIwmHost(false);
     if (!p6.empty()) check(card.loadLssRom(p6), "load P6");
     const auto path = woz ? writeWoz("pom2_drives_wpt.woz")
-                          : fs::temp_directory_path() / "pom2_drives_wpt.nib";
+                          : pom2test::tempDir() / "pom2_drives_wpt.nib";
     if (!woz) {
         const std::string data(35 * 6656, char(0xAA));
         std::ofstream(path, std::ios::binary).write(data.data(), data.size());

@@ -38,6 +38,7 @@
 // strobes — they do NOT update the latch register. POM2 currently mishandles
 // this; the test below pins the corrected semantics.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -80,7 +81,7 @@ void cpuStore(DiskIICard& card, uint8_t low4, uint8_t v, int cyclesAfter)
 // Build a blank 143360-byte .dsk filled with a known pattern.
 fs::path writeBlankDsk(const std::string& tag)
 {
-    fs::path p = fs::temp_directory_path() / ("pom2_disk_write_ctrl_" + tag);
+    fs::path p = pom2test::tempDir() / ("pom2_disk_write_ctrl_" + tag);
     std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0);
     for (size_t i = 0; i < bytes.size(); ++i) {
         bytes[i] = static_cast<uint8_t>((i * 37 + 11) & 0xFF);

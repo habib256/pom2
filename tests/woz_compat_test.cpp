@@ -5,6 +5,7 @@
 // woz_compat — what a WOZ says about its machine (WozCompat.h), the profile
 // each bit stands for, and the fields as DiskImage reads them from a file.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "SystemProfile.h"
 #include "WozCompat.h"
@@ -124,7 +125,7 @@ int main()
     // As read from a file: INFO v2 carries the fields, v1 does not, and a
     // second load forgets the first image's.
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "pom2_woz_compat";
+    const fs::path dir = pom2test::tempDir() / "pom2_woz_compat";
     fs::create_directories(dir);
     auto write = [&](const char* name, const std::vector<uint8_t>& bytes) {
         const fs::path p = dir / name;

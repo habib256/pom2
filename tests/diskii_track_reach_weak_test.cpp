@@ -52,6 +52,7 @@
 //    Pin: stepping with no time elapsed keeps the FRACTION of the turn, in
 //    both directions, across the empty quarter-track in between.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskIIRoms.h"
 #include "DiskImage.h"
@@ -144,7 +145,7 @@ std::string writeWoz1(const std::string& name,
     }
     put32(f, 8, crc32r(f.data() + 12, f.size() - 12));
 
-    const auto p = fs::temp_directory_path() / name;
+    const auto p = pom2test::tempDir() / name;
     std::ofstream o(p, std::ios::binary);
     o.write((const char*)f.data(), (std::streamsize)f.size());
     o.close();

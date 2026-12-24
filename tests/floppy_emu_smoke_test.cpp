@@ -19,6 +19,7 @@
 // navigation bounded to the root, and favdisks.txt parsing (automount
 // directive + relative path resolution).
 
+#include "TestTempPath.h"
 #include "FloppyEmuDevice.h"
 #include "FloppyBrowserCache.h"
 
@@ -89,7 +90,7 @@ bool testFormatFilter()
 
 bool testNavigation()
 {
-    const fs::path root = fs::temp_directory_path() / "pom2_femu_sd";
+    const fs::path root = pom2test::tempDir() / "pom2_femu_sd";
     fs::remove_all(root);
     fs::create_directories(root / "GAMES");
     touch(root / "PRODOS.po");          // accepted (smartport)
@@ -144,7 +145,7 @@ bool testNavigation()
     // + is_directory() dereference links, which would let an in-root symlink
     // browse files anywhere on the host (sandbox escape).
     {
-        const fs::path outside = fs::temp_directory_path() / "pom2_femu_outside";
+        const fs::path outside = pom2test::tempDir() / "pom2_femu_outside";
         fs::create_directories(outside);
         touch(outside / "SECRET.po");
         std::error_code ec;
@@ -166,7 +167,7 @@ bool testNavigation()
 
 bool testFavorites()
 {
-    const std::string base = (fs::temp_directory_path() / "pom2_femu_sd").string();
+    const std::string base = (pom2test::tempDir() / "pom2_femu_sd").string();
     // `favdisks.txt` lives INSIDE the emulated SD card, so the guest can
     // write it. The listing has always clamped navigation to the SD root;
     // this path used an absolute line verbatim and let `../..` be collapsed
@@ -231,8 +232,8 @@ bool testFavorites()
 bool testFavoriteSymlinkEscape()
 {
     std::error_code ec;
-    const fs::path root    = fs::temp_directory_path() / "pom2_femu_sym_sd";
-    const fs::path outside = fs::temp_directory_path() / "pom2_femu_sym_out";
+    const fs::path root    = pom2test::tempDir() / "pom2_femu_sym_sd";
+    const fs::path outside = pom2test::tempDir() / "pom2_femu_sym_out";
     fs::remove_all(root, ec);
     fs::remove_all(outside, ec);
     fs::create_directories(root, ec);

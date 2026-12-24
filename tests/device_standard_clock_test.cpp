@@ -34,6 +34,7 @@
 //      in the drive and for one inserted afterwards, and never an
 //      accelerator's.
 
+#include "TestTempPath.h"
 #include "CpuClock.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
@@ -132,7 +133,7 @@ std::string writeFluxWoz()
     for (int i = 0; i < 160; ++i) woz[2056 + i] = 0xFF;
     woz[2056] = 0;
     const std::filesystem::path p =
-        std::filesystem::temp_directory_path() / "pom2_standard_clock_flux.woz";
+        pom2test::tempDir() / "pom2_standard_clock_flux.woz";
     std::ofstream(p, std::ios::binary)
         .write(reinterpret_cast<const char*>(woz.data()),
                static_cast<std::streamsize>(woz.size()));

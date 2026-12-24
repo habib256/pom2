@@ -43,6 +43,7 @@
 // self-contained avoids a header-only dependency for a few utility
 // functions.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <algorithm>
@@ -163,7 +164,7 @@ std::vector<uint8_t> buildMinimalWoz2(const std::vector<uint8_t>& bitData,
 std::string writeTempFile(const std::vector<uint8_t>& bytes,
                           const char* tag)
 {
-    const auto p = fs::temp_directory_path()
+    const auto p = pom2test::tempDir()
         / (std::string("pom2_wozwb_") + tag + ".woz");
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp WOZ for writing");

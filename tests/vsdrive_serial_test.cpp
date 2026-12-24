@@ -1,5 +1,6 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
+#include "TestTempPath.h"
 #include "SuperSerialCard.h"
 #include "adtpro/AdtMachineTransport.h"
 
@@ -21,7 +22,7 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const auto path = fs::temp_directory_path() / "pom2-vsdrive-serial.po";
+    const auto path = pom2test::tempDir() / "pom2-vsdrive-serial.po";
     const auto guestCopies = [&]() {
         std::vector<fs::path> out;
         const std::string stem = path.stem().string() + ".guest-";

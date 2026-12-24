@@ -36,6 +36,7 @@
 // one's place was the trap until 2026-12-12: the decode now writes beside it,
 // under the tagged name, and the save succeeds.)
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "ProDOSVolume.h"
 
@@ -121,7 +122,7 @@ fs::path findHostFile(const fs::path& dir, const std::string& stemWanted)
 int main()
 {
     std::error_code ec;
-    const fs::path root = fs::temp_directory_path() / "pom2_synth_failed_flush";
+    const fs::path root = pom2test::tempDir() / "pom2_synth_failed_flush";
     fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     assert(!ec);
@@ -214,8 +215,8 @@ int main()
     // clock's epoch: from then on every host file read as a host edit and
     // each guest save went to .pom2-conflicts/ instead of the file.
     {
-        const fs::path vol = fs::temp_directory_path() / "pom2_synth_prewalk";
-        const fs::path away = fs::temp_directory_path() / "pom2_synth_prewalk_away";
+        const fs::path vol = pom2test::tempDir() / "pom2_synth_prewalk";
+        const fs::path away = pom2test::tempDir() / "pom2_synth_prewalk_away";
         fs::remove_all(vol, ec);
         fs::remove_all(away, ec);
         fs::create_directories(vol, ec);
@@ -267,7 +268,7 @@ int main()
     // files the failed pass wrote as host edits (STORAGE-014 #2). The caller
     // now hands the published stamp to `adoptFolderStamp`.
     {
-        const fs::path vol = fs::temp_directory_path() / "pom2_synth_eject_fail";
+        const fs::path vol = pom2test::tempDir() / "pom2_synth_eject_fail";
         fs::remove_all(vol, ec);
         fs::create_directories(vol, ec);
         writeHostFile(vol / "AFILE.TXT", "AAAAAAAAAAAAAAAA");

@@ -36,6 +36,7 @@
 // build.sh makes it from the sources; CI has no ca65), loaded at $4000 and
 // entered at $6000 (its first 8 KB go to the language card at start).
 
+#include "TestTempPath.h"
 #include "BurstPredict.h"
 #include "ColourBurst.h"
 #include "DiskBuilder.h"
@@ -1332,7 +1333,7 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "directBoot: %s\n", refusal.c_str());
         return 1;
     }
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
                          ("pom2_calibration_disk_test" + (quickModel.empty() ? std::string() : "_" + quickModel));
     fs::create_directories(dir);
     const std::string disk = (dir / "calib.dsk").string();

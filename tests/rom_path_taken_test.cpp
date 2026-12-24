@@ -28,6 +28,7 @@
 // with the production resource locator, or the card's own probing
 // constructor — and run from the repo root.
 
+#include "TestTempPath.h"
 #include "AppleParallelCard.h"
 #include "ClockCard.h"
 #include "CffaCard.h"
@@ -80,7 +81,7 @@ int main()
     // dumps there would see this test pass with a file missing from the tree,
     // so point it at an empty sandbox before anything resolves a path.
     {
-        const fs::path home = fs::temp_directory_path() / "pom2_rom_path_taken_home";
+        const fs::path home = pom2test::tempDir() / "pom2_rom_path_taken_home";
         std::error_code rec;
         fs::remove_all(home, rec);
         fs::create_directories(home, rec);
@@ -93,7 +94,7 @@ int main()
         auto card = make("diskii", 6);
         auto* d = dynamic_cast<DiskIICard*>(card.get());
         const std::string master = pom2::findResource("disks_5.4/dsk/dos33_master.dsk");
-        const fs::path copy = fs::temp_directory_path() / "pom2_rom_path_taken.dsk";
+        const fs::path copy = pom2test::tempDir() / "pom2_rom_path_taken.dsk";
         std::error_code ec;
         fs::copy_file(master, copy, fs::copy_options::overwrite_existing, ec);
         expect(d && !ec && d->insertDisk(0, copy.string()) && d->usingBitLss(),

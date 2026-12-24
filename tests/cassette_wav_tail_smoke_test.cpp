@@ -65,7 +65,7 @@ std::string writeWav(const std::vector<int16_t>& samples) {
     w.insert(w.end(), {'d','a','t','a'}); putU32(w, dataSize);
     for (int16_t s : samples) putU16(w, static_cast<uint16_t>(s));
 
-    const auto p = fs::temp_directory_path() / "pom2_cassette_tail.wav";
+    const auto p = pom2test::tempDir() / "pom2_cassette_tail.wav";
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp WAV");
     f.write(reinterpret_cast<const char*>(w.data()),

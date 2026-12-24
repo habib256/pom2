@@ -165,10 +165,10 @@ int main()
             return v;
         };
         const std::string first =
-            (std::filesystem::temp_directory_path() / "pom2_hdv_adopt_a.hdv")
+            (pom2test::tempDir() / "pom2_hdv_adopt_a.hdv")
                 .string();
         const std::string second =
-            (std::filesystem::temp_directory_path() / "pom2_hdv_adopt_b.hdv")
+            (pom2test::tempDir() / "pom2_hdv_adopt_b.hdv")
                 .string();
         for (const auto& pr : { std::pair<std::string, uint8_t>{first, 0x40},
                                 std::pair<std::string, uint8_t>{second, 0x80} }) {
@@ -237,7 +237,7 @@ int main()
     // per block now, as the ROM makes it; the NEXT block sees the notch.
     {
         const std::string img =
-            (std::filesystem::temp_directory_path() / "pom2_hdv_notch_mid.hdv").string();
+            (pom2test::tempDir() / "pom2_hdv_notch_mid.hdv").string();
         {
             std::vector<uint8_t> zero(4 * 512u, 0x00);
             std::ofstream f(img, std::ios::binary);

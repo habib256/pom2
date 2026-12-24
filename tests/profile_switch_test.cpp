@@ -27,6 +27,7 @@
 // Then the CPU override policy, and a refused switch (a flush that fails)
 // that must leave everything as it was.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
 #include "Memory.h"
@@ -162,7 +163,7 @@ int main()
 {
     namespace fs = std::filesystem;
     {
-        const fs::path home = fs::temp_directory_path() / "pom2_profile_switch_home";
+        const fs::path home = pom2test::tempDir() / "pom2_profile_switch_home";
         std::error_code rec;
         fs::remove_all(home, rec);
         fs::create_directories(home, rec);
@@ -171,7 +172,7 @@ int main()
         setenv("XDG_CONFIG_HOME", home.string().c_str(), 1);
     }
     const std::string master = pom2::findResource("disks_5.4/dsk/dos33_master.dsk");
-    const fs::path disk = fs::temp_directory_path() / "pom2_profile_switch.dsk";
+    const fs::path disk = pom2test::tempDir() / "pom2_profile_switch.dsk";
     std::error_code ec;
     fs::copy_file(master, disk, fs::copy_options::overwrite_existing, ec);
     if (master.empty() || ec) {

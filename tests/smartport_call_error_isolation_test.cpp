@@ -34,6 +34,7 @@
 // Both halves are driven through the REAL firmware on a 6502 — the point is
 // what the guest sees in (C, A), not what the C++ engine returns.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SmartPort35Unit.h"
@@ -61,7 +62,7 @@ constexpr uint16_t kSList  = 0x1100;
 /// Block N of the medium is filled with byte (0x10 + N).
 std::string writeSyntheticPo()
 {
-    const fs::path p = fs::temp_directory_path() / "pom2_sp_err_isolation.po";
+    const fs::path p = pom2test::tempDir() / "pom2_sp_err_isolation.po";
     std::vector<uint8_t> img(std::size_t(kBlocks) * 512);
     for (std::size_t b = 0; b < kBlocks; ++b)
         std::memset(img.data() + b * 512, static_cast<uint8_t>(0x10 + b), 512);

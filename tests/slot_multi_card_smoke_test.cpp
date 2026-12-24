@@ -26,6 +26,7 @@
 //   * The generic MountableMediaCard cross-cast finds every media card and
 //     reports the right bay count (block card = 1, SmartPort = 2).
 
+#include "TestTempPath.h"
 #include "MountableMediaCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlotBus.h"
@@ -54,7 +55,7 @@ std::string writeSynthHdv(const char* tag, size_t blocks, uint8_t fill)
         std::memset(data.data() + b * kBlockBytes,
                     static_cast<uint8_t>(fill + b), kBlockBytes);
     const std::string p =
-        (std::filesystem::temp_directory_path() /
+        (pom2test::tempDir() /
          (std::string("pom2_multicard_") + tag + ".hdv")).string();
     std::ofstream f(p, std::ios::binary);
     f.write(reinterpret_cast<const char*>(data.data()),
@@ -179,7 +180,7 @@ bool testTwoSmartPortCardsIndependent()
 
     const std::string pHdv = writeSynthHdv("spA", 8, 0x11);
     const std::string p35  =
-        (std::filesystem::temp_directory_path() / "pom2_multicard_sp35.po").string();
+        (pom2test::tempDir() / "pom2_multicard_sp35.po").string();
     {   // 800K raw 3.5" image
         std::vector<uint8_t> data(1600 * kBlockBytes, 0x5A);
         std::ofstream f(p35, std::ios::binary);

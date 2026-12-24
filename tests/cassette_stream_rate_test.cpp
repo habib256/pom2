@@ -33,6 +33,7 @@
 // The invariant that catches it needs no ear: a tape is a fixed number of
 // SECONDS. Changing the host rate must not change how long the tape is.
 
+#include "TestTempPath.h"
 #include "CassetteDevice.h"
 
 #include <cassert>
@@ -222,7 +223,7 @@ void transportBoundaries(const fs::path& wav)
 int main()
 {
     const fs::path wav =
-        fs::temp_directory_path() / "pom2_cassette_stream_rate.wav";
+        pom2test::tempDir() / "pom2_cassette_stream_rate.wav";
     writeWav(wav);
 
     CassetteDevice tape;

@@ -31,6 +31,7 @@
 //      flux transitions as Apple's P6, for every phase of the burst against
 //      the bit cell (8) and every Q7H-to-shift delay RWTS can have (4).
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskIIRoms.h"
 #include "M6502.h"
@@ -143,7 +144,7 @@ std::vector<uint64_t> bootHashes(const std::string& woz, bool appleP6)
 std::vector<int> writeBurst(const std::string& woz, bool appleP6, int lead, int entry,
                             bool falseRead = false)
 {
-    const auto tmp = std::filesystem::temp_directory_path() / "pom2_own_sequencer_write.woz";
+    const auto tmp = pom2test::tempDir() / "pom2_own_sequencer_write.woz";
     std::filesystem::copy_file(woz, tmp, std::filesystem::copy_options::overwrite_existing);
     DiskIICard c(6);
     c.setWriteBackEnabled(true);
@@ -255,7 +256,7 @@ int main()
 
     // 3. A writable WOZ senses writable, with or without the P6.
     {
-        const auto tmp = std::filesystem::temp_directory_path() / "pom2_own_sequencer.woz";
+        const auto tmp = pom2test::tempDir() / "pom2_own_sequencer.woz";
         std::filesystem::copy_file(woz, tmp, std::filesystem::copy_options::overwrite_existing);
         for (bool appleP6 : { false, true }) {
             DiskIICard c(6);

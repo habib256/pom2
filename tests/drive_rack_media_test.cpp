@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 // Drives must identify fixed HD mechanisms even empty or smaller than 800K,
 // and the notch icon must describe the disk rather than the process policy.
+#include "TestTempPath.h"
 #include "CffaCard.h"
 #include "LironCard.h"
 #include "ProDOSHardDiskCard.h"
@@ -18,7 +19,7 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const auto scratch = fs::temp_directory_path() / ("pom2_drive_rack_" +
+    const auto scratch = pom2test::tempDir() / ("pom2_drive_rack_" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(scratch);
     auto image = [&](const char* name, std::size_t bytes) {

@@ -32,6 +32,7 @@
 // that scenario, and it is the reason installDisk detects the collision and
 // re-reads under the lock instead of trusting the prepared image.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "MediaFileLock.h"
@@ -53,7 +54,7 @@ namespace {
 
 fs::path tmpPath(const std::string& leaf)
 {
-    return fs::temp_directory_path() / leaf;
+    return pom2test::tempDir() / leaf;
 }
 
 // A raw .nib image: saveDirty writes the nibble buffers back verbatim, so a

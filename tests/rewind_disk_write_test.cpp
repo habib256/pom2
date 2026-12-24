@@ -26,6 +26,7 @@
 //      the write (re-capture is byte-identical to the pre-write capture);
 //   3. an empty / no-disk drive adds no media (just a 1-byte present flag).
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
@@ -52,7 +53,7 @@ std::string writeSyntheticDsk(const char* name)
     std::vector<uint8_t> buf(143360);
     for (size_t i = 0; i < buf.size(); ++i)
         buf[i] = static_cast<uint8_t>((i * 7 + 0x11) & 0xFF);
-    const auto path = std::filesystem::temp_directory_path() / name;
+    const auto path = pom2test::tempDir() / name;
     std::FILE* f = std::fopen(path.string().c_str(), "wb");
     assert(f);
     std::fwrite(buf.data(), 1, buf.size(), f);

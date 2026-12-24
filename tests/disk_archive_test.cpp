@@ -9,6 +9,7 @@
 // out from [B] File Type Note $E0/$8000 (BinaryII.h). files.shk and disk.sdk
 // are NuLib2's (tests/fixtures/nufx/make_fixtures.sh).
 
+#include "TestTempPath.h"
 #include "AppleSingle.h"
 #include "BinSCII.h"
 #include "BinaryII.h"
@@ -897,7 +898,7 @@ void testCatalogOpenJob()
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path(ec) / "pom2_catalog_open_job";
+    const fs::path dir = pom2test::tempDir() / "pom2_catalog_open_job";
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
     std::string error;

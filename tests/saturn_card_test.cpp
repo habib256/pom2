@@ -28,6 +28,7 @@
 // nobody addresses out of the way of the //e's own language card, on the bus
 // and under ProDOS 2.4.3 in slots 1, 3 and 5.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -344,7 +345,7 @@ int testRamTest()
     if (!fs::is_regular_file(disk) || !fs::is_regular_file("roms/apple2p.rom")
         || !fs::is_regular_file("roms/disk2.rom"))
         return 77;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_saturn.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_saturn.dsk";
     std::error_code ec;
     fs::copy_file(disk, tmp, fs::copy_options::overwrite_existing, ec);
     Memory mem;

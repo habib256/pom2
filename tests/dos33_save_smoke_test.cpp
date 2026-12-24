@@ -29,6 +29,7 @@
 // dos33_master.dsk in the conventional locations (this isn't a CI gate,
 // it's a regression check the maintainer runs after touching DiskIICard).
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -119,7 +120,7 @@ int main(int argc, char** argv) {
         return 77;   // ctest SKIP_RETURN_CODE
     }
 
-    fs::path scratch = fs::temp_directory_path() /
+    fs::path scratch = pom2test::tempDir() /
         ("pom2_dos33_save_scratch" + fs::path(masterPath).extension().string());
     if (!copyFile(masterPath, scratch)) {
         std::fprintf(stderr, "cannot copy master to %s\n", scratch.string().c_str());

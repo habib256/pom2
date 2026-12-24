@@ -17,6 +17,7 @@
 // same work on the same volume, so the only way they can differ is a skew or
 // sniff mistake in one of the paths.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -215,7 +216,7 @@ int main()
     };
     std::vector<uint8_t> reference;
     for (const Case& c : cases) {
-        const fs::path path = fs::temp_directory_path() / c.leaf;
+        const fs::path path = pom2test::tempDir() / c.leaf;
         writeAll(path, *c.bytes);
         std::string why;
         if (!bootAndSave(rom, prom, path, why)) {
@@ -267,7 +268,7 @@ int main()
             { "pom2_so_dos_poorder_dsk.dsk", &dosAsPo },// ProDOS order, misnamed
         };
         for (const DosCase& c : dosCases) {
-            const fs::path path = fs::temp_directory_path() / c.leaf;
+            const fs::path path = pom2test::tempDir() / c.leaf;
             writeAll(path, *c.bytes);
             std::string why;
             if (!bootsToPrompt(rom, prom, path, why)) {

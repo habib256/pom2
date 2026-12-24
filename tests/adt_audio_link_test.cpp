@@ -14,6 +14,7 @@
 // AudioLineOutput) and a real Apple II. The Monitor ROM and ADTPro's real
 // client on this signal: `adt_cassette`.
 
+#include "TestTempPath.h"
 #include "AdtTestClient.h"
 #include "adtpro/AdtAudioCodec.h"
 #include "adtpro/AdtAudioLink.h"
@@ -133,7 +134,7 @@ private:
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_adt_audio_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_adt_audio_test";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const Bytes image = pattern(48 * 512, 21);

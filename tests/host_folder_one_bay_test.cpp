@@ -22,6 +22,7 @@
 // one folder, and a second card in another slot is a second bay. The
 // file-image sibling of this rule is pinned in `storage_coordinator`.
 
+#include "TestTempPath.h"
 #include "EmulationController.h"
 #include "ProDOSHardDiskCard.h"
 #include "ProDOSVolume.h"
@@ -53,9 +54,9 @@ void expect(bool ok, const std::string& what)
 
 int main()
 {
-    const auto folder = std::filesystem::temp_directory_path() /
+    const auto folder = pom2test::tempDir() /
                         "pom2_host_folder_one_bay";
-    const auto other = std::filesystem::temp_directory_path() /
+    const auto other = pom2test::tempDir() /
                        "pom2_host_folder_one_bay_other";
     std::error_code ec;
     for (const auto& d : {folder, other}) {

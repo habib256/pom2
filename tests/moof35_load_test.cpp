@@ -1,3 +1,4 @@
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "Sony35Drive.h"
 #include "SmartPortCard.h"
@@ -87,7 +88,7 @@ void testBitstreamAndExport()
     uint8_t scratch[512] = {};
     assert(!image.writeBlock(0, scratch));
 
-    const auto out = fs::temp_directory_path() / "pom2_moof35_cells.po";
+    const auto out = pom2test::tempDir() / "pom2_moof35_cells.po";
     std::error_code ec;
     fs::remove(out, ec);
     std::string error;
@@ -346,7 +347,7 @@ void testSingleSided400k()
     }
     uint8_t scratch[512];
     assert(!image.readBlock(800, scratch));
-    const auto out = fs::temp_directory_path() / "pom2_moof35_400k.po";
+    const auto out = pom2test::tempDir() / "pom2_moof35_400k.po";
     std::error_code ec;
     fs::remove(out, ec);
     std::string error;
@@ -452,7 +453,7 @@ void testMfm1440k()
     superDrive.deviceSelectWrite(0x2, 0);
     for (int i = 0; i < 512; ++i)
         assert(superDrive.deviceSelectRead(0x3) == want[i]);
-    const auto out = fs::temp_directory_path() / "pom2_moof35_mfm.po";
+    const auto out = pom2test::tempDir() / "pom2_moof35_mfm.po";
     std::error_code ec;
     fs::remove(out, ec);
     std::string error;

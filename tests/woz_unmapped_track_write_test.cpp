@@ -15,6 +15,7 @@
 // after TRKS keeps its bytes, and a physically write-protected image is
 // still never mutated.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <algorithm>
@@ -112,7 +113,7 @@ std::vector<uint8_t> buildWoz1()
 
 std::string writeTemp(const std::vector<uint8_t>& bytes, const std::string& tag)
 {
-    const auto p = fs::temp_directory_path() / ("pom2_woz_unmapped_" + tag + ".woz");
+    const auto p = pom2test::tempDir() / ("pom2_woz_unmapped_" + tag + ".woz");
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
     return p.string();

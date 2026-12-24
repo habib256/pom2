@@ -31,6 +31,7 @@
 // Bit-cell read / write paths are NOT covered here — they need the
 // Phase 2 Sony zoned GCR encoder.
 
+#include "TestTempPath.h"
 #include "CpuClock.h"
 #include "Disk35Image.h"
 #include "IWMDevice.h"
@@ -58,7 +59,7 @@ static std::string makeRaw800k(uint8_t fillKey)
     // Disk35Image::loadFile checks for. Filler is `fillKey` so each
     // test gets a distinguishable payload.
     const fs::path p =
-        fs::temp_directory_path() /
+        pom2test::tempDir() /
         ("pom2_disk35_smoke_" + std::to_string(fillKey) + ".po");
     std::vector<uint8_t> buf(pom2::Disk35Image::kBytesPerImage, fillKey);
     // Block 2 header (offset 0x400):
@@ -98,7 +99,7 @@ void testImageLoadRaw()
 void testImageRefusesWrongSize()
 {
     const fs::path p =
-        fs::temp_directory_path() / "pom2_disk35_smoke_bad.po";
+        pom2test::tempDir() / "pom2_disk35_smoke_bad.po";
     std::vector<uint8_t> buf(143360, 0);      // 5.25" size
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(buf.data()),

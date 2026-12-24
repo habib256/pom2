@@ -13,6 +13,7 @@
 //   * a session SAVED while both serve holds nothing of them: restored on a
 //     fresh machine, the Uthernet has a plain transport and the deck no line.
 
+#include "TestTempPath.h"
 #include "AdtTestClient.h"
 #include "CassetteDevice.h"
 #include "EmulationController.h"
@@ -111,7 +112,7 @@ struct Serving {
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_adt_session_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_adt_session_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "folder");
     const fs::path netVolume = dir / "net.po", tapeVolume = dir / "tape.po";

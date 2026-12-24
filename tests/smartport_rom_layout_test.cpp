@@ -54,6 +54,7 @@
 // speaks ($27/$28/$2B) is $28, "no device connected". Both now pre-flight the
 // bay through the shared subroutine at $Cn13.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SmartPort35Unit.h"
@@ -89,7 +90,7 @@ void expect(bool cond, const std::string& what)
 
 std::string writeSyntheticPo(const char* name)
 {
-    const auto p = fs::temp_directory_path() / name;
+    const auto p = pom2test::tempDir() / name;
     // Block N holds N (low byte), so a READ shows which block it fetched.
     std::vector<uint8_t> img(kBlocks * kBlockBytes, 0x00);
     for (size_t b = 0; b < kBlocks; ++b)

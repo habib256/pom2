@@ -7,6 +7,7 @@
 // with it, both ways. (Its own file: prodos_volume_smoke_test.cpp is at
 // the 2000-line watch threshold.)
 
+#include "TestTempPath.h"
 #include "ProDOSVolume.h"
 
 #include <cassert>
@@ -42,7 +43,7 @@ void writeFile(const fs::path& path, const std::vector<std::uint8_t>& data)
 fs::path makeTempDir(const std::string& tag)
 {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         ("pom2_dotnames_" + tag + "_" + std::to_string(stamp));
     std::error_code ec;
     fs::remove_all(dir, ec);

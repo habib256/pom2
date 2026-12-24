@@ -29,6 +29,7 @@
 //   * the store saves, replaces by name, renames (moving the file), deletes,
 //     keeps its "previous" file out of the list, and leaves no temp file.
 
+#include "TestTempPath.h"
 #include "UserLayouts.h"
 
 #include <algorithm>
@@ -365,7 +366,7 @@ void testUndoSlot()
 std::filesystem::path scratchDir()
 {
     const auto t = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() /
+    return pom2test::tempDir() /
            ("pom2_user_layouts_" + std::to_string(static_cast<long long>(t)));
 }
 

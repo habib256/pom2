@@ -25,6 +25,7 @@
 // Both are dependency-free of the live emulator (parseCli's Phase-C runner
 // lives in CliRunner.cpp), so this links just CliDispatcher.cpp + DiskImage.cpp.
 
+#include "TestTempPath.h"
 #include "CliDispatcher.h"
 #include "DiskImage.h"
 
@@ -511,7 +512,7 @@ std::string make2mg(const fs::path& dir, const std::string& name,
 // each with a trailer that used to push the file into no bucket at all.
 void test2mgHeaderClassification()
 {
-    fs::path dir = fs::temp_directory_path() / "pom2_cli_kiosk_2mg";
+    fs::path dir = pom2test::tempDir() / "pom2_cli_kiosk_2mg";
     fs::create_directories(dir);
 
     // 800K payload + a comment block → still a 3.5" disk. Before the header
@@ -580,7 +581,7 @@ void test2mgHeaderClassification()
 
 void testClassifier()
 {
-    fs::path dir = fs::temp_directory_path() / "pom2_cli_kiosk_test";
+    fs::path dir = pom2test::tempDir() / "pom2_cli_kiosk_test";
     fs::create_directories(dir);
 
     // 5.25" Disk II by extension (size-agnostic for these).
@@ -863,7 +864,7 @@ void testRemainingFlagsTable()
 // LaunchServices `-psn_` argument is ignored instead of quitting.
 void testRelativePathsAnchoredAndPsnIgnored()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_cli_anchor";
+    const fs::path dir = pom2test::tempDir() / "pom2_cli_anchor";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path before = fs::current_path();

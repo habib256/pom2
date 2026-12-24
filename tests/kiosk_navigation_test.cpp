@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "TestTempPath.h"
 #include "kiosk/KioskNavigation.h"
 #include "kiosk/Kiosk.h"
 #include "Utf8Path.h"
@@ -168,7 +169,7 @@ void testActions()
 void testDisks()
 {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("pom2-kiosk-" + std::to_string(stamp));
+    const auto root = pom2test::tempDir() / ("pom2-kiosk-" + std::to_string(stamp));
     if (!fs::create_directory(root)) throw std::runtime_error("Kiosk test directory unavailable");
     const auto folder = fs::canonical(root);
     for (const char* name : {"Adventure 1.dsk", "Adventure 2.dsk", "A.hdv", "notes.txt"})

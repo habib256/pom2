@@ -38,6 +38,7 @@
 //   STATUS ok          C=0 A=$00      WRITE to a locked medium  C=1 A=$2B
 //   unknown command    C=1 A=$01      any call, empty bay       C=1 A=$28
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ProDOSHardDiskCard.h"
@@ -104,7 +105,7 @@ void expect(M6502& cpu, bool wantCarry, uint8_t wantA, const char* what)
 std::string writeLocked2mg()
 {
     const std::string path =
-        (std::filesystem::temp_directory_path() /
+        (pom2test::tempDir() /
          "pom2_hdv_driver_result_locked.2mg").string();
     std::vector<uint8_t> img(64 + 5 * kBlk, 0x00);
     std::memcpy(img.data(), "2IMG", 4);

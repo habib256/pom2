@@ -1483,7 +1483,7 @@ void windowsShapedPaths()
     // A real file whose name is not ASCII, has spaces and a '#': read through
     // u8path (the convention every file this weekend added opens with).
     {
-        const auto dir = std::filesystem::temp_directory_path() / "pom2-paths";
+        const auto dir = pom2test::tempDir() / "pom2-paths";
         std::filesystem::create_directories(dir);
         const auto file = dir / std::filesystem::u8path("J\xC3\xA9r\xC3\xB4me \xC3\xBC #066000");
         { std::ofstream out(file, std::ios::binary); out.put(char(0x60)); }
@@ -1558,7 +1558,7 @@ void windowsShapedPaths()
     // The atomic replace with the target held open (an IDE, an assembler):
     // it lands, or it fails and leaves the old file whole — never half.
     {
-        const auto dir = std::filesystem::temp_directory_path() / "pom2-atomic-open";
+        const auto dir = pom2test::tempDir() / "pom2-atomic-open";
         std::filesystem::create_directories(dir);
         const auto target = dir / "held.pom2session";
         { std::ofstream(target, std::ios::binary) << "old"; }

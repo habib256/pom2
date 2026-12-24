@@ -57,6 +57,7 @@
 //   cmake -B build_asan -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"
 //   cmake --build build_asan --target test_fuzz_disk_image && ctest -R fuzz_
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskImage.h"
@@ -349,7 +350,7 @@ int main(int argc, char** argv)
 
     // Unique per process: ctest runs the suite with -j, and a shared temp name
     // would let two tests race on the same file.
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         ("pom2_fuzz_disk_" + std::to_string(seed));
     std::error_code ec;
     fs::create_directories(dir, ec);

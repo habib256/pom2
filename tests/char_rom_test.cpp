@@ -20,6 +20,7 @@
 // size gate (reject everything that isn't 2K/4K, including an 8K dump)
 // and the happy path (2K and 4K accepted, characterRom sized correctly).
 
+#include "TestTempPath.h"
 #include "Memory.h"
 
 #include <cassert>
@@ -45,7 +46,7 @@ void writeFile(const fs::path& p, size_t bytes)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path();
+    const fs::path dir = pom2test::tempDir();
     const fs::path p2k  = dir / "pom2_charrom_2k.bin";
     const fs::path p4k  = dir / "pom2_charrom_4k.bin";
     const fs::path p8k  = dir / "pom2_charrom_8k.bin";

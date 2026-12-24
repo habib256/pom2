@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 // Linux chooser protocol, using fake helpers: no GUI/display is required.
+#include "TestTempPath.h"
 #include "NativeFileDialog.h"
 #include "ChildProcess.h"
 #include <cassert>
@@ -23,7 +24,7 @@ int main()
     assert(pom2::withDefaultExtension("/tmp/page1", "") == "/tmp/page1");
     assert(pom2::withDefaultExtension("/tmp/dir/", "png") == "/tmp/dir/");
     assert(pom2::withDefaultExtension("", "png").empty());
-    const fs::path root = fs::temp_directory_path() /
+    const fs::path root = pom2test::tempDir() /
         ("pom2-native-dialog-" + std::to_string(::getpid()));
     fs::create_directories(root);
     // 0700: findOnPath skips a group-writable directory, and a umask of 002

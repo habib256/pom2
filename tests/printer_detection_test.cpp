@@ -24,6 +24,7 @@
 //   * PrinterRender — a captured stream saved and rendered to PNG with only
 //     the core library linked.
 
+#include "TestTempPath.h"
 #include "GrapplerCard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -155,7 +156,7 @@ void testReadOnlyDetectionIsLogged()
 void testRender()
 {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "pom2_printer_render_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_printer_render_test";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

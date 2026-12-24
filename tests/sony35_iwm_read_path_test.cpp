@@ -49,6 +49,7 @@
 // Deliberately NOT here: the //c+ firmware, the MIG, SmartPort dispatch. The
 // whole point is to remove them from the picture.
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "IWMDevice.h"
 #include "Sony35Drive.h"
@@ -294,7 +295,7 @@ int main()
     gDump = std::getenv("POM2_DUMP_GCR") != nullptr;
 
     const std::vector<uint8_t> payload = makeImagePayload();
-    const fs::path path = fs::temp_directory_path() / "pom2_sony35_readpath.po";
+    const fs::path path = pom2test::tempDir() / "pom2_sony35_readpath.po";
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(payload.data()),

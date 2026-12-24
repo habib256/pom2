@@ -20,6 +20,7 @@
 // write path used to drop writes to an absent track without a word, so the
 // format's verify failed on track 1 and the disk could never be INITed.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -111,7 +112,7 @@ int main(int argc, char** argv) {
 
     // One directory per mode: the two ctest entries of this binary run in
     // parallel, and each truncates and rewrites master.dsk before mounting it.
-    const fs::path scratchDir = fs::temp_directory_path() /
+    const fs::path scratchDir = pom2test::tempDir() /
         (woz ? "pom2_diskii_format_woz" : "pom2_diskii_format");
     std::error_code ec;
     fs::create_directories(scratchDir, ec);

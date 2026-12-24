@@ -35,6 +35,7 @@
 // The claim itself (what the server refuses at Start, the claim's life) is
 // pinned by `adt_server`. A claim here is taken by hand: no serial port.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
 #include "MediaMount.h"
@@ -69,7 +70,7 @@ bool has(const std::string& text, const char* part) { return text.find(part) != 
 
 std::string writeImage(const std::string& name, std::size_t bytes, std::uint8_t fill)
 {
-    const auto path = std::filesystem::temp_directory_path() / pom2::fsPath(name);
+    const auto path = pom2test::tempDir() / pom2::fsPath(name);
     const std::vector<std::uint8_t> contents(bytes, fill);
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     stream.write(reinterpret_cast<const char*>(contents.data()),

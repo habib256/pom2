@@ -29,6 +29,7 @@
 // and verifies the caller's buffer now holds the requested block — i.e. the
 // $Cn0A → $Cn50 redirect reaches the dispatch and the read happened.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SmartPortCard.h"
@@ -51,7 +52,7 @@ constexpr size_t kBlocks     = 1600;       // 800 K 3.5"
 
 // 800 K .po where block N is filled with byte (seed + N).
 std::string writeSyntheticPo(uint8_t seed) {
-    const auto p = fs::temp_directory_path() / "pom2_sp_unidisk_entry.po";
+    const auto p = pom2test::tempDir() / "pom2_sp_unidisk_entry.po";
     std::vector<uint8_t> img(kBlocks * kBlockBytes);
     for (size_t b = 0; b < kBlocks; ++b)
         std::memset(img.data() + b * kBlockBytes,

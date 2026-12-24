@@ -31,6 +31,7 @@
 // (Memory.h § Video write log) is armed, the band above a flip is painted
 // from the RAM the beam fetched, which is pinned at the end of main().
 
+#include "TestTempPath.h"
 #include "Apple2Display.h"
 #include "Memory.h"
 
@@ -329,7 +330,7 @@ int main()
     // own events, not read live at paint time (bug hunt 2026-11-07). A font
     // switched on at line 48 and off at line 144 shows bank 1 between them.
     {
-        const std::string romPath = (std::filesystem::temp_directory_path() /
+        const std::string romPath = (pom2test::tempDir() /
                                      "pom2_an2_dual_bank.rom").string();
         {
             std::ofstream out(romPath, std::ios::binary);

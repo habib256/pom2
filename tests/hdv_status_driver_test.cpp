@@ -37,6 +37,7 @@
 // Plus a guard that a normal READ still works (the no-media probe grew
 // the read routine by 9 bytes and moved the write-block branch target).
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ProDOSHardDiskCard.h"
@@ -96,7 +97,7 @@ bool carrySet(const M6502& cpu) { return (cpu.getStatusRegister() & 0x01) != 0; 
 std::string writeLocked2mg(const char* name)
 {
     const std::string path =
-        (std::filesystem::temp_directory_path() / name).string();
+        (pom2test::tempDir() / name).string();
     std::vector<uint8_t> img(64 + 5 * kBlk, 0x00);
     img[0] = '2'; img[1] = 'I'; img[2] = 'M'; img[3] = 'G';
     auto wr32 = [&](size_t o, uint32_t v) {

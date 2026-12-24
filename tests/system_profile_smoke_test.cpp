@@ -34,6 +34,7 @@
 //      ROM loaded, verifying state stays consistent (no crash, no
 //      lingering soft-switch flags from the previous profile).
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SystemProfile.h"
@@ -219,7 +220,7 @@ void test32kBankPicking()
     rom[0x3FFC] = 0x62; rom[0x3FFD] = 0xFA;
     rom[0x7FFC] = 0x88; rom[0x7FFD] = 0xC7;
 
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_system_profile_smoke_32k.rom";
     {
         std::ofstream f(tmp, std::ios::binary);
@@ -273,7 +274,7 @@ void testIicRomBankSwitch()
     rom[0x3FFC] = 0x62; rom[0x3FFD] = 0xFA;
     rom[0x7FFC] = 0x88; rom[0x7FFD] = 0xC7;
 
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_system_profile_smoke_iic_bank.rom";
     {
         std::ofstream f(tmp, std::ios::binary);
@@ -364,7 +365,7 @@ void testIicInternalRomAlwaysMapped()
     // sees a non-//c upper bank.
     rom[0x7BC0] = 0xFF;
 
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_system_profile_smoke_iic_intcxrom.rom";
     {
         std::ofstream f(tmp, std::ios::binary);
@@ -461,7 +462,7 @@ void test20kIIPlusRomLoad()
     rom[0x4000] = 0x6F;                 // $F000 marker
     rom[0x4FFC] = 0x62; rom[0x4FFD] = 0xFA;  // reset = $FA62
 
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_system_profile_smoke_iiplus_20k.rom";
     {
         std::ofstream f(tmp, std::ios::binary);
@@ -757,7 +758,7 @@ void testIoudisStateMachine()
     // 0x3bc0 = 0x00, implicit via zero-init). Reset vector $FFFC.
     std::vector<uint8_t> rom(16 * 1024, 0);
     rom[0x3FFC] = 0x62; rom[0x3FFD] = 0xFA;
-    const fs::path tmp = fs::temp_directory_path() /
+    const fs::path tmp = pom2test::tempDir() /
                          "pom2_system_profile_smoke_ioudis.rom";
     {
         std::ofstream f(tmp, std::ios::binary);

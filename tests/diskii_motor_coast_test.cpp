@@ -33,6 +33,7 @@
 //   4. With no cancel, the drive stops after ~1 s: motor off, latch frozen
 //      at $FF.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "IWMDevice.h"
 #include "DiskIIRoms.h"
@@ -125,7 +126,7 @@ int main()
     // into long runs of one GCR nibble and a short latch sample can land
     // entirely inside one, which is movement the sampler cannot see.
     const std::filesystem::path dsk =
-        std::filesystem::temp_directory_path() / "pom2_motor_coast.dsk";
+        pom2test::tempDir() / "pom2_motor_coast.dsk";
     {
         std::ofstream f(dsk, std::ios::binary | std::ios::trunc);
         std::vector<char> data(143'360);
@@ -469,7 +470,7 @@ int main()
         if (woz.empty()) {
             std::printf("  (gate-switch coast skipped: fastloader.woz not found)\n");
         } else {
-            const auto scratchWoz = std::filesystem::temp_directory_path() / "pom2_motor_coast.woz";
+            const auto scratchWoz = pom2test::tempDir() / "pom2_motor_coast.woz";
             std::error_code cec;
             std::filesystem::copy_file(woz, scratchWoz,
                                        std::filesystem::copy_options::overwrite_existing, cec);

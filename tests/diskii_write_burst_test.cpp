@@ -48,6 +48,7 @@
 //
 // Skips (77) without roms/disk2.rom + roms/diskii_p6.rom.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -74,7 +75,7 @@ std::string findFirst(std::initializer_list<const char*> candidates)
 
 fs::path makeBlankNib(const char* tag)
 {
-    fs::path p = fs::temp_directory_path() /
+    fs::path p = pom2test::tempDir() /
                  (std::string("pom2_write_burst_") + tag + ".nib");
     std::vector<uint8_t> b(
         static_cast<size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack,

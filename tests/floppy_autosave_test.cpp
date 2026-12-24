@@ -14,6 +14,7 @@
 // predates the file being re-saved, and the controller's poll
 // covering a Disk II card and the //c+ on-board drive with the machine paused.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"   // pom2::mediaWriteEpoch
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -93,7 +94,7 @@ void waitFor(Pred&& done, int seconds)
 int main()
 {
     pom2::MediaCommitExecutor& ex = pom2::mediaCommitExecutor();
-    const auto dir = fs::temp_directory_path() /
+    const auto dir = pom2test::tempDir() /
         ("pom2-floppy-autosave-" +
          std::to_string(Clock::now().time_since_epoch().count()));
     fs::create_directories(dir);

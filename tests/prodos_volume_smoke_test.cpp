@@ -25,6 +25,7 @@
 //     the first 512 bytes of the source host file.
 //   * Empty-folder special case (no files, valid empty volume).
 
+#include "TestTempPath.h"
 #include "ProDOSVolume.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ static void writeFile(const fs::path& path, const std::vector<std::uint8_t>& dat
 
 static fs::path makeTempDir(const std::string& tag)
 {
-    fs::path dir = fs::temp_directory_path() / ("pom2_prodos_smoke_" + tag);
+    fs::path dir = pom2test::tempDir() / ("pom2_prodos_smoke_" + tag);
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

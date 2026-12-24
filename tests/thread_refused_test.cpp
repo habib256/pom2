@@ -10,6 +10,7 @@
 // PostScript interpreter (needs Ghostscript) and the ROM download (network).
 // The CLI's start-up threads (main.cpp) and pom2_adt's still throw.
 
+#include "TestTempPath.h"
 #include "AiControlServer.h"
 #include "BlockWriteBackExecutor.h"
 #include "EmulationController.h"
@@ -67,7 +68,7 @@ struct Refuse {
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         ("pom2_thread_refused_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
 

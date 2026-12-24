@@ -11,6 +11,7 @@
 //     with a 65C02 keeps its own board's colour-burst gate
 //     (ColourBurstBoard::AppleIIBeforeRevision7) — a Custom otherwise draws
 //     with the //e's. Dropping that line used to fail no test.
+#include "TestTempPath.h"
 #include "machine_profile.hpp"
 
 #include <cstdio>
@@ -78,7 +79,7 @@ void expectCustom(const fs::path& firmware, const char* machine, const char* cpu
 int main()
 {
     std::error_code ec;
-    const fs::path firmware = fs::temp_directory_path(ec) / "pom2_libretro_machine_profile";
+    const fs::path firmware = pom2test::tempDir() / "pom2_libretro_machine_profile";
     fs::remove_all(firmware, ec);
     fs::create_directories(firmware, ec);
     for (const char* name : {"apple2o.rom", "apple2p.rom", "apple2_char.rom", "apple2e_unenh.rom",

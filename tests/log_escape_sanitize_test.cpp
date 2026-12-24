@@ -35,6 +35,7 @@
 // byte >= 0x80 preserved, because the messages are full of UTF-8 and mangling
 // them would be its own bug.
 
+#include "TestTempPath.h"
 #include "Logger.h"
 
 #include <cassert>
@@ -51,7 +52,7 @@ int main()
 {
     // Never let a probe touch the real per-user config: nothing here reads it,
     // but the standing rule is the standing rule.
-    const fs::path home = fs::temp_directory_path() / "pom2_log_escape_home";
+    const fs::path home = pom2test::tempDir() / "pom2_log_escape_home";
     fs::remove_all(home);
     fs::create_directories(home / ".config");
     ::setenv("HOME", home.string().c_str(), 1);

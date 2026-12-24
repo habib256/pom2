@@ -20,6 +20,7 @@
 //   * the serial devices listed for a cable, and the addresses shown for a
 //     direct Ethernet cable.
 
+#include "TestTempPath.h"
 #include "AdtTestClient.h"
 #include "EmulationController.h"
 #include "HostAddresses.h"
@@ -126,7 +127,7 @@ bool layoutOk(const std::string& name, const Bytes& file, std::string* reason = 
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_adt_volumes_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_adt_volumes_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "folder");
     const Bytes blocks = pattern(40 * 512, 6);

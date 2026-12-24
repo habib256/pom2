@@ -41,6 +41,7 @@
 // The SSC is cabled null-modem: a terminal session has a peer, and with no
 // cable the card reports DCD/DSR off and the 6502's PUNCH waits forever.
 
+#include "TestTempPath.h"
 #include "AlsCpmCard.h"
 #include "CpmDiskFs.h"
 #include "DiskIICard.h"
@@ -280,7 +281,7 @@ int testBoot()
         ++g_fail;
         return 0;
     }
-    const fs::path tmp = fs::temp_directory_path() / "pom2_als_cpm_card.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_als_cpm_card.dsk";
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(disk.image().data()),
@@ -394,7 +395,7 @@ std::string tempDosCopy(const std::string& src, const char* name)
     std::string err;
     if (src.empty() || !d.open(slurp(src), pom2::cpmfs::orderForPath(src), err)) return {};
     const auto dos = d.imageInOrder(pom2::cpmfs::SectorOrder::Dos);
-    const fs::path p = fs::temp_directory_path() / name;
+    const fs::path p = pom2test::tempDir() / name;
     std::ofstream o(p, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(dos.data()), std::streamsize(dos.size()));
     return o ? p.string() : std::string();
@@ -776,7 +777,7 @@ int main()
     // After the machines are gone: the Disk II commits its image on destruction.
     std::error_code ec;
     for (const char* t : { "pom2_als_cpm_card.dsk", "pom2_als_util.dsk", "pom2_als_disk1.dsk" })
-        fs::remove(fs::temp_directory_path() / t, ec);
+        fs::remove(pom2test::tempDir() / t, ec);
     if (g_fail) {
         std::fprintf(stderr, "als_cpm_card: %d failure(s)\n", g_fail);
         return 1;

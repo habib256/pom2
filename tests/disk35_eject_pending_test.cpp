@@ -14,6 +14,7 @@
 // create its scratch file beside the image. Skips (77) where that does not
 // fail (running as root).
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "EmulationController.h"
 #include "Sony35Drive.h"
@@ -33,7 +34,7 @@ namespace fs = std::filesystem;
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_eject_pending";
+    const fs::path dir = pom2test::tempDir() / "pom2_eject_pending";
     std::error_code ec;
     fs::permissions(dir, fs::perms::owner_all, fs::perm_options::add, ec);
     fs::remove_all(dir, ec);
@@ -106,7 +107,7 @@ int main()
     // with no flush, and when the queued commit then failed its completion
     // found another disk in the bay — the writes were dropped.
     {
-        const fs::path other = fs::temp_directory_path() / "pom2_eject_pending_other.po";
+        const fs::path other = pom2test::tempDir() / "pom2_eject_pending_other.po";
         {
             std::vector<char> bytes(pom2::Disk35Image::kBytesPerImage, 0x22);
             std::ofstream f(other, std::ios::binary | std::ios::trunc);

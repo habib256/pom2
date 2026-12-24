@@ -23,6 +23,7 @@
 //   7. DOS 3.3 order <-> ProDOS block order, against Beneath Apple ProDOS
 //      Table 3.1 and against DiskImage.cpp's own skew tables.
 
+#include "TestTempPath.h"
 #include "ProDOSDiskFs.h"
 #include "ProDOSVolume.h"
 #include "HostFileTag.h"
@@ -1157,7 +1158,7 @@ int main()
 {
     std::random_device rd;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    g_tmp = fs::temp_directory_path() /
+    g_tmp = pom2test::tempDir() /
             ("pom2_prodos_disk_fs_" + std::to_string(stamp) + "_" + std::to_string(rd()));
     std::error_code ec;
     fs::create_directories(g_tmp, ec);

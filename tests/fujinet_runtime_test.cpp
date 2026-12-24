@@ -1,3 +1,4 @@
+#include "TestTempPath.h"
 #include "FujiNetRuntime.h"
 #include "ResourcePaths.h"
 
@@ -51,7 +52,7 @@ int main()
 #else
     return 77; // upstream has no FujiNet-PC Apple binary for this target
 #endif
-    root = fs::temp_directory_path() / "pom2-fujinet-runtime-test";
+    root = pom2test::tempDir() / "pom2-fujinet-runtime-test";
     fs::remove_all(root);
     const fs::path source = root / "package" / "fujinet-pc-APPLE" / tag;
     put(source / exe, "executable");

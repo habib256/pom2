@@ -20,6 +20,7 @@
 // unmodified.
 // SKIP (77) without roms/apple2e_unenh.rom or ADTPro's files.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -322,7 +323,7 @@ int scenario(const fs::path& work, bool uthernet2)
 
 int main()
 {
-    const fs::path work = fs::temp_directory_path() / "pom2_adt_ethernet_guest_test";
+    const fs::path work = pom2test::tempDir() / "pom2_adt_ethernet_guest_test";
     std::error_code ec;
     int rc = 0;
     for (const bool uthernet2 : {false, true}) {

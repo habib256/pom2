@@ -32,6 +32,7 @@
 //   6. On a real DiskIICard: a seek with the motor on stamps the tracks it
 //      crossed, a Q7 rise stamps a write, a new disk clears the trail.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "BlockVolumeMap.h"
 #include "Disk35Image.h"
@@ -96,7 +97,7 @@ struct TempImage {
 
 TempImage tempFile(const std::string& name, std::size_t bytes, int seed)
 {
-    TempImage image(std::filesystem::temp_directory_path() / name);
+    TempImage image(pom2test::tempDir() / name);
     std::ofstream f(image.path, std::ios::binary | std::ios::trunc);
     std::vector<char> data(bytes);
     for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<char>((i * 131 + seed) & 0xFF);

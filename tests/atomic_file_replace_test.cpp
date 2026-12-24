@@ -31,6 +31,7 @@
 // and a filesystem that cannot honour the flush is not treated as an I/O
 // failure.
 
+#include "TestTempPath.h"
 #include "AtomicFileReplace.h"
 #include "MediaNotch.h"
 
@@ -83,7 +84,7 @@ std::vector<uint8_t> pattern(std::size_t n, uint8_t seed)
 int main()
 {
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path() / "pom2_atomic_replace";
+    const fs::path dir = pom2test::tempDir() / "pom2_atomic_replace";
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
     assert(!ec && "create scratch dir");

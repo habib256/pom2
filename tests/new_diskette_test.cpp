@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "TestTempPath.h"
 #include "NewDiskette.h"
 
 #include "DiskBuilder.h"
@@ -40,7 +41,7 @@ int main()
 {
     using Format = pom2::DisketteFormat;
     const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("pom2-new-diskette-" + std::to_string(id));
+    const auto root = pom2test::tempDir() / ("pom2-new-diskette-" + std::to_string(id));
     if (!fs::create_directory(root)) return 1;
     int failures = 0;
     std::string error;

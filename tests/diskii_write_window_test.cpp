@@ -39,6 +39,7 @@
 //     the state lock); a negative stopped angle and an open write window
 //     older than 2^30 cycles are refused; the genuine state loads.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -101,7 +102,7 @@ fs::path writeWoz(const std::string& name)
     put16(trks, 8 + 6648, 6400 * 8);
     put16(trks, 8 + 6650, 0xFFFF);
     f.insert(f.end(), trks.begin(), trks.end());
-    const fs::path p = fs::temp_directory_path() / name;
+    const fs::path p = pom2test::tempDir() / name;
     std::ofstream o(p, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(f.data()), std::streamsize(f.size()));
     return p;
@@ -109,7 +110,7 @@ fs::path writeWoz(const std::string& name)
 
 fs::path writeDsk(const std::string& name)
 {
-    const fs::path p = fs::temp_directory_path() / name;
+    const fs::path p = pom2test::tempDir() / name;
     std::vector<char> zeros(DiskImage::kBytesPerImage, 0);
     std::ofstream o(p, std::ios::binary | std::ios::trunc);
     o.write(zeros.data(), std::streamsize(zeros.size()));

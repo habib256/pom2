@@ -13,6 +13,7 @@
 // `unitCount()`, past `bayCount()`, so not even the Slot Manager could show
 // it. The two paths must agree.
 
+#include "TestTempPath.h"
 #include "Cffa3000Card.h"
 #include "Disk35Image.h"
 #include "SmartPort35Unit.h"
@@ -55,7 +56,7 @@ std::string makeImage(const fs::path& dir, const char* tag)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_sp_unit_visibility";
+    const fs::path dir = pom2test::tempDir() / "pom2_sp_unit_visibility";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir);

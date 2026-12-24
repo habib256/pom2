@@ -35,6 +35,7 @@
 //      reached Disk35Image and survived the disk-image internals (dirty
 //      tracking, write commit on block-boundary).
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "FloppySoundSink.h"
@@ -65,7 +66,7 @@ constexpr size_t kBlocks      = 1600;     // 800 K = 1600 × 512
 // drive-select returns wrong data we can detect.
 std::string writeSyntheticPo(const char* tag, uint8_t seed)
 {
-    const auto p = fs::temp_directory_path()
+    const auto p = pom2test::tempDir()
         / (std::string("pom2_spcard_") + tag + ".po");
     std::vector<uint8_t> img(kBlocks * kBlockBytes);
     for (size_t b = 0; b < kBlocks; ++b) {
@@ -292,7 +293,7 @@ bool testWriteBackRoundtrip()
 bool testBlockCountClamp()
 {
     // Sparse 32 MiB .hdv (only the logical size matters; reads as zeros).
-    const auto p = fs::temp_directory_path() / "pom2_spcard_32mib.hdv";
+    const auto p = pom2test::tempDir() / "pom2_spcard_32mib.hdv";
     {
         std::ofstream f(p, std::ios::binary);
         assert(f && "open temp .hdv");

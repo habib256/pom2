@@ -24,6 +24,7 @@
 //     image — once on the card's EPROM (roms/dan2_eprom.bin, the LLE
 //     reference, when present) and once on POM2's page. Same results.
 
+#include "TestTempPath.h"
 #include "Dan2Card.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -204,7 +205,7 @@ struct DriverResults {
 DriverResults runMachine(const std::string& rom, const std::string& image, bool eprom)
 {
     DriverResults r;
-    const fs::path tmp = fs::temp_directory_path() / (eprom ? "pom2_dan2_eprom.po" : "pom2_dan2_pom2.po");
+    const fs::path tmp = pom2test::tempDir() / (eprom ? "pom2_dan2_eprom.po" : "pom2_dan2_pom2.po");
     std::error_code ec;
     fs::copy_file(image, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "FAIL: copy %s\n", image.c_str()); ++g_fail; return r; }
@@ -301,7 +302,7 @@ void testSwapInTheMiddleOfAWrite()
     Dan2Card c(7);
     std::string err;
     const auto image = [](const char* name, uint8_t fill) {
-        const fs::path p = fs::temp_directory_path() / name;
+        const fs::path p = pom2test::tempDir() / name;
         std::ofstream f(p, std::ios::binary);
         const std::string bytes(280 * 512, static_cast<char>(fill));
         f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

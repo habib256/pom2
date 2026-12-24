@@ -37,6 +37,7 @@
 //      order loadImage() had — the same hazard as the Disk II two-phase mount,
 //      and the same fix.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ constexpr std::size_t kBlk = pom2::Block512Backing::kBlockBytes;
 
 fs::path tmpPath(const std::string& leaf)
 {
-    return fs::temp_directory_path() / leaf;
+    return pom2test::tempDir() / leaf;
 }
 
 void writeFile(const fs::path& p, const std::vector<uint8_t>& bytes)

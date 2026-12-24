@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "romstatus/RomInventory.h"
 #include "SystemProfile.h"
 #include "Utf8Path.h"
@@ -14,7 +15,7 @@ int main()
 {
     namespace fs = std::filesystem;
     using pom2::RomInventory;
-    const auto dir = fs::temp_directory_path() / ("pom2-inventory-" +
+    const auto dir = pom2test::tempDir() / ("pom2-inventory-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(fs::create_directory(dir));
     struct Cleanup {

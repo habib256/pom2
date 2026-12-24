@@ -46,6 +46,7 @@
 // other nibble of the track — address fields, prologues, epilogues,
 // gaps — is bit-identical to the pre-write track.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ constexpr int kNib = DiskImage::kSectorTrackNibbles;
 
 std::string writeZeroDsk()
 {
-    const auto p = fs::temp_directory_path() / "pom2_writeflux_anchor.dsk";
+    const auto p = pom2test::tempDir() / "pom2_writeflux_anchor.dsk";
     std::vector<uint8_t> img(DiskImage::kBytesPerImage, 0x00);
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp .dsk");

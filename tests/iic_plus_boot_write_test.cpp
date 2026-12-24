@@ -36,6 +36,7 @@
 // the full-machine integration boot (skipped when the //c+ ROM or the
 // DOS 3.3 master image is absent).
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SlotBus.h"
@@ -154,7 +155,7 @@ void testIicPlusBootAndWrite()
 
     // Writable scratch copy — the test SAVEs onto it.
     namespace fs = std::filesystem;
-    const fs::path scratch = fs::temp_directory_path() / "pom2_iicplus_wr.dsk";
+    const fs::path scratch = pom2test::tempDir() / "pom2_iicplus_wr.dsk";
     fs::copy_file(dsk, scratch, fs::copy_options::overwrite_existing);
     fs::permissions(scratch, fs::perms::owner_write, fs::perm_options::add);
 

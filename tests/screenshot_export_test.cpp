@@ -1,5 +1,6 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "ScreenshotExport.h"
 #include "AiControlJson.h"
 #include "CrtPresets.h"
@@ -194,7 +195,7 @@ int main(int argc, char** argv)
         for (int c = 0; c < 3; ++c) assert(decoded[i*3+c] == uint8_t(pixels[i] >> (c*8)));
     stbi_image_free(decoded);
 
-    const auto dir = fs::temp_directory_path() / ("pom2-screenshot-" +
+    const auto dir = pom2test::tempDir() / ("pom2-screenshot-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::path saved;
     assert(pom2::saveScreenshotPng(dir, 3, 2, pixels, metadata, saved, error));

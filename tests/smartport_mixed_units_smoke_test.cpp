@@ -24,6 +24,7 @@
 //   * Write-back to the HDV unit persists at the byte level and survives
 //     a read-back via the card.
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
@@ -53,7 +54,7 @@ std::string writeSynth35(const char* tag, uint8_t fill)
                     kBlockBytes);
     }
     const std::string p =
-        (std::filesystem::temp_directory_path() /
+        (pom2test::tempDir() /
          (std::string("pom2_spmixed_") + tag + ".po")).string();
     std::ofstream f(p, std::ios::binary);
     f.write(reinterpret_cast<const char*>(data.data()),
@@ -70,7 +71,7 @@ std::string writeSynthHdv(const char* tag, uint8_t fill)
                     kBlockBytes);
     }
     const std::string p =
-        (std::filesystem::temp_directory_path() /
+        (pom2test::tempDir() /
          (std::string("pom2_spmixed_") + tag + ".hdv")).string();
     std::ofstream f(p, std::ios::binary);
     f.write(reinterpret_cast<const char*>(data.data()),

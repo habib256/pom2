@@ -19,6 +19,7 @@
 // beam, the previous frame from the beam down — for soft switches and for
 // video RAM alike; with it off, the last completed frame, as before.
 
+#include "TestTempPath.h"
 #include "Apple2Display.h"
 #include "AppleIoNames.h"
 #include "FetchedPagesFile.h"
@@ -254,7 +255,7 @@ int main()
               "the text band lands in the fetched text page");
         // ...and to the host: one file per page used, tagged BIN + address.
         namespace fs = std::filesystem;
-        const fs::path dir = fs::temp_directory_path() / "pom2_beam_view_test";
+        const fs::path dir = pom2test::tempDir() / "pom2_beam_view_test";
         std::error_code ec;
         fs::remove_all(dir, ec);
         std::string error;

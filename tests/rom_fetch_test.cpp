@@ -21,6 +21,7 @@
 // files are skipped, missing ones are queued, and the source URL is the
 // one the panel quotes.
 
+#include "TestTempPath.h"
 #include "ResourcePaths.h"
 #include "RomFetch.h"
 #include "RomOfferText.h"
@@ -201,7 +202,7 @@ int main()
     // user's real one. userDataDir() follows these, so point them away
     // BEFORE anything asks for it.
     const std::filesystem::path home =
-        std::filesystem::temp_directory_path() / "pom2_rom_fetch_home";
+        pom2test::tempDir() / "pom2_rom_fetch_home";
     {
         std::error_code rec;
         std::filesystem::remove_all(home, rec);

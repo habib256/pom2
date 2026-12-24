@@ -29,6 +29,7 @@
 // Reachable through the legacy 32-cycle nibble gate (`legacyAdvance`) and
 // through the public API. Pure DiskImage unit test, synthetic WOZ1.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <algorithm>
@@ -90,7 +91,7 @@ int main()
         bitData[i] = (i & 1) ? 0xAA : 0xD5;
 
     const fs::path path =
-        fs::temp_directory_path() / "pom2_woz_nibble_write.woz";
+        pom2test::tempDir() / "pom2_woz_nibble_write.woz";
     {
         const auto woz = buildWoz1(bitData, static_cast<uint16_t>(6646 * 8));
         std::ofstream f(path, std::ios::binary);

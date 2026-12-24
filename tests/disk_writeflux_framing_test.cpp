@@ -41,6 +41,7 @@
 // does — a nibble straddles a chunk boundary constantly, so this also
 // pins the carry-over of the shift accumulator between flushes.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <algorithm>
@@ -80,7 +81,7 @@ void cellWidths(const std::vector<uint8_t>& buf, std::vector<int>& w)
 fs::path writeScratchDsk()
 {
     const fs::path p =
-        fs::temp_directory_path() / "pom2_writeflux_framing.dsk";
+        pom2test::tempDir() / "pom2_writeflux_framing.dsk";
     // A DOS-ordered image with varied content — DiskImage nibblizes it on
     // load, giving a stock 16-sector track to write over.
     std::vector<uint8_t> bytes(DiskImage::kBytesPerImage);

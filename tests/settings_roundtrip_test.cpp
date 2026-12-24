@@ -38,6 +38,7 @@
 //
 // Drives save()→load() through a real file by pointing HOME at a temp dir.
 
+#include "TestTempPath.h"
 #include "Settings.h"
 #include "ResourcePaths.h"
 #include "SettingRebuild.h"
@@ -56,7 +57,7 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const fs::path home = fs::temp_directory_path() / "pom2_settings_rt_home";
+    const fs::path home = pom2test::tempDir() / "pom2_settings_rt_home";
     fs::remove_all(home);
     fs::create_directories(home);
     ::setenv("HOME", home.string().c_str(), 1);

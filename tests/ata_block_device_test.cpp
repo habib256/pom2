@@ -19,6 +19,7 @@
 // WRITE round-trip, the sector-count==0 ⇒ 256 rule, DRQ/BSY status flow,
 // and out-of-range LBA safety. P1 § Cartes de stockage MAME-fidèles.
 
+#include "TestTempPath.h"
 #include "AtaBlockDevice.h"
 
 #include <cassert>
@@ -78,7 +79,7 @@ void writeSector(AtaBlockDevice& a, const uint8_t* src) {
 
 // Build a tiny write-protected 2IMG (flags bit0 = 1) on disk; returns its path.
 std::string writeWp2img(uint32_t blocks) {
-    const auto p = std::filesystem::temp_directory_path() / "pom2_ata_wp.2mg";
+    const auto p = pom2test::tempDir() / "pom2_ata_wp.2mg";
     std::vector<uint8_t> f(64 + blocks * kBlk, 0);
     std::memcpy(f.data(), "2IMG", 4);
     auto wr32 = [&](size_t o, uint32_t v) {
@@ -693,7 +694,7 @@ int main() {
 
     // Bound hostile/sparse HDV files before allocating their apparent size.
     {
-        const auto p = std::filesystem::temp_directory_path() /
+        const auto p = pom2test::tempDir() /
                        "pom2_oversized_sparse.hdv";
         { std::ofstream f(p, std::ios::binary); f.put('\0'); }
         std::filesystem::resize_file(p, 65u * 1024u * 1024u);

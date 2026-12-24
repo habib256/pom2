@@ -13,6 +13,7 @@
 // ifstream on macOS, whose library calls its own) sees a whole file here, and
 // fails the test for not reporting the error. Not checked with libstdc++.
 
+#include "TestTempPath.h"
 #include "HostToolFiles.h"
 #include "MediaRescue.h"
 #include "PrinterHistory.h"
@@ -119,7 +120,7 @@ extern "C" std::FILE* fopen(const char* path, const char* mode)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / ("pom2_read_whole_" + std::to_string(::getpid()));
+    const fs::path dir = pom2test::tempDir() / ("pom2_read_whole_" + std::to_string(::getpid()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     std::string big;

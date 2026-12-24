@@ -1,4 +1,5 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "DiskBuilder.h"
 #include "Dos33DiskFs.h"
 #include "ProDOSDiskFs.h"
@@ -30,7 +31,7 @@ static Bytes get(const fs::path& path)
 
 int main()
 {
-    const auto temp = fs::temp_directory_path() /
+    const auto temp = pom2test::tempDir() /
         ("pom2-import-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(temp);
     struct Cleanup {

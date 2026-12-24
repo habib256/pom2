@@ -38,6 +38,7 @@
 // [C] The //c Plus ROM relies on it: it strobes MotorOff only to eject
 // (bank 1 $E8A8) and drops /ENBL after every call ($E4A7, timer off).
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "FloppySoundSink.h"
 #include "IWMDevice.h"
@@ -149,7 +150,7 @@ void disabledDriveIgnoresStrobes(pom2::Disk35Image& img)
 
 int main()
 {
-    const fs::path p = fs::temp_directory_path() / "pom2_hub_warm_reset.po";
+    const fs::path p = pom2test::tempDir() / "pom2_hub_warm_reset.po";
     {
         std::vector<char> b(pom2::Disk35Image::kBytesPerImage, 0x11);
         std::ofstream f(p, std::ios::binary | std::ios::trunc);

@@ -12,6 +12,7 @@
 // then refused to decode. Pinned for reads (the bit stream at each position
 // is the expected track's) and for writes (a write at 4k+3 lands on k+1).
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "DiskSurfaceMap.h"
 
@@ -43,7 +44,7 @@ bool sameTrack(const DiskImage& img, int qtA, int qtB)
 
 int main()
 {
-    const auto path = fs::temp_directory_path() / "pom2_qt_alias.dsk";
+    const auto path = pom2test::tempDir() / "pom2_qt_alias.dsk";
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         const std::vector<char> zeros(143360, 0);

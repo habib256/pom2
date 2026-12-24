@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional guest-level regression checks. Run from the source directory.
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
 #include "Mockingboard.h"
@@ -117,7 +118,7 @@ struct Socket {
 void proterm(const char* image)
 {
     // ProTERM writes its installation settings to the boot disk.
-    const auto path = fs::temp_directory_path() /
+    const auto path = pom2test::tempDir() /
         ("pom2-proterm-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".po");
     fs::copy_file(image, path);
     struct Cleanup {

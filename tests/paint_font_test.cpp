@@ -25,6 +25,7 @@
 // characters, the settings strings old and new, the recent list, the system
 // font folders and the search over their file names (issue #28 review).
 
+#include "TestTempPath.h"
 #include "FontLibrary.h"
 #include "HgrFont.h"
 #include "HgrPaintModel.h"
@@ -755,7 +756,7 @@ void testScan()
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path root = fs::temp_directory_path(ec) /
+    const fs::path root = pom2test::tempDir() /
                           ("pom2_paint_font_scan_" + std::to_string(static_cast<long>(std::time(nullptr))));
     fs::remove_all(root, ec);
     fs::create_directories(root / "user" / "sub" / "deeper", ec);

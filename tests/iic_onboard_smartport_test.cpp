@@ -33,6 +33,7 @@
 //   3. The block-transfer protocol ($C0D0-$C0D4 device-select, never masked)
 //      streams block 0 of the mounted image through Memory end-to-end.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "IIcExternalSmartPort.h"
 #include "IWMDevice.h"
@@ -73,7 +74,7 @@ std::string firstExisting(const std::vector<std::string>& candidates)
 // read-protocol check is trivial. Mirrors smartport_35_smoke_test.cpp.
 std::string makeRaw800k(uint8_t fillKey)
 {
-    const fs::path p = fs::temp_directory_path() /
+    const fs::path p = pom2test::tempDir() /
         ("pom2_iic_sp_" + std::to_string(fillKey) + ".po");
     std::vector<uint8_t> buf(819200, fillKey);
     buf[0x400 + 0] = 0x00;
@@ -228,7 +229,7 @@ static void testHdvUnitBlockReadThroughMemory()
     mem.slotBus().plug(5, std::move(card));
 
     // A minimal HDV: 16 uniform blocks of 0x5A.
-    const fs::path img = fs::temp_directory_path() / "pom2_iic_sp_hdv.hdv";
+    const fs::path img = pom2test::tempDir() / "pom2_iic_sp_hdv.hdv";
     {
         std::ofstream f(img, std::ios::binary);
         std::vector<char> blk(512, 0x5A);
@@ -283,7 +284,7 @@ static void testHdvBootExecution()
     pom2::SmartPortCard* raw = card.get();
     mem.slotBus().plug(5, std::move(card));
 
-    const fs::path img = fs::temp_directory_path() / "pom2_iic_boot_hdv.hdv";
+    const fs::path img = pom2test::tempDir() / "pom2_iic_boot_hdv.hdv";
     {
         std::ofstream f(img, std::ios::binary);
         std::vector<char> blk(512, 0x00);
@@ -656,7 +657,7 @@ static void testRom255Pr7WithStubArmed()
     }
     assert(romBytes.size() == 16384);
     // A copy: the test may write nothing to a tracked image.
-    const fs::path disk = fs::temp_directory_path() / "pom2_rom255_pr7.po";
+    const fs::path disk = pom2test::tempDir() / "pom2_rom255_pr7.po";
     std::error_code ec;
     fs::copy_file(prodos, disk, fs::copy_options::overwrite_existing, ec);
     assert(!ec);

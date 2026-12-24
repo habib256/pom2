@@ -27,6 +27,7 @@
 // written; these are its first. The HDV assertions below both failed on the
 // code as found.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "ProDOSHardDiskCard.h"
 #include "Settings.h"
@@ -64,7 +65,7 @@ void checkEq(const std::string& got, const std::string& want, const char* what)
 // A minimal but genuinely mountable 2-block ProDOS image.
 std::string writeImage(const char* name)
 {
-    const auto path = std::filesystem::temp_directory_path() / name;
+    const auto path = pom2test::tempDir() / name;
     std::vector<char> bytes(2 * 512, 0);
     std::ofstream f(path, std::ios::binary);
     f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));

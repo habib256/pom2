@@ -26,6 +26,7 @@
 //   * the MIDI 1.0 stream rules (running status, real-time inside a
 //     message, SysEx) and the Standard MIDI File bytes, exact.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Mc6840Ptm.h"
 #include "Mc6850Acia.h"
@@ -406,7 +407,7 @@ void testCoordinatorRecording()
     std::vector<pom2::MidiOutByte> later = {{1030000, 0x80, 1027727}, {1030000, 0x3C, 1027727},
                                             {1030327, 0x00, 1028054}};
     c.feed(later, true, 1022727.0, 2.0);   // the speed menu's x2 reaches the port, not the file
-    const auto path = std::filesystem::temp_directory_path() / "pom2_passport_midi_test.mid";
+    const auto path = pom2test::tempDir() / "pom2_passport_midi_test.mid";
     std::string error;
     assert(c.stopRecording(path, error));
     std::ifstream f(path, std::ios::binary);
@@ -474,7 +475,7 @@ void testCoordinatorRebuiltCard()
     std::vector<pom2::MidiOutByte> again = {{0, 0x90, 400}, {0, 0x3E, 400}, {0, 0x40, 400}};
     c.feed(again, true, 2000.0);             // 1 s + 0.2 s after the note-off = 1152 ticks
     assert(c.recordedEvents() == 3);
-    const auto path = std::filesystem::temp_directory_path() / "pom2_passport_midi_rebuilt.mid";
+    const auto path = pom2test::tempDir() / "pom2_passport_midi_rebuilt.mid";
     std::string error;
     assert(c.stopRecording(path, error));
     std::ifstream f(path, std::ios::binary);
@@ -496,7 +497,7 @@ void testCoordinatorRebuiltCard()
 // never replaces a file.
 void testCoordinatorSavesATakeAtQuit()
 {
-    const auto dir = std::filesystem::temp_directory_path() /
+    const auto dir = pom2test::tempDir() /
                      ("pom2_passport_midi_quit_" +
                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;
@@ -541,7 +542,7 @@ void testCoordinatorSavesATakeAtQuit()
 
 std::filesystem::path freshTempDir(const char* tag)
 {
-    const auto dir = std::filesystem::temp_directory_path() /
+    const auto dir = pom2test::tempDir() /
                      (std::string(tag) +
                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code ec;

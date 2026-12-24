@@ -43,6 +43,7 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "TestTempPath.h"
 #include "FullDisk.h"
 #include "stb_image.h"
 #include "stb_image_write.h"
@@ -89,7 +90,7 @@ ImageWriter::Page makePage(int w, int h, uint8_t seed)
 
 fs::path scratch(const char* leaf)
 {
-    fs::path d = fs::temp_directory_path() / "pom2_printer_history" / leaf;
+    fs::path d = pom2test::tempDir() / "pom2_printer_history" / leaf;
     std::error_code ec;
     fs::remove_all(d, ec);
     return d;

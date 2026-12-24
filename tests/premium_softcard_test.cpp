@@ -28,6 +28,7 @@
 // the banner and `A>` on the 80-column screen, DIR, then GBASIC — 24 KB
 // loaded across the text page's Z80 address — computes 6 * 7.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "MachineSnapshot.h"
@@ -314,7 +315,7 @@ int testBoot(const char* disk)
     const std::string prom   = findFirst({ "roms/disk2.rom" });
     const std::string master = findFirst({ disk });
     if (rom.empty() || prom.empty() || master.empty()) return 77;
-    const fs::path tmp = fs::temp_directory_path() / (std::string("pom2_premium_softcard") + fs::path(master).extension().string());
+    const fs::path tmp = pom2test::tempDir() / (std::string("pom2_premium_softcard") + fs::path(master).extension().string());
     std::error_code ec;
     fs::copy_file(master, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "FAIL: copy %s\n", master.c_str()); ++g_fail; return 0; }
@@ -442,7 +443,7 @@ int main()
     const int boot226 = testBoot("disks_5.4/dsk/premium_softcard_cpm226.po");
     std::error_code ec;
     for (const char* t : { "pom2_premium_softcard.dsk", "pom2_premium_softcard.po" })
-        fs::remove(fs::temp_directory_path() / t, ec);
+        fs::remove(pom2test::tempDir() / t, ec);
     if (g_fail) {
         std::fprintf(stderr, "premium_softcard: %d failure(s)\n", g_fail);
         return 1;

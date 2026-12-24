@@ -4,6 +4,7 @@
 // first free bay (an empty bay is given the HDV type first), the N+1th
 // mount is refused with nothing mounted, and an ejected bay is reused.
 
+#include "TestTempPath.h"
 #include "EmulationController.h"
 #include "LironCard.h"
 #include "SmartPort35Unit.h"
@@ -36,7 +37,7 @@ std::string scratchHdv(const fs::path& dir, int n)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_hdv_free_bay";
+    const fs::path dir = pom2test::tempDir() / "pom2_hdv_free_bay";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

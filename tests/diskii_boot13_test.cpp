@@ -195,7 +195,7 @@ void testSyntheticBootSector()
 
     std::vector<uint8_t> d13(35 * 13 * 256, 0x00);
     std::copy(sector0.begin(), sector0.end(), d13.begin());
-    const fs::path path = fs::temp_directory_path() / "pom2_boot13.d13";
+    const fs::path path = pom2test::tempDir() / "pom2_boot13.d13";
     { std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(d13.data()), static_cast<std::streamsize>(d13.size())); }
 
     const std::string p6 = findFirst({"roms/diskii_p6.rom", "../roms/diskii_p6.rom"});

@@ -26,6 +26,7 @@
 //   5. mute zeroes the output; volume scales it.
 //   6. reset() drains the queue and silences the next buffer.
 
+#include "TestTempPath.h"
 #include "FloppySoundDevice.h"
 #include "CpuClock.h"
 
@@ -115,7 +116,7 @@ float pullEnergy(FloppySoundDevice& d, int frames = 512)
 // are silent, exactly as before; with them each has its own voice.
 void testDoorAndHeadStopExtras(const std::string& dir)
 {
-    const fs::path extras = fs::temp_directory_path() / "pom2_floppy_extras_test";
+    const fs::path extras = pom2test::tempDir() / "pom2_floppy_extras_test";
     fs::remove_all(extras);
 
     FloppySoundDevice d;

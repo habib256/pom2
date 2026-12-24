@@ -15,6 +15,7 @@
 // No window: an ImGui context with no frame, as the drop arrives between
 // two frames. Files under a temporary folder of their own.
 
+#include "TestTempPath.h"
 #include "adtpro/AdtProServer_ImGui.h"
 #include "Settings.h"
 #include "Utf8Path.h"
@@ -59,7 +60,7 @@ std::size_t countFiles(const fs::path& dir)
 int main()
 {
     std::error_code ec;
-    const fs::path root = fs::temp_directory_path() / ("pom2_adt_panel_drop_" + std::to_string(std::random_device{}()));
+    const fs::path root = pom2test::tempDir() / ("pom2_adt_panel_drop_" + std::to_string(std::random_device{}()));
     fs::remove_all(root, ec);
     const fs::path folder = root / "disks", outside = root / "elsewhere";
     fs::create_directories(folder);

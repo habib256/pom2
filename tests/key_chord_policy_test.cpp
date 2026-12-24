@@ -34,6 +34,7 @@
 //    and fails on any call site that is still compiled when __EMSCRIPTEN__ is
 //    defined.
 
+#include "TestTempPath.h"
 #include "HostAltKeys.h"
 #include "KeyChord.h"
 #include "keyboard/KeyRouting.h"
@@ -605,7 +606,7 @@ void testLinuxAltGr()
 void testScannerSeesWhatItShould()
 {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         ("pom2_kcp_scan_" + std::to_string(
 #if defined(_WIN32)
             0

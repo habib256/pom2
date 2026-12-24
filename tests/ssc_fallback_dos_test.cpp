@@ -18,6 +18,7 @@
 // came back to the prompt.
 // Skips (77) without apple2.rom / disk2.rom / diskii_p6.rom / the master.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -84,7 +85,7 @@ int main()
         return 77;
     }
     // A copy: the card commits a dirty disk when it goes away.
-    const fs::path master = fs::temp_directory_path() / "pom2_ssc_fallback_master.dsk";
+    const fs::path master = pom2test::tempDir() / "pom2_ssc_fallback_master.dsk";
     std::error_code ec;
     fs::copy_file(masterPath, master, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "cannot copy master\n"); return 1; }

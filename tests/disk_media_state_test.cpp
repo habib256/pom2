@@ -33,6 +33,7 @@
 //   5. `onReset()` cleared `motorOn` without telling the mechanical-sound
 //      sink, so a Ctrl-Reset mid-read left the motor hum looping forever.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "FloppySoundSink.h"
@@ -58,7 +59,7 @@ const char* firstExisting(std::initializer_list<const char*> candidates)
 
 std::string tmpPath(const char* leaf)
 {
-    return (std::filesystem::temp_directory_path() / leaf).string();
+    return (pom2test::tempDir() / leaf).string();
 }
 
 void writeFile(const std::string& path, const std::vector<uint8_t>& bytes)

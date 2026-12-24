@@ -18,6 +18,7 @@
 // care. And in three containers, because a .po reorders the sectors and a
 // .woz goes through the bit-cell path.
 
+#include "TestTempPath.h"
 #include "DiskBuilder.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
@@ -65,7 +66,7 @@ std::string findFile(const std::string& rel, bool required)
 
 fs::path workDir()
 {
-    static const fs::path dir = fs::temp_directory_path() / "pom2_disk_builder_boot";
+    static const fs::path dir = pom2test::tempDir() / "pom2_disk_builder_boot";
     fs::create_directories(dir);
     return dir;
 }

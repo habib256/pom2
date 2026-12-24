@@ -27,6 +27,7 @@
 // (skipped) without them. Apple's Disk II PROMs are optional — the leg that
 // needs them is skipped, with a message, when they are missing.
 
+#include "TestTempPath.h"
 #include "CpuClock.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
@@ -163,7 +164,7 @@ int main()
     }
     // A copy: the tracked image is never mounted (CLAUDE.md, media write policy).
     std::error_code ec;
-    const auto copy = std::filesystem::temp_directory_path(ec) /
+    const auto copy = pom2test::tempDir() /
                       ("pom2_zip_apple2_boot_" + std::to_string(std::random_device{}()) + ".dsk");
     if (ec || !std::filesystem::copy_file(master, copy, ec) || ec) {
         std::printf("FAIL: cannot copy %s\n", master.c_str());

@@ -19,6 +19,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
+#include "TestTempPath.h"
 #include "stb_image_write.h"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -106,7 +107,7 @@ int main()
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path(ec) / ("pom2_commander_guard_" + std::to_string(stamp));
+    const fs::path dir = pom2test::tempDir() / ("pom2_commander_guard_" + std::to_string(stamp));
     fs::remove_all(dir, ec);
     if (!fs::create_directories(dir, ec)) {
         std::fprintf(stderr, "cannot create %s\n", pom2::utf8(dir).c_str());

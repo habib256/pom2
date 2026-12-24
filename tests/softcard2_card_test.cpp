@@ -26,6 +26,7 @@
 // enhanced //e with the card in slot 4: the banner and `A>` on the 80-column
 // screen, then DIR lists the disk.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -421,7 +422,7 @@ int testBoot()
     if (rom.empty() || prom.empty() || master.empty())
         return 77;
     // A temp copy: the Disk II writes back to the file it was given.
-    const fs::path tmp = fs::temp_directory_path() / "pom2_softcard2.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_softcard2.dsk";
     std::error_code ec;
     fs::copy_file(master, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "FAIL: copy %s\n", master.c_str()); ++g_fail; return 0; }
@@ -492,7 +493,7 @@ int testBootIIPlusVideoterm()
     const std::string chars  = findFirst({ "roms/videx_videoterm_char_normal.bin" });
     if (rom.empty() || prom.empty() || master.empty() || fw.empty() || chars.empty())
         return 77;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_softcard2.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_softcard2.dsk";
     std::error_code ec;
     fs::copy_file(master, tmp, fs::copy_options::overwrite_existing, ec);
     if (ec) { std::fprintf(stderr, "FAIL: copy %s\n", master.c_str()); ++g_fail; return 0; }
@@ -551,7 +552,7 @@ int testSlotsCallsAndPrinter()
     const std::string sscRom = findFirst({ "roms/ssc_341-0065-a.bin" });
     if (rom.empty() || prom.empty() || master.empty() || sscRom.empty())
         return 77;
-    const fs::path tmp = fs::temp_directory_path() / "pom2_softcard2.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_softcard2.dsk";
     std::error_code ec;
     fs::copy_file(master, tmp, fs::copy_options::overwrite_existing, ec);
 
@@ -682,7 +683,7 @@ int main()
     const int bootIIPlus = testBootIIPlusVideoterm();
     testSlotsCallsAndPrinter();
     std::error_code ec;
-    fs::remove(fs::temp_directory_path() / "pom2_softcard2.dsk", ec);
+    fs::remove(pom2test::tempDir() / "pom2_softcard2.dsk", ec);
     if (g_fail) {
         std::fprintf(stderr, "softcard2_card: %d failure(s)\n", g_fail);
         return 1;

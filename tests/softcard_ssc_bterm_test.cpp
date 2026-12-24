@@ -41,6 +41,7 @@
 // disks_5.4/dsk/cpm22.dsk (tracked) and the SSC EPROM roms/ssc_341-0065-a.bin.
 // The master is never written: BTERM goes onto a temp copy (CpmDiskFs).
 
+#include "TestTempPath.h"
 #include "CpmDiskFs.h"
 #include "DiskIICard.h"
 #include "M6502.h"
@@ -164,7 +165,7 @@ int main()
         std::fprintf(stderr, "FAIL: preparing the disk: %s\n", err.c_str());
         return 1;
     }
-    const fs::path tmp = fs::temp_directory_path() / "pom2_softcard_ssc_bterm.dsk";
+    const fs::path tmp = pom2test::tempDir() / "pom2_softcard_ssc_bterm.dsk";
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(disk.image().data()),

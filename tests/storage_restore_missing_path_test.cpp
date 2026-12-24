@@ -31,6 +31,7 @@
 // "persisted path not found: <path>"; the Disk II, HDV and CFFA branches did
 // not. Four unresolvable paths produced ONE warning. This pins four.
 
+#include "TestTempPath.h"
 #include "StorageCoordinator.h"
 
 #include "CffaCard.h"
@@ -55,7 +56,7 @@ int main()
     // Sandbox HOME/XDG the way storage_coordinator does — Settings resolves
     // (and CREATES) its store directory from them, and a probe must never
     // reach the developer's own state.cfg.
-    const fs::path home = fs::temp_directory_path() / "pom2_restore_missing_home";
+    const fs::path home = pom2test::tempDir() / "pom2_restore_missing_home";
     fs::remove_all(home);
     fs::create_directories(home / ".config");
     ::setenv("HOME", home.string().c_str(), 1);

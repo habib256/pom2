@@ -40,6 +40,7 @@
 // killed at 25 s). Termination now rests on a per-decode set of expanded
 // directory blocks plus a directory budget, not on the depth cap.
 
+#include "TestTempPath.h"
 #include "ProDOSHostNameMap.h"
 #include "ProDOSVolume.h"
 #include "TestTimeScale.h"
@@ -249,7 +250,7 @@ int main()
     assert(!isHostSafeProDOSName("0123456789ABCDEF"));       // 16 chars > 15
 
     // ── Part 2: end-to-end decode escape attempt ─────────────────────────
-    const fs::path base = fs::temp_directory_path() / "pom2_decode_safety";
+    const fs::path base = pom2test::tempDir() / "pom2_decode_safety";
     fs::remove_all(base);
     testIncompleteDecodePreservesHostFiles(base / "incomplete_decode");
 #ifndef _WIN32

@@ -37,6 +37,7 @@
 //   2. a splice whose address fields name the other side commits NOTHING;
 //   3. a write-protected medium commits nothing and stays clean.
 
+#include "TestTempPath.h"
 #include "CpuClock.h"
 #include "Disk35Image.h"
 #include "Sony35Drive.h"
@@ -71,7 +72,7 @@ std::vector<uint8_t> payload(int variant)
 
 std::string writePo(const char* name, const std::vector<uint8_t>& p)
 {
-    const fs::path f = fs::temp_directory_path() / name;
+    const fs::path f = pom2test::tempDir() / name;
     std::ofstream o(f, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(p.data()),
             static_cast<std::streamsize>(p.size()));

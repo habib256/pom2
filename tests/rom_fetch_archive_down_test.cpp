@@ -19,6 +19,7 @@
 // the archive again as its own "fallback". Up, every entry installs from the
 // archive, the archive-only ones included, and RetroBIOS is never asked.
 
+#include "TestTempPath.h"
 #include "RomFetch.h"
 
 #include <cstdint>
@@ -132,7 +133,7 @@ int main()
     }
     const std::vector<std::uint8_t> archiveZip = buildZip(members);
 
-    const fs::path root = fs::temp_directory_path() / "pom2_rom_fetch_archive_down";
+    const fs::path root = pom2test::tempDir() / "pom2_rom_fetch_archive_down";
     std::error_code ec;
     fs::remove_all(root, ec);
     for (const char* d : { "home", "cwd" }) fs::create_directories(root / d, ec);

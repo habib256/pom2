@@ -36,6 +36,7 @@
 // PROMs. Exit 77 when a disk or ROM is absent (an allowed skip,
 // tools/check_ctest_skips.sh).
 
+#include "TestTempPath.h"
 #include <pom2/core.hpp>
 
 #include <chrono>
@@ -197,7 +198,7 @@ int main()
         }
     }
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path(ec) / ("pom2_arekkusu_" + std::to_string(
+    const fs::path dir = pom2test::tempDir() / ("pom2_arekkusu_" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir, ec);
 

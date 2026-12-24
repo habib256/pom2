@@ -45,6 +45,7 @@
 //     anywhere but the Sony drive would not move it — and there is nothing
 //     else mounted.
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
 #include "IWMDevice.h"
@@ -146,7 +147,7 @@ int bootOnce(bool writable)
     std::string mounted = disk;
     if (writable) {
         const std::filesystem::path scratch =
-            std::filesystem::temp_directory_path() / "pom2_iicplus_boot35_rw.2mg";
+            pom2test::tempDir() / "pom2_iicplus_boot35_rw.2mg";
         std::error_code ec;
         std::filesystem::copy_file(disk, scratch,
                                    std::filesystem::copy_options::overwrite_existing, ec);
@@ -307,7 +308,7 @@ int rotationTiming(bool hfs, double& sectorsPerBlock)
     bytes[0] = 0x01;
     std::copy(std::begin(code), std::end(code), bytes.begin() + 1);
     if (hfs) { bytes[1024] = 0x42; bytes[1025] = 0x44; }
-    const auto path = std::filesystem::temp_directory_path() /
+    const auto path = pom2test::tempDir() /
                       (hfs ? "pom2_iicplus_rotation_hfs.po" : "pom2_iicplus_rotation_prodos.po");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);

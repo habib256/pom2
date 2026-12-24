@@ -1,4 +1,5 @@
 // POM2 — GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "DriveRackMount.h"
 #include "DriveRackInventory.h"
 #include "SystemProfile.h"
@@ -24,7 +25,7 @@
 
 int main() {
     namespace fs = std::filesystem;
-    const auto scratch = fs::temp_directory_path() / ("pom2_rack_mount_" +
+    const auto scratch = pom2test::tempDir() / ("pom2_rack_mount_" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(scratch);
     auto image = [&](const char* name, std::size_t bytes) {

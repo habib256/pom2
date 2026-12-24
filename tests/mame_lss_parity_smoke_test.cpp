@@ -42,6 +42,7 @@
 // All assertions are bit-exact against MAME's algorithmic output for the
 // same input — no fuzzy matching, no time tolerances.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -82,7 +83,7 @@ std::string makeSyntheticNib() {
     img[kProloguePos + 2] = 0x96;
     img[kProloguePos + 3] = 0xEB;
 
-    const auto tmp = fs::temp_directory_path() / "pom2_mame_parity.nib";
+    const auto tmp = pom2test::tempDir() / "pom2_mame_parity.nib";
     std::FILE* f = std::fopen(tmp.string().c_str(), "wb");
     assert(f && "failed to open temp .nib for writing");
     const size_t wrote = std::fwrite(img.data(), 1, img.size(), f);

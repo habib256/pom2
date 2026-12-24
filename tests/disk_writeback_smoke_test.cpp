@@ -24,6 +24,7 @@
 //     untouched even when nibbles have been written.
 //   - $C0nD write-protect probe: tracks the opt-in toggle.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "MediaWritePolicy.h"
 #include "SyncGapWrite.h"
@@ -44,7 +45,7 @@ namespace {
 
 fs::path tmpFile(const std::string& tag)
 {
-    return fs::temp_directory_path() / ("pom2_disk_writeback_" + tag);
+    return pom2test::tempDir() / ("pom2_disk_writeback_" + tag);
 }
 
 void writeBlankDsk(const fs::path& p)

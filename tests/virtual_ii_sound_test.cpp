@@ -24,6 +24,7 @@
 // and the matrix-printer loop in place of grains. A MAME-bank 5.25" latch
 // stays silent; a 3.5" latch still clicks.
 
+#include "TestTempPath.h"
 #include "FloppySoundDevice.h"
 #include "PrinterSoundDevice.h"
 #include "VirtualIISoundLoader.h"
@@ -127,7 +128,7 @@ void loadDev(FloppySoundDevice& dev, const fs::path& root)
 
 int main()
 {
-    const fs::path root = fs::temp_directory_path() / "pom2_virtual_ii_sound";
+    const fs::path root = pom2test::tempDir() / "pom2_virtual_ii_sound";
     std::error_code ec;
     fs::remove_all(root, ec);
     {

@@ -1,3 +1,4 @@
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -23,7 +24,7 @@ int main()
         std::puts("superdrive_prodos_boot: SKIP (Apple IIe ROM or CardCat disk absent)");
         return 77;
     }
-    const fs::path disk = fs::temp_directory_path() / "pom2_superdrive_boot_1440.po";
+    const fs::path disk = pom2test::tempDir() / "pom2_superdrive_boot_1440.po";
     fs::copy_file(source, disk, fs::copy_options::overwrite_existing);
     fs::resize_file(disk, pom2::Disk35Image::kBytesPerImage1440);
 

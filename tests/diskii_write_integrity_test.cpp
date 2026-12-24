@@ -38,6 +38,7 @@
 // Skips (77) without apple2.rom / disk2.rom / diskii_p6.rom / the DOS 3.3
 // master image.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -260,7 +261,7 @@ int main()
         return 77;
     }
     std::error_code ec;
-    gScratch = fs::temp_directory_path() / "pom2_diskii_write_integrity";
+    gScratch = pom2test::tempDir() / "pom2_diskii_write_integrity";
     fs::create_directories(gScratch, ec);
 
     int failures = 0;

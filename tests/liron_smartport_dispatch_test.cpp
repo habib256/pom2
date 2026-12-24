@@ -32,6 +32,7 @@
 // dispatch itself must behave identically with or without the dump, so
 // every protocol assertion below runs in BOTH configurations.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -60,7 +61,7 @@ constexpr uint16_t kPlist      = 0x0380;
 constexpr uint16_t kBuf        = 0x2000;
 
 std::string writeSyntheticPo() {
-    const auto p = fs::temp_directory_path() / "pom2_liron_dispatch.po";
+    const auto p = pom2test::tempDir() / "pom2_liron_dispatch.po";
     std::vector<uint8_t> img(kBlocks * kBlockBytes);
     for (size_t b = 0; b < kBlocks; ++b)
         std::memset(img.data() + b * kBlockBytes,

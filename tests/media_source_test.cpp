@@ -56,6 +56,7 @@
 //     a shared name is filled with the disk an older POM2 put there, never
 //     with another read before it
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "DiskImage.h"
 #include "MediaAutosave.h"
@@ -209,7 +210,7 @@ std::vector<uint8_t> get(const std::string& p)
 
 int main()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_media_source_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_media_source_test";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);

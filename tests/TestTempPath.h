@@ -27,6 +27,7 @@
 //     two tests (or two ctest runs on one shared box) that both open
 //     "/tmp/pom2_hdv_smoke.hdv" truncate each other mid-read. The pid makes
 //     the name unique per process; callers add their own suffix per case.
+//     Or keep plain names under `tempDir()`, a folder per process.
 
 #include <cstdio>
 #include <filesystem>
@@ -53,6 +54,33 @@ inline std::string tempPath(const std::string& leaf)
         stem + "-" + std::to_string(static_cast<long>(POM2_TEST_GETPID())) + ext;
     std::error_code ec;
     return (std::filesystem::temp_directory_path(ec) / uniq).string();
+}
+
+// A folder of this process alone, "<TMPDIR>/pom2test-<pid>", made at the first
+// call and removed at a normal exit: fixed leaf names inside it are safe when
+// two runs share the computer. A test that aborts leaves its folder there. A
+// fork()ed child that ends with _exit shares its parent's; a relaunched binary
+// has its own, so it must be handed full paths.
+inline const std::filesystem::path& tempDir()
+{
+    struct Dir {
+        std::filesystem::path path;
+        Dir()
+        {
+            path = std::filesystem::temp_directory_path() /
+                   ("pom2test-" + std::to_string(static_cast<long>(POM2_TEST_GETPID())));
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);   // an aborted run had this pid
+            std::filesystem::create_directories(path);
+        }
+        ~Dir()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    };
+    static const Dir dir;
+    return dir.path;
 }
 
 }  // namespace pom2test

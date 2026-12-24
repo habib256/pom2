@@ -16,6 +16,7 @@
 //      traffic passed through, time taken from the machine's cycles.
 // SKIP (77) where the build has no sockets.
 
+#include "TestTempPath.h"
 #include "AdtTestClient.h"
 #include "DiskBuilder.h"
 #include "HostAddresses.h"
@@ -482,7 +483,7 @@ int main()
         }
     }
 
-    const fs::path dir = fs::temp_directory_path() / "pom2_adt_udp_test";
+    const fs::path dir = pom2test::tempDir() / "pom2_adt_udp_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "host");
     fs::create_directories(dir / "guest");

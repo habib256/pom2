@@ -19,6 +19,7 @@
 // until that ends. Nothing here sleeps for a fixed time to be right:
 // the two processes hand over through files, waited for with a bound.
 
+#include "TestTempPath.h"
 #include "MediaAutosave.h"
 #include "MediaFileLock.h"
 #include "Utf8Args.h"
@@ -476,7 +477,7 @@ int main(int argc, char** argv)
     }
     std::error_code ec;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path(ec) /
+    const fs::path dir = pom2test::tempDir() /
                          pom2::fsPath("pom2_media_file_lock_test_" + std::to_string(stamp));
     fs::create_directories(dir, ec);
     if (ec) {

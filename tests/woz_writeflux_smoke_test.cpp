@@ -34,6 +34,7 @@
 // the `/8` bug parked it. An obt=32 control proves the default path is
 // unchanged.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 #include "A2rFlux.h"
 #include "WozFluxPhase.h"
@@ -104,7 +105,7 @@ std::vector<uint8_t> buildWoz2(uint8_t optimalBitTiming, uint32_t bitCount) {
 }
 
 std::string writeTemp(const std::vector<uint8_t>& bytes, const char* tag) {
-    const auto p = fs::temp_directory_path()
+    const auto p = pom2test::tempDir()
         / (std::string("pom2_woz_wf_") + tag + ".woz");
     std::ofstream f(p, std::ios::binary);
     assert(f && "open temp WOZ");

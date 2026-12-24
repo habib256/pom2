@@ -30,6 +30,7 @@
 // Needs roms/apple2c-32Kv0.rom, roms/apple2e_char.rom and the test media
 // (disks_5.4/dsk/dos33_master.dsk): exits 77 without them.
 
+#include "TestTempPath.h"
 #include <pom2/core.hpp>
 
 #include <cmath>
@@ -89,7 +90,7 @@ int main()
     }
     // A copy: the tracked image is never mounted (CLAUDE.md, media write policy).
     std::error_code ec;
-    const auto copy = std::filesystem::temp_directory_path(ec) /
+    const auto copy = pom2test::tempDir() /
                       ("pom2_zip_iic_boot_" + std::to_string(std::random_device{}()) + ".dsk");
     if (ec || !std::filesystem::copy_file(master, copy, ec) || ec) {
         std::printf("FAIL: cannot copy %s\n", master.c_str());

@@ -33,6 +33,7 @@
 // and read $C0EC bytes back. Keeps the test fast and isolated from any
 // machine-mode (II+ / IIe) wiring.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "M6502.h"
@@ -81,7 +82,7 @@ std::string makeSyntheticNib() {
     // past the prologue too (no premature wrap on the third byte).
     img[kProloguePos + 3] = 0xEB;
 
-    const auto tmp = fs::temp_directory_path() / "pom2_lss_synthetic.nib";
+    const auto tmp = pom2test::tempDir() / "pom2_lss_synthetic.nib";
     std::FILE* f = std::fopen(tmp.string().c_str(), "wb");
     assert(f && "failed to open temp .nib for writing");
     const size_t wrote = std::fwrite(img.data(), 1, img.size(), f);
@@ -696,7 +697,7 @@ std::string makeBlankTrackNib(const char* name, uint8_t fill) {
     constexpr int kBytesPerTrack = DiskImage::kNibblesPerTrack;
     std::vector<uint8_t> img(static_cast<size_t>(kTracks) * kBytesPerTrack, 0xFF);
     for (int i = 0; i < kBytesPerTrack; ++i) img[i] = fill;
-    const auto tmp = fs::temp_directory_path() / name;
+    const auto tmp = pom2test::tempDir() / name;
     std::FILE* f = std::fopen(tmp.string().c_str(), "wb");
     assert(f);
     const size_t wrote = std::fwrite(img.data(), 1, img.size(), f);

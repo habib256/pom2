@@ -30,6 +30,7 @@
 //     the fly (e.g. Nox Archaist entering a city) crashing on a default-
 //     mounted HDV that used to surface as write-protected to ProDOS.
 
+#include "TestTempPath.h"
 #include "ProDOSHardDiskCard.h"
 #include "Block512Backing.h"
 #include "ProDOSVolume.h"
@@ -52,7 +53,7 @@ constexpr size_t kBlock = ProDOSHardDiskCard::kBlockBytes;
 
 fs::path tmpFile(const std::string& tag, const char* ext)
 {
-    return fs::temp_directory_path() /
+    return pom2test::tempDir() /
            ("pom2_hdv_wb_" + tag + ext);
 }
 
@@ -410,7 +411,7 @@ int main()
     // save after it was silently dropped, reported as a successful
     // write-back. (Bug hunt 2026-09-06 #H2.)
     {
-        const fs::path folder = fs::temp_directory_path() / "pom2_hdv_wb_folder";
+        const fs::path folder = pom2test::tempDir() / "pom2_hdv_wb_folder";
         std::error_code ec;
         fs::remove_all(folder, ec);
         fs::create_directories(folder, ec);

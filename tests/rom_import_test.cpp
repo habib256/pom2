@@ -22,6 +22,7 @@
 // Unenhanced two-chip image, and the refusal of anything unidentified.
 // Runs from the repo root, against a sandboxed HOME.
 
+#include "TestTempPath.h"
 #include "ResourcePaths.h"
 #include "RomFetch.h"
 #include "RomImport.h"
@@ -122,7 +123,7 @@ const pom2::RomImportItem* itemFor(const pom2::RomImportResult& r, const char* d
 
 int main()
 {
-    const fs::path home = fs::temp_directory_path() / "pom2_rom_import_home";
+    const fs::path home = pom2test::tempDir() / "pom2_rom_import_home";
     {
         std::error_code ec;
         fs::remove_all(home, ec);

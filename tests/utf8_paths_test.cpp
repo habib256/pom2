@@ -34,6 +34,7 @@
 // longPathAware manifest AND the system switch; POM2.exe carries the first,
 // test binaries and RetroArch neither.
 
+#include "TestTempPath.h"
 #include "AcmeReport.h"
 #include "AiControlServer.h"
 #include "AtomicFileReplace.h"
@@ -493,7 +494,7 @@ void fenceEdges(const fs::path& dir)
         assert(pom2::physicallyReachesAutomount("/proc/self/cwd/x.dsk"));
         assert(!pom2::physicallyReachesAutomount("/proc/mounts"));
         assert(!pom2::physicallyReachesAutomount("/proc/self/status"));
-        assert(!pom2::physicallyReachesAutomount(pom2::utf8(fs::temp_directory_path() / "x.dsk")));
+        assert(!pom2::physicallyReachesAutomount(pom2::utf8(pom2test::tempDir() / "x.dsk")));
     }
     // Which maps answer any name. Bare names are looked up in /etc and are
     // proven against the CI job's real maps (realAutomounter).
@@ -592,7 +593,7 @@ void namedProfiles(const fs::path& dir)
 int main(int argc, char** argv)
 {
     codePage();
-    const fs::path dir = fs::temp_directory_path() /
+    const fs::path dir = pom2test::tempDir() /
         pom2::fsPath("pom2-utf8 " + kE + kU + kO + " " + kZhe + " " + kJa + "-" +
                      std::to_string(POM2_GETPID()));
     std::error_code ec;

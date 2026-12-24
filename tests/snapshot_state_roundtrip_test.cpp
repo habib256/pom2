@@ -29,6 +29,7 @@
 // Drives M6502 + Memory directly (no AiControlServer / sockets); the server
 // just calls these same setters / (de)serializers.
 
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 
@@ -138,7 +139,7 @@ int main()
         // A synthetic 8 KB two-set char ROM: bank 0 all $11, bank 1 all $22.
         // Content is irrelevant here — only which HALF is selected is.
         const std::filesystem::path chr =
-            std::filesystem::temp_directory_path() / "pom2_an2_dualbank.chr";
+            pom2test::tempDir() / "pom2_an2_dualbank.chr";
         {
             std::vector<uint8_t> rom(8192, 0x11);
             std::fill(rom.begin() + 4096, rom.end(), 0x22);

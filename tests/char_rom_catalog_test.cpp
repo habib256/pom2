@@ -32,6 +32,7 @@
 // every user's settings file; renaming one is not a refactor, it is a
 // migration, and the test is where that has to be noticed.
 
+#include "TestTempPath.h"
 #include "CharRomCatalog.h"
 
 #include <algorithm>
@@ -220,7 +221,7 @@ int main()
     // ── A 1983 //e without its dump: the 1985 set less MouseText ─────────
     {
         namespace fs = std::filesystem;
-        const fs::path dir = fs::temp_directory_path() / "pom2_char_rom_catalog";
+        const fs::path dir = pom2test::tempDir() / "pom2_char_rom_catalog";
         fs::create_directories(dir);
         const auto put = [&](const char* name, std::size_t size, int seed) {
             std::ofstream f(dir / name, std::ios::binary | std::ios::trunc);

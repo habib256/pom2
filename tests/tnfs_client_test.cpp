@@ -35,6 +35,7 @@
 //     That fallback is not academic — a host firewall that drops outbound UDP
 //     while allowing TCP is exactly why the preference order exists.
 
+#include "TestTempPath.h"
 #include "TnfsClient.h"
 #include "TnfsMedia.h"
 #include "MediaAutosave.h"
@@ -457,7 +458,7 @@ int main()
         TcpStub stub;
         if (!stub.start()) { std::printf("FAIL: cannot start fetch stub\n"); return 1; }
 
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_fetch_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_fetch_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
 
@@ -509,7 +510,7 @@ int main()
     }
 
     {
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_legacy_save";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_legacy_save";
         fs::create_directories(cache);
         const auto old = cache / "6d54ac8496fa691a_127.0.0.1_1_SAVE.PO";
         const std::string url = "tnfs://127.0.0.1:1/SAVE.PO";
@@ -549,7 +550,7 @@ int main()
     {
         TcpStub stub;
         if (!stub.start()) { std::printf("FAIL: cannot start fetch stub\n"); return 1; }
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_collide_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_collide_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
         const std::string base = "tnfs://127.0.0.1:" + std::to_string(stub.port);
@@ -579,7 +580,7 @@ int main()
     // them and there was no ceiling, which makes a cache a slow leak into the
     // user's home directory. (Bug hunt 3 R12.)
     {
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_prune_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_prune_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
         fs::create_directories(cache, ec);
@@ -656,7 +657,7 @@ int main()
     {
         TcpStub stub;
         if (!stub.start()) { std::printf("FAIL: cannot start fetch stub\n"); return 1; }
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_fetch_cache2";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_fetch_cache2";
         std::error_code ec;
         fs::remove_all(cache, ec);
         const auto got = pom2::tnfsFetchImage(
@@ -732,7 +733,7 @@ int main()
         };
         SilentStub stub;
         if (!stub.start()) { std::printf("FAIL: cannot start silent stub\n"); return 1; }
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_deadline_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_deadline_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
 
@@ -766,7 +767,7 @@ int main()
         stub.s.content = makeContent(40000);
         stub.s.readDelayMs.store(80);
         if (!stub.start()) { std::printf("FAIL: cannot start slow stub\n"); return 1; }
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_slow_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_slow_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
         pom2::TnfsFetchLimits limits;
@@ -795,7 +796,7 @@ int main()
         pom2::TnfsFetchLimits limits;
         limits.deadlineSeconds = 30;
         limits.abort = &abort;
-        const auto cache = fs::temp_directory_path() / "pom2_tnfs_abort_cache";
+        const auto cache = pom2test::tempDir() / "pom2_tnfs_abort_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
         const auto t0 = std::chrono::steady_clock::now();

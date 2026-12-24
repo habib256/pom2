@@ -45,6 +45,7 @@
 //      land, through both `saveDirty()` and the card's eject path;
 //   4. `saveDirty()` never reports success while changes remain unsaved.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "MediaNotch.h"
 #include "ProDOSHardDiskCard.h"
@@ -72,7 +73,7 @@ void check(bool ok, const std::string& what)
 
 fs::path scratchDir()
 {
-    const fs::path d = fs::temp_directory_path() / "pom2_block512_notch_flush";
+    const fs::path d = pom2test::tempDir() / "pom2_block512_notch_flush";
     std::error_code ec;
     fs::remove_all(d, ec);
     fs::create_directories(d, ec);

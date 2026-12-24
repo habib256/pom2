@@ -6,6 +6,7 @@
 // frontend's VFS (Android's saf://) is copied to a private cache. A copy that
 // cannot be kept is an error, and leaves no temporary behind.
 
+#include "TestTempPath.h"
 #include "content_vfs.hpp"
 #include "Utf8Path.h"
 
@@ -91,7 +92,7 @@ int main()
     gVfs.read = vfsRead;
     pom2::libretro::initContentVfs(environment);
 
-    const fs::path root = fs::temp_directory_path() / "pom2_libretro_content_vfs";
+    const fs::path root = pom2test::tempDir() / "pom2_libretro_content_vfs";
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root);

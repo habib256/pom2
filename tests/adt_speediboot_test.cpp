@@ -14,6 +14,7 @@
 // when a ROM or ADTPro's files are missing. [D] The procedure: ADTPro's
 // bootstrap page @ 2.1.0, "Starting from bare metal".
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "IWMDevice.h"
 #include "M6502.h"
@@ -243,7 +244,7 @@ private:
 int scenario(bool iic)
 {
     const char* tag = iic ? "//c modem port" : "//e SSC slot 2";
-    const fs::path work = fs::temp_directory_path() / (iic ? "pom2_speediboot_iic" : "pom2_speediboot_iie");
+    const fs::path work = pom2test::tempDir() / (iic ? "pom2_speediboot_iic" : "pom2_speediboot_iie");
     std::error_code ec;
     fs::remove_all(work, ec);
     fs::create_directories(work, ec);

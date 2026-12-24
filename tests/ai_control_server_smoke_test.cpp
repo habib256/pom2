@@ -34,6 +34,7 @@
 // etc.) leans on. Regressions in the HTTP shape break every agent at
 // once, so the contract gets pinned line-by-line.
 
+#include "TestTempPath.h"
 #include "AiControlServer.h"
 #include "DiskIICard.h"
 #include "Mockingboard.h"
@@ -289,7 +290,7 @@ void testDiskSync(EmulationController& ctrl, pom2::AiControlServer& srv)
 {
     namespace fs = std::filesystem;
     srv.setAuthToken("");
-    const auto path = fs::temp_directory_path() /
+    const auto path = pom2test::tempDir() /
         ("pom2-api-sync-" + std::to_string(kTestPort) + ".hdv");
     { std::ofstream f(path, std::ios::binary); std::string zero(2048, '\0'); f.write(zero.data(), zero.size()); }
     auto card = std::make_unique<ProDOSHardDiskCard>(5);
@@ -960,7 +961,7 @@ void testSnapshotPathSafety(EmulationController& /*ctrl*/, pom2::AiControlServer
     // so the extension gate doesn't pre-empt the symlink check.
     {
         const fs::path outside =
-            fs::temp_directory_path() / "pom2_symlink_escape_target.pom2snap";
+            pom2test::tempDir() / "pom2_symlink_escape_target.pom2snap";
         const std::string linkName = "pom2_evil_link.pom2snap";
         const fs::path link = fs::current_path() / linkName;
         std::error_code ec;
@@ -1916,7 +1917,7 @@ void testProgramLoadEndpoint(EmulationController& ctrl)
     // disk is mounted read/write. Refused like a path given directly — and
     // in the same words whether the file exists or not (no existence oracle).
     {
-        const auto outside = std::filesystem::temp_directory_path() / ("pom2_outside_" + pid + ".dsk");
+        const auto outside = pom2test::tempDir() / ("pom2_outside_" + pid + ".dsk");
         writeFile(outside.u8string(), std::vector<uint8_t>(143360, 0x00));
         if (!pom2::AiControlServer::fencedPath(outside.u8string(), true)) {
             std::vector<uint8_t> bytes; pom2::SessionArchive archive; std::string e;

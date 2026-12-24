@@ -38,6 +38,7 @@
 // POM2_MBAUDIT_ONLY=<name> runs one configuration; POM2_DUMP=1 prints every
 // final screen.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -109,7 +110,7 @@ void plugPhasor(Memory& mem, M6502& cpu, int slot)
 // 0 ran, 77 media missing.
 int audit(const Config& cfg, const std::string& disk)
 {
-    const fs::path tmp = fs::temp_directory_path() / "pom2_mb_audit.po";
+    const fs::path tmp = pom2test::tempDir() / "pom2_mb_audit.po";
     std::error_code ec;
     fs::copy_file(disk, tmp, fs::copy_options::overwrite_existing, ec);
 
@@ -217,7 +218,7 @@ int main()
     for (const Config& c : configs)
         if (!only || std::strstr(c.name, only)) audit(c, disk);
     std::error_code ec;
-    fs::remove(fs::temp_directory_path() / "pom2_mb_audit.po", ec);
+    fs::remove(pom2test::tempDir() / "pom2_mb_audit.po", ec);
     if (g_fail) {
         std::fprintf(stderr, "mb_audit: %d failure(s)\n", g_fail);
         return 1;

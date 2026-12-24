@@ -32,6 +32,7 @@
 //
 // All synthetic — no Apple II ROM or real disk image required.
 
+#include "TestTempPath.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -60,7 +61,7 @@ std::string makeSyntheticNib(uint8_t marker, const char* tag) {
     img[kProloguePos + 2] = 0x96;
     img[kProloguePos + 3] = marker;
 
-    const auto tmp = fs::temp_directory_path()
+    const auto tmp = pom2test::tempDir()
         / (std::string("pom2_drive2_") + tag + ".nib");
     std::FILE* f = std::fopen(tmp.string().c_str(), "wb");
     assert(f && "failed to open temp .nib for writing");

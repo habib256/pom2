@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "TestTempPath.h"
 #include "DiskSlotClass.h"
 #include "MediaDirectoryCache.h"
 #include "Utf8Path.h"
@@ -27,7 +28,7 @@
 int main()
 {
     namespace fs = std::filesystem;
-    const auto root = fs::temp_directory_path() / ("pom2-media-" +
+    const auto root = pom2test::tempDir() / ("pom2-media-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(root)) return 1;
     const auto first = root / "sony";

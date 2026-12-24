@@ -44,6 +44,7 @@
 //     40/80-column switch, and reading it called into the deck: with a tape
 //     loaded and PLAY armed it consumed the arm and STARTED the transport.
 
+#include "TestTempPath.h"
 #include "CassetteDevice.h"
 #include "cassettedeck/DeckCounter.h"
 #include "M6502.h"
@@ -93,7 +94,7 @@ void tagv(std::vector<uint8_t>& o, const char* t)
 
 std::string tmpPath(const char* name)
 {
-    return (fs::temp_directory_path() / name).string();
+    return (pom2test::tempDir() / name).string();
 }
 
 std::string writeBlob(const char* name, const std::vector<uint8_t>& w)

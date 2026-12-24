@@ -1,4 +1,5 @@
 // POM2 — GPL-3.0-or-later
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "MediaAutosave.h"
 #include "EmulationController.h"
@@ -429,7 +430,7 @@ void onboardDriveFollowsItsCopy(const fs::path& dir) {
     controller.disk35(0).eject();
 }
 int main() {
-    const auto dir = fs::temp_directory_path() /
+    const auto dir = pom2test::tempDir() /
         ("pom2-deferred-diversion-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);

@@ -1,5 +1,6 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
+#include "TestTempPath.h"
 #include "adtpro/VsDriveProtocol.h"
 #include "Block512Backing.h"
 #include "MediaAutosave.h"   // noteOwnMediaWrite: an HDV-shaped commit of POM2's own
@@ -46,8 +47,8 @@ void feed(pom2::VsDriveProtocol& host, const std::vector<uint8_t>& bytes,
 int main()
 {
     namespace fs = std::filesystem;
-    const auto path1 = fs::temp_directory_path() / "pom2-vsdrive-protocol-1.po";
-    const auto path2 = fs::temp_directory_path() / "pom2-vsdrive-protocol-2.po";
+    const auto path1 = pom2test::tempDir() / "pom2-vsdrive-protocol-1.po";
+    const auto path2 = pom2test::tempDir() / "pom2-vsdrive-protocol-2.po";
     {
         std::array<uint8_t, 1024> disk1{};
         std::array<uint8_t, 512> disk2{};

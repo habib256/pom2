@@ -23,6 +23,7 @@
 // goes to user data. Case 8 is its limit: with the image still there, the
 // copy beside it is made whatever the folder's volume id says.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -170,7 +171,7 @@ void folderBecomesAFile(const fs::path& folder)
 struct TempRoot {
     fs::path dir;
     TempRoot() {
-        dir = fs::temp_directory_path() / ("pom2_media_rescue_" + std::to_string(
+        dir = pom2test::tempDir() / ("pom2_media_rescue_" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(dir);
     }

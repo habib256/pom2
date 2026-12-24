@@ -8,6 +8,7 @@
 // I/O ERROR, a ProDOS save "succeeded" and vanished on quit. This pins the
 // default at every storage leaf and card the panels reach.
 
+#include "TestTempPath.h"
 #include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -28,7 +29,7 @@ namespace {
 
 fs::path scratchImage(const char* leaf, std::size_t bytes, uint8_t fill)
 {
-    const fs::path p = fs::temp_directory_path() / leaf;
+    const fs::path p = pom2test::tempDir() / leaf;
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
     std::vector<char> buf(bytes, static_cast<char>(fill));
     f.write(buf.data(), static_cast<std::streamsize>(buf.size()));

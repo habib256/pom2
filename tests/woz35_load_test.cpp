@@ -39,6 +39,7 @@
 //   3. The refusals are specific: a 5.25" WOZ says so (mount it as a Disk
 //      II image) and a WOZ1 says so, rather than "not an 800K image".
 
+#include "TestTempPath.h"
 #include "Disk35Image.h"
 #include "Woz35Fixture.h"
 
@@ -155,7 +156,7 @@ void testConvertToPo()
         }
 
     const fs::path p = writeTemp("pom2_woz35_convert.woz", buildWoz(tracks));
-    const fs::path out = fs::temp_directory_path() / "pom2_woz35_convert.po";
+    const fs::path out = pom2test::tempDir() / "pom2_woz35_convert.po";
     std::error_code ec; fs::remove(out, ec);
     // An export's temporary must be unique to this call. A file left at the
     // old fixed name belongs to another attempt and must remain untouched.
