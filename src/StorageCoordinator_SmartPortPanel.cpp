@@ -68,6 +68,7 @@ StorageCoordinator::captureSmartPortPanel(
         unitSnapshot.kindLabel = std::string(unit->kindLabel());
         unitSnapshot.path = unit->path();
         unitSnapshot.lastError = unit->lastError();
+        unitSnapshot.integrityWarning = unit->integrityWarning();
         unitSnapshot.blockCount = unit->blockCount();
         unitSnapshot.loaded = unit->isLoaded();
         unitSnapshot.writeProtected = unit->isWriteProtected();

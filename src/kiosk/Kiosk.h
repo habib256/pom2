@@ -48,7 +48,9 @@ struct Host {
     virtual Media classify(const std::string& path) const = 0;
     virtual bool swap(const std::string& path, std::string& error) = 0;
     virtual bool boot(const std::string& path, std::string& error) = 0;
-    virtual std::vector<std::string> loadFolders() const = 0;
+    /// `failed` is set when a list exists but could not be read: the menu then
+    /// saves nothing over it.
+    virtual std::vector<std::string> loadFolders(bool& failed) const = 0;
     virtual void saveFolders(const std::vector<std::string>& folders) = 0;
 };
 
@@ -95,6 +97,8 @@ private:
     struct Disk { std::string path, label; };
     std::vector<Disk> disks_;
     bool foldersLoaded_ = false;
+    void saveFolders(Host& host);
+    bool foldersKnown_ = true;   // false: the saved list exists and could not be read
     std::vector<std::string> folders_;
     std::string browseDir_;
     std::vector<std::string> subdirs_;

@@ -47,6 +47,7 @@ public:
         std::string kindLabel;
         std::string path;
         std::string lastError;
+        std::string integrityWarning;   // a damaged WOZ/MOOF, held read-only
         std::string persistenceState, persistenceError;
         uint32_t    blockCount       = 0;
         bool        loaded           = false;

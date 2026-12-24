@@ -68,6 +68,7 @@ public:
         bool        fileWriteProtected = false;  // the disk's own protection: tab / 2IMG lock / WOZ/MOOF
         bool        hasUnsavedChanges  = false;   // a sector has been written
         std::string persistenceState, persistenceError;   // MediaAutosave.h
+        std::string integrityWarning;   // Disk35Image::integrityWarning(): loaded damaged
         std::string diskPath;
         std::string lastError;        // last failed mount, if any
     };

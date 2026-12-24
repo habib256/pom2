@@ -41,6 +41,7 @@ struct Machine final : Host {
     bool bootOk = true;
     int resumes = 0, restarted = -1, saves = 0;
     mutable int loads = 0;
+    bool unreadable = false;
     std::string sent, swapped, booted;
     std::optional<std::string> mounted;
     std::vector<std::string> folders;
@@ -71,7 +72,7 @@ struct Machine final : Host {
         if (!bootOk) error = "refused";
         return bootOk;
     }
-    std::vector<std::string> loadFolders() const override { ++loads; return folders; }
+    std::vector<std::string> loadFolders(bool& failed) const override { ++loads; failed = unreadable; return unreadable ? std::vector<std::string>{} : folders; }
     void saveFolders(const std::vector<std::string>& paths) override { ++saves; folders = paths; }
 };
 
@@ -217,6 +218,21 @@ void testDisks()
     assert(s.kiosk.open() && !m.playing);
     s.press(&Input::cancel);
     assert(!s.kiosk.open() && m.playing);
+
+    // A saved list that cannot be read is not replaced by an empty one.
+    Session bad;
+    bad.machine.folders = {pom2::utf8(folder)};
+    bad.machine.unreadable = true;
+    bad.kiosk.setActive(true, bad.machine);
+    bad.press(&Input::start);
+    bad.press(&Input::right);
+    bad.press(&Input::down);
+    bad.press(&Input::down);
+    bad.press(&Input::confirm);   // ROM folders
+    bad.press(&Input::confirm);   // browse
+    bad.press(&Input::confirm);   // use this folder
+    assert(bad.machine.loads == 1 && bad.machine.saves == 0);
+    assert(bad.machine.folders.size() == 1);
     fs::remove_all(folder);
 }
 } // namespace

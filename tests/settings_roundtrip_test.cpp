@@ -669,6 +669,13 @@ int main()
         // CRLF from a hand edit is tolerated, blank lines are not entries.
         { std::ofstream f(list, std::ios::trunc); f << "/a\r\n\n/b\n"; }
         assert((pom2::readPathListFile(list) == std::vector<std::string>{"/a", "/b"}));
+        // No list yet is not a failure; one that cannot be read is, and says so.
+        bool failed = true;
+        assert(pom2::readPathListFile(home / "no_such_list.txt", &failed).empty() && !failed);
+        assert(pom2::readPathListFile(list, &failed).size() == 2 && !failed);
+        fs::create_directories(home / "unreadable_list.txt");   // opens or not, never reads
+        assert(pom2::readPathListFile(home / "unreadable_list.txt", &failed).empty() && failed);
+        fs::remove(home / "unreadable_list.txt");
         // Beside state.cfg; a dotfile when state.cfg is the bare $HOME fallback.
         assert(pom2::settingsSidePath("/cfg/pom2/state.cfg", "kiosk_romdirs.txt")
                == fs::path("/cfg/pom2/kiosk_romdirs.txt"));

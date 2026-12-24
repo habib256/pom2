@@ -251,6 +251,12 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
                 ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), "WRITABLE");
         }
 
+        if (!u.integrityWarning.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Read-only: this image is damaged");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s\n\nIts readable tracks can still be used. Nothing is written to it: "
+                                  "a save would hide the damage.", u.integrityWarning.c_str());
+        }
         if (u.loaded && u.persistenceState == "session")
             ImGui::TextWrapped("Session disk: changes stay in RAM. Save a session to retain them.");
         else if (u.loaded && !u.persistenceState.empty())

@@ -75,7 +75,8 @@ void MainWindow::renderMediaPanel()
         case Action::Type: {
             const auto r = storageCoordinator_->setMediaBayType(*controller, *settings, s, b, cmd.text);
             if (r.ok) mediaPaths_.bays[s][b] = {};
-            else status(slotLabel + ": " + r.error);
+            if (!r.ok || !r.notice.empty())
+                status(slotLabel + ": " + (r.ok ? r.notice : r.error), 10.0);
             break;
         }
         case Action::Mount: {

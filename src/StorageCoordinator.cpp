@@ -754,95 +754,30 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
     MediaCommandResult result;
     std::vector<SettingUpdate> updates;
 
-    // Save outside the state lock before replacing the unit. A failed save
-    // must retain its medium; a concurrent replacement must remain untouched.
-    MediaBayInfo original;
-    Block512Backing::PendingWriteBack pending;
-    MountableMediaCard::PendingBayFlush imageFlush;
-    bool twoPhase = false;
-    pending.dirtyBytes = prefaultCaptureBuffer(controller, slot, bay);
     {
         auto state = controller.lockState();
-        auto& bus = state.memory().slotBus();
-        auto* peripheral = bus.peripheral(slot);
-        auto* media = dynamic_cast<MountableMediaCard*>(peripheral);
+        auto* media = dynamic_cast<MountableMediaCard*>(
+            state.memory().slotBus().peripheral(slot));
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
         if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
-        original = media->bayInfo(bay);
         const auto options = media->bayTypeOptions(bay);
-        const bool supported = std::any_of(
-            options.begin(), options.end(), [&](const auto& option) {
+        if (std::none_of(options.begin(), options.end(), [&](const auto& option) {
                 return option.first == kind;
-            });
-        if (!supported)
+            }))
             return commandError("unsupported media type '" + kind + "'");
-        std::string prepareError;
-        twoPhase = media->prepareEjectBay(bay, pending, prepareError);
-        if (!twoPhase && !prepareError.empty())
-            return commandError(prepareError);
-        // An EMPTY error means "not block-backed", not "nothing to write" —
-        // and a bay whose CURRENT medium is a 3.5" reaches here whenever the
-        // user switches its type. Leaving it to phase 3 wrote 800 KB plus two
-        // fsyncs inline, under the lock these three phases exist to keep
-        // clear. Capture it here; phase 3 then finds the bay clean.
-        if (!twoPhase) {
-            std::string flushError;
-            if (!media->prepareFlushBay(bay, imageFlush, flushError) &&
-                !flushError.empty())
-                return commandError(flushError);
-        }
     }
 
-    // Phase 2 for a non-block bay — outside the lock, like its sibling below.
-    if (!twoPhase && imageFlush.valid) {
-        const uint64_t capturedLineage = imageFlush.lineage;
-        Disk35Image::PendingWriteBack imagePending =
-            imagePayload(std::move(imageFlush));
-        std::string error;
-        if (!Disk35Image::commitWriteBack(std::move(imagePending), error)) {
-            // Re-mark dirty and ABORT the type change: the medium is still
-            // mounted, so the user can retry rather than lose the writes.
-            auto state = controller.lockState();
-            auto& bus = state.memory().slotBus();
-            if (auto* media =
-                    dynamic_cast<MountableMediaCard*>(bus.peripheral(slot)))
-                media->restoreFlushBayDirty(bay, capturedLineage);
-            return commandError(
-                "unsaved changes in slot " + std::to_string(slot) + " bay " +
-                std::to_string(bay + 1) + " could not be written: " +
-                (error.empty() ? std::string("the image could not be saved")
-                               : error));
-        }
-    }
-
-    if (twoPhase && pending.valid) {
-        const std::vector<std::uint32_t> captured = pending.dirtyIndices;
-        const std::string folder = pending.synth ? pending.hostFolder : std::string();
-        auto stamp = std::filesystem::file_time_type::min();
-        std::string error;
-        if (!Block512Backing::commitWriteBack(std::move(pending), error, &stamp)) {
-            auto state = controller.lockState();
-            auto& bus = state.memory().slotBus();
-            if (auto* media =
-                    dynamic_cast<MountableMediaCard*>(bus.peripheral(slot)))
-                media->restoreBayDirty(bay, captured);
-            adoptFolderStamp(bus.peripheral(slot), folder, stamp);
-            return commandError(
-                "unsaved changes in slot " + std::to_string(slot) + " bay " +
-                std::to_string(bay + 1) +
-                " could not be written: " +
-                (error.empty() ? std::string("the image could not be saved")
-                               : error));
-        }
-        if (!folder.empty()) {   // as flushOutgoingBay: our own save is no host edit
-            auto state = controller.lockState();
-            adoptFolderStamp(state.memory().slotBus().peripheral(slot), folder, stamp);
-        }
-    }
+    // Save outside the state lock before replacing the unit. A failed save
+    // retains its medium; a medium mounted meanwhile stays untouched (below).
+    // A save that went to a copy beside the image is told in `result.notice`.
+    MediaBayInfo original;
+    std::string flushError;
+    if (!flushOutgoingBay(controller, slot, bay, flushError, &result.notice, &original))
+        return commandError(flushError);
 
     {
         auto state = controller.lockState();
@@ -865,7 +800,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
         // ran unlocked) is flushed inline here. `flushBay` is the honest test:
         // the base default REFUSES a dirty bay with no flush path, and
         // SmartPortCard now overrides it with the real saveDirty.
-        std::string flushError;
+        flushError.clear();
         if (!media->flushBay(bay, flushError))
             return commandError(
                 "unsaved changes in slot " + std::to_string(slot) + " bay " +

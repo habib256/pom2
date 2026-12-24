@@ -161,6 +161,9 @@ public:
     /// Last load error (or empty when none). Cleared by `loadImage`.
     virtual const std::string& lastError() const = 0;
 
+    /// Why the loaded image is damaged and held read-only; empty = sound.
+    virtual std::string integrityWarning() const { return {}; }
+
     /// Write-back toggle (save dirty blocks on eject / explicit save).
     /// Default from MediaWritePolicy.h (writable unless POM2_MEDIA_WRITE_DEFAULT=protected); there is no per-unit UI toggle, the protection is the image's notch (MediaNotch.h).
     virtual bool isWriteBackEnabled() const = 0;

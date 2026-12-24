@@ -198,6 +198,36 @@ void smartPortFlushReportsTheDiversion(const fs::path& dir) {
     assert(dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().persistedPath() == sibling.string());
     dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject();
 }
+// A drive-type change saves the outgoing disk first. When that save went to a
+// copy because another program had changed the image, the command says so, as
+// an eject does: it answered "ok" with nothing in `notice`.
+void typeChangeTellsWhereTheDiskWent(const fs::path& dir) {
+    const auto path = dir / "type-divert.po";
+    Bytes external(pom2::Disk35Image::kBytesPerImage, 0);
+    write(path, external);
+    EmulationController controller(AudioDevice::OutputMode::Offline);
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings; settings.setReadOnly(true);
+    {
+        auto state = controller.lockState();
+        auto card = std::make_unique<pom2::SmartPortCard>(1);
+        card->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+        auto* live = card.get();
+        state.memory().slotBus().plug(1, std::move(card));
+        std::string error;
+        assert(live->mountBay(0, path.string(), error));
+        live->setBayWriteBack(0, true);
+        Bytes block(512, 0x5a);
+        assert(dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().writeBlock(3, block.data()));
+    }
+    external[0] = 0x77;
+    write(path, external);
+    fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(5));
+    const auto result = storage.setMediaBayType(controller, settings, 1, 0, "hdv");
+    assert(result.ok);
+    assert(read(path) == external);
+    assert(result.notice.find("type-divert.guest-") != std::string::npos);
+}
 // A 3.5" unit diverted on a SmartPort card (slot 1) and on a Liron (slot 2)
 // comes back as its copy: in a session's HOSTPATH, in the bay keys a slot
 // rebuild and a machine switch mount from, and in the keys any later write
@@ -487,6 +517,7 @@ int main() {
     replacementDuringSmartPortCommand(dir, false, 2);
     replacementDuringSmartPortCommand(dir, true, 2);
     smartPortFlushReportsTheDiversion(dir);
+    typeChangeTellsWhereTheDiskWent(dir);
     divertedUnitsComeBackAsTheirCopies(dir);
     onboardDriveFollowsItsCopy(dir);
     fs::remove_all(dir);

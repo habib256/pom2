@@ -12,6 +12,20 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Small open points closed
+
+- **Changing a SmartPort drive's type tells where the disk went** when its last
+  save had to go to a `.guest-…` copy, as an eject does. The command now saves
+  through `flushOutgoingBay`, like a mount (`storage_deferred_diversion`).
+- **The 3.5" panels say when an image is damaged** and held read-only; only
+  the log did.
+- **An unreadable kiosk ROM folder list is left as it is.** It was read as
+  empty, and the next change wrote that over it (`kiosk_navigation`,
+  `settings_roundtrip`).
+- **A corrupt JPEG no longer overflows a signed integer** in `stb_image`
+  (local patch; same pixels on 3000 altered copies of one file, decoded with
+  zeroed memory: 2.30 also reads uninitialised memory on a corrupt file).
+
 ## 2026-12-24 — Two Basic profiles, the 5.25" drives first
 
 - **"Basic //e" and "Basic //c" replace the built-in "Basic"**, which had no
@@ -24,6 +38,7 @@ marker and the previous one.
 - **Starting a disk no longer costs the SmartPort card a drive.** The first bay
   took the disk's kind, so a card with a 3.5" drive and a hard disk ended with
   two of the same (`hdv_free_bay`).
+
 ## 2026-12-24 — Windows: hard disk images are saved again
 
 - **No hard disk image could be saved on Windows** (v1.3.3 too): the save read

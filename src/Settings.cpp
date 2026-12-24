@@ -516,12 +516,18 @@ std::filesystem::path settingsSidePath(const std::string& storePath,
     return dir / pom2::fsPath(name);
 }
 
-std::vector<std::string> readPathListFile(const fs::path& file)
+std::vector<std::string> readPathListFile(const fs::path& file, bool* failed)
 {
     std::vector<std::string> out;
-    std::ifstream f(file);
+    std::string text;
+    const FileRead read = readWholeFile(file, text);
+    std::error_code ec;
+    if (failed)
+        *failed = read != FileRead::Ok &&
+                  fs::symlink_status(file, ec).type() != fs::file_type::not_found;
+    std::istringstream f(text);
     std::string line;
-    while (f && std::getline(f, line)) {
+    while (std::getline(f, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
         if (!line.empty()) out.push_back(line);
     }

@@ -78,6 +78,7 @@ public:
 
     /// Escape hatch for the panel UI when it needs to talk to the
     /// underlying image (e.g. for tracks-changed indicators). Borrowed.
+    std::string integrityWarning() const override { return img_.integrityWarning(); }
     Disk35Image& image() { return img_; }
     const Disk35Image& image() const { return img_; }
     void setMfmCapable(bool capable) { img_.setMfmCapable(capable); }

@@ -196,6 +196,8 @@ void Kiosk::draw() const
         ImGui::TextColored(kYellow, ICON_FA_FOLDER_OPEN " ROM FOLDERS");
         ImGui::SetWindowFontScale(1.4f);
         ImGui::TextColored(kGrey, "up/down move   \xc2\xb7   A add / remove   \xc2\xb7   B back");
+        if (!foldersKnown_)
+            ImGui::TextColored(kGrey, "The saved list cannot be read: changes last until the quit.");
         ImGui::Separator();
         ImGui::BeginChild("##kRomDirs", ImVec2(0, 0), true);
         ImGui::SetWindowFontScale(2.2f);

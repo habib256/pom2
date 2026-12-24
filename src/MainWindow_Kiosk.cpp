@@ -146,15 +146,19 @@ struct MainWindow::KioskHost final : pom2::kiosk::Host {
         return ui.insertAndBootImage(path, error);
     }
 
-    std::vector<std::string> loadFolders() const override
+    std::vector<std::string> loadFolders(bool& failed) const override
     {
+        failed = false;
         if (!ui.settings) return {};
         const auto store = ui.settings->getStorePath();
         auto file = pom2::settingsSidePath(store, "kiosk_romdirs.txt");
         std::error_code ec;
         if (!std::filesystem::exists(file, ec))
             file = pom2::fsPath(store).parent_path() / "kiosk_romdirs.txt";
-        return pom2::readPathListFile(file);
+        const auto folders = pom2::readPathListFile(file, &failed);
+        if (failed)
+            pom2::log().warn("Kiosk", "ROM folder list not read, left as it is: " + pom2::utf8(file));
+        return folders;
     }
 
     void saveFolders(const std::vector<std::string>& folders) override

@@ -126,6 +126,7 @@ void copyDisk35ImageState(
     target.writeBackEnabled = image.isWriteBackEnabled();
     target.fileWriteProtected = image.isFileWriteProtected();
     target.isBitstream = image.isBitstream();
+    target.integrityWarning = image.integrityWarning();
 }
 
 } // namespace

@@ -83,6 +83,7 @@ void MainWindow::renderDisk35PanelWindow()
         dst.writeProtected    = src.writeProtected;
         dst.diskPath          = src.path;
         dst.lastError         = src.lastError;
+        dst.integrityWarning  = src.integrityWarning;
         dst.hasUnsavedChanges = src.hasUnsavedChanges;
         dst.persistenceState  = src.persistenceState;
         dst.persistenceError  = src.persistenceError;

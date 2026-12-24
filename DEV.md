@@ -11855,7 +11855,8 @@ only the intervals can read is refused. Pinned by `disk35_flux_write` (14-tick
 track, live and reloaded) and `moof35_load` (a 1.44 MB capture 2 % fast).
 A map entry whose track record cannot be read (a count larger than its
 blocks, blocks past the file) mounts the image read-only with
-`Disk35Image::integrityWarning()` set, as a 5.25" WOZ; an absent track or a
+`Disk35Image::integrityWarning()` set, as a 5.25" WOZ (said in red on the
+//c+ 3.5" and SmartPort panels, the detail in the tooltip); an absent track or a
 zero count is not damage (`moof35_load`). MFM MOOF sector splicing is a separate
 SuperDrive-only block path; it does not imply native Sony MFM support.
 

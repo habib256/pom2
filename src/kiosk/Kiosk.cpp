@@ -99,11 +99,21 @@ void Kiosk::syncPause(Host& host, bool want)
     paused_ = want;
 }
 
+// A list that could not be read is not replaced by what this run knows: the
+// change holds until the quit (the folder page says so), and the file keeps
+// the folders it has.
+void Kiosk::saveFolders(Host& host)
+{
+    if (foldersKnown_) host.saveFolders(folders_);
+}
+
 Command Kiosk::update(Host& host, const Input& input, double now)
 {
     if (!active_) return Command::None;
     if (!foldersLoaded_) {
-        folders_ = host.loadFolders();
+        bool failed = false;
+        folders_ = host.loadFolders(failed);
+        foldersKnown_ = !failed;
         foldersLoaded_ = true;
     }
     Command command = Command::None;
@@ -185,7 +195,7 @@ Command Kiosk::update(Host& host, const Input& input, double now)
                 const int idx = folder_ - 1;
                 if (idx >= 0 && idx < int(folders_.size()))
                     folders_.erase(folders_.begin() + idx);
-                host.saveFolders(folders_);
+                saveFolders(host);
                 if (folder_ > int(folders_.size()))
                     folder_ = int(folders_.size());
             }
@@ -207,7 +217,7 @@ Command Kiosk::update(Host& host, const Input& input, double now)
                 if (std::find(folders_.begin(), folders_.end(), browseDir_)
                         == folders_.end())
                     folders_.push_back(browseDir_);
-                host.saveFolders(folders_);
+                saveFolders(host);
                 folder_ = 0;
                 page_ = Page::RomDirs;
             } else {

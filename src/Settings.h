@@ -181,7 +181,10 @@ std::filesystem::path settingsSidePath(const std::string& storePath,
 /// Every non-empty line, whether or not the path exists NOW: a folder on a
 /// USB stick or a share that is not mounted yet is still the user's choice.
 /// A reader skips missing entries; only an explicit removal drops one.
-std::vector<std::string> readPathListFile(const std::filesystem::path& file);
+/// `failed`, when given, is set when the file is there but could not be read
+/// to its end: the answer is then empty and must not be saved over the file.
+std::vector<std::string> readPathListFile(const std::filesystem::path& file,
+                                          bool* failed = nullptr);
 
 /// Atomic replace (temp + rename): a crash or a full disk leaves the old list.
 bool writePathListFile(const std::filesystem::path& file,
