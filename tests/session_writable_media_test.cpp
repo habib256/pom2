@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <utility>
 
 namespace {
 using Blob = std::vector<uint8_t>;
@@ -184,6 +185,75 @@ void diskIIPreWrite() {
     assert(!pom2::restoreSession(noDisk, state.cpu(), state.memory(), ctrl->machineId(), error));
     assert(error.find("PREWRITE") != std::string::npos && state.cpu().getProgramCounter() == pc);
     std::filesystem::remove(path);
+}
+// A session saved inside a head step's cancel window (the //c firmware raises
+// PH1 and, four cycles later, PH3: the step never happens). The pending step
+// is in no card record, so the restored machine kept the head it had moved,
+// half a track off, until the D2STEP section (2026-12-24).
+void diskIIHeadStep() {
+    auto ctrl = std::make_unique<EmulationController>();
+    ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIe));
+    std::string error;
+    auto state = ctrl->lockState(); state.memory().setIIEMode(true);
+    state.memory().slotBus().plug(6, std::make_unique<DiskIICard>(6));
+    auto* disk = static_cast<DiskIICard*>(state.memory().slotBus().peripheral(6));
+    const auto capture = [&] {
+        pom2::SessionArchive s;
+        assert(pom2::captureSession(s, state.cpu(), state.memory(), ctrl->machineId(), error));
+        return s;
+    };
+    const auto load = [&](const pom2::SessionArchive& s) {
+        return pom2::restoreSession(s, state.cpu(), state.memory(), ctrl->machineId(), error);
+    };
+    const char name[] = "D2STEP";
+    const auto section = [&](const pom2::SessionArchive& s) {
+        Blob payload; bool found = false;
+        assert(pom2::findSessionCoreSection(s.core, name, 4096, payload, found, error));
+        assert(found != payload.empty());
+        return payload;
+    };
+    disk->deviceSelectRead(0x9); disk->advanceCycles(1000);
+    const int home = disk->getQuarterTrack(0);
+    const auto still = capture();
+    assert(section(still).empty() && "a card with no step pending writes a section");
+    disk->deviceSelectRead(0x3); disk->advanceCycles(2);   // PH1 on
+    const int moved = disk->getQuarterTrack(0);
+    assert(moved != home);
+    const auto session = capture();
+    const auto oppose = [&] {
+        disk->advanceCycles(2); disk->deviceSelectRead(0x7);   // PH3 on
+        return disk->getQuarterTrack(0);
+    };
+    assert(oppose() == home);
+    if (!load(session)) { std::fprintf(stderr, "a pending head step: %s\n", error.c_str()); assert(false); }
+    assert(disk->getQuarterTrack(0) == moved);
+    Blob a, b; assert(pom2::encodeSessionArchive(session, a, error));
+    assert(pom2::encodeSessionArchive(capture(), b, error) && a == b);
+    assert(oppose() == home && "a restored session kept a step the run cancels");
+    // The section taken out, what an older POM2 wrote: loads, no cancel.
+    const Blob payload = section(session);
+    assert(payload.size() == 2 + 21 && payload[2] == 6);
+    auto older = session;
+    older.core.resize(older.core.size() - payload.size() - 12);
+    assert(section(older).empty() && load(older) && oppose() == moved);
+    // Malformed: refused, the machine untouched. A later version: skipped.
+    const auto pc = state.cpu().getProgramCounter();
+    const auto with = [&](std::size_t at, uint8_t value) {
+        Blob bad = payload; bad[at] = value;
+        auto s = older; pom2::appendSessionCoreSection(s.core, name, bad);
+        return s;
+    };
+    state.cpu().setProgramCounter(uint16_t(pc + 1));
+    for (const auto& [at, value] : {std::pair<std::size_t, uint8_t>{1, 0}, {1, 2}, {2, 5}, {2, 0}, {3, 'X'},
+                                    {7 + 6, 1}, {15, 9}, {16, 200}, {18, 2}, {22, 1}}) {
+        assert(!load(with(at, value)));
+        if (error.find("head step") == std::string::npos && error.find("D2STEP") == std::string::npos) {
+            std::fprintf(stderr, "byte %zu: %s\n", at, error.c_str()); assert(false);
+        }
+        assert(state.cpu().getProgramCounter() == uint16_t(pc + 1));
+    }
+    assert(load(with(0, 2)));
+    assert(load(still));
 }
 // Half a track toward the spindle (dir -1) or the rim (dir +1): the magnet
 // next to the one the head sits under.
@@ -432,6 +502,6 @@ void sonyPartialWrite() {
 }
 }
 int main() {
-    framing(); diskII(); diskIIPreWrite(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
+    framing(); diskII(); diskIIPreWrite(); diskIIHeadStep(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
     std::puts("writable session media: all passed");
 }

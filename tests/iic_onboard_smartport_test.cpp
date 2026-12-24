@@ -623,6 +623,42 @@ static void testInterruptKeepsTheC800Window()
         std::exit(1);
     }
 
+    // The same, with the machine put back to a frame taken INSIDE the handler
+    // once it has returned (a rewind), and into a machine that never took the
+    // interrupt (a session). The window owed to the RTI was in no snapshot
+    // until 2026-12-24, and the driver went on in internal ROM.
+    cpu.setStackPointer(0xF0);
+    cpu.setStatusRegister(0x20);
+    cpu.setProgramCounter(0xC800);
+    cpu.setIrqLine(M6502::IRQ_SRC_VBL, true);
+    cpu.step();
+    cpu.setIrqLine(M6502::IRQ_SRC_VBL, false);
+    (void)mem.memRead(0xC013);
+    (void)mem.memRead(0xC3FA);
+    std::vector<uint8_t> inHandler;
+    mem.appendSnapshotState(inHandler);
+    const auto returnFromInterrupt = [&] {
+        cpu.setStackPointer(0xF0 - 3);
+        cpu.setProgramCounter(0x0300);
+        cpu.step();
+        assert(cpu.getProgramCounter() == 0xC800);
+        return mem.memRead(0xC800);
+    };
+    assert(returnFromInterrupt() == cardC800);
+    for (const bool rearmed : { false, true }) {
+        if (rearmed) mem.setIicSmartPortArmed(true);     // forgets every open interrupt
+        assert(mem.loadSnapshotState(inHandler.data(), inHandler.size()));
+        std::vector<uint8_t> again;
+        mem.appendSnapshotState(again);
+        assert(again == inHandler);
+        assert(mem.memRead(0xC800) == internalC800);
+        if (returnFromInterrupt() != cardC800) {
+            std::printf("  FAIL: restored inside the handler, the RTI returned into "
+                        "internal ROM, not the driver\n");
+            std::exit(1);
+        }
+    }
+
     fs::remove(img);
     std::printf("  ok: an interrupt inside the stub's $C800 code returns to the card bank\n");
 }

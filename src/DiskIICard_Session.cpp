@@ -265,7 +265,8 @@ bool expandSessionSurfaces(std::vector<uint8_t>& runtime, const DiskImage* const
 
 bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
                                     SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable,
-                                    const std::vector<uint8_t>* preWrite, int preWriteVersion) const
+                                    const std::vector<uint8_t>* preWrite, int preWriteVersion,
+                                    const std::vector<uint8_t>* headStep) const
 {
     // No refusal on a write in progress here: this card may be one a rebuild
     // already restored from this very session, and a session saved mid-sector
@@ -369,6 +370,17 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
         staged.preWrite = *preWrite;
         staged.preWriteVersion = preWriteVersion;
     }
+    // The D2STEP entry likewise. A step the restored clock has not reached
+    // yet could never be cancelled, and would click in the future.
+    if (headStep && !headStep->empty()) {
+        validator->loadReplayPacing(headStep->data(), headStep->size());
+        canonical.clear();
+        validator->appendStepPacing(canonical);
+        if (canonical != *headStep || validator->lastStep_.cycle > validator->cpuCycleTotal) {
+            error = "invalid session Disk II head step"; return false;
+        }
+        staged.headStep = *headStep;
+    }
     for (int d = 0; d < kDriveCount; ++d) {
         staged.media[d] = std::make_unique<DiskImage>(std::move(validator->images[d]));
         // Retire the source mount metadata after transferring its buffers.
@@ -419,87 +431,8 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
     if (!prepared.preWrite.empty())
         (void)loadPreWriteRecord(prepared.preWrite.data(), prepared.preWrite.size(),
                                  prepared.preWriteVersion, ignored);
-    // A write open on a sector image goes on being recorded from here: a
-    // step with Q7 high keeps the track it reaches (an empty record: the head
-    // stood past the image's last track when the state was saved).
-    const DiskImage& open = images[activeDrive];
-    if (writeSessionOpen(activeDrive) && open.isLoaded() && !open.isWoz() && !open.isNib())
-        preWriteOpen_[static_cast<std::size_t>(activeDrive)] = true;
-}
-
-// ── The PREWRITE entry (docs/session-format.md) ─────────────────────────────
-// The drive the controller is writing to, then for each track the write has
-// reached (in the order it reached them): track u8, the card time of the copy
-// u64, and the stretch of the copy that differs from the track as the state
-// holds it — start u16, length u16 (0-6656, 0 with start 0 when equal), the
-// copy's nibbles from start on, across the index — and, from version 2, the
-// last slot the legacy gate laid there, u16 (0xFFFF unknown: the LSS reads it
-// off its burst's framing, which the state carries). The restored track with
-// that stretch laid over it is the copy, byte for byte. Never `exchanged` at
-// a capture: an exchange and its undo happen under one lock. Only tracks the
-// image has are ever recorded (takePreWriteRecord).
-void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) const
-{
-    using namespace pom2::byteio;
-    const int d = activeDrive;
-    const auto& kept = preWrite_[static_cast<std::size_t>(d)];
-    if (kept.empty() || !writeSessionOpen(d)) return;
-    putU8(out, static_cast<uint8_t>(d));
-    putU8(out, static_cast<uint8_t>(kept.size()));
-    for (const auto& k : kept) {
-        const int n = images[d].trackNibbles(k.track);
-        int start = 0, length = 0;
-        differingArc(images[d], k.track, k.nibbles, start, length);
-        putU8(out, static_cast<uint8_t>(k.track));
-        putU64(out, k.since);
-        putU16(out, static_cast<uint16_t>(start));
-        putU16(out, static_cast<uint16_t>(length));
-        for (int i = 0; i < length; ++i)
-            out.push_back(k.nibbles[static_cast<std::size_t>((start + i) % n)]);
-        if (version >= 2) putU16(out, k.end < 0 ? uint16_t{0xFFFF} : static_cast<uint16_t>(k.end));
-    }
-}
-
-bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int version, std::string& error)
-{
-    forgetPreWrite();
-    const auto refuse = [&] { error = "invalid session Disk II pre-write record"; return false; };
-    pom2::byteio::Reader r(data, len);
-    if (!data || !r.has(2)) return refuse();
-    const int d = r.u8();
-    const int count = r.u8();
-    // Written only for the drive being written to, a sector image.
-    if (d >= kDriveCount || count < 1 || count > DiskImage::kTracks || !writeSessionOpen(d)) return refuse();
-    const DiskImage& img = images[d];
-    if (!img.isLoaded() || img.isWoz() || img.isNib()) return refuse();
-    std::vector<PreWriteTrack> kept;
-    kept.reserve(static_cast<std::size_t>(count));
-    for (int i = 0; i < count; ++i) {
-        if (!r.has(1 + 8 + 2 + 2)) return refuse();
-        PreWriteTrack k;
-        k.track = r.u8();
-        k.since = r.u64();
-        const int n = img.trackNibbles(k.track);
-        const int start = r.u16(), length = r.u16();
-        if (k.track >= DiskImage::kTracks || k.since > cpuCycleTotal ||
-            (!kept.empty() && k.since < kept.back().since) || start >= n || length > n ||
-            !r.has(static_cast<std::size_t>(length))) return refuse();
-        for (const auto& other : kept) if (other.track == k.track) return refuse();
-        for (int j = 0; j < DiskImage::kNibblesPerTrack; ++j)
-            k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
-        for (int j = 0; j < length; ++j) k.nibbles[static_cast<std::size_t>((start + j) % n)] = r.u8();
-        if (version >= 2) {
-            if (!r.has(2)) return refuse();
-            const int end = r.u16();
-            if (end != 0xFFFF && end >= n) return refuse();
-            k.end = end == 0xFFFF ? -1 : end;
-            k.endAt = cpuCycleTotal;   // where the state stands: the count as it was there
-        }
-        kept.push_back(std::move(k));
-    }
-    if (r.pos != r.n) return refuse();
-    preWrite_[static_cast<std::size_t>(d)] = std::move(kept);
-    preWriteOpen_[static_cast<std::size_t>(d)] = true;
-    preWriteReach_ = cpuCycleTotal;
-    return true;
+    resumePreWriteRecording();
+    // Last: the runtime's load above left no step pending.
+    if (!prepared.headStep.empty())
+        loadReplayPacing(prepared.headStep.data(), prepared.headStep.size());
 }

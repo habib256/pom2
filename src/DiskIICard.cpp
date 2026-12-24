@@ -960,8 +960,8 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // A step still inside its cancel window belongs to the timeline being
     // left: confirmed later, it clicked with a stamp from that abandoned
     // future (rewind) or from another machine (session load). Not part of
-    // the blob: a rewind frame puts its own back after this (PACEn,
-    // loadReplayPacing), a session saved inside the window loses the cancel.
+    // the blob: a rewind frame (PACEn) and a session (D2STEP) put their own
+    // back after this (loadReplayPacing).
     lastStep_ = PendingStep{};
     const uint64_t cardTimeBefore = cpuCycleTotal;   // keepPreWriteAcrossRestore
     activeDrive   = static_cast<int>(g32());

@@ -140,9 +140,6 @@ entry of 2026-12-10. Doable alone:
 | Fixed temporary names in tests | 178 names in 122 test files are shared by two runs on one computer; one pass onto `TestTempPath`. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | ALS CP/M Card, Z80 clock in bank 0 | [B] Sheet 2 of the schematic clocks U22 from the Apple's 7M gated by phase 1 in bank 0: 2 T-states per bus cycle by our count, card RAM included. POM2 runs card RAM at 6 MHz in both banks (`AlsCpmCard.cpp`, `busPerT_`). A change moves the speeds pinned by `als_cpm_card`. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | //c `$C040` / `$C041` polarity | The Technical Reference (Table 9-2, page image) says "1 = mask on"; POM2 and MAME return 1 when the interrupt is enabled. Settled by: on a real //c with IOUDIS off, read both after `$C058`/`$C05A`, then after `$C059`/`$C05B`; or a ROM routine that tests them. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
-| Session: a Disk II head step in progress | A session or snapshot saved within 256 cycles of a head step loses that step's possible cancellation (`lastStep_`, `drivePhases_`). The rewind ring carries both; a session needs an optional core section. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
-| Rewind into the middle of a sector write | When the write is later cut by a deselect or a motor stop, its saved copy (`preWrite_`) is in no frame: resuming from such a frame can leave that sector torn, and the track is then refused at the save. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
-| //c SmartPort stub: its interrupt window | The armed `$C500` window's interrupt stack (`Memory::irqWindowStack_`, `irqWindowDepth_`) is in no snapshot or session (read only). First a reproduction. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 
 ### Follow-up from the research of 2026-11-18
 

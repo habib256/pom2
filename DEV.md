@@ -10878,7 +10878,11 @@ next interrupt edge (without it a frame taken just before the edge lost
 that interrupt, and off the beam the 60 Hz period started again), and the
 Disk II's last head step, which opposing magnets may still cancel, with
 the phase lines each drive last received (`mouse_card_applewin_smoke`,
-`rewind_slot_state`). The accelerator's multiplier is in no section, being
+`rewind_slot_state`; a session keeps that step in its `D2STEP` section,
+`session_writable_media`). While a sector image is being written the Disk II
+adds the copy its unfinished sector would be restored from, a few hundred
+bytes for a sector (§ Disk writes, `appendPreWriteRecord`)
+*(2026-12-24)*. The accelerator's multiplier is in no section, being
 the controller's: the ring keeps it with each frame
 (`FrameInfo::clockMultiplier`), and `EmulationController::
 restoreFrameLocked`, the one way any verb restores a frame, fans that clock
@@ -10988,7 +10992,11 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   `SlotBus::restoreExpansionOwner` validates: a blob naming an empty slot
   or a card whose `takesC800()` is false restores as unclaimed. Older
   blobs stop before the byte and keep the live owner. Pinned by
-  `mem_paging_latch_snapshot`. (`SlotBus::reset()` keeps the owner unless
+  `mem_paging_latch_snapshot`. The section's last two bytes *(2026-12-24)*
+  are the //c's open interrupts and which of the first four owe the armed
+  SmartPort stub its `$C800` window at their RTI (`noteInterruptEntry`): a
+  restore landing inside such a handler returned into the internal ROM.
+  Absent in an older blob: none owed (`iic_onboard_smartport`). (`SlotBus::reset()` keeps the owner unless
   the owner's latch takes RESET — a per-card fact read off each schematic,
   `SlotPeripheral::releasesC800OnReset`; [B] Apple II Reference Manual 1979,
   p. 85, Fig. 8, the recommended latch has no RESET input. [D] MAME unclaims it
@@ -20320,8 +20328,13 @@ changes.
   track and saves the surface beside it (`.recovered.woz`, rule 2 of
   `DiskImage_WriteBack.cpp`). Each drive keeps its own record, taken when a
   write starts on it: a Q7 rise, or the drive selected while Q7 is high.
-  The record is not in the rewind snapshot, but a rewind
-  restore keeps it (`keepPreWriteAcrossRestore`) when it lands between the
+  A rewind frame taken during a write carries the record of the drive being
+  written beside the card's blob (`appendReplayPacing`), never onto a drive
+  that now holds another disk. Until 2026-12-24 it was in no frame: resumed
+  from a frame inside a write that was not the last on its drive, a write
+  then cut by a deselect or the motor stopping left its sector torn, and the
+  track was refused at the save (`rewind_disk_write` 6 and 7). A rewind
+  restore also keeps the card's own record (`keepPreWriteAcrossRestore`) when it lands between the
   write's start on that drive and the furthest point the card has reached
   since — no other write started on it there, so that write is the one in
   progress — and each kept track differs from the restored one only along

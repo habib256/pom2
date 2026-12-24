@@ -24,7 +24,9 @@
 //   2. end-to-end through the card + MachineSnapshot: write to the disk via
 //      the controller, then restoring an earlier full-machine snapshot undoes
 //      the write (re-capture is byte-identical to the pre-write capture);
-//   3. an empty / no-disk drive adds no media (just a 1-byte present flag).
+//   3. an empty / no-disk drive adds no media (just a 1-byte present flag);
+//   6. a frame taken inside a sector write brings the copy that write is cut
+//      back to, and lays it on no other disk; 7. so does a very long write's.
 
 #include "Block512Backing.h"
 #include "DiskIICard.h"
@@ -81,6 +83,134 @@ void driveWrite(SlotPeripheral* c)
     }
     c->deviceSelectRead(0xE);    // back to read mode
     c->deviceSelectRead(0xC);
+}
+
+void restore(const std::vector<uint8_t>& frame, M6502& cpu, Memory& mem)
+{
+    pom2::SnapshotReader r(frame.data(), frame.size());
+    assert(r.good());
+    assert(pom2::restoreMachineState(r, cpu, mem, /*transactional=*/false).ok);
+}
+
+std::vector<uint8_t> trackOf(const DiskIICard& card, int drive, int track)
+{
+    std::vector<uint8_t> t;
+    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+        t.push_back(card.driveImage(drive).nibbleAt(track, i));
+    return t;
+}
+
+// (6) A frame taken in the middle of a sector write, resumed after ANOTHER
+// write has started on that drive, then cut: the drive deselected with Q7
+// high, or the spindle stopping. The unfinished sector must come back as the
+// write found it (DiskIICard::cutPreWrite). Its copy was in no frame until
+// 2026-12-24 and the card only keeps the last write's, so the sector stayed
+// torn and the track was refused at the save. The write goes in the middle of
+// a data field, where RWTS's would be.
+void cutAfterRewind(bool deselect)
+{
+    const std::string dsk = writeSyntheticDsk("pom2_rewind_cut.dsk");
+    const std::string other = writeSyntheticDsk("pom2_rewind_cut_other.dsk");
+    {   // another disk altogether: every byte differs
+        std::vector<uint8_t> buf(143360, 0x5A);
+        std::FILE* f = std::fopen(other.c_str(), "wb");
+        assert(f && std::fwrite(buf.data(), 1, buf.size(), f) == buf.size());
+        std::fclose(f);
+    }
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.slotBus().plug(6, std::make_unique<DiskIICard>(6));
+    auto* card = static_cast<DiskIICard*>(mem.slotBus().peripheral(6));
+    card->setWriteBackEnabled(true);
+    assert(card->insertDisk(0, dsk));
+    const std::vector<uint8_t> before = trackOf(*card, 0, 0);
+    int data = 0;                                    // a data field's prologue
+    while (!(before[data] == 0xD5 && before[data + 1] == 0xAA && before[data + 2] == 0xAD)) ++data;
+
+    card->deviceSelectRead(0x9);                     // motor on
+    card->deviceSelectRead(0xA);
+    for (int i = 0; i < data + 40; ++i) card->advanceCycles(32);
+    const std::vector<uint8_t> idle = fullCapture(cpu, mem);
+    card->deviceSelectRead(0xF);                     // Q7 high
+    for (int i = 0; i < 60; ++i) {
+        card->deviceSelectWrite(0xD, 0x96);
+        card->advanceCycles(32);
+    }
+    assert(!card->driveImage(0).trackHoldsEverySector(0) && "the sector is not torn");
+    const std::vector<uint8_t> frame = fullCapture(cpu, mem);
+    // The copy is only its difference from the track: a sector's worth.
+    assert(frame.size() < idle.size() + 512);
+
+    // The machine goes on: that write ends, and another one starts, whose
+    // copy replaces the first one's.
+    card->deviceSelectRead(0xE);
+    card->advanceCycles(4000);
+    card->deviceSelectRead(0xF);
+    card->advanceCycles(320);
+    card->deviceSelectRead(0xE);
+
+    restore(frame, cpu, mem);
+    assert(fullCapture(cpu, mem) == frame && "the frame did not come back whole");
+    if (deselect) {
+        card->deviceSelectRead(0xB);                 // drive 2, Q7 still high
+    } else {
+        card->deviceSelectRead(0x8);                 // motor off, and the coast
+        for (int i = 0; i < 1200; ++i) card->advanceCycles(1000);
+        assert(!card->isMotorOn());
+    }
+    assert(card->driveImage(0).trackHoldsEverySector(0) &&
+           "a write cut after a rewind left its sector torn");
+    assert(trackOf(*card, 0, 0) == before);
+    assert(card->flushPendingWrites() && "the track was refused at the save");
+
+    // The same frame over ANOTHER disk: its tracks are not applied, and
+    // neither is the copy, which would lay the old disk's bytes on this one.
+    assert(card->insertDisk(0, other));
+    const std::vector<uint8_t> otherTrack = trackOf(*card, 0, 0);
+    assert(otherTrack != before);
+    restore(frame, cpu, mem);
+    card->deviceSelectRead(0xB);
+    assert(trackOf(*card, 0, 0) == otherTrack && "one disk's sector went onto another");
+    card->setWriteBackEnabled(false);
+    std::filesystem::remove(dsk);
+    std::filesystem::remove(other);
+}
+
+// (7) The same, over a write that crossed every track: the largest record a
+// frame can hold comes back too (MachineSnapshot caps what it reads).
+void longWriteFrame()
+{
+    const std::string dsk = writeSyntheticDsk("pom2_rewind_long.dsk");
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.slotBus().plug(6, std::make_unique<DiskIICard>(6));
+    auto* card = static_cast<DiskIICard*>(mem.slotBus().peripheral(6));
+    card->setWriteBackEnabled(true);
+    assert(card->insertDisk(0, dsk));
+    card->deviceSelectRead(0x9);
+    card->deviceSelectRead(0xF);
+    for (int half = 0; half < 2 * DiskImage::kTracks - 1; ++half) {
+        for (int i = 0; i < DiskImage::kNibblesPerTrack / 2 + 100; ++i) {
+            card->deviceSelectWrite(0xD, 0x96);
+            card->advanceCycles(32);
+        }
+        const int phase = (card->getQuarterTrack(0) / 2 + 1) & 3;
+        if (half == 2 * DiskImage::kTracks - 2) break;
+        card->deviceSelectRead(uint8_t(phase * 2 + 1)); card->advanceCycles(2000);
+        card->deviceSelectRead(uint8_t(phase * 2));     card->advanceCycles(2000);
+    }
+    std::vector<uint8_t> record;
+    card->appendPreWriteRecord(record);
+    assert(record.size() > 100000 && record[1] == DiskImage::kTracks);
+    const std::vector<uint8_t> frame = fullCapture(cpu, mem);
+    card->deviceSelectRead(0xE);
+    card->deviceSelectRead(0xF);                     // another write: its own copy
+    restore(frame, cpu, mem);
+    std::vector<uint8_t> back;
+    card->appendPreWriteRecord(back);
+    assert(back == record && "a long write's copies did not come back with the frame");
+    card->setWriteBackEnabled(false);
+    std::filesystem::remove(dsk);
 }
 
 }  // namespace
@@ -287,7 +417,11 @@ int main()
         assert(blob.size() < 256 && "empty drive should not append media");
     }
 
+    cutAfterRewind(/*deselect=*/true);
+    cutAfterRewind(/*deselect=*/false);
+    longWriteFrame();
+
     std::filesystem::remove(dsk);
-    std::printf("Rewind disk write: OK (media COW + card write-undo + empty-drive guard)\n");
+    std::printf("Rewind disk write: OK (media COW + card write-undo + empty-drive guard + cut write)\n");
     return 0;
 }

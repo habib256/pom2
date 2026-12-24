@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include "ByteIO.h"
 #include "FloppySoundSink.h"
 #include "Logger.h"
 
@@ -53,7 +54,7 @@ std::array<uint8_t, 2> DiskIICard::drivePhasesFromLatch() const
     return lines;
 }
 
-void DiskIICard::appendReplayPacing(std::vector<uint8_t>& out) const
+void DiskIICard::appendStepPacing(std::vector<uint8_t>& out) const
 {
     if (lastStep_.drive < 0 && drivePhases_ == drivePhasesFromLatch()) return;   // nothing to carry
     const auto step = static_cast<uint64_t>(lastStep_.drive + 1) |
@@ -63,17 +64,46 @@ void DiskIICard::appendReplayPacing(std::vector<uint8_t>& out) const
     pom2::putReplayPacing(out, "D2P", { lastStep_.cycle, step });
 }
 
+namespace {
+constexpr std::size_t kStepPacingBytes = 4 + 2 * 8;   // "D2P" and its two words
+constexpr char kWritePacingTag[4] = "D2W";
+}
+
+// "D2P": the pending head step; then, while a sector image is being written,
+// "D2W" and the PREWRITE entry of a session (below). Either may be missing.
+void DiskIICard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    appendStepPacing(out);
+    // A disk whose file is read-only takes no write, so it has nothing to
+    // give back; the frame does not carry its tracks either.
+    if (!writeSessionOpen(activeDrive) || images[activeDrive].isFileWriteProtected()) return;
+    const std::size_t at = out.size();
+    out.insert(out.end(), kWritePacingTag, kWritePacingTag + sizeof kWritePacingTag);
+    appendPreWriteRecord(out);
+    if (out.size() == at + sizeof kWritePacingTag) out.resize(at);   // no write recorded
+}
+
 void DiskIICard::loadReplayPacing(const uint8_t* data, std::size_t len)
 {
+    if (!data) return;
     uint64_t w[2] = {};
-    if (!pom2::getReplayPacing(data, len, "D2P", w, 2)) return;
-    const auto field = [&w](int shift) { return static_cast<int>((w[1] >> shift) & 0xFF); };
-    const int drive = field(0), from = field(8), to = field(16), click = field(24);
-    if (w[0] >= (uint64_t{1} << 61) || (w[1] >> 48) != 0 || drive > kDriveCount ||
-        from >= DiskImage::kQuarterTracks || to >= DiskImage::kQuarterTracks || click > 1 ||
-        field(32) > 15 || field(40) > 15) return;
-    lastStep_ = PendingStep{ w[0], drive - 1, from, to, click != 0 };
-    drivePhases_ = { static_cast<uint8_t>(field(32)), static_cast<uint8_t>(field(40)) };
+    if (pom2::getReplayPacing(data, std::min(len, kStepPacingBytes), "D2P", w, 2)) {
+        const auto field = [&w](int shift) { return static_cast<int>((w[1] >> shift) & 0xFF); };
+        const int drive = field(0), from = field(8), to = field(16), click = field(24);
+        if (w[0] >= (uint64_t{1} << 61) || (w[1] >> 48) != 0 || drive > kDriveCount ||
+            from >= DiskImage::kQuarterTracks || to >= DiskImage::kQuarterTracks || click > 1 ||
+            field(32) > 15 || field(40) > 15) return;
+        lastStep_ = PendingStep{ w[0], drive - 1, from, to, click != 0 };
+        drivePhases_ = { static_cast<uint8_t>(field(32)), static_cast<uint8_t>(field(40)) };
+        data += kStepPacingBytes;
+        len -= kStepPacingBytes;
+    }
+    // The copy is stored as its difference from the frame's own tracks, so it
+    // means nothing on a drive that did not take them (another disk is in it).
+    if (len <= sizeof kWritePacingTag || !frameTracksApplied_[static_cast<std::size_t>(activeDrive)] ||
+        !std::equal(kWritePacingTag, kWritePacingTag + sizeof kWritePacingTag, data)) return;
+    std::string ignored;
+    (void)loadPreWriteRecord(data + sizeof kWritePacingTag, len - sizeof kWritePacingTag, 2, ignored);
 }
 
 // Where the platter of `drive` stands, kept for when its spindle turns again
@@ -140,10 +170,11 @@ bool DiskIICard::writeSessionOpen(int drive) const
 //     the head first found it (`notePreWriteStep`), and each torn one gets
 //     its unfinished sector back.
 //     A Step Back or a rewind that lands inside the write keeps the record
-//     (`keepPreWriteAcrossRestore`). A session or an SDK state (the libretro
+//     (`keepPreWriteAcrossRestore`), and a rewind frame taken during a write
+//     carries it (appendReplayPacing). A session or an SDK state (the libretro
 //     core's save states, its run-ahead and rewind included) saved during a
 //     write carries the record of the drive being written in its PREWRITE
-//     section (appendPreWriteRecord, DiskIICard_Session.cpp): for each track
+//     section (appendPreWriteRecord): for each track
 //     the write reached, only the stretch of the copy that differs from the
 //     track as saved — the arc the write has laid down, a few hundred bytes
 //     for a sector — so a disk restored mid-write, then saved or ejected,
@@ -456,6 +487,11 @@ void DiskIICard::keepLiveTracks(int drive)
 // Each kept track must also differ from the restored one only along the arc
 // the write could have covered since its copy: anything else is another
 // timeline's (a run-up the replay never verified).
+// A frame taken during a write brings that write's record itself, right after
+// this (loadReplayPacing), and it replaces the one kept here: until 2026-12-24
+// a frame inside a write that was not the last one on its drive came back with
+// no record, and that write, cut by a deselect or a motor stop, left its
+// sector torn and its track refused at the save.
 void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
 {
     ++loadSaveEvents_;   // the tracks are the restored ones: no save holds
@@ -491,6 +527,99 @@ void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
         }
         if (!keep) forgetPreWrite(d);
     }
+    resumePreWriteRecording();
+}
+
+// A write open on a sector image goes on being recorded after a restore: a step
+// with Q7 high keeps the track it reaches (with no record yet, the head stood
+// past the image's last track at the capture).
+void DiskIICard::resumePreWriteRecording()
+{
+    const DiskImage& img = images[activeDrive];
+    if (writeSessionOpen(activeDrive) && img.isLoaded() && !img.isWoz() && !img.isNib())
+        preWriteOpen_[static_cast<std::size_t>(activeDrive)] = true;
+}
+
+// ── The PREWRITE entry (docs/session-format.md) ─────────────────────────────
+// Of a session or an SDK state; a rewind frame carries the same bytes in its
+// PACEn (appendReplayPacing), which is why it is in this file.
+// The drive the controller is writing to, then for each track the write has
+// reached (in the order it reached them): track u8, the card time of the copy
+// u64, and the stretch of the copy that differs from the track as the state
+// holds it — start u16, length u16 (0-6656, 0 with start 0 when equal), the
+// copy's nibbles from start on, across the index — and, from version 2, the
+// last slot the legacy gate laid there, u16 (0xFFFF unknown: the LSS reads it
+// off its burst's framing, which the state carries). The restored track with
+// that stretch laid over it is the copy, byte for byte. Never `exchanged` at
+// a capture: an exchange and its undo happen under one lock. Only tracks the
+// image has are ever recorded (takePreWriteRecord).
+void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) const
+{
+    using namespace pom2::byteio;
+    const int d = activeDrive;
+    const auto& kept = preWrite_[static_cast<std::size_t>(d)];
+    if (kept.empty() || !writeSessionOpen(d)) return;
+    putU8(out, static_cast<uint8_t>(d));
+    putU8(out, static_cast<uint8_t>(kept.size()));
+    for (const auto& k : kept) {
+        const int n = images[d].trackNibbles(k.track);
+        int start = 0, length = 0;
+        differingArc(images[d], k.track, k.nibbles, start, length);
+        putU8(out, static_cast<uint8_t>(k.track));
+        putU64(out, k.since);
+        putU16(out, static_cast<uint16_t>(start));
+        putU16(out, static_cast<uint16_t>(length));
+        for (int i = 0; i < length; ++i)
+            out.push_back(k.nibbles[static_cast<std::size_t>((start + i) % n)]);
+        if (version >= 2) putU16(out, k.end < 0 ? uint16_t{0xFFFF} : static_cast<uint16_t>(k.end));
+    }
+}
+
+bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int version, std::string& error)
+{
+    const auto refuse = [&] { error = "invalid session Disk II pre-write record"; return false; };
+    pom2::byteio::Reader r(data, len);
+    if (!data || !r.has(2)) return refuse();
+    const int d = r.u8();
+    const int count = r.u8();
+    if (d >= kDriveCount) return refuse();
+    // This drive's record only: the other's is of this timeline too, or was
+    // forgotten by the caller.
+    forgetPreWrite(d);
+    // Written only for the drive being written to, a sector image.
+    if ( count < 1 || count > DiskImage::kTracks || !writeSessionOpen(d)) return refuse();
+    const DiskImage& img = images[d];
+    if (!img.isLoaded() || img.isWoz() || img.isNib()) return refuse();
+    std::vector<PreWriteTrack> kept;
+    kept.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        if (!r.has(1 + 8 + 2 + 2)) return refuse();
+        PreWriteTrack k;
+        k.track = r.u8();
+        k.since = r.u64();
+        const int n = img.trackNibbles(k.track);
+        const int start = r.u16(), length = r.u16();
+        if (k.track >= DiskImage::kTracks || k.since > cpuCycleTotal ||
+            (!kept.empty() && k.since < kept.back().since) || start >= n || length > n ||
+            !r.has(static_cast<std::size_t>(length))) return refuse();
+        for (const auto& other : kept) if (other.track == k.track) return refuse();
+        for (int j = 0; j < DiskImage::kNibblesPerTrack; ++j)
+            k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
+        for (int j = 0; j < length; ++j) k.nibbles[static_cast<std::size_t>((start + j) % n)] = r.u8();
+        if (version >= 2) {
+            if (!r.has(2)) return refuse();
+            const int end = r.u16();
+            if (end != 0xFFFF && end >= n) return refuse();
+            k.end = end == 0xFFFF ? -1 : end;
+            k.endAt = cpuCycleTotal;   // where the state stands: the count as it was there
+        }
+        kept.push_back(std::move(k));
+    }
+    if (r.pos != r.n) return refuse();
+    preWrite_[static_cast<std::size_t>(d)] = std::move(kept);
+    preWriteOpen_[static_cast<std::size_t>(d)] = true;
+    preWriteReach_ = cpuCycleTotal;
+    return true;
 }
 
 void DiskIICard::endWritesForReplacement()
@@ -973,6 +1102,7 @@ void DiskIICard::loadFramingTail(const uint8_t* data, std::size_t len,
                                  const bool mediaApplied[])
 {
     std::size_t q = 0;
+    std::copy_n(mediaApplied, kDriveCount, frameTracksApplied_.begin());
     for (int d = 0; d < kDriveCount; ++d) {
         const bool has = data && q < len && data[q++] != 0;
         if (has && mediaApplied[d] &&

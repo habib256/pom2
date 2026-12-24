@@ -1814,8 +1814,8 @@ private:
     bool iicCardWindow_ = false;
     /// noteInterruptEntry/Return: whether the window was open, per nesting
     /// level (four kept; deeper levels are counted so the pairing holds).
-    /// Not snapshotted — a rewind landing inside a handler that interrupted
-    /// the stub's $C800 code is the one case it does not cover.
+    /// In the snapshot (the paging section's last two bytes): a rewind or a
+    /// session landing inside the handler owes the window to the same RTI.
     std::array<bool, 4> irqWindowStack_{};
     uint8_t irqWindowDepth_ = 0;
 
