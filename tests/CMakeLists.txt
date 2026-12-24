@@ -14429,6 +14429,21 @@ pom2_add_headless_test(test_drive_rack_mount
             ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
     LINK_LIBRARIES pom2_core_test pom2_lzma)
 
+pom2_add_headless_test(test_rebuilt_disk_watch
+    NAME rebuilt_disk_watch TIMEOUT 30
+    SOURCES rebuilt_disk_watch_test.cpp ${CMAKE_SOURCE_DIR}/src/RebuiltDiskWatch.cpp
+            ${CMAKE_SOURCE_DIR}/src/DriveRackMount.cpp
+            ${CMAKE_SOURCE_DIR}/src/DriveRackInventory.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
+            ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp
+            ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
+            ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
+            ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
+            ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+            ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
+            ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+            ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    LINK_LIBRARIES pom2_core_test pom2_lzma)
+
 pom2_add_headless_test(test_boot_configuration
     NAME boot_configuration TIMEOUT 60
     SOURCES boot_configuration_test.cpp ${CMAKE_SOURCE_DIR}/src/mediaboot/MediaRouting.cpp

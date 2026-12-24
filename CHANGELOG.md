@@ -12,6 +12,24 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-25 — Restart when a disk is rebuilt
+
+For a developer who assembles a whole `.dsk` in an editor (GROUiK's way of
+working): **File → Restart when a disk is rebuilt**, or `--watch-disks` for one
+run. The images in the drives are looked at four times a second; one that
+another program rewrote is read again into its own drive and the machine
+restarts on it (`RebuiltDiskWatch.h`, `rebuilt_disk_watch`).
+
+- A file counts as finished when two looks in a row find the same date and
+  size, so a build is not mounted half written; one that is too short is
+  refused and the old disk stays.
+- POM2's own saves are told apart by the date and size it recorded for them,
+  without reading the file.
+- What the guest wrote on the old version goes beside the image, by the rule
+  that already covered an image changed under a mount.
+- Off by default: a sync client that restores an older copy would otherwise
+  restart the machine.
+
 ## 2026-12-25 — A fourth round, on what the code said it did not know
 
 Ten passes that started from the [D], [E] and [F] notes, the last one against

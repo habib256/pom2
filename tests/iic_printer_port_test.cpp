@@ -429,18 +429,26 @@ int testIIcPort2Unplugged(const char* tag, const std::string& romPath,
             scrapeText(mem.data()).find("DOS VERSION 3.3") != std::string::npos)
             booted = true;
     }
-    run(20'000'000);
+    // Wait for what is expected, the old fixed times being only the limits.
+    const auto runUntil = [&](int budget, const auto& done) {
+        for (; budget > 0 && !done(); budget -= 100'000) run(100'000);
+    };
+    const auto shown = [&](const char* text) {
+        return scrapeText(mem.data()).find(text) != std::string::npos;
+    };
+    runUntil(20'000'000, [&] { return shown("]"); });
     if (!booted) {
         std::printf("FAIL [%s]: DOS 3.3 never reached its banner\n", tag);
         return 1;
     }
     const auto typeLine = [&](const char* s) {
-        for (const char* p = s; *p; ++p) { mem.pasteKeyStream(p, 1); run(300'000); }
+        for (const char* p = s; *p; ++p) { mem.pasteKeyStream(p, 1); run(*p == '\r' ? 300'000 : 80'000); }
     };
     typeLine("PR#2\r");
     typeLine("PRINT 6*7\r");
     typeLine("PR#0\r");
     typeLine("PRINT 9*9*9\r");
+    runUntil(2'000'000, [&] { return shown("729"); });
     if (port2->bytesTx() == 0 ||
         scrapeText(mem.data()).find("729") == std::string::npos) {
         std::printf("FAIL [%s]: PR#2 with nothing plugged did not come back "
@@ -480,7 +488,7 @@ int testIIcPort2Unplugged(const char* tag, const std::string& romPath,
     run(400'000);
     const std::string lines = "\rPRINT 7*11*13\rPRINT 3*37*9\r";
     mem.pasteKeyStream(lines.data(), lines.size());
-    run(12'000'000);
+    runUntil(12'000'000, [&] { return shown("]ABC") && shown("1001") && shown("999"); });
     const std::string screen = scrapeText(mem.data());
     if (screen.find("]ABC") == std::string::npos ||
         screen.find("1001") == std::string::npos || screen.find("999") == std::string::npos) {

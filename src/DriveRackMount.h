@@ -17,6 +17,12 @@ bool mountNamedDrive(EmulationController& controller, StorageCoordinator& storag
                      int slot, int bay, const std::string& path, std::string& error,
                      const std::string& bootDisk = {});
 
+/// Read `path` again into the drive that holds it (slot -1 = the //c+'s own
+/// 3.5" drives): its file was rewritten by another program (RebuiltDiskWatch.h).
+bool remountDrive(EmulationController& controller, Settings& settings,
+                  StorageCoordinator& storage, int slot, int bay,
+                  const std::string& path, std::string& error);
+
 // Switch archive sides only while the original disk is still present.
 bool swapRackDisk(EmulationController& controller, Settings& settings,
                   StorageCoordinator& storage, const DrivePicture& target,

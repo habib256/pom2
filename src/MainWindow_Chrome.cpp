@@ -96,6 +96,7 @@ void MainWindow::renderMenuBar()
             tapeStatusMessage = ok ? "Booting " + chosen : "Cannot boot disk: " + error;
             tapeStatusUntil = lastFrameTime + (ok ? 5.0 : 10.0);
         }
+        renderRebuiltDiskMenuItem();
         panelMenuItem(pom2::PanelId::DiskLibrary);
         if (ImGui::MenuItem("Disk Commander…")) diskCommander_->open();
         if (ImGui::MenuItem("Change disk…", "F2")) openDiskSwap();

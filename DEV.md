@@ -17330,6 +17330,7 @@ Sibling translation units own the individual panels and UI operations.
 | `MainWindow_Slots.cpp` | window hooks for profile switching and slot rebuilds |
 | `DriveRackInventory.cpp` | ordered drive snapshots and optional activity measurements for the Drives window |
 | `DriveRackMount.cpp` | media checks and mounting for the Drives window and `--mount`, including stale selection checks for swaps |
+| `RebuiltDiskWatch.cpp`, `MainWindow_RebuiltDisk.cpp` | restart when another program rewrites a mounted image: which files count as rebuilt, then the remount and the boot; the second file is its clock, setting and message |
 | `SlotRestart.cpp` | cold boot after hardware edits, session media protection and slot rebuild sequencing |
 | `MainWindow_SlotPanel.cpp` | Slot Configuration and staged connector edits |
 | `SlotCardPicker.cpp` | card selection, missing firmware and placement warnings |

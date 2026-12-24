@@ -478,6 +478,7 @@ void MainWindow::render()
     // A program's SmartPort EJECT takes the 3.5" out from here, off the lock.
     serviceGuestEjects();
     persistMediaDiversions();
+    pollRebuiltDisks();
     renderDiskRefusal();   // any frame, kiosk included: a refusal must be seen
     // A ROM download that ends while kiosk is on starts the machine too: it
     // used to be taken only by renderRomDownloadOffer, below the kiosk

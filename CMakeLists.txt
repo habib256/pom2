@@ -410,6 +410,7 @@ set(SOURCES
     src/BrowserFiles.cpp
     src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
+    src/RebuiltDiskWatch.cpp
     src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/diskinspector/DiskInspector_ImGui.cpp
@@ -515,6 +516,7 @@ set(SOURCES
     src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
+    src/MainWindow_RebuiltDisk.cpp
     src/MainWindow_NetworkPanels.cpp
     src/MainWindow_Serial.cpp
     src/MainWindow_FujiNet.cpp
@@ -1065,6 +1067,7 @@ set(POM2_FRONTEND_HEADERS
     src/DriveRackInventory.h
     src/mediaboot/MediaRouting.h
     src/DriveRackMount.h
+    src/RebuiltDiskWatch.h
     src/disklibrary/LibraryPicture.h
     src/screeninspector/ScreenInspectorHost.h
     src/diskinspector/DiskInspectorHost.h
@@ -1255,6 +1258,7 @@ set(POM2_FRONTEND_SOURCES
     src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
+    src/MainWindow_RebuiltDisk.cpp
     src/MainWindow_Abstraction.cpp
     src/MainWindow_DebugPanels.cpp
     src/MainWindow_Cassette.cpp
@@ -1365,6 +1369,7 @@ set(POM2_FRONTEND_SOURCES
     src/BrowserFiles.cpp
     src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
+    src/RebuiltDiskWatch.cpp
     src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/diskinspector/DiskInspector_ImGui.cpp

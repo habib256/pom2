@@ -812,7 +812,8 @@ void testRemainingFlagsTable()
     assert(pom2::resolveSaveTapePath("x", pom2::CliSaveTapeFormat::NoHint) == "x.aci");
     assert(p->disk35Internal == "a.po" && p->disk35External == "b.2mg");
     assert(p->displayMode == pom2::CliDisplayMode::MonoAmber);
-    assert(p->cpuMax && p->forceIIPlus);
+    assert(p->cpuMax && p->forceIIPlus && !p->watchDisks);
+    assert(parse({"POM2", "--watch-disks", "a.dsk"}, help)->watchDisks);
     assert(p->prodosFolderPath == "hostdir");
     assert(p->rgbCardInvertBit7.has_value() && !*p->rgbCardInvertBit7);
 

@@ -192,6 +192,8 @@ void printUsage()
         "  --35-disk3 <path>          Mount 400/800K GCR image in //c+ external drive 2\n"
         "                              Require the //c+ profile; mount without booting.\n"
         "                              After a --session-load, a swap in that drive.\n"
+        "  --watch-disks              Restart when another program rewrites a mounted\n"
+        "                              disk image: your assembler's next build\n"
         "  --mount sNdM:<path>        Put an image in slot N, drive M (s6d2 = Disk II\n"
         "                              drive 2; s5d1 = the first SmartPort unit) after\n"
         "                              the disk-image above booted. Repeatable. After\n"
@@ -475,6 +477,9 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
         else if (a == "--cpu-max") {
             plan.cpuMax = true;
+        }
+        else if (a == "--watch-disks") {
+            plan.watchDisks = true;
         }
         else if (a == "--ai-control" || a.rfind("--ai-control=", 0) == 0) {
             plan.aiControl = true;

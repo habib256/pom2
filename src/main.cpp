@@ -1197,6 +1197,7 @@ int main(int argc, char* argv[])
     // both are present rather than letting one silently evaporate.
     if (!plan->configProfile.empty() && plan->preset == pom2::CliPreset::Default)
         mainWindow.restoreConfigProfileSpeed();
+    if (plan->watchDisks) mainWindow.watchRebuiltDisksForThisRun();
     if (plan->cpuMax) {
         mainWindow.emul().setCyclesPerFrame(1'000'000);
         pom2::log().info("CLI", "--cpu-max: emulator running flat-out");

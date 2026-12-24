@@ -50,6 +50,7 @@
 #include "PrinterScreenDump.h" // pom2::ScreenDumpOptions member
 #include "PanelRegistry.h"  // pom2::PanelRegistry member (the panel table)
 #include "MediaPanelPaths.h"
+#include "RebuiltDiskWatch.h"
 #include "SlotConnectors.h" // pom2::ConnectorSection member (Slot Config)
 #include "cardshortcuts/CardShortcutMenu.h" // pom2::CardShortcutPlan member (card shortcut menus)
 #include "UserLayouts.h"    // pom2::layouts::State member (View ▸ Layout)
@@ -350,6 +351,9 @@ public:
     bool savedForSessionEnd() const { return savedForSessionEnd_; }
     void restoreConfigProfileSpeed();
     void noteCliSpeedOverride(int budget) { cliSpeedBudget_ = budget; }   ///< persistSession has why
+    void watchRebuiltDisksForThisRun() { rebuiltDiskForced_ = true; }   ///< --watch-disks
+    void renderRebuiltDiskMenuItem();
+    void pollRebuiltDisks();         ///< each frame: RebuiltDiskWatch.h
     void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
 
     /// Build and mount a ProDOS /HOST/ volume from `path` (guest writes go
@@ -1004,6 +1008,9 @@ private:
     std::string tapeStatusMessage;
     double      tapeStatusUntil = 0.0;
     double      lastFrameTime   = 0.0;
+    pom2::RebuiltDiskWatch rebuiltDisks_;
+    double      rebuiltDiskNextPoll_ = 0.0;
+    bool        rebuiltDiskForced_ = false;   ///< --watch-disks: this run only
     double      diskRefusalShownAt_ = 0.0;   ///< when the refusal dialog appeared (Enter waits)
     int         pendingFujiNetBootSlot_ = 0;
     uint32_t    pendingFujiNetBootGeneration_ = 0;

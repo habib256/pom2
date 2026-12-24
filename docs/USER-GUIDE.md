@@ -1800,6 +1800,34 @@ From the first `--session-load`, `--snapshot-load` or `--load` to the `--run`
 nothing before the new bytes land and the jump is taken. A sequence that
 ends or fails without a `--run` gives the machine back the way it was.
 
+### Restart on every build
+
+When you assemble a whole disk image, leave POM2 open beside your editor and
+tick **File → Restart when a disk is rebuilt**, or start it that way:
+
+```bash
+POM2 --watch-disks demo.dsk
+```
+
+Each time your assembler rewrites `demo.dsk`, POM2 puts the new version in the
+same drive and restarts on it, less than a second after the file is complete.
+Breakpoints, the Watch list and the machine's settings stay; tick *Reload
+changed files* in the Debugger's Symbols tab to have the labels follow too. The menu choice is remembered;
+`--watch-disks` is for that run only.
+
+- Every drive is watched, not only the first one. A disk rebuilt in drive 2 goes
+  back in drive 2 and the machine restarts from drive 1. When one build writes
+  two disks, there is one restart.
+- An incomplete image is refused with a message and the old disk stays in the
+  drive. The next build is taken as usual.
+- What the program had written to the old version is not lost and never lands in
+  your build: POM2 saves it beside the image, as `demo.guest-<date-time>.dsk`.
+- A disk opened from an archive or a web address is a copy POM2 made; rebuilding
+  the original is not seen.
+
+To go straight to one part of a long production instead of starting from the
+boot, use a session, as follows.
+
 ### A cross-development loop
 
 Load a long production once, up to the part you are working on, and save a

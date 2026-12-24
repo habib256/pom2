@@ -237,6 +237,21 @@ bool mountNamedDrive(EmulationController& controller, StorageCoordinator& storag
                       MountMode::Named, bootDisk, nullptr);
 }
 
+bool remountDrive(EmulationController& controller, Settings& settings,
+                  StorageCoordinator& storage, int slot, int bay,
+                  const std::string& path, std::string& error)
+{
+    DrivePicture target;
+    target.slot = slot;
+    target.bay = bay;
+    target.label = slot < 0 ? "3.5-inch drive " + std::to_string(bay + 1)
+                            : "S" + std::to_string(slot) + ",D" + std::to_string(bay + 1);
+    if (!readDrive(controller, storage, target, error)) return false;
+    // Swap: refused when the drive took another disk in the meantime.
+    target.path = path;
+    return swapRackDisk(controller, settings, storage, target, path, error);
+}
+
 bool swapRackDisk(EmulationController& controller, Settings& settings,
                   StorageCoordinator& storage, const DrivePicture& target,
                   const std::string& path, std::string& error)

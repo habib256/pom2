@@ -822,6 +822,17 @@ inline void noteOwnMediaWrite(const std::string& path, const std::uint8_t* data,
     order.own[mediaPathKey(path)] = stamp;
 }
 
+/// Whether `now`, the date and size just read from `path`, is what this
+/// process last wrote there. No content is read. Waits for a commit under way,
+/// whose file lands before it is recorded. Never with `stateMutex` held.
+inline bool isOwnMediaWrite(const std::string& path, const MediaFileStamp& now)
+{
+    auto& order = detail::MediaCommitOrder::instance();
+    std::lock_guard<std::mutex> lk(order.m);
+    const auto it = order.own.find(mediaPathKey(path));
+    return it != order.own.end() && now.sameTimeAndSize(it->second);
+}
+
 /// For a file POM2 CREATED (a diverted hard disk's copy): whether it is still
 /// exactly what a commit of this process last wrote there. There is no
 /// mount-time stamp to fall back on — `mediaFileIsOurs` with an unknown

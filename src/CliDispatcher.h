@@ -146,6 +146,7 @@ struct CliPlan {
     CliPreset                       preset = CliPreset::Default;
     std::string                     configProfile;
     bool                            cpuMax = false;
+    bool                            watchDisks = false;   ///< `--watch-disks`: RebuiltDiskWatch.h
     /// `--ii-plus`: ignore `roms/apple2e.rom` even when present and force
     /// II+ mode. Useful for software that boots cleanly under the legacy
     /// 12 KB ROM but trips a still-unresolved IIe-paging bug under the

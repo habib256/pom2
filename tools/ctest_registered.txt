@@ -675,3 +675,4 @@ imagewriter_soak
 imagewriter_ui
 disk_archive
 commander_media_guard
+rebuilt_disk_watch
