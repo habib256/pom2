@@ -13595,6 +13595,31 @@ One thing the setter does beyond the flags: it parks `vblNextEventCycle_` at
 the end of time, so a card's Memory never runs the Apple II's beam-race
 bookkeeping on every instruction of a machine that has no beam.
 
+### SCSI targets of the Apple II SCSI Card (`src/scsi/`)
+
+`ScsiBus` runs the phases and the messages, `AppleScsiCard::DiskTarget` the
+commands. [B] X3.131-1986 (SCSI-1) and X3.131-1994 (SCSI-2); pages in the code.
+
+* **Messages.** ATN is answered with MESSAGE OUT after the selection and after
+  any byte of a later phase, which then goes on where it was. IDENTIFY, ABORT,
+  BUS DEVICE RESET, NO OPERATION and MESSAGE REJECT are taken; the rest, extended
+  messages included, gets MESSAGE REJECT. ABORT and BUS DEVICE RESET free the
+  bus with no status. A WRITE reaches the image only once its last byte is in,
+  so an aborted one changes nothing. Apple's ROM never raises ATN.
+* **Units.** One disk per target, unit 0. The unit is IDENTIFY's, else the
+  CDB's. Another unit answers INQUIRY with `$7F`, REQUEST SENSE with key 5, ASC
+  `$25`, and refuses the rest. An empty bay stays off the bus.
+* **FORMAT UNIT** (`$04`) keeps the blocks: the standard does not say whether
+  they change. Nothing is written, so the rewind epoch does not move. A list of
+  defects is refused. [C] A ProDOS FORMAT call to 341-0437-A sends it, then
+  writes a partition map in blocks 0-2 and starts the volume at block `$40`: a
+  flat `.hdv` becomes a partitioned disk. **MODE SELECT** (`$15`) accepts what is already in force.
+  **VERIFY** (`$2F`) reads, or compares with BytChk; it writes nothing.
+* **Record.** Version 1, plus 1 with the pending UNIT ATTENTIONs, plus 2 with
+  the state of the messages (unit, phase to go back to, partial message).
+
+Pinned by `apple_scsi_firmware` (`messagesAndUnits` needs no ROM).
+
 ### Zilog Z8530 SCC (`Scc8530Device`)
 
 Port of MAME `src/devices/machine/z80scc.{h,cpp}`. **Upstream state, as of
@@ -13620,7 +13645,12 @@ Tx Enable or the length; the character was lost, and after a WR4 change a
 byte waiting behind it hung the transmitter. A new length acts on the next
 character (`loadShifter`), Tx Enable stops the next load, and Send Break hides
 the character while the shifter runs on. In SDLC, Tx Enable falling ends the
-frame undelivered. *RR0 D6* (p. 5-21): only its 0-to-1 edge interrupts, from
+frame undelivered. *All Sent* (2026-12-24): RR1 D0 always reads 1 in
+synchronous and SDLC modes (p. 5-24, page image; `rr1View`), and /RTS follows
+WR5 at once there, Auto Enables or not (pp. 4-11, 4-22). *Auto Echo*: the
+transmitter runs but reaches neither the host nor the receiver (p. 2-39, page
+image). Not modelled: TxD tied to RxD, so the received bytes are not sent back
+out. *RR0 D6* (p. 5-21): only its 0-to-1 edge interrupts, from
 an underrun, Send Abort or a disabled transmitter (`raiseTxUnderrun`). *The
 acknowledge's vector* is the acknowledged source's (pp. 2-21, 5-14), and a
 source in service hides those below it (`intAck`; no POM2 machine calls it

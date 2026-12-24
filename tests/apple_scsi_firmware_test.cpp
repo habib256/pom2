@@ -327,9 +327,209 @@ static bool busAndRecords()
     return true;
 }
 
+// Messages, logical units, FORMAT UNIT, MODE SELECT and VERIFY, through the
+// registers alone: Apple's ROM never raises ATN and speaks to LUN 0 only.
+// [B] X3.131-1986 (S1) and X3.131-1994 (S2); the pages are at each case.
+static bool messagesAndUnits()
+{
+    using pom2::scsi::AppleScsiCard;
+    using Bytes = std::vector<uint8_t>;
+    const auto path = pom2test::tempPath("pom2-scsi-messages.hdv");
+    { std::ofstream f(path, std::ios::binary); const std::string fill(64 * 512, '\x33'); f.write(fill.data(), std::streamsize(fill.size())); }
+    struct Remove { const std::string& p; ~Remove() { std::error_code e; std::filesystem::remove(p, e); } } remove{path};
+    const auto card = std::make_unique<AppleScsiCard>(std::array<uint8_t, 16384>{});
+    if (!card->disk(0).loadImage(path)) return false;
+    card->disk(0).setWriteBackEnabled(true);
+    auto write = [&](int reg, int value) { card->deviceSelectWrite(uint8_t(reg), uint8_t(value)); };
+    auto read = [&](int reg) { return int(card->deviceSelectRead(uint8_t(reg))); };
+
+    // REQ, MSG, C/D and I/O as register 4 shows them; 0 = the bus is free.
+    enum { kDataOut = 0x20, kDataIn = 0x24, kCommand = 0x28, kStatus = 0x2c, kMessageOut = 0x38, kMessageIn = 0x3c };
+    auto phase = [&] { return (read(4) & 0x40) ? read(4) & 0x3c : 0; };
+    auto put = [&](uint8_t byte, bool atn = false) {
+        const int icr = atn ? 3 : 1;
+        write(3, (read(4) >> 2) & 7); write(0, byte); write(1, icr); write(1, icr | 0x10); write(1, icr);
+    };
+    auto take = [&](bool atn = false) {
+        const int icr = atn ? 2 : 0;
+        const uint8_t byte = uint8_t(read(0));
+        write(1, icr | 0x10); write(1, icr);
+        return byte;
+    };
+    auto select = [&](bool atn) {
+        const int icr = atn ? 2 : 0;
+        write(1, 0); write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5 | icr); write(1, icr);
+        return phase() == (atn ? kMessageOut : kCommand);
+    };
+    // From the COMMAND phase to BUS FREE. Returns the status, -1 = no such end.
+    Bytes in;
+    auto finish = [&](const Bytes& cdb, const Bytes& out = {}) {
+        in.clear();
+        for (const uint8_t b : cdb) { if (phase() != kCommand) return -1; put(b); }
+        for (const uint8_t b : out) if (phase() == kDataOut) put(b);
+        write(1, 0);
+        while (phase() == kDataIn && in.size() < 1024) in.push_back(take());
+        if (phase() != kStatus) return -1;
+        const int status = take();
+        if (phase() != kMessageIn || take() != 0 || phase() != 0) return -1;
+        return status;
+    };
+    auto command = [&](const Bytes& cdb, const Bytes& out = {}) { return select(false) ? finish(cdb, out) : -1; };
+    auto identified = [&](uint8_t identify, const Bytes& cdb) {
+        if (!select(true)) return -1;
+        put(identify);
+        return finish(cdb);
+    };
+    const Bytes inquiry{0x12, 0, 0, 0, 36, 0}, test(6, 0), ask{3, 0, 0, 0, 18, 0};
+    auto senseIs = [&](uint8_t key, uint8_t code) {
+        return command(ask) == 0 && in.size() == 18 && in[2] == key && in[12] == code;
+    };
+    #define EXPECT(what, cond) do { if (!(cond)) { std::printf("%s (line %d)\n", what, __LINE__); return false; } } while (0)
+
+    // An absent unit, named by the CDB: byte 0 of INQUIRY is $7F (S1 p. 70),
+    // REQUEST SENSE is GOOD with key 5, ASC $25, the rest is refused (S2 p. 75).
+    // Unit 0 still owes its UNIT ATTENTION afterwards: nothing here is its own.
+    EXPECT("INQUIRY of LUN 1", command({0x12, 0x20, 0, 0, 36, 0}) == 0 && in.size() == 36 && in[0] == 0x7f);
+    EXPECT("TEST UNIT READY of LUN 1", command({0, 0x20, 0, 0, 0, 0}) == 2);
+    EXPECT("REQUEST SENSE of LUN 1", command({3, 0x20, 0, 0, 18, 0}) == 0 && in.size() == 18 && in[2] == 5 && in[12] == 0x25);
+    EXPECT("READ(10) of LUN 7", command({0x28, 0xe0, 0, 0, 0, 3, 0, 0, 1, 0}) == 2 && in.empty());
+    EXPECT("LUN 0 lost its UNIT ATTENTION", command(test) == 2 && senseIs(6, 0x29) && command(test) == 0);
+    // IDENTIFY names it instead, and the CDB's number is then ignored (S1 p. 56).
+    EXPECT("IDENTIFY of LUN 2", identified(0x82, inquiry) == 0 && in.size() == 36 && in[0] == 0x7f);
+    EXPECT("IDENTIFY of LUN 0 against the CDB", identified(0xc0, {0x12, 0x60, 0, 0, 36, 0}) == 0 && in.size() == 36 && in[0] == 0);
+    EXPECT("an IDENTIFY outlived its selection", command(inquiry) == 0 && in.size() == 36 && in[0] == 0);
+
+    // ABORT (S1 pp. 45-46): BUS FREE, no status. After IDENTIFY, then in the
+    // middle of a WRITE, whose block keeps what it held, then of a READ.
+    EXPECT("selection", select(true));
+    put(0x80, true);
+    EXPECT("a second message", phase() == kMessageOut);
+    put(0x06);
+    EXPECT("ABORT after IDENTIFY", phase() == 0);
+    const uint64_t epoch = pom2::mediaWriteEpoch().load();
+    uint8_t block[512];
+    EXPECT("selection", select(false));
+    for (const uint8_t b : {0x0a, 0, 0, 3, 1, 0}) put(b);
+    for (int i = 0; i < 100; ++i) { EXPECT("DATA OUT", phase() == kDataOut); put(0x77, i == 99); }
+    EXPECT("ATN in DATA OUT was not answered", phase() == kMessageOut);
+    put(0x06);
+    EXPECT("ABORT in DATA OUT", phase() == 0 && card->disk(0).readBlock(3, block) &&
+           block[0] == 0x33 && block[511] == 0x33 && pom2::mediaWriteEpoch().load() == epoch);
+    EXPECT("the command after an ABORT", command(test) == 0 && senseIs(0, 0));
+    EXPECT("selection", select(false));
+    for (const uint8_t b : {8, 0, 0, 3, 1, 0}) put(b);
+    write(1, 0);
+    (void)take(true);
+    EXPECT("ATN in DATA IN was not answered", phase() == kMessageOut);
+    put(0x06);
+    EXPECT("ABORT in DATA IN", phase() == 0);
+    // ABORT ends the sense data of an earlier refusal too (S2 § 7.6, p. 78).
+    EXPECT("illegal opcode", command({2, 0, 0, 0, 0, 0}) == 2 && select(true));
+    put(0x80, true); put(0x06);
+    EXPECT("sense data outlived an ABORT", senseIs(0, 0));
+    // BUS DEVICE RESET (S1 p. 46): BUS FREE, then a UNIT ATTENTION (S1 p. 52).
+    EXPECT("selection", select(true));
+    put(0x0c);
+    EXPECT("BUS DEVICE RESET", phase() == 0 && command(test) == 2 && senseIs(6, 0x29) && command(test) == 0);
+
+    // MESSAGE REJECT (S1 p. 46). A whole extended message, then the command;
+    // a reserved code with ATN held, then another message (S2 p. 59).
+    EXPECT("selection", select(true));
+    for (const uint8_t b : {0x80, 1, 3, 1, 50}) { put(b, true); EXPECT("MESSAGE OUT cut short", phase() == kMessageOut); }
+    put(0);
+    write(1, 0);
+    EXPECT("an extended message was not rejected", phase() == kMessageIn && take() == 7 && phase() == kCommand && finish(test) == 0);
+    EXPECT("selection", select(true));
+    put(0x20, true);
+    write(1, 2);
+    EXPECT("a reserved message was not rejected", phase() == kMessageIn && take(true) == 7 && phase() == kMessageOut);
+    put(0x81);
+    EXPECT("IDENTIFY after a MESSAGE REJECT", finish(inquiry) == 0 && in[0] == 0x7f);
+    // A second IDENTIFY for another unit frees the bus (S2 p. 57).
+    EXPECT("selection", select(true));
+    put(0x80, true); put(0x81);
+    EXPECT("two units in one selection", phase() == 0);
+
+    // A NO OPERATION in the middle of DATA IN: the transfer goes on where it
+    // was, through a record taken inside the message too.
+    EXPECT("whole INQUIRY", command(inquiry) == 0 && in.size() == 36);
+    const Bytes whole = in;
+    EXPECT("selection", select(true));
+    put(0x80);
+    for (const uint8_t b : inquiry) put(b);
+    write(1, 0);
+    Bytes parts;
+    for (int i = 0; i < 10; ++i) parts.push_back(take(i == 9));
+    EXPECT("ATN in DATA IN", phase() == kMessageOut);
+    put(1, true); put(2, true);                       // an extended message, half sent
+    Bytes record, again;
+    card->appendSnapshotState(record);
+    auto accepts = [&](const Bytes& r) {
+        AppleScsiCard other(std::array<uint8_t, 16384>{});
+        return other.restoreRuntime(r.data(), r.size());
+    };
+    card->onPowerCycle();
+    EXPECT("the record of a message", card->restoreRuntime(record.data(), record.size()));
+    card->appendSnapshotState(again);
+    EXPECT("the record of a message does not round-trip", record == again);
+    // Its tail: the unit, the phase to go back to, the message's length and
+    // bytes, then the two UNIT ATTENTIONs (ID 5 still owes its own).
+    const size_t tail = record.size() - 2 - (1 + 1 + 4 + 2);
+    EXPECT("the record's version", record[0] == 4 && record[tail] == 0x80);
+    for (const auto& [at, value] : {std::pair<size_t, uint8_t>{0, 5}, {tail, 0x08}, {tail + 1, uint8_t(pom2::scsi::ScsiPhase::BusFree)},
+                                    {tail + 1, uint8_t(pom2::scsi::ScsiPhase::Command)}, {tail + 2, 3}}) {
+        auto forged = record;
+        forged[at] = value;
+        EXPECT("a forged message record was accepted", !accepts(forged));
+    }
+    put(3, true); put(0, true);                       // its two bytes
+    write(1, 2);
+    EXPECT("MESSAGE REJECT in DATA IN", phase() == kMessageIn && take(true) == 7 && phase() == kMessageOut);
+    put(8);
+    write(1, 0);
+    while (phase() == kDataIn) parts.push_back(take());
+    EXPECT("DATA IN did not go on where it was", parts == whole && phase() == kStatus && take() == 0 && take() == 0 && phase() == 0);
+
+    // VERIFY(10) (S1 p. 121): a medium check, then a comparison; key $E, ASC
+    // $1D on a difference (S2 p. 122). No write: a protected disk allows it.
+    Bytes same(1024, 0x33), other = same;
+    other[700] ^= 1;
+    card->disk(0).setHostWriteProtected(true);
+    EXPECT("VERIFY", command({0x2f, 0, 0, 0, 0, 0, 0, 0, 64, 0}) == 0);
+    EXPECT("VERIFY of no block", command({0x2f, 0, 0, 0, 0, 3, 0, 0, 0, 0}) == 0);
+    EXPECT("VERIFY past the end", command({0x2f, 0, 0, 0, 0, 63, 0, 0, 2, 0}) == 2 && senseIs(5, 0x21));
+    EXPECT("VERIFY, equal bytes", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, same) == 0);
+    EXPECT("VERIFY, another byte", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, other) == 2 && senseIs(0x0e, 0x1d));
+
+    // MODE SELECT(6) (S1 pp. 98-101, S2 p. 105): what MODE SENSE says is
+    // accepted, another value is refused.
+    EXPECT("MODE SELECT, no list", command({0x15, 0, 0, 0, 0, 0}) == 0);
+    EXPECT("MODE SELECT, header", command({0x15, 0, 0, 0, 4, 0}, {0, 0, 0x80, 0}) == 0);
+    EXPECT("MODE SELECT, 512-byte blocks", command({0x15, 0, 0, 0, 12, 0}, {0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 2, 0}) == 0);
+    EXPECT("MODE SELECT, 1024-byte blocks", command({0x15, 0, 0, 0, 12, 0}, {0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 4, 0}) == 2 && senseIs(5, 0x26));
+    EXPECT("MODE SELECT, a page", command({0x15, 0x10, 0, 0, 6, 0}, {0, 0, 0, 0, 3, 0}) == 2 && senseIs(5, 0x26));
+    EXPECT("MODE SELECT, cut list", command({0x15, 0, 0, 0, 8, 0}, {0, 0, 0, 8, 0, 0, 0, 0}) == 2 && senseIs(5, 0x1a));
+    EXPECT("MODE SELECT, saved pages", command({0x15, 1, 0, 0, 0, 0}) == 2 && senseIs(5, 0x24));
+
+    // FORMAT UNIT (S1 p. 88, S2 pp. 158-161): refused on a protected disk;
+    // elsewhere GOOD, and the blocks and the rewind epoch stay as they were.
+    EXPECT("FORMAT UNIT of a protected disk", command({4, 0, 0, 0, 0, 0}) == 2 && senseIs(7, 0x27));
+    card->disk(0).setHostWriteProtected(false);
+    EXPECT("FORMAT UNIT", command({4, 0, 0, 0, 1, 0}) == 0);
+    EXPECT("FORMAT UNIT, empty defect list", command({4, 0x18, 0, 0, 0, 0}, {0, 0, 0, 0}) == 0);
+    EXPECT("FORMAT UNIT, a defect", command({4, 0x10, 0, 0, 0, 0}, {0, 0, 0, 4}) == 2 && senseIs(5, 0x26));
+    for (unsigned i = 0; i < 64; ++i)
+        EXPECT("FORMAT UNIT changed a block", card->disk(0).readBlock(i, block) &&
+               std::all_of(block, block + 512, [](uint8_t b) { return b == 0x33; }));
+    EXPECT("a command that writes nothing moved the epoch", pom2::mediaWriteEpoch().load() == epoch);
+    #undef EXPECT
+    return true;
+}
+
 int main()
 {
     if (!busAndRecords()) return 1;
+    if (!messagesAndUnits()) return 1;
     // The production EPROM duplicates the slot page. Distinct test banks reveal A13.
     std::array<uint8_t, 16384> marked{};
     for (unsigned bank = 0; bank < 16; ++bank)
@@ -568,6 +768,29 @@ int main()
     scsi->disk(0).setHostWriteProtected(true);
     for (unsigned i = 0; i < 512; ++i) mem.memWrite(0x2000+i, 0xea);
     const int protectedWrite = invoke(2, 0, 42);
+    // A ProDOS FORMAT call. [C] 341-0437-A sends FORMAT UNIT, READ CAPACITY,
+    // then writes a partition map: "ER" in block 0, "PM" in 1 and 2, and a
+    // volume that starts at block $40. FORMAT UNIT itself keeps every other
+    // block. Before 2026-12-24 the target refused it and the call gave $27.
+    if (invoke(3, 0, 0) != 0x27) { std::fprintf(stderr, "FORMAT of a protected disk\n"); return 1; }
+    {
+        auto contents = [&] {
+            std::vector<uint8_t> all(scsi->disk(1).blockCount() * 512);
+            for (unsigned i = 0; i < all.size() / 512; ++i) (void)scsi->disk(1).readBlock(i, all.data() + i * 512);
+            return all;
+        };
+        const auto before = contents();
+        const int formatted = invoke(3, 1, 0);
+        const auto now = contents();
+        if (formatted != 0 || now[0] != 'E' || now[1] != 'R' || now[512] != 'P' || now[1024] != 'P' ||
+            !std::equal(now.begin() + 3 * 512, now.end(), before.begin() + 3 * 512)) {
+            std::fprintf(stderr, "FORMAT call: $%02x, block 0 $%02X $%02X\n", unsigned(formatted), now[0], now[1]);
+            return 1;
+        }
+        // The flat disk back, and a new scan of the chain.
+        for (unsigned i = 0; i < 3; ++i) if (!scsi->disk(1).writeBlock(i, before.data() + i * 512)) return 1;
+        scsi->onPowerCycle();
+    }
     // Leave the notch set through removal. Earlier accepted writes are owed.
     const int pastEnd = invoke(1, 1, 10240);
     std::printf("Guest error codes: protected write=$%02x past end=$%02x\n",

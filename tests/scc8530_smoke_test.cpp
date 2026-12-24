@@ -1506,6 +1506,99 @@ void testSdlcTxDisableAndUnderrunInterrupt()
     std::printf("  ok: SDLC transmitter disable, RR0 D6 edges, /DCD and frames\n");
 }
 
+/// [B] Zilog SCC User's Manual 1992 p. 5-24 (page image), RR1 D0: "This bit is
+/// always set in synchronous and SDLC modes" — with a character in the shifter
+/// too. Back in asynchronous mode it follows the transmitter again. /RTS is
+/// then a simple output, Auto Enables or not (pp. 4-11 and 4-22, OCR); only
+/// asynchronous mode holds it until the transmitter is empty (p. 4-5).
+void testAllSentIsAlwaysSetInSyncModes()
+{
+    const uint64_t byteCycles = (8ull * Scc8530Device::kDefaultPclk) / 230400ull;
+    auto start = [&](DrivenScc& scc, uint8_t wr4) {
+        scc.setPclk(Scc8530Device::kDefaultPclk);
+        writeReg(scc, A, 4, wr4);
+        writeReg(scc, A, 11, 0x52);
+        writeReg(scc, A, 12, 0x06);
+        writeReg(scc, A, 13, 0x00);
+        writeReg(scc, A, 14, 0x03);
+        writeReg(scc, A, 3, 0x20);              // Auto Enables
+        scc.ctsW(A, false);                     // /CTS low: the transmitter may run
+        writeReg(scc, A, 5, 0x6A);              // Tx enable, 8 bits, RTS
+    };
+    for (const uint8_t wr4 : {0x00, 0x10, 0x20}) {     // monosync, bisync, SDLC
+        DrivenScc scc;
+        start(scc, wr4);
+        bool rtsPin = false;
+        scc.setRtsCallback([&](int, bool level) { rtsPin = level; });
+        scc.dataWrite(A, 0x01);
+        assert(scc.txBusy(A) && (scc.peekRr(A, 1) & 1));
+        scc.controlWrite(A, 0xC0);              // Reset Tx Underrun/EOM
+        assert(scc.peekRr(A, 1) & 1);
+        scc.controlWrite(A, 0x01);
+        assert((scc.controlRead(A) & 1) && "All Sent on the bus");
+        writeReg(scc, A, 5, 0x68);              // RTS off in mid-character
+        assert(rtsPin && "/RTS follows WR5 at once");
+        writeReg(scc, A, 4, 0x04);              // asynchronous, x1 clock
+        assert(scc.txBusy(A) && !(scc.peekRr(A, 1) & 1));
+        scc.tick(4 * byteCycles);
+        assert(scc.peekRr(A, 1) & 1);
+    }
+    {   // An idle channel leaves SDLC with nothing to send.
+        DrivenScc scc;
+        start(scc, 0x20);
+        scc.controlWrite(A, 0xC0);
+        writeReg(scc, A, 4, 0x04);
+        assert((scc.peekRr(A, 1) & 1) && "All Sent lost by a command");
+    }
+    {   // Asynchronous: the bit and /RTS wait for the character's end.
+        DrivenScc scc;
+        start(scc, 0x04);
+        bool rtsPin = false;
+        scc.setRtsCallback([&](int, bool level) { rtsPin = level; });
+        scc.dataWrite(A, 0x01);
+        assert(!(scc.peekRr(A, 1) & 1));
+        writeReg(scc, A, 5, 0x68);
+        assert(!rtsPin);
+        scc.tick(4 * byteCycles);
+        assert(rtsPin && (scc.peekRr(A, 1) & 1));
+    }
+    std::printf("  ok: All Sent is always 1 in the synchronous modes\n");
+}
+
+/// [B] Zilog 1992 p. 2-39 (page image, Fig. 2-33): in Auto Echo "the output of
+/// the transmitter does not connect to anything". The transmitter still runs:
+/// buffer, All Sent and RR0 D6 move as usual, with no byte and no frame out.
+void testAutoEchoDisconnectsTheTransmitter()
+{
+    const uint64_t byteCycles = (10ull * Scc8530Device::kDefaultPclk) / 230400ull;
+    for (const bool sdlc : {false, true}) {
+        DrivenScc scc;
+        scc.setPclk(Scc8530Device::kDefaultPclk);
+        std::vector<uint8_t> sent;
+        scc.setTxCallback([&](int, uint8_t d) { sent.push_back(d); });
+        scc.setFrameCallback([&](int, const std::vector<uint8_t>& f) { sent.insert(sent.end(), f.begin(), f.end()); });
+        writeReg(scc, A, 4, sdlc ? 0x20 : 0x04);
+        writeReg(scc, A, 11, 0x52);
+        writeReg(scc, A, 12, 0x06);
+        writeReg(scc, A, 13, 0x00);
+        writeReg(scc, A, 5, 0x68);
+        auto send = [&](uint8_t wr14, uint8_t byte) {
+            writeReg(scc, A, 14, wr14);
+            scc.dataWrite(A, byte);
+            scc.controlWrite(A, 0xC0);
+            scc.tick(4 * byteCycles);
+            assert(!scc.txBusy(A) && (scc.peekRr(A, 0) & 0x04) && (scc.peekRr(A, 1) & 1));
+            assert(!sdlc || (scc.peekRr(A, 0) & 0x40));
+        };
+        send(0x0B, 0x5A);                       // Auto Echo
+        send(0x1B, 0x5B);                       // with Local Loopback
+        assert(sent.empty() && scc.rxFifoCount(A) == 0 && "Auto Echo let the transmitter out");
+        send(0x03, 0x5C);
+        assert(sent == std::vector<uint8_t>{0x5C});
+    }
+    std::printf("  ok: Auto Echo disconnects the transmitter\n");
+}
+
 /// The acknowledge returns the vector of the source it puts in service, not
 /// of the last one to arrive. [B] Zilog 1992 p. 5-14 (WR9 D0) and p. 2-21.
 void testIntAckVectorIsTheHighestSources()
@@ -1736,6 +1829,8 @@ int main()
     testWr5PinOnlyChangeKeepsTransmitting();
     testCharacterInFlightCompletes();
     testSdlcTxDisableAndUnderrunInterrupt();
+    testAllSentIsAlwaysSetInSyncModes();
+    testAutoEchoDisconnectsTheTransmitter();
     testIntAckVectorIsTheHighestSources();
     testWr1FirstCharModeArmsItself();
     testTransmitUsesWr5WordLength();

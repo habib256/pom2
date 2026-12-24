@@ -89,9 +89,13 @@ private:
         int GetScsiId() const override { return id; }
         bool IsSelectable() const override { return disk.isLoaded(); }
         void ResetTarget() override;
-        void BeginCommand(const std::vector<uint8_t>& cdb, uint64_t,
+        void AbortCommand(int lun) override;
+        void BeginCommand(const std::vector<uint8_t>& cdb, int lun, uint64_t,
                           ScsiCommandResult& result) override;
-        ScsiStatus FinishDataOut(const std::vector<uint8_t>& bytes, uint64_t, uint64_t&) override;
+        ScsiStatus FinishDataOut(const std::vector<uint8_t>& cdb, const std::vector<uint8_t>& bytes,
+                                 uint64_t, uint64_t&) override;
+        /// The additional sense code that refuses a parameter list, 0 = accepted.
+        uint8_t checkModeList(const std::vector<uint8_t>& list) const;
     };
     std::array<uint8_t, 16384> rom_;
     std::array<uint8_t, 8192> ram_{};

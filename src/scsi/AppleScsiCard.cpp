@@ -110,9 +110,59 @@ void AppleScsiCard::DiskTarget::ResetTarget()
     attention = kPowerOnReset;
 }
 
-void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, uint64_t,
+void AppleScsiCard::DiskTarget::AbortCommand(int lun)
+{
+    if (lun != 0) return;
+    // [B] X3.131-1986 pp. 45-46: the unit's pending data and status are
+    // cleared. X3.131-1994 § 7.6, p. 78: so is its sense data, and (p. 55)
+    // nothing else: a pending UNIT ATTENTION stays. (Text layer of the scans.)
+    writeMedia = 0;
+    writeCount = 0;
+    sense = asc = 0;
+}
+
+namespace {
+
+std::vector<uint8_t> senseData(uint8_t key, uint8_t additional, uint8_t allocation)
+{
+    std::vector<uint8_t> data(18);
+    data[0] = 0x70;
+    data[2] = key;
+    data[7] = 10;
+    data[12] = additional;
+    data.resize(allocation ? std::min<int>(18, allocation) : 4);
+    return data;
+}
+
+std::vector<uint8_t> inquiryData(uint8_t deviceType, uint8_t allocation)
+{
+    std::vector<uint8_t> data(36);
+    data[0] = deviceType;
+    data[2] = 1;
+    data[4] = 31;
+    std::memcpy(data.data() + 8, "POM2    SCSI DISK       0001", 28);
+    data.resize(std::min<int>(36, allocation));
+    return data;
+}
+
+} // namespace
+
+void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, int lun, uint64_t,
                                              ScsiCommandResult& result)
 {
+    // One disk per target, unit 0. [B] X3.131-1994 § 7.5.3, p. 75 (page image),
+    // for a unit the target does not have: INQUIRY answers with byte 0 = $7F
+    // (X3.131-1986 Table 7-9, p. 70, "Logical unit not present"), REQUEST SENSE
+    // with key 5 and ASC $25, anything else is CHECK CONDITION. Unit 0's own
+    // sense data and UNIT ATTENTION are not concerned.
+    // [F] Whether an Apple II utility scans the units: before 2026-12-24 every
+    // number answered as the same disk. Settled by: such a utility's bus scan.
+    if (lun != 0) {
+        if (cdb[0] == 0x12) result.dataIn = inquiryData(0x7f, cdb[4]);
+        else if (cdb[0] == 0x03) result.dataIn = senseData(5, 0x25, cdb[4]);
+        else result.status = ScsiStatus::CheckCondition;
+        return;
+    }
     writeCount = 0;
     attention = pendingAttention();
     seenMedia = disk.mountId();
@@ -148,20 +198,29 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, ui
     case 0x00: case 0x01: case 0x1b: case 0x1e: return;
     case 0x03:
         if (attention && !sense) { sense = 6; asc = attention; attention = 0; }
-        result.dataIn.resize(18);
-        result.dataIn[0] = 0x70;
-        result.dataIn[2] = sense;
-        result.dataIn[7] = 10;
-        result.dataIn[12] = asc;
-        result.dataIn.resize(cdb[4] ? std::min<int>(18, cdb[4]) : 4);
+        result.dataIn = senseData(sense, asc, cdb[4]);
         sense = asc = 0;
         return;
     case 0x12:
-        result.dataIn.resize(36);
-        result.dataIn[2] = 1;
-        result.dataIn[4] = 31;
-        std::memcpy(result.dataIn.data() + 8, "POM2    SCSI DISK       0001", 28);
-        result.dataIn.resize(std::min<int>(36, cdb[4]));
+        result.dataIn = inquiryData(0, cdb[4]);
+        return;
+    // FORMAT UNIT. [B] X3.131-1986 p. 88 (page image), X3.131-1994 p. 158:
+    // "There is no guarantee that the medium has or has not been altered". So
+    // the blocks are KEPT: an image has no surface to format, and nothing is
+    // written, so the rewind epoch does not move either. A protected disk
+    // refuses it (key 7, S1 p. 67). FmtData = 0 has no DATA OUT; with it, the
+    // four-byte header of an empty block-format list is the other mandatory
+    // form (S2 Table 112, p. 160), the rest optional and refused.
+    case 0x04:
+        if (disk.isWriteProtected() || !disk.isWriteBackEnabled()) { fail(7, 0x27); return; }
+        if ((cdb[1] & 0x10) && (cdb[1] & 7)) { fail(5, 0x24); return; }
+        result.dataOutLength = (cdb[1] & 0x10) ? 4 : 0;
+        return;
+    // MODE SELECT(6). [B] X3.131-1986 p. 98: byte 4 is the list's length, 0
+    // is no error. X3.131-1994 p. 105: SP is refused, no page being saved.
+    case 0x15:
+        if (cdb[1] & 1) { fail(5, 0x24); return; }
+        result.dataOutLength = cdb[4];
         return;
     case 0x1a:
         result.dataIn = {3, 0, uint8_t((disk.isWriteProtected() || !disk.isWriteBackEnabled()) ? 128 : 0), 0};
@@ -175,15 +234,24 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, ui
     }
     default: break;
     }
-    const bool ten = cmd == 0x28 || cmd == 0x2a;
+    // VERIFY(10): the same address and length as READ(10); no block is no
+    // error. [B] X3.131-1986 p. 121, X3.131-1994 p. 187 (text layer).
+    const bool ten = cmd == 0x28 || cmd == 0x2a || cmd == 0x2f;
     if (!ten && cmd != 8 && cmd != 10) { fail(5, 0x20); return; }
     const uint32_t block = ten ? (uint32_t(cdb[2]) << 24 | uint32_t(cdb[3]) << 16 |
                                   uint32_t(cdb[4]) << 8 | cdb[5])
                                : ((cdb[1] & 31u) << 16 | unsigned(cdb[2]) << 8 | cdb[3]);
     const unsigned count = ten ? (unsigned(cdb[7]) << 8 | cdb[8]) : cdb[4] ? cdb[4] : 256u;
     if (block > blocks || count > blocks - block) { fail(5, 0x21); return; }
-    if (cmd == 10 || cmd == 0x2a) {
-        if (disk.isWriteProtected() || !disk.isWriteBackEnabled()) { fail(7, 0x27); return; }
+    const bool compare = cmd == 0x2f && (cdb[1] & 2);   // BytChk
+    if (cmd == 0x2f && !compare) {
+        uint8_t scratch[512];
+        for (unsigned i = 0; i < count; ++i)
+            if (!disk.readBlock(block + i, scratch)) { fail(3, 0x11); return; }
+        return;
+    }
+    if (cmd == 10 || cmd == 0x2a || compare) {
+        if (!compare && (disk.isWriteProtected() || !disk.isWriteBackEnabled())) { fail(7, 0x27); return; }
         writeBlock = block;
         writeCount = count;
         writeMedia = disk.mountId();
@@ -198,14 +266,44 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, ui
         }
 }
 
-ScsiStatus AppleScsiCard::DiskTarget::FinishDataOut(const std::vector<uint8_t>& bytes,
+// The list may only repeat what MODE SENSE and READ CAPACITY say, as nothing
+// here can change. [B] X3.131-1986 pp. 98-101: a four-byte header, block
+// descriptors of eight, then vendor unique bytes. X3.131-1994 p. 105: a cut
+// list is ASC $1A, an unsupported value ASC $26 (text layer of the scans). The
+// header's byte 2 is not looked at: it is the WP of a MODE SENSE sent back.
+uint8_t AppleScsiCard::DiskTarget::checkModeList(const std::vector<uint8_t>& list) const
+{
+    if (list.size() < 4 || list[3] % 8 || size_t(list[3]) + 4 > list.size()) return 0x1a;
+    if (list[1] || list.size() > size_t(list[3]) + 4) return 0x26;   // medium type, page
+    for (size_t at = 4; at < list.size(); at += 8) {
+        const uint32_t blocks = uint32_t(list[at + 1]) << 16 | uint32_t(list[at + 2]) << 8 | list[at + 3];
+        const uint32_t length = uint32_t(list[at + 5]) << 16 | uint32_t(list[at + 6]) << 8 | list[at + 7];
+        // 0 blocks = all that remain (S1 p. 101).
+        if (list[at] || (blocks && blocks != disk.blockCount()) || length != 512) return 0x26;
+    }
+    return 0;
+}
+
+ScsiStatus AppleScsiCard::DiskTarget::FinishDataOut(const std::vector<uint8_t>& cdb,
+                                                    const std::vector<uint8_t>& bytes,
                                                     uint64_t, uint64_t&)
 {
+    const uint8_t cmd = cdb.empty() ? 0 : cdb[0];
+    const bool list = cmd == 0x04 || cmd == 0x15;       // parameters, not blocks
     const unsigned count = writeCount;
     writeCount = 0;
-    if (disk.mountId() != writeMedia || !disk.isLoaded()) {
+    if (!disk.isLoaded() || (!list && disk.mountId() != writeMedia)) {
         sense = 6; asc = kMediumChanged;
         seenMedia = disk.mountId();     // said here: not a second time
+        return ScsiStatus::CheckCondition;
+    }
+    if (list) {
+        // FORMAT UNIT's header (X3.131-1994 pp. 159-162): the options but
+        // Immed, and a list of defects, are not implemented: ASC $26.
+        const uint8_t refused = cmd == 0x15 ? checkModeList(bytes)
+            : bytes.size() != 4 || (bytes[1] & 0xfd) || bytes[2] || bytes[3] ? 0x26 : 0;
+        if (!refused) return ScsiStatus::Good;
+        sense = 5; asc = refused;
         return ScsiStatus::CheckCondition;
     }
     if (bytes.size() != size_t(count) * 512) {
@@ -213,6 +311,16 @@ ScsiStatus AppleScsiCard::DiskTarget::FinishDataOut(const std::vector<uint8_t>& 
         return ScsiStatus::CheckCondition;
     }
     for (unsigned i = 0; i < count; ++i) {
+        if (cmd == 0x2f) {
+            // [B] X3.131-1986 p. 121: a difference is key $E, MISCOMPARE; ASC
+            // $1D, X3.131-1994 p. 122 (text layer).
+            uint8_t block[512];
+            const bool readable = disk.readBlock(writeBlock + i, block);
+            if (readable && !std::memcmp(block, bytes.data() + i * 512, 512)) continue;
+            sense = readable ? 0x0e : 3;
+            asc = readable ? 0x1d : 0x11;
+            return ScsiStatus::CheckCondition;
+        }
         if (!disk.writeBlock(writeBlock + i, bytes.data() + i * 512)) {
             sense = disk.isWriteProtected() ? 7 : 3;
             asc = disk.isWriteProtected() ? 0x27 : 0x0c;
@@ -229,10 +337,12 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
     const auto& c = controller_;
     const auto& b = bus_;
     const auto& l = b.m_initiator;
-    // Version 2 = version 1 + the two pending UNIT ATTENTIONs, written only
-    // while there is one: any other record stays readable by an older POM2.
+    // The version is 1, plus 1 when the two pending UNIT ATTENTIONs follow,
+    // plus 2 when the messages' state does. Each is written only while there
+    // is one: any other record stays readable by an older POM2.
     const bool attention = targets_[0].pendingAttention() || targets_[1].pendingAttention();
-    out.insert(out.end(), {uint8_t(attention ? 2 : 1), bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
+    const bool message = b.m_identified || !b.m_message.empty() || b.m_resume != ScsiPhase::Command;
+    out.insert(out.end(), {uint8_t(1 + attention + 2 * message), bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
                            c.m_arbitrating, c.m_irq, c.m_busyError, uint8_t(c.m_dma),
                            l.data, l.driveData, l.bsy, l.sel, l.atn, l.ack, l.rst,
                            uint8_t(b.m_selected ? b.m_selected->GetScsiId() : 0),
@@ -249,12 +359,17 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
         byteio::putU32(out, t.writeCount);
     }
     out.insert(out.end(), ram_.begin(), ram_.end());
+    if (message) {
+        out.push_back(b.m_identified ? uint8_t(0x80 | b.m_lun) : 0);
+        out.push_back(uint8_t(b.m_resume));
+        sessionio::blob(out, b.m_message);
+    }
     if (attention) for (const auto& t : targets_) out.push_back(t.pendingAttention());
 }
 
 bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
 {
-    if (!p || length < 44 || (p[0] != 1 && p[0] != 2) || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
+    if (!p || length < 44 || p[0] < 1 || p[0] > 4 || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
         return false;
     const auto selected = p[19];
     const auto phase = ScsiPhase(p[20]);
@@ -268,10 +383,9 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     constexpr unsigned maxTransfer = 65535u * 512u;
     std::vector<uint8_t> buffer, last;
     sessionio::Reader r(p+44, length-44);
-    const size_t attentionBytes = p[0] == 2 ? targets_.size() : 0;
+    const size_t attentionBytes = p[0] % 2 == 0 ? targets_.size() : 0;
     if (!r.blob(buffer, maxTransfer) || !r.blob(last, 12) || expected > maxTransfer ||
-        index > buffer.size() || !r.need(22 + ram_.size() + attentionBytes) ||
-        r.size - r.pos != 22 + ram_.size() + attentionBytes) return false;
+        index > buffer.size() || !r.need(22 + ram_.size())) return false;
     for (size_t i = 0; i < attentionBytes; ++i) {
         const uint8_t a = p[length - attentionBytes + i];
         if (a && a != DiskTarget::kPowerOnReset && a != DiskTarget::kMediumChanged) return false;
@@ -291,6 +405,33 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         if (w.same > 1 || w.count > 65535 || (w.same && !w.count)) return false;
     }
 
+    const size_t ramAt = r.pos;
+    r.pos += ram_.size();
+    uint8_t identify = 0;
+    auto resume = ScsiPhase::Command;
+    std::vector<uint8_t> message;
+    if (p[0] >= 3) {
+        identify = r.u8();
+        resume = ScsiPhase(r.u8());
+        if (!r.blob(message, 258)) return false;            // the longest one: OnMessageByte
+    }
+    if (!r.ok || r.size - r.pos != attentionBytes) return false;
+    // Where the messages lead back to must be a place a phase can go on from.
+    const bool inMessages = phase == ScsiPhase::MessageOut ||
+                            (phase == ScsiPhase::MessageIn && p[26] != 0);
+    if ((identify && (identify & 0xf8) != 0x80) || (!message.empty() && phase != ScsiPhase::MessageOut) ||
+        (!inMessages && resume != ScsiPhase::Command)) return false;
+    if (inMessages) switch (resume) {
+    case ScsiPhase::Command:
+        if (buffer.empty() ? expected != 0
+                           : expected != ScsiBus::GetCommandLength(buffer[0]) || buffer.size() >= expected) return false;
+        break;
+    case ScsiPhase::DataIn: if (index >= buffer.size()) return false; break;
+    case ScsiPhase::DataOut: if (buffer.size() >= expected) return false; break;
+    case ScsiPhase::MessageIn: break;
+    default: return false;
+    }
+
     auto& c = controller_;
     bank_ = p[1];
     c.m_odr = p[2]; c.m_icr = p[3]; c.m_mode = p[4]; c.m_tcr = p[5];
@@ -303,6 +444,8 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     b.m_cd = p[24]; b.m_io = p[25]; b.m_targetData = p[26]; b.m_status = p[27];
     b.m_reqAtCycle = ready; b.m_index = index; b.m_expected = expected;
     b.m_buffer = std::move(buffer); b.m_lastCommand = std::move(last);
+    b.m_message = std::move(message); b.m_resume = resume;
+    b.m_identified = identify != 0; b.m_lun = identify & 7;
     for (size_t i = 0; i < targets_.size(); ++i) {
         auto& t = targets_[i];
         const auto& w = writes[i];
@@ -311,7 +454,7 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         t.attention = attentionBytes ? p[length - attentionBytes + i] : 0;
         t.seenMedia = t.disk.mountId();    // the session's own disk: no change to report
     }
-    std::copy_n(r.data + r.pos, ram_.size(), ram_.begin());
+    std::copy_n(r.data + ramAt, ram_.size(), ram_.begin());
     return true;
 }
 
