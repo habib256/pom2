@@ -195,6 +195,7 @@ public:
         /// the runtime and media above; empty when the state had none.
         std::vector<uint8_t> preWrite;
         int preWriteVersion = 2;   ///< of the section it came from (1: no write ends)
+        std::vector<uint8_t> headStep;   ///< appendStepPacing, checked; empty: none
     };
     bool sessionReplacementReady() const override {
         for (int d = 0; d < kDriveCount; ++d)
@@ -223,11 +224,13 @@ public:
     bool loadSdkTiming(const uint8_t* data, size_t size, bool apply);
     /// `preWrite`: this card's entry of the state's PREWRITE section, when it
     /// has one — checked against the restored drive and carried in `out`.
+    /// `headStep`: its entry of the D2STEP section, likewise.
     bool prepareSessionState(const uint8_t* data, size_t len,
                              SessionRestore& out, std::string& error, bool allowWoz = false,
                              bool allowWritable = false,
                              const std::vector<uint8_t>* preWrite = nullptr,
-                             int preWriteVersion = 2) const;
+                             int preWriteVersion = 2,
+                             const std::vector<uint8_t>* headStep = nullptr) const;
     void applySessionState(SessionRestore&& prepared);
     /// `live`: the drive that holds the same copy now (DiskImage.h).
     static bool bindSdkBacking(SessionRestore& prepared, const std::string& backing, int drive = 0,
@@ -685,14 +688,17 @@ public:
     /// step, still cancellable for kStepperResponseCycles, and the phase
     /// lines each drive last received, where the latch alone does not give
     /// them back. Without them a replay kept a step the run had cancelled,
-    /// the head a half track off (bug hunt 2026-12-23).
+    /// the head a half track off (bug hunt 2026-12-23). A session carries
+    /// this part alone (appendStepPacing) in its D2STEP section.
+    /// Then, only while a sector image is being written, the copy its
+    /// unfinished sector would be restored from (appendPreWriteRecord): a few
+    /// hundred bytes for a sector.
+    void appendStepPacing(std::vector<uint8_t>& out) const;
     void appendReplayPacing(std::vector<uint8_t>& out) const override;
     void loadReplayPacing(const uint8_t* data, std::size_t len) override;
     /// A replay's check, with the pacing above: where the two heads stand.
     /// Not the whole blob, which a card with a pacing and no witness is
-    /// compared by (witnessProcessors): it carries the nibble tracks, and
-    /// the copy a write in progress is saved from (`preWrite_`) is in no
-    /// frame.
+    /// compared by (witnessProcessors): it carries the nibble tracks.
     void appendReplayWitness(std::vector<uint8_t>& out) const override
     {
         for (const int head : headQuarterTrack) out.push_back(static_cast<uint8_t>(head));
@@ -1037,9 +1043,12 @@ private:
     /// A rewind restore just landed (loadSnapshotState): keep `preWrite_`
     /// only for a state inside the same write, back on this timeline.
     void keepPreWriteAcrossRestore(uint64_t cardTimeBefore);
-    /// A session or SDK state's PREWRITE entry (appendPreWriteRecord), onto
-    /// the drives and runtime already restored. False, `error` set and no
-    /// record kept, on anything this build would not have written.
+    /// After any restore: an open write on a sector image records on.
+    void resumePreWriteRecording();
+    /// A session's or SDK state's PREWRITE entry, or a rewind frame's
+    /// (appendPreWriteRecord), onto the drives and runtime already restored,
+    /// replacing that drive's record. False, `error` set and no record kept
+    /// for it, on anything this build would not have written.
     bool loadPreWriteRecord(const uint8_t* data, std::size_t len, int version, std::string& error);
     void forgetPreWrite(int drive) {
         preWrite_[std::size_t(drive)].clear();
@@ -1051,8 +1060,9 @@ private:
     /// each as it was when the head first wrote over it in that write. Kept
     /// after the write ends (Q7 falls, the other drive is selected) until the
     /// next write starts on that drive or its medium changes: a Step Back may
-    /// land inside that write. Not in the rewind snapshot; a session or SDK
-    /// state carries the open write's record in its PREWRITE section.
+    /// land inside that write. A rewind frame carries the open write's
+    /// record beside the blob (appendReplayPacing), a session or SDK state
+    /// in its PREWRITE section.
     struct PreWriteTrack {
         int track = -1;
         uint64_t since = 0;       ///< card time (`cpuCycleTotal`) of the copy
@@ -1070,6 +1080,9 @@ private:
     /// a step with Q7 high adds the track it reaches. Tracks the image does
     /// not have (35 and on: a 40-track DOS, a copier) are never recorded.
     std::array<bool, kDriveCount> preWriteOpen_{};
+    /// Did the last restored blob's tracks go onto each drive? No when it
+    /// holds another disk, whose tracks the frame's record is not about.
+    std::array<bool, kDriveCount> frameTracksApplied_{};
     /// The last slot the write laid on `kept`'s track: the legacy gate's
     /// own count (`end`), the LSS burst's framing otherwise; -1 unknown.
     int writeEndOn(int drive, const PreWriteTrack& kept) const;

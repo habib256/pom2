@@ -12,6 +12,22 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Sessions and rewind: three moments that were lost
+
+- **A rewind into a sector write could cost that sector.** When the resumed
+  write was then cut (the other drive selected, the motor stopping), the
+  sector stayed half written and its track was refused at the save: the copy
+  it is put back from was in no rewind frame. A frame taken during a write now
+  carries it, a few hundred bytes (`rewind_disk_write`, cases 6 and 7).
+- **A session saved within 256 cycles of a Disk II head step** forgot that the
+  step could still be cancelled, and came back with the head half a track off.
+  It is in the new optional `D2STEP` section, which an older POM2 skips
+  (`session_writable_media`).
+- **//c, SmartPort stub:** a rewind or a session landing inside an interrupt
+  taken in the stub's `$C800` code returned into the internal ROM. The machine
+  snapshot now holds which interrupts owe the window back
+  (`iic_onboard_smartport`).
+
 ## 2026-12-24 — ADTPro Server: a lost ACK, and one unsavable volume
 
 - **Nibble copy: the last packet of a track sent again is answered.** When its

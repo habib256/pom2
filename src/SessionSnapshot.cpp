@@ -486,6 +486,56 @@ bool readCardPollSection(const Blob& core, Memory& memory, std::array<uint8_t, 8
 }
 }
 
+// ── D2STEP: a Disk II head step still cancellable (docs/session-format.md) ──
+// u8 version (1), u8 entry count (1-7), then per entry u8 slot (ascending) and
+// the card's 20 bytes (DiskIICard::appendStepPacing). Written only for a card
+// that has some.
+namespace {
+constexpr char kHeadStepSection[] = "D2STEP";
+constexpr std::size_t kHeadStepEntry = 1 + 20;
+
+void appendHeadStepSection(Memory& memory, Blob& core)
+{
+    Blob payload{1, 0};
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto* disk = dynamic_cast<const DiskIICard*>(memory.slotBus().peripheral(slot));
+        Blob entry;
+        if (disk) disk->appendStepPacing(entry);
+        if (entry.empty()) continue;
+        payload.push_back(uint8_t(slot));
+        payload.insert(payload.end(), entry.begin(), entry.end());
+        ++payload[1];
+    }
+    if (payload[1]) appendSessionCoreSection(core, kHeadStepSection, payload);
+}
+
+// Each slot's entry, empty for none; prepareSessionState checks the contents.
+// A later version is not guessed: read as not recorded.
+bool readHeadStepSection(const Blob& core, Memory& memory, std::array<Blob, 8>& perSlot, std::string& error)
+{
+    for (auto& entry : perSlot) entry.clear();
+    Blob payload;
+    bool found = false;
+    const auto refuse = [&] { error = "invalid session D2STEP section"; return false; };
+    if (!findSessionCoreSection(core, kHeadStepSection, 4096, payload, found, error)) return refuse();
+    if (!found) return true;
+    if (payload.empty()) return refuse();
+    if (payload[0] != 1) return true;
+    if (payload.size() < 2 || payload[1] < 1 || payload[1] > 7 ||
+        payload.size() != 2 + kHeadStepEntry * std::size_t(payload[1])) return refuse();
+    int previous = 0;
+    for (std::size_t at = 2; at < payload.size(); at += kHeadStepEntry) {
+        const int slot = payload[at];
+        if (slot <= previous || slot > 7 ||
+            !dynamic_cast<DiskIICard*>(memory.slotBus().peripheral(slot))) return refuse();
+        const auto first = payload.begin() + std::ptrdiff_t(at);
+        perSlot[std::size_t(slot)].assign(first + 1, first + std::ptrdiff_t(kHeadStepEntry));
+        previous = slot;
+    }
+    return true;
+}
+}
+
 bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
                     uint32_t machineId, std::string& error)
 {
@@ -526,6 +576,7 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     appendDiskIIPreWriteSection(memory, staged.core);
     appendSpeechPacingSection(memory, staged.core);
     appendCardPollSection(memory, staged.core);
+    appendHeadStepSection(memory, staged.core);
     if (memory.isIIcClass()) appendSessionSonyFormats(memory, staged.core);
     out = std::move(staged);
     return true;
@@ -580,6 +631,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         if (!preWrite[std::size_t(slot)].empty() && session.slots[slot].kind != Card::DiskII) {
             error = "invalid session PREWRITE section"; return false;
         }
+    std::array<Blob, 8> headStep;
+    if (!readHeadStepSection(session.core, memory, headStep, error)) return false;
     for (int slot = 1; slot <= 7; ++slot) {
         auto* card = memory.slotBus().peripheral(slot);
         SessionArchive::Slot live;
@@ -609,7 +662,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             disks[slot] = std::make_unique<DiskIICard::SessionRestore>();
             if (!disk->prepareSessionState(record.state.data(), record.state.size(), *disks[slot], error,
                                           session.version >= 2, session.version >= 5,
-                                          &preWrite[std::size_t(slot)], preWriteVersion))
+                                          &preWrite[std::size_t(slot)], preWriteVersion,
+                                          &headStep[std::size_t(slot)]))
                 return false;
             for (const auto& media : disks[slot]->media) mediaBytes += media->sessionStorageBytes();
             if (mediaBytes > 128u * 1024u * 1024u) {

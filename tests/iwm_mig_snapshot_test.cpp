@@ -155,13 +155,14 @@ void testMemoryTrailerCarriesIwm()
     // //c Mockingboard 4c wake latch. 43 since 2026-10-28: the four 558
     // paddle timers (latches 1-3, then each axis's armed count). 83 since
     // 2026-12-12: the beam's clock at each trigger and its anchor's fraction.
+    // 85 since 2026-12-24: the interrupts a //c is inside.
     //
     // A fixed "-8" bit-rotted the moment a third section was added: it
     // only removed the newest section and the "old blob" kept restoring
     // the IWM. Keep this sum in step with Memory::appendSnapshotState.
     std::vector<uint8_t> iwmBlob;
     iwm.appendSnapshotState(iwmBlob);
-    const size_t trailerLen = (4 + iwmBlob.size()) + (4 + 0) + (4 + 83)
+    const size_t trailerLen = (4 + iwmBlob.size()) + (4 + 0) + (4 + 85)
                             + (4 + 0) + (4 + 0) + (4 + 0) + (4 + 0) + (4 + 0)
                             + (4 + 0)    // the Zip Chip section (2026-10-16)
                             + (4 + 0)    // the beam clock (2026-10-27), empty at 1x

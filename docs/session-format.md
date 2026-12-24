@@ -578,7 +578,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL`, `D35FMT`, `HOSTPATH`, `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE`,
+identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL`, `D2STEP`, `D35FMT`, `HOSTPATH`, `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -869,6 +869,26 @@ another version, a slot out of order or holding no such card, a value the chip
 cannot produce, chips that are all uniform, or a byte after the last entry.
 Pinned by `ssi263_smoke` and `session_catalog`.
 
+The `D2STEP` section (2026-12-24) follows `WSKPOLL` and is written only while
+a Disk II has a head step that a magnet pattern may still cancel (within 256
+cycles: `DiskIICard::seekPhaseW`), or whose click has not sounded yet, or
+while a drive's phase lines are not what the controller's latch gives back.
+Without it a session saved between the two magnets of the //c firmware's
+addressing pattern came back with the head half a track off. The SDK state
+holds the same in its Disk II timing record. Payload, little-endian: version
+u8 (1), entry count u8 (1-7), then per entry slot u8 (1-7, ascending, each
+once) and the 20 bytes a rewind frame carries: the tag `D2P` and a NUL, the
+card time of the step u64, and a u64 holding, a byte each from the lowest,
+the drive (1-2, 0 none), the quarter-tracks it left and reached, whether its
+click is due, and the phase lines of drives 1 and 2. **Compatibility:** an
+older POM2 skips it and restores as before, without the cancellation; a file
+without it loads the same way; a version other than 1 is read as "not
+recorded". A reader that knows it refuses the whole session ("invalid session
+D2STEP section", "invalid session Disk II head step"), the machine untouched,
+for a slot out of order or holding no Disk II, a length that does not match
+the count, a value the card cannot hold, or a step later than the card's own
+time. Pinned by `session_writable_media`.
+
 **A recorded path on another machine is never followed** *(2026-12-01)*: a
 path in `HOSTPATH`, or a symbol / source-map path in `DEBUGGER`, that is
 network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…` (on
@@ -916,7 +936,7 @@ the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL` and `D35FMT` (only `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL`, `D2STEP` and `D35FMT` (only `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**

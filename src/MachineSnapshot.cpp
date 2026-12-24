@@ -334,8 +334,10 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
         } else if (const int paced = parsePaceSection(name); paced >= 0) {
             if (!allowSlots)
                 return { false, "snapshot PACE sections are rewind-only" };
-            // A few words; anything larger is not one this build wrote.
-            if (len < 8 || len > 256) { r.skipCurrentSection(); continue; }
+            // A few words, or a Disk II's copies of the tracks a write in
+            // progress reached (35 of 6.5 KB at the most, in practice one
+            // sector). Anything larger is not one this build wrote.
+            if (len < 8 || len > 256 * 1024) { r.skipCurrentSection(); continue; }
             pace[std::size_t(paced)].resize(len);
             r.readBytes(pace[std::size_t(paced)].data(), len);
         } else {

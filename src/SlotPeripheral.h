@@ -320,7 +320,7 @@ public:
     /// when its blob leaves it out and a session format must not change:
     /// an SSI263's rate anchors (MockingboardCard, PhasorCard, EchoPlusCard),
     /// a mouse card's next interrupt edge (MouseCardAppleWin), a head step
-    /// still cancellable (DiskIICard).
+    /// still cancellable and the copy of a sector being written (DiskIICard).
     /// Such a card also gives appendReplayWitness, and is then witnessed by
     /// its pacing and that witness, not its whole blob (witnessProcessors).
     /// Default: no processor, nothing carried.
@@ -658,7 +658,8 @@ namespace pom2 {
 /// The shape of a replay pacing blob (SlotPeripheral::appendReplayPacing):
 /// the card's 4-byte tag, then 8-byte little-endian words. It lives in this
 /// process's rewind ring; a speech card's also reaches a file, in a
-/// session's SSIPACE section (SessionSnapshot.h).
+/// session's SSIPACE section (SessionSnapshot.h), and a Disk II's head step
+/// in its D2STEP section.
 inline void putReplayPacing(std::vector<uint8_t>& out, const char (&tag)[4],
                             std::initializer_list<uint64_t> words)
 {

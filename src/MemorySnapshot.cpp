@@ -202,6 +202,13 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
             else std::memcpy(&v, &vAnchorFrac_, sizeof v);
             for (int b = 0; b < 8; ++b) sect.push_back(static_cast<uint8_t>(v >> (8 * b)));
         }
+        // 2026-12-24: the interrupts a //c is inside, and which of the first
+        // four owe the armed stub's $C800 window back (noteInterruptEntry).
+        uint8_t owed = 0;
+        for (size_t i = 0; i < irqWindowStack_.size() && i < irqWindowDepth_; ++i)
+            if (irqWindowStack_[i]) owed |= static_cast<uint8_t>(1u << i);
+        sect.push_back(irqWindowDepth_);
+        sect.push_back(owed);
         putU32(static_cast<uint32_t>(sect.size()));
         putBytes(sect.data(), sect.size());
     }
@@ -500,6 +507,12 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                     vAnchorFrac_ = frac >= 0.0 && frac < 1.0 ? frac : 0.0;   // a NaN too
                 }
             }
+            // The //c's open interrupts. An older blob does not say: none,
+            // rather than those of the machine being left.
+            const bool haveIrqWindows = iicProfile_ && k >= 85;
+            irqWindowDepth_ = haveIrqWindows ? p[83] : uint8_t{0};
+            for (size_t i = 0; i < irqWindowStack_.size(); ++i)
+                irqWindowStack_[i] = haveIrqWindows && ((p[84] >> i) & 1) != 0;
             return true;
         })) return false;
     // No-Slot Clock (see appendSnapshotState). A blob written by a build
