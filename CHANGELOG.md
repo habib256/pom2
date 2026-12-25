@@ -10,7 +10,7 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
-**Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
+**v1.3.4 marker** — 2026-12-25. Release notes: [v1.3.4](docs/releases/v1.3.4.md). Libretro core released with it: [libretro-v1.3.4](docs/releases/libretro-v1.3.4.md).
 
 ## 2026-12-25 — A sixth round: primary sources from the net
 

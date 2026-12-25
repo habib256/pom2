@@ -67,7 +67,7 @@ and microM8 each serve their users well.
 |---|---|---|
 | Release page and repository description | **Write them for a stranger**: first line, one picture | News sites copy them |
 | [Emulation General Wiki, Apple II](https://emulation.gametechwiki.com/index.php/Apple_II) | **Add POM2** to the PC table (II to //c Plus: yes; IIGS: no) | Not listed; read by people choosing |
-| RetroArch ([PR #2223](https://github.com/libretro/libretro-super/pull/2223)) | Core info merged 2026-12-13; wait for libretro's build, then the docs page ([RELEASE-016](backlog/release.md)) | Until then, send users to the [libretro release](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.3); do not claim Batocera, Recalbox, RetroPie or EmuDeck |
+| RetroArch ([PR #2223](https://github.com/libretro/libretro-super/pull/2223)) | Core info merged 2026-12-13; wait for libretro's build, then the docs page ([RELEASE-016](backlog/release.md)) | Until then, send users to the [libretro release](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.4); do not claim Batocera, Recalbox, RetroPie or EmuDeck |
 | emu-france, EmuCR | Nothing to send | They post releases by themselves |
 | French Touch's [DIX page](http://fr3nch.t0uch.free.fr/DIX/DIX.html) | Nothing to do: it links POM2 | Keep DIX running well |
 | [system-cfg](https://forum.system-cfg.com/), *Émulateurs et utilitaires* | **Recommended next post, if the owner chooses**: one thread in French, AI and the human part stated first, the PAL machines, Le Chat Mauve and DIX in the browser, every reply in his own words. **Not the calibration disk**: no public post offers it until the owner says so | AI-assisted emulators checked on real machines got 13-46 replies there; friction only over pasted generated text and floods of AI ports |
@@ -138,7 +138,7 @@ Adapt the first line to the place. Replace the version before posting.
 
 **Developers** (comp.sys.apple2, GitHub)
 
-> **POM2 1.3.3, an Apple II emulator with a debugger for 6502 work**
+> **POM2 1.3.4, an Apple II emulator with a debugger for 6502 work**
 >
 > I am the author. POM2 emulates the Apple ][ to the //c Plus, NTSC and PAL.
 > For development it has:

@@ -19,7 +19,7 @@ cmake --build build --parallel 3 # → build/POM2
 
 ## Version string locations
 
-Current release: **v1.3.4** (in development). Latest published version: **v1.3.3**. **Single source of truth = `CMakeLists.txt`
+Current release: **v1.3.4**. **Single source of truth = `CMakeLists.txt`
 `project(pom2_imgui VERSION x.y.z ...)`.** A `configure_file` expands it into
 `build/generated/Version.h` (from `src/Version.h.in`); all C++ pulls the
 version from there (`POM2_VERSION` / `POM2_VERSION_STRING` macros + `pom2::

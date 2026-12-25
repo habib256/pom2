@@ -2,7 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-POM2 ships: v1.3.3 is the current release. The gates below are the bar
+POM2 ships: v1.3.4 is the current release. The gates below are the bar
 **every** release candidate meets, and the checklist at the end is rerun for
 each tag — a box ticked for an earlier release is not sign-off for the next.
 Past gate completions remain in the
