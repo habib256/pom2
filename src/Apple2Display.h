@@ -1365,10 +1365,8 @@ private:
     /// Set by render(): the machine is a PAL //e, whose colour is encoded by
     /// the circuit of PalColourEncoder.h, not demodulated from the dots.
     bool palEncoder_ = false;
-    // The RVB Graph's own: its resistor DAC, not the Féline's capture.
-    static const uint32_t kRvbGraphPalette[16];
-    /// The Chat Mauve palette of the card plugged: the RVB Graph's DAC, or
-    /// the Féline capture for the others (Eve, Video-7, //c adapter).
+    /// The palette of the RGB card plugged: the resistor DAC of the Féline and
+    /// the RVB Graph, or the capture for the others (ChatMauvePalette.h).
     const uint32_t* chatMauvePalette() const;
 };
 

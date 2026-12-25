@@ -23,6 +23,7 @@ fails on the old code. The full references are at the code.
 | Votrax SC-01 | [B] data sheet p. 4 | I1/I2 are not latched: the pitch moves without a strobe |
 | Passport MIDI card | [A] photos of Yamaha's version: no crystal | The 6850 is clocked from phase 0. [F] Divided by two, and the same on Passport's own board |
 | RVB Graph | [B] patent FR 2 509 560, Fig. 2 | Where bit 7 changes between two bytes, a run keeps its first dot's bank |
+| Féline colours | [A] board photos, colour bands and joins; [B] patent FR 2 509 560, Fig. 5 | The sixteen colours come from its seven resistors, as on the RVB Graph, not from a borrowed capture. The Eve, the //c adapter and the Video-7 keep the capture: no proof for them |
 | DAN ][ | [B] 82C55A data sheet | The control word reads back; INTRA |
 | UltraTerm | [B] schematic, § Y.2; [C] two fuse dumps | The window is released by `$CFE0-$CFFF`. [F] A0 and A1: the drawing is incomplete and § Y.1 names `$CFFF` alone |
 | Epson FX-80, MX-80, RX-80 | [B] their manuals | `ESC A` starts again at 128; `ESC K` modulo 8 on the MX and RX; scripts of the MX Graftrax+, printed in double strike |
@@ -56,7 +57,6 @@ of the cursor away, because the boot no longer ends at the same instant as on
 | Point | Why |
 |---|---|
 | Video-7, plain hi-res | A film of a real card shows POM2's rule is wrong: lone dots touch. MAME's table fits better, but the film cannot prove it dot by dot. [F] A sharp photo of bytes 00-FF |
-| Féline palette | Its board photos and the patent give the resistors, so the borrowed capture is wrong. It changes visible colours: owner's decision. No proof for the Eve or the Video-7 |
 | Slinky, carry on an address write | Documented for a clone, inferred for Apple's card. [F] |
 | AY-3-8910 after RESET | The netlist differs from POM2; no real chip was recorded, and the cards carry 8913s |
 | Eve, a read loading CPREG | Inferred from photos, two joints hidden |

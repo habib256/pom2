@@ -312,7 +312,7 @@ struct OutputPalette {
     {
         for (int i = 0; i < 16; ++i) {
             composite[i] = sampleColour(avgRgba(kPalette[i], kPalette[i]));
-            rgb[i] = sampleColour(pom2::video::kChatMauveLoResPalette[i]);
+            rgb[i] = sampleColour(pom2::video::kChatMauveDacPalette[i]);
             diffusion[i] = output == ImportOutput::Composite ? composite[i].linear :
                            output == ImportOutput::ChatMauve ? rgb[i].linear :
                            scale(composite[i].linear + rgb[i].linear, .5f);

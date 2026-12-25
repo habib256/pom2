@@ -118,7 +118,7 @@ bool movieMaker(const Bytes& b, DiskFilePreview& out)
         ++bit;
         p |= ((row[bit / 7] >> (bit % 7)) & 1) << 1;
         unsigned c = p == 0 ? 0 : p == 3 ? 15 : first & 128 ? (p == 2 ? 9 : 6) : (p == 2 ? 12 : 3);
-        return video::kChatMauveLoResPalette[c];
+        return video::kChatMauveDacPalette[c];
     };
     struct Sprite {
         unsigned sx, sy, w, h;

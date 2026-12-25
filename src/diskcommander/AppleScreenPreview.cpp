@@ -126,7 +126,7 @@ void rgbScreen(const Bytes& page, RgbScreen mode, DiskFilePreview& out)
                     c = dot[k] | (dot[k + 1] << 1) | (dot[k + 2] << 2) | (dot[k + 3] << 3);
                     c = ((c << 1) | (c >> 3)) & 15;
                 }
-                out.rgba[y * 560 + x] = video::kChatMauveLoResPalette[c];
+                out.rgba[y * 560 + x] = video::kChatMauveDacPalette[c];
             }
             lastColor = color;
         }
@@ -233,7 +233,7 @@ bool lowScreen(const Bytes& b, bool header, DiskFilePreview& out)
                 unsigned c = (cells[y / 2 * width + x] >> (4 * (y % 2))) & 15;
                 if (wide && !(x % 2))
                     c = ((c << 1) | (c >> 3)) & 15;
-                out.rgba.push_back(video::kChatMauveLoResPalette[c]);
+                out.rgba.push_back(video::kChatMauveDacPalette[c]);
             }
     }
     return true;

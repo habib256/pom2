@@ -59,19 +59,26 @@ using Variant = LeChatMauveCard::Variant;
 constexpr uint32_t kWhite = 0xFFFFFFFFu;
 constexpr uint32_t kBlack = 0xFF000000u;
 
-// Mirrors Apple2Display.cpp::kChatMauveLoResPalette (AppleWin PaletteRGB_Feline,
-// entries 12..27) — lo-res order.
-const uint32_t kFeline[16] = {
+// The two palettes, in lo-res order. The Féline's (and the RVB Graph's) is its
+// seven resistors, computed again below; the Eve, the //c adapter and the
+// Video-7 keep [D] AppleWin's capture (PaletteRGB_Feline, entries 12..27).
+const uint32_t kDac[16] = {
+    0xFF000000u, 0xFF4E0091u, 0xFF7D0000u, 0xFFCB0091u,
+    0xFF349800u, 0xFF829891u, 0xFFB19800u, 0xFFFF9891u,
+    0xFF00676Eu, 0xFF4E67FFu, 0xFF7D676Eu, 0xFFCB67FFu,
+    0xFF34FF6Eu, 0xFF82FFFFu, 0xFFB1FF6Eu, 0xFFFFFFFFu,
+};
+const uint32_t kCapture[16] = {
     0xFF000000u, 0xFF4C12ACu, 0xFF830700u, 0xFFD11AAAu,
     0xFF2F8300u, 0xFF7E979Fu, 0xFFB58A00u, 0xFFFF9E9Fu,
     0xFF005F7Au, 0xFF4772FFu, 0xFF7F6878u, 0xFFCF7AFFu,
     0xFF2CE66Fu, 0xFF7BF6FFu, 0xFFB2EE6Cu, 0xFFFFFFFFu,
 };
-// AppleWin g_pPaletteRGB[0..5] for the Feline: BLACK, WHITE, BLUE, ORANGE,
-// GREEN, MAGENTA (RGBMonitor.cpp PaletteRGB_Feline[]).
-const uint32_t kAwHgr[6] = {
-    kBlack, kWhite, 0xFFB58A00u, 0xFF4772FFu, 0xFF2CE66Fu, 0xFFD11AAAu,
-};
+// The palette of the card under test: set by Rig.
+const uint32_t* g_pal = kDac;
+// AppleWin's g_pPaletteRGB[0..5] order (RGBMonitor.cpp): BLACK, WHITE, BLUE,
+// ORANGE, GREEN, MAGENTA — with the card's colours.
+constexpr int kAwHgr[6] = { 0, 15, 6, 9, 12, 3 };
 
 uint32_t lcg(uint32_t& s) { s = s * 1664525u + 1013904223u; return s; }
 
@@ -111,7 +118,7 @@ void awHiResRGBCell(int x, const uint8_t main[40], uint32_t out[14])
         // defined value instead of a read off the end.
         const int idx = offset ? 1 + color : 6 - color;
         colors[i] = (idx < static_cast<int>(std::size(kAwHgr)))
-                        ? kAwHgr[idx] : kBlack;
+                        ? g_pal[kAwHgr[idx]] : kBlack;
         if (i % 2) dwordval_tmp >>= 2;
     }
     const uint32_t mask = 0x01C0, chck1 = 0x0140, chck2 = 0x0080;
@@ -147,10 +154,10 @@ void awDHiResCellRGB(int x, const uint8_t aux[40], const uint8_t main[40],
     for (int i = 0; i < 7; i++) {
         const int bits = dwordval_tmp & 0xF;
         const int color = ((bits & 7) << 1) | ((bits & 8) >> 3);
-        colors[i] = kFeline[color];
+        colors[i] = g_pal[color];
         dwordval_tmp >>= 4;
     }
-    const uint32_t bw[2] = { kFeline[0], kFeline[15] };
+    const uint32_t bw[2] = { g_pal[0], g_pal[15] };
     if (isBit7Inversed) {
         byteval1 = static_cast<uint8_t>(~byteval1); byteval2 = static_cast<uint8_t>(~byteval2);
         byteval3 = static_cast<uint8_t>(~byteval3); byteval4 = static_cast<uint8_t>(~byteval4);
@@ -203,7 +210,7 @@ void mameCol140Row(const uint8_t aux[40], const uint8_t main[40], uint32_t out[5
                          | ((aux[c + 1] & 0x7Fu) << 14) | ((main[c + 1] & 0x7Fu) << 21);
         for (int b = 0; b < 28; ++b) {
             const unsigned nib = (w >> (b & ~3u)) & 0x0Fu;
-            out[c * 14 + b] = kFeline[((nib << 1) | (nib >> 3)) & 0x0Fu];
+            out[c * 14 + b] = g_pal[((nib << 1) | (nib >> 3)) & 0x0Fu];
         }
     }
 }
@@ -213,6 +220,7 @@ struct Rig {
     Apple2Display disp;
     LeChatMauveCard card;
     explicit Rig(Variant v) : card(7, v) {
+        g_pal = v == Variant::Feline || v == Variant::RvbGraph ? kDac : kCapture;
         mem.setIIEMode(true);
         disp.setAuxMemory(mem.auxData());
         disp.setChatMauveCard(&card);
@@ -351,8 +359,8 @@ void testMixedBoundaries()
 
     rig.disp.render(rig.mem);
 
-    const uint32_t grey1 = kFeline[5], white = kFeline[15], black = kFeline[0];
-    const uint32_t mblue = kFeline[6], aqua = kFeline[14];
+    const uint32_t grey1 = g_pal[5], white = g_pal[15], black = g_pal[0];
+    const uint32_t mblue = g_pal[6], aqua = g_pal[14];
 
     { const uint32_t* r = rig.row(0);
       for (int d = 0; d < 4; ++d)   assert(r[d] == grey1);
@@ -552,7 +560,7 @@ void plaHgrRow(const uint8_t main[40], int hr, uint32_t out[560])
             | (unsigned{b[2]} << 2) | (unsigned{b[-4]} << 10) | (unsigned{b[4]} << 11);
         const unsigned f = plaOutputs(in);
         const unsigned code = ((f & 1u) && !b[0]) ? 0u : plaColour(f);
-        out[2 * i] = out[2 * i + 1] = kFeline[code];
+        out[2 * i] = out[2 * i + 1] = g_pal[code];
     }
 }
 
@@ -622,15 +630,51 @@ void testEveSwitchesAgainstPla()
     rig.putRow(0, nullptr, line);
     rig.disp.render(rig.mem);
     for (int i = 0; i < 280; ++i)
-        assert(rig.row(0)[2 * i] == ((i & 1) ? kBlack : kFeline[3]));
+        assert(rig.row(0)[2 * i] == ((i & 1) ? kBlack : g_pal[3]));
     std::printf("  Eve HR1/HR2/HR3: eight values == the PLA's terms, HGR and DHGR\n");
 }
 
 } // namespace
 
+// [A] The Féline's board photos, [B] FR 2 509 560 Fig. 5: seven resistors from
+// the four colour-number lines to the three guns (ohms). Lo-res blocks of the
+// sixteen codes, on each card.
+void testPalettes()
+{
+    const double ohms[3][4] = {   // [gun][code bit], 0 = no resistor
+        { 470, 0, 0, 620 },       // R
+        { 0, 0, 560, 820 },       // G
+        { 1000, 620, 1500, 0 },   // B
+    };
+    for (int code = 0; code < 16; ++code) {
+        uint32_t want = 0xFF000000u;
+        for (int gun = 0; gun < 3; ++gun) {
+            double on = 0, all = 0;
+            for (int bit = 0; bit < 4; ++bit) {
+                if (ohms[gun][bit] == 0) continue;
+                all += 1 / ohms[gun][bit];
+                if (code >> bit & 1) on += 1 / ohms[gun][bit];
+            }
+            want |= static_cast<uint32_t>(255 * on / all + 0.5) << (8 * gun);
+        }
+        assert(kDac[code] == want);
+    }
+    for (int v = 0; v < LeChatMauveCard::kVariantCount; ++v) {
+        Rig rig(static_cast<Variant>(v));
+        rig.mem.memRead(0xC056);   // lo-res
+        for (int c = 0; c < 16; ++c) rig.mem.memWrite(static_cast<uint16_t>(0x400 + c), static_cast<uint8_t>(c * 0x11));
+        rig.disp.render(rig.mem);
+        const bool wide = rig.disp.width() == 560;
+        for (int c = 0; c < 16; ++c)
+            assert(rig.disp.pixels()[c * (wide ? 14 : 7) + 3] == g_pal[c]);
+    }
+    std::printf("  palettes: the Féline and the RVB Graph from their resistors, the capture elsewhere\n");
+}
+
 int main()
 {
     std::printf("Le Chat Mauve dot rules:\n");
+    testPalettes();
     testHgrLcm();
     testMixedRandom(Variant::Feline, false);
     testMixedRandom(Variant::IIcAdapter, true);

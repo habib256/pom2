@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "ChatMauvePalette.h"
 #include "LeChatMauve_ImGui.h"
 
 #include "imgui.h"
@@ -73,16 +74,7 @@ const char* kEveSwitchNames[8] = {
     "ENHRCPREG", "HR1", "HR2", "HR3", "TXT16", "TXTGREEN", "LOCKCPREG", "LOCKRES",
 };
 
-// 6-colour HGR Chat Mauve palette duplicated locally so the panel can
-// draw swatches without pulling in Apple2Display.h. Keep these in sync
-// with hgrPaletteIndex + kChatMauveLoResPalette in ChatMauvePalette.h (Feline capture: magenta, green,
-// blue, orange).
-constexpr uint32_t kHGRBank0[4] = {
-    0xFF000000, 0xFFD11AAA, 0xFF2CE66F, 0xFFFFFFFF,
-};
-constexpr uint32_t kHGRBank1[4] = {
-    0xFF000000, 0xFFB58A00, 0xFF4772FF, 0xFFFFFFFF,
-};
+// Names of the six hi-res colours; the colours are the plugged card's own.
 const char* kHGRBank0Names[4] = { "blk", "vlt", "grn", "wht" };
 const char* kHGRBank1Names[4] = { "blk", "blu", "org", "wht" };
 
@@ -195,6 +187,9 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     // bank 1 (blue/orange).
     ImGui::TextDisabled("HGR palette (6 colors, MSB-banked):");
     {
+        using V = LeChatMauveCard::Variant;
+        const uint32_t* pal = snap.variant == V::Feline || snap.variant == V::RvbGraph
+            ? pom2::video::kChatMauveDacPalette : pom2::video::kChatMauveLoResPalette;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float swSize = 18.0f;
         const float swGap  = 2.0f;
@@ -207,7 +202,7 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
         for (int i = 0; i < 4; ++i) {
             const float x = origin.x + 70.0f + i * (swSize + swGap + 22.0f);
             const float y = origin.y - 1.0f;
-            drawSwatch(dl, ImVec2(x, y), swSize, kHGRBank0[i]);
+            drawSwatch(dl, ImVec2(x, y), swSize, pal[pom2::video::hgrPaletteIndex[0][i]]);
             dl->AddText(ImVec2(x + swSize + 2.0f, y + 1.0f),
                         IM_COL32(180, 180, 180, 255), kHGRBank0Names[i]);
         }
@@ -219,7 +214,7 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
         for (int i = 0; i < 4; ++i) {
             const float x = row1.x + 70.0f + i * (swSize + swGap + 22.0f);
             const float y = row1.y - 1.0f;
-            drawSwatch(dl, ImVec2(x, y), swSize, kHGRBank1[i]);
+            drawSwatch(dl, ImVec2(x, y), swSize, pal[pom2::video::hgrPaletteIndex[1][i]]);
             dl->AddText(ImVec2(x + swSize + 2.0f, y + 1.0f),
                         IM_COL32(180, 180, 180, 255), kHGRBank1Names[i]);
         }

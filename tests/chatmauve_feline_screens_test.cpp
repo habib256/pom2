@@ -179,12 +179,12 @@ const uint64_t kArlequin[] = {
     0x2cd432b05c7b199bULL,   // stable at 30.4 s — ARLEQUIN 1.1, INTERPRETEUR GRAPHIQUE
     0x329c153b66f7d383ULL,   // stable at 32.8 s
     0xb7074120c452a383ULL,   // stable at 36.2 s — blank
-    0x3d60f4fe56411913ULL,   // stable at 41.2 s — MIAOUU!!!
-    0x7c74026b8b358603ULL,   // stable at 62.6 s — MENU DE DEMO
+    0x4b8c92363cdb3babULL,   // stable at 41.2 s — MIAOUU!!!
+    0xb9896c90b8cf0c43ULL,   // stable at 62.6 s — MENU DE DEMO
 };
 // Extasie: the title page, mixed DHGR.
 const uint64_t kExtasie[] = {
-    0xb774819af186c7cbULL,   // stable at 17.4 s
+    0xda3c112f4719b933ULL,   // stable at 17.4 s
 };
 
 } // namespace

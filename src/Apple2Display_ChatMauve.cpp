@@ -66,7 +66,7 @@ using namespace pom2::a2disp;
 // French Touch trademark) ONLY applies in DHGR mode (4-bit windows over
 // the aux+main interleaved stream) — that path IS modelled, in renderDhgr()
 // (the rmode 0/1/2/3 Video-7 decode against the card's palette, chatMauvePalette():
-// pom2::video::kChatMauveLoResPalette, or kRvbGraphPalette on the RVB Graph); this
+// kChatMauveDacPalette or kChatMauveLoResPalette, ChatMauvePalette.h); this
 // HGR table is the standard-HGR (non-DHGR) 6-colour decode only.
 // On standard HGR the $5 / $A bit patterns that NTSC reads as "gray"
 // actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
@@ -166,7 +166,7 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
             if (colour) {
                 const int      pair = i & ~1;
                 const unsigned code = px[pair] | (px[pair + 1] << 1);
-                rgb = pom2::video::kChatMauveLoResPalette[
+                rgb = chatMauvePalette()[
                     pom2::video::hgrPaletteIndex[msbHigh[i / 7]][code]];
             } else {
                 rgb = ctr ? 0xFFFFFFFFu : 0xFF000000u;
@@ -203,47 +203,15 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 //
 // Colours index the lo-res table, which is the manual's own (chapter II).
 // No half-dot shift. Each HGR dot becomes 2 dots of `frame80`.
-// [B] FR 2 509 560 Fig. 5 — the RVB Graph's patent (two independent
-// readings, 2026-11-28): the 4-bit colour code M1-M4 through a 74LS244 into
-// a resistor network per channel — M1: R 470 Ω, B 1 kΩ; M2: B 620 Ω; M3:
-// G 560 Ω, B 1k5; M4: R 620 Ω, G 820 Ω — into the Péritel's 75 Ω. These are
-// the relative levels (white = 1 per channel), with [F] assumptions: TTL
-// high ≈ 3.4 V (the ratios do not depend on it) and the CRT's own gamma left
-// to the CRT stage. (The "620" is read 620, not 680: its middle glyph is the
-// "820"'s, and no 880 Ω part exists. [A] The colour bands on a real board's
-// photo give the same eight values: plan § 3.6.)
-// The drivers are a 74LS244's totem-pole outputs, so an OFF bit sinks to
-// ground and the level is proportional to the conductances switched on. The production board
-// adds three 1 kΩ trim pots (manual p. 7: "jusqu'à ce que le texte
-// apparaisse blanc") — the per-channel gain is the user's. Settled by: a
-// capture of a real card's output. ABGR, like kLoResPalette.
-// Each level is 255 x (the conductances switched on) / (all of the gun's),
-// rounded once: R 145 / 110, G 152 / 103, B 78 / 125 / 52. Until 2026-12-04
-// twelve entries were one or two counts off that sum and the blue did not
-// add up (B of 1 plus B of 2 was 201, B of 3 was 204).
-const uint32_t Apple2Display::kRvbGraphPalette[16] = {
-    0xFF000000, //  0 Black       rgb(  0,   0,   0)
-    0xFF4E0091, //  1 Magenta     rgb(145,   0,  78)
-    0xFF7D0000, //  2 Dark blue   rgb(  0,   0, 125)
-    0xFFCB0091, //  3 Violet      rgb(145,   0, 203)
-    0xFF349800, //  4 Dark green  rgb(  0, 152,  52)
-    0xFF829891, //  5 Grey 1      rgb(145, 152, 130)
-    0xFFB19800, //  6 Blue        rgb(  0, 152, 177)
-    0xFFFF9891, //  7 Light blue  rgb(145, 152, 255)
-    0xFF00676E, //  8 Brown       rgb(110, 103,   0)
-    0xFF4E67FF, //  9 Orange      rgb(255, 103,  78)
-    0xFF7D676E, // 10 Grey 2      rgb(110, 103, 125)
-    0xFFCB67FF, // 11 Pink        rgb(255, 103, 203)
-    0xFF34FF6E, // 12 Light green rgb(110, 255,  52)
-    0xFF82FFFF, // 13 Yellow      rgb(255, 255, 130)
-    0xFFB1FF6E, // 14 Aqua        rgb(110, 255, 177)
-    0xFFFFFFFF, // 15 White       rgb(255, 255, 255)
-};
+// Their levels: kChatMauveDacPalette (ChatMauvePalette.h).
 
 const uint32_t* Apple2Display::chatMauvePalette() const
 {
-    return (chatMauve && chatMauve->variant() == LeChatMauveCard::Variant::RvbGraph)
-        ? kRvbGraphPalette : pom2::video::kChatMauveLoResPalette;
+    using V = LeChatMauveCard::Variant;
+    if (!chatMauve) return pom2::video::kChatMauveLoResPalette;
+    const V v = chatMauve->variant();
+    return v == V::Feline || v == V::RvbGraph ? pom2::video::kChatMauveDacPalette
+                                              : pom2::video::kChatMauveLoResPalette;
 }
 
 void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState& state,
@@ -253,12 +221,12 @@ void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState&
     uint32_t cRgb[4], bRgb[4];
     static constexpr uint8_t kUsual[4] = { 3, 12, 6, 9 };
     for (int n = 0; n < 4; ++n) {
-        cRgb[n] = kRvbGraphPalette[g.useRegs ? g.c[n] : kUsual[n]];
-        bRgb[n] = kRvbGraphPalette[g.useRegs ? g.b[n] : g.textColour];
+        cRgb[n] = pom2::video::kChatMauveDacPalette[g.useRegs ? g.c[n] : kUsual[n]];
+        bRgb[n] = pom2::video::kChatMauveDacPalette[g.useRegs ? g.b[n] : g.textColour];
     }
     const bool dotted   = (g.s & 1) != 0;
     const bool fourOnly = (g.s & 2) != 0;
-    const uint32_t black = kRvbGraphPalette[0];
+    const uint32_t black = pom2::video::kChatMauveDacPalette[0];
 
     const uint8_t* ram = mem.data();
     uint8_t  pixels[kWidth + 2];   // 280 dots, one zero guard each side

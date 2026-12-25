@@ -1857,11 +1857,9 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //                  (bit 0 = leftmost), the nibble is rotated left by 1
 //                  ([B] Apple IIe Technical Note #3, Table 2: see the
 //                  COL140 branch below), and the result indexes the
-//                  card's palette (`chatMauvePalette()`:
-//                  `pom2::video::kChatMauveLoResPalette`, the Péritel
-//                  palette where indices 5 and 10 are *distinct* grays —
-//                  the Le Chat Mauve trademark — or the RVB Graph's own,
-//                  `kRvbGraphPalette`).
+//                  card's palette (`chatMauvePalette()`, the two tables
+//                  of ChatMauvePalette.h), where indices 5 and 10 are
+//                  *distinct* grays — the Le Chat Mauve trademark.
 //
 //   Mono*       — each dot = luminance bit × phosphor tint. No artifact
 //                 decoding. Uses the dedicated `persistenceL80` history

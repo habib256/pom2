@@ -218,8 +218,8 @@ int main()
         writeHgrByte(mem, 0, 0, 0x01);
         display.render(mem);
         assert(display.width() == 560);
-        // kChatMauveHGR[0][1] = Feline MAGENTA rgb(0xaa, 0x1a, 0xd1).
-        const uint32_t magenta = pack(0xAA, 0x1A, 0xD1);
+        // kChatMauveHGR[0][1] = Feline MAGENTA rgb(0x91, 0x00, 0xcb).
+        const uint32_t magenta = pack(0x91, 0x00, 0xCB);
         for (int x = 0; x < 2; ++x) assert(*pixelAt(display, x, 0) == magenta);
         // The rest of the row: clear pixels → black.
         for (int x = 2; x < 560; ++x) assert(*pixelAt(display, x, 0) == kBlack);
@@ -229,8 +229,8 @@ int main()
         clearHgrLine(mem, 1);
         writeHgrByte(mem, 1, 0, 0x02);
         display.render(mem);
-        // kChatMauveHGR[0][2] = Feline GREEN rgb(0x6f, 0xe6, 0x2c).
-        const uint32_t green = pack(0x6F, 0xE6, 0x2C);
+        // kChatMauveHGR[0][2] = Feline GREEN rgb(0x6e, 0xff, 0x34).
+        const uint32_t green = pack(0x6E, 0xFF, 0x34);
         assert(*pixelAt(display, 0, 1) == kBlack);
         assert(*pixelAt(display, 1, 1) == kBlack);
         for (int x = 2; x < 4; ++x) assert(*pixelAt(display, x, 1) == green);
@@ -240,8 +240,8 @@ int main()
         clearHgrLine(mem, 2);
         writeHgrByte(mem, 2, 0, 0x81);
         display.render(mem);
-        // kChatMauveHGR[1][1] = Feline BLUE rgb(0x00, 0x8a, 0xb5).
-        const uint32_t blue = pack(0x00, 0x8A, 0xB5);
+        // kChatMauveHGR[1][1] = Feline BLUE rgb(0x00, 0x98, 0xb1).
+        const uint32_t blue = pack(0x00, 0x98, 0xB1);
         for (int x = 0; x < 2; ++x) assert(*pixelAt(display, x, 2) == blue);
         // Critically, dots 2+ should be BLACK (no fringing — NTSC would
         // smear here because of the half-dot phase shift).
@@ -283,7 +283,7 @@ int main()
         writeHgrByte(mem, 0, 0, 0x01);
         display.render(mem);
         assert(display.width() == 560);
-        const uint32_t magenta = pack(0xAA, 0x1A, 0xD1);
+        const uint32_t magenta = pack(0x91, 0x00, 0xCB);
         assert(*pixelAt(display, 0, 0) == magenta && *pixelAt(display, 1, 0) == magenta);
 
         // DHGR (80COL + AN3 off), latch at BW560: 560 dots of plain black and
@@ -301,7 +301,7 @@ int main()
         // ...and COL140 makes the same nibble one grey cell.
         raw->overrideMode(LeChatMauveCard::RenderMode::COL140);
         display.render(mem);
-        const uint32_t grey1 = 0xFF7E979Fu;   // Feline idx 5
+        const uint32_t grey1 = 0xFF829891u;   // Feline idx 5
         for (int x = 0; x < 4; ++x) assert(*pixelAt(display, x, 0) == grey1);
     }
 
@@ -374,7 +374,7 @@ int main()
         clearHgrLine(mem, 0);
         mem.auxDataMutable()[0x2000] = 0x0A;                      // bit 7 clear: BW under the patent
         mem.memWrite(0x2000, 0x00);
-        const uint32_t grey1 = 0xFF7E979Fu;
+        const uint32_t grey1 = 0xFF829891u;
 
         assert(!raw->invertBit7());
         display.render(mem);
@@ -388,7 +388,7 @@ int main()
         (void)mem.memRead(0xC05F); mem.memWrite(0xC00C, 0);
         clearHgrLine(mem, 1);
         writeHgrByte(mem, 1, 0, 0x01);
-        const uint32_t magenta = pack(0xAA, 0x1A, 0xD1);
+        const uint32_t magenta = pack(0x91, 0x00, 0xCB);
         display.render(mem);
         assert(*pixelAt(display, 0, 1) == magenta);
         raw->setInvertBit7(true);

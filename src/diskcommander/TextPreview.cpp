@@ -74,7 +74,7 @@ DiskFilePreview previewBytesAs(const Bytes& b, PreviewInterpretation mode, int s
         out.height = int(b.size() / size);
         for (auto c : b)
             out.rgba.push_back(mode == PreviewInterpretation::Mask ? (c & 240 ? 0xffffffffu : 0xff000000u)
-                               : c & 240                           ? video::kChatMauveLoResPalette[c & 15]
+                               : c & 240                           ? video::kChatMauveDacPalette[c & 15]
                                                                    : 0u);
         return out;
     }

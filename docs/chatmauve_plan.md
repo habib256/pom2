@@ -180,7 +180,7 @@ renderHiResChatMauve80 / renderHgrDuochrome / renderTextChatMauveFgBg`.
 | `$C0BA/$C0BB` | "HGR Duochrome" toggle | **TXTGREEN**: green monochrome text 40/80 (`POKE -16197,0` on, `-16198` off) | Mislabelled; the fg/bg HGR the code renders is the Eve's **CP280** (AN3 off, HR1+HR2+HR3 on, 80COL on), selected elsewhere. |
 | `$C0B0-$C0B7`, `$C0BC-$C0BF` | not decoded | ENHRCPREG, HR1, HR2, HR3, LOCKCPREG, LOCKRES; every write also loads **CPREG** | Missing entirely. |
 | Reset | `onReset` re-arms the latch | Eve: Ctrl-Reset clears all sixteen switches unless LOCKRES; latch set at power-on | Add. |
-| Palette | AppleWin `PaletteRGB_Feline` (two distinct greys) | Féline capture, white-balanced; Eve rev B "same as NTSC but grey1/grey2 differ"; rev A wrong DHGR colours | Fine for Féline; Eve untested; TTL vs analog output not modelled. |
+| Palette | AppleWin `PaletteRGB_Feline` (two distinct greys) | Féline capture, white-balanced; Eve rev B "same as NTSC but grey1/grey2 differ"; rev A wrong DHGR colours | Féline: its resistors since 2026-12-25 (§ 3.7); Eve untested; TTL vs analog output not modelled. |
 | Beam racing | per-frame mode | the card is combinational on the dot stream; switches take effect at the dot | Mid-line switches (DIX) need the dot-level tap (§ 4). |
 
 ## 3. The hardware, rule by rule
@@ -762,7 +762,7 @@ where they agree it is [B]:
   and with neither file enabled the bus floats to black.
 - **Output** (Fig. 5): the 4-bit code through a 74LS244 into one resistor
   network per channel (M1: R 470 Ω, B 1 kΩ; M2: B 620 Ω; M3: G 560 Ω,
-  B 1k5; M4: R 620 Ω, G 820 Ω) — POM2's `kRvbGraphPalette`; Péritel fast
+  B 1k5; M4: R 620 Ω, G 820 Ω) — POM2's `kChatMauveDacPalette`; Péritel fast
   blanking tied on, slow switching +12 V. The production board adds three
   1 kΩ trimmers.
 
@@ -782,20 +782,28 @@ with the usual colours); the slot (manual: 7 only; POM2 follows the slot);
 and DHGR on a //e (the manual is a ][ / ][+ one — POM2 shows COL140 /
 BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
 /Write`, `slotRomRead/Write`, `Apple2Display::renderHiResRvbGraph`,
-`kRvbGraphPalette`; pinned by `le_chat_mauve_smoke` §§ 13, 17.
+`kChatMauveDacPalette`; pinned by `le_chat_mauve_smoke` §§ 13, 17.
 
 ### 3.7 Palette, outputs, timing
 
-- Féline: [A] one unit, fenarinarsa's white-balanced OSSC capture
-  (AppleWin PR #837: «I will try to make more captures of other Féline and
-  IIc adapters»); [D] `RGBMonitor.cpp` @ 7fd7fd7c `PaletteRGB_Feline`
-  (greys 5 and 10 differ). POM2 uses it.
+- Féline: **computed from the board**. [A] Its photos (§ 7) show the seven
+  resistors of [B] FR 2 509 560 Fig. 5, colour bands and joins: R 470 + 620,
+  G 560 + 820, B 1k + 620 + 1k5, on the four colour-number lines. POM2 takes
+  that sum (`kChatMauveDacPalette`, the RVB Graph's table);
+  `chatmauve_dot_rules` computes it again. [F]: the LCM-1 chip's outputs taken
+  as hard drivers.
+- //c adapter, and by default the Eve and the Video-7: [D] AppleWin's
+  `PaletteRGB_Feline` (`RGBMonitor.cpp` @ 7fd7fd7c), from fenarinarsa's OSSC
+  capture of one unit (PR #837: «the output of my IIc in RGB», so most likely
+  the adapter). It equals the resistor sum through one fixed BT.601 / BT.709
+  matrix (1.03 counts RMS, computed), so the capture chain probably made its
+  tint. [F] The adapter's board and the Eve's traces have not been seen.
 - Eve (revision not stated): «a bit different from NTSC, grey1 and grey2
   are different» [A, second-hand] fenarinarsa #764 — no capture. Rev A:
   § 1 [F].
 - The cards have **two connectors**: analog RGB (Péritel, with three trim
   pots for R, G, B gain — [B] Féline manual p. 13, RVB Graph manual p. 7,
-  the Eve manual; 0-0.7 V on the Féline p. 47 and the Eve, 0-1 V on the RVB
+  the Eve manual; 0-0.7 V on the Féline p. 45 and the Eve, 0-1 V on the RVB
   Graph) and a **TTL header carrying the lo-res colour NUMBER** on
   XRGB1/2/4/8, XRGB1 the low bit, plus TTL sync — the Apple /// convention
   ([B] Féline manual p. 48, Eve manual IX-2 p. 121, RVB Graph manual p. 18;

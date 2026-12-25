@@ -1694,8 +1694,13 @@ document read again that day; what could not be settled is listed after.
 - *The two greys.* Code 5 is the brighter one ("gris 1"), code 10 the darker
   ("gris 2") — the labels said the opposite; the values were right.
 
-Checked and found right: the sixteen-colour palette (the Féline capture
-agrees with a linear DAC wired as the patent's — an independent agreement),
+- *The Féline's sixteen colours (2026-12-25).* They come from its own resistors
+  ([A] board photos, [B] FR 2 509 560 Fig. 5), as the RVB Graph's do, no longer
+  from AppleWin's capture, which has a colour-matrix error of its own. The Eve,
+  the //c adapter and the Video-7 keep the capture; pictures converted or
+  previewed for an RGB card take the Féline's colours: plan § 3.7.
+
+Checked and found right:
 the hi-res colour map and its bit-7 rule, the Eve PLA's hi-res terms, SPEC2,
 the 140-colour double hi-res and the mixed mode's rule, the text colour
 registers, the Péritel levels (no gamma added). Not settled, each with what
@@ -1740,8 +1745,8 @@ colour, even after a run (since 2026-12-25 in the bit-7 bank of its own byte,
 and an S = 2 run keeps its first dot's bank); the colour registers answer all of `$C700-$C7FF`
 (A6/A7 not decoded) and a READ writes them too, as a read of `$C0Fx`
 latches the control register (no R/W gate) — the floating bus still comes
-back on the read; the card has its own palette (`kRvbGraphPalette`, its
-resistor DAC; `chatMauvePalette()` picks it for lo-res, DHGR and the text
+back on the read; the card has its own palette (`kChatMauveDacPalette`, its
+resistor DAC, the Féline's too; `chatMauvePalette()` picks it for lo-res, DHGR and the text
 tint). Rules, grades and what stays [F]:
 [chatmauve_plan § 3.6](docs/chatmauve_plan.md#36-the-rvb-graph-ii--ii).
 **Slot 7 only** *(2026-11-29)*. [B] Its manual, ch. I / V: SYNC (pin 19) and

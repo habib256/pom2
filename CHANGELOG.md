@@ -32,6 +32,9 @@ real hardware. Report:
 - **Printers**: line spacing above 127 on the FX-80, graphics length and scripts
   on the MX-80 and RX-80, shadow print on the LaserWriter.
 - **RVB Graph**: the colours where bit 7 changes between two bytes.
+- **Le Chat Mauve Féline**: its sixteen colours are computed from the resistors
+  seen on its board. Pictures converted or previewed for an RGB card take the
+  same ones. The Eve, the //c adapter and the Video-7 do not change.
 - **ADTPro**: a damaged packet no longer makes the serial or cassette client
   send too much. The serial client sends it again; the cassette copy stops with a
   message.

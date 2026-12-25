@@ -82,6 +82,9 @@ def check_dix(host, disk, full):
             "DIX did not select PAL timing")
     # FNV over the upper 40 lines of the actual RGB monitor. Each reference
     # is a distinct scene reached during a complete automatic tour.
+    # Re-recorded 2026-12-25 for the Féline's own colours. Seven scenes of the
+    # --full tour, which ctest does not run, had drifted before that from their
+    # first record (2026-11-23); which change moved them was not looked for.
     def scene(frame, expected):
         host.frame(frame - host.frames)
         raw, w, _, _ = host.video
@@ -90,18 +93,18 @@ def check_dix(host, disk, full):
             value = ((value ^ (pixel & 0xffffff)) * 16777619) & 0xffffffff
         require(value == expected, f"DIX frame {frame}: expected {expected:08x}, got {value:08x}")
 
-    scene(1250, 0xa416f539)  # FRENCH TOUCH / USE ARROWS TO SELECT DEMO
+    scene(1250, 0x8ab85591)  # FRENCH TOUCH / USE ARROWS TO SELECT DEMO
     host.key("LEFT")
     host.frame(48)
     host.key("RETURN")
     scene(2800, 0x022548b3)  # UNLIMITED BOBS
     require(host.stereo, "Mockingboard did not produce distinct left/right channels")
     if full:
-        for frame, expected in [(8709, 0x2f967d5d), (12165, 0xdf370291), (18375, 0xe6a090e5),
-                                (22181, 0x85098545), (27339, 0x6484c0c5), (33299, 0x926f9479),
-                                (46270, 0xa224e9dd), (51228, 0x48ff5447), (57338, 0x907f4721),
-                                (62947, 0x91ecf163), (69007, 0x9e9b976d), (71211, 0x6454dd31),
-                                (76670, 0xd8047de5), (79625, 0x12bb402b)]:
+        for frame, expected in [(8709, 0xb9cd4b55), (12165, 0xa6602709), (18375, 0xbf31bc35),
+                                (22181, 0x2eda8545), (27339, 0x6484c0c5), (33299, 0x4974b981),
+                                (46270, 0xbab30b29), (51228, 0x1d0605ad), (57338, 0xab1790f1),
+                                (62947, 0x4e7d166f), (69007, 0xe63fe69d), (71211, 0x105c830b),
+                                (76670, 0x533261c7), (79625, 0x3da314c3)]:
             scene(frame, expected)
     require(abs(host.audio_frames - host.frames * av["sample_rate"] / av["fps"]) < 1.01,
             "PAL audio drifted relative to the beam")

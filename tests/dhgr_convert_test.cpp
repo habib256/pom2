@@ -322,12 +322,12 @@ int main()
         opt.stretch = true;
         opt.dither = false;
         opt.output = ImportOutput::ChatMauve;
-        const uint8_t greys[] = {159,151,126,255, 120,104,127,255};
+        const uint8_t greys[] = {145,152,130,255, 110,103,125,255};
         std::vector<uint8_t> pair(kDhgrPairSize);
         imageToDhgrPage(greys, 2, 1, opt, pair.data());
         stageAndRender(pair.data(), mem, disp);
-        assert(disp.pixels()[96*560+70] == 0xff7e979fu);
-        assert(disp.pixels()[96*560+490] == 0xff7f6878u);
+        assert(disp.pixels()[96*560+70] == 0xff829891u);
+        assert(disp.pixels()[96*560+490] == 0xff7d676eu);
         std::vector<uint8_t> gr(0x400), dlgr(0x800);
         imageToGrPage(greys, 2, 1, opt, gr.data());
         imageToDlgrPage(greys, 2, 1, opt, dlgr.data());
@@ -335,8 +335,8 @@ int main()
         assert(dlgrBlockColorAt(dlgr.data(), 3, 20) == 5 && dlgrBlockColorAt(dlgr.data(), 76, 20) == 10);
 
         // Saturated HGR colours exercise both high-bit banks and both dot phases.
-        const uint8_t stripes[] = {170,26,209,255, 111,230,44,255, 0,138,181,255, 255,114,71,255};
-        const uint32_t expected[] = {0xffd11aaau,0xff2ce66fu,0xffb58a00u,0xff4772ffu};
+        const uint8_t stripes[] = {145,0,203,255, 110,255,52,255, 0,152,177,255, 255,103,78,255};
+        const uint32_t expected[] = {0xffcb0091u,0xff34ff6eu,0xffb19800u,0xff4e67ffu};
         std::vector<uint8_t> bands(280 * 4);
         for (int x = 0; x < 280; ++x) std::copy_n(stripes + (x/70)*4, 4, bands.data()+x*4);
         mem.memWrite(0xc00c, 0);

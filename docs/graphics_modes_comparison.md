@@ -142,8 +142,8 @@ phase. See `docs/archive/video_parity_audit_2026-05-30.md` (history).
 **Le Chat Mauve / Video-7 AppleColor RGB** (Péritel, France).
 Reference implementation: AppleWin `source/RGBMonitor.cpp`
 [PR #837](https://github.com/AppleWin/AppleWin/pull/837)
-("Feline" palette extracted from a white-balanced video capture of a
-real card). MAME variant: `apple2video.cpp:882-978 @ mame0289` (4 DHGR rgbmodes).
+(its "Feline" palette is a white-balanced video capture of a real card;
+POM2 computes the Féline's own from its resistors). MAME variant: `apple2video.cpp:882-978 @ mame0289` (4 DHGR rgbmodes).
 
 **POM2 algorithm** ([`LeChatMauveCard.h`](../src/LeChatMauveCard.h),
 [`Apple2Display_ChatMauve.cpp::renderHiResChatMauve80`](../src/Apple2Display_ChatMauve.cpp) + table
@@ -171,7 +171,7 @@ The card taps the pre-modulation digital stream at the slot connector:
   - `COL140` — the power-on mode of the Féline, //c adapter, Eve and RVB
     Graph (the Video-7 powers up in BW560); Ctrl-Reset does not change the
     latch. 4-dot block → nibble → `rotl4(n,1)` →
-    `kChatMauveLoResPalette` (Feline palette with two distinct grays
+    `chatMauvePalette()` (the card's palette, with two distinct grays
     at indices 5 and 10 — the Chat Mauve "signature", where MAME collapses
     the two indices to a single neutral gray).
 - **Colored fg/bg text** (`renderTextChatMauveFgBg` in
@@ -185,7 +185,7 @@ The card taps the pre-modulation digital stream at the slot connector:
 
 | Deviation | Detail |
 |---|---|
-| Indices 5 ≠ 10 | POM2 keeps the two distinct grays of the Feline palette (AppleWin). MAME collapses both to `0xFF808080`. Intentional choice (the Chat Mauve signature). |
+| Indices 5 ≠ 10 | POM2 keeps the two distinct grays of the RGB cards, computed from the resistors of the Féline and the RVB Graph ([A] board photos, [B] FR 2 509 560 Fig. 5). MAME collapses both to `0xFF808080`. Intentional choice (the Chat Mauve signature). |
 | Dragon Wars bit-7 toggle | `LeChatMauveCard::setInvertBit7()` (read back via `invertBit7()`) — inverts the DHGR Mixed mode's bit-7 selector for Dragon Wars, which sets it the opposite way. AppleWin has the same switch (`-rgb-card-invert-bit7`, its issue #633); MAME does not. |
 | Native 560 output | `renderHiResChatMauve80` writes directly into `frame80`, rather than upscaling a 280×2 `frame`. Framebuffer fidelity gain (sharp screenshot), visually identical to the screen. |
 | Per-pixel HGR decode | POM2 follows AppleWin `UpdateHiResRGBCell` (010/101 pattern → color, otherwise full-resolution B/W), not the pair-based decode: restores the sharpness of the real RGB card on text and sprites. |
@@ -442,16 +442,17 @@ chroma ×1.6 (`AppleWinNtsc.cpp:116` `kIdealChromaBoost`, applied at `:255`), "m
 
 ### Lo-res palettes used
 
-POM2 exposes **two distinct 16-color palettes**:
+POM2 exposes **distinct 16-color palettes** (the Eve, the //c adapter and the
+Video-7 keep AppleWin's capture, `kChatMauveLoResPalette`):
 
-| Index | `kLoResPalette` (NTSC/MAME) | `kChatMauveLoResPalette` (Feline AppleWin) | Difference |
+| Index | `kLoResPalette` (NTSC/MAME) | `kChatMauveDacPalette` (Féline, RVB Graph) | Difference |
 |---|---|---|---|
-| 5 | `0xFF808080` (neutral gray) | `0xFF7E979F` (olive) | distinct! |
-| 10 | `0xFF808080` (neutral gray — same as 5) | `0xFF7F6878` (mauve) | distinct! |
-| others | MAME `apple2_palette[]` | Feline empirical | similar |
+| 5 | `0xFF808080` (neutral gray) | `0xFF829891` | distinct! |
+| 10 | `0xFF808080` (neutral gray — same as 5) | `0xFF7D676E` | distinct! |
+| others | MAME `apple2_palette[]` | resistor network, two or three levels a gun | similar |
 
 Source: tables `kLoResPalette` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
-and `kChatMauveLoResPalette` ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)).
+and the Chat Mauve ones ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)).
 
 ### Half-dot delay (MSB)
 
