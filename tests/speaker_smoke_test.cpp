@@ -24,10 +24,13 @@
 //                          (the square wave is being reconstructed)
 //   3. reset() empties the queue and zeroes filter state
 //   4. Mute squashes output regardless of incoming events
+//   7. Isolated accesses click one time in two on a II / //e, every time on
+//      the plain two-level output kept for the //c
 
 #include "SpeakerDevice.h"
 #include "CpuClock.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -220,6 +223,39 @@ int main()
                     "140 ms stall\n", audible);
         assert(audible >= 18 &&
                "speaker stayed silent after a sub-0.2 s worker stall");
+    }
+
+    // ── Case 7: the amplifier lets go after a rising edge ───────────────
+    // [A] Kennaway, KansasFest 2022 slides 11-12, scope on a //e: held about
+    // 30 ms, relaxed about 100 ms after the access, and the next access then
+    // "Does not click". [B] the same capacitor-coupled MPSA13 on a II+.
+    {
+        // Peak heard after each of four accesses 300 ms apart.
+        auto peaks = [](bool transistor) {
+            SpeakerDevice spk;
+            spk.setSampleRate(kSampleRate);
+            spk.setTransistorDrive(transistor);
+            std::vector<float> one(1);
+            const double perSample = POM2_CPU_CLOCK_HZ / static_cast<double>(kSampleRate);
+            const int gap = kSampleRate * 3 / 10;
+            const int at = kSampleRate / 100;
+            std::vector<float> out(4, 0.0f);
+            for (int k = 0; k < 4; ++k)
+                for (int i = 0; i < gap; ++i) {
+                    if (i == 0)
+                        spk.recordToggle(static_cast<uint64_t>((k * gap + at) * perSample));
+                    spk.fillAudioBuffer(one.data(), 1);
+                    out[k] = std::max(out[k], std::fabs(one[0]));
+                }
+            return out;
+        };
+        const auto ii = peaks(true), iic = peaks(false);
+        std::printf("Speaker smoke: case 7 — transistor %.3f %.3f %.3f %.3f, "
+                    "two-level %.3f %.3f %.3f %.3f\n",
+                    ii[0], ii[1], ii[2], ii[3], iic[0], iic[1], iic[2], iic[3]);
+        assert(ii[0] > 0.3f && ii[2] > 0.3f && "a rising edge must click");
+        assert(ii[1] < 0.02f && ii[3] < 0.02f && "a late falling edge must be silent");
+        for (float p : iic) assert(p > 0.3f && "the //c output clicks both ways");
     }
 
     std::printf("Speaker smoke: OK (silence, square synth, reset, mute, "

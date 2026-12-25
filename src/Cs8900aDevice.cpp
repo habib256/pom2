@@ -115,8 +115,8 @@ constexpr uint16_t kPpPtrAddrMask     = 0x0FFF;
 // [B] DS271F2 Table 36 p. 106, § 4.4.6 p. 54 (Runt < 64, Extradata > 1518, < 8 discarded):
 // transmit limits count the frame as the guest supplies it; receive ones count the FCS, not here.
 constexpr int kMaxTxLength = 1518;
-// [B] DS271F5 §4.5.1 p.69 and Table 36 note 9 p.106: TxLength < 3 is not
-// sent; but §4.5.2 p.70 says "must be >3" and Table 36's column reads
+// [B] DS271F5 §4.5.1 p.69, Table 34 p.101 and Table 36 note 9 p.106: TxLength
+// < 3 is not sent; but §4.5.2 p.70 says "must be >3" and Table 36's column reads
 // "3 < TxLength". [F] TxLength == 3 on silicon. [D] MAME cs8900a.cpp:205
 // @ mame0289 uses 4.
 constexpr int kMinTxLength = 3;
@@ -413,8 +413,11 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
     static const uint8_t kBroadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     if (std::memcmp(buffer, kBroadcast, 6) == 0) {
         *broadcast = true;
-        // Broadcasts never go through the hash filter. [F] the broadcast-hash
-        // exception of [B] DS271F5 §5.2.13 p.89 is not modelled.
+        // [B] DS271F4 Table 26 note 6 p. 89 (page image): a broadcast is taken
+        // through the hash filter only with this exact LAF (bit 47 alone) and
+        // RxCTL (IAHashA, RxOKA, MulticastA, IndividualA, BroadcastA).
+        *hashed = hashMask_[0] == 0 && hashMask_[1] == 0x00008000u &&
+                  recvControl_ == 0x0F45;
         return recvBroadcast_ || recvPromiscuous_;
     }
 
@@ -474,7 +477,11 @@ uint16_t Cs8900aDevice::receiveFrame()
         // IndividualA / BroadcastA are the ones in force when the frame
         // ARRIVED (pumpBackend folds them in); [F] IAHashA is read here, when
         // the driver takes the frame (the queue has no bit for it).
-        if (frame.hashed && rxOk) {
+        // A hashed broadcast keeps the normal form with Hashed set: [B] DS271F4
+        // §5.2.13 p. 89, bits F-A = 02h, which is the Broadcast bit.
+        if (frame.broadcast && frame.hashed && rxOk) {
+            retVal |= 0x0A00;
+        } else if (frame.hashed && rxOk) {
             // Hashed is bit 9, the six-bit table index bits A-F.
             retVal |= 0x0200;
             if (!frame.multicast && recvHashFilter_) retVal |= 0x0040;
@@ -651,8 +658,9 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
             }
             ++framesSent_;
         }
-        ppWrite16(kPpSeTxEvent,
-                  static_cast<uint16_t>(ppRead16(kPpSeTxEvent) | event));
+        // [B] DS271F4 §4.4.10 pp. 57-58 (page images): "the event status of the
+        // last packet transmitted", and TxOK needs 16coll clear: replaced, not ORed.
+        ppWrite16(kPpSeTxEvent, static_cast<uint16_t>(0x0008 | event));
     }
     // Whether or not it went out, the transmitter returns to idle.
     txState_ = kTxIdle;
@@ -681,6 +689,9 @@ uint8_t Cs8900aDevice::readRxBuffer(bool oddAddress)
 {
     // [D] MAME cs8900a.cpp:703-711 @ mame0289 returns zero with no frame
     // staged; its "always reads zero on HW" names no measurement. [F] silicon.
+    // Against it: an eCos user's card (16-bit bus, ecos-discuss 2004-05,
+    // msg00066 / msg00072) sometimes gave RxStatus $0004, RxLength 0 here. Why
+    // it had no frame was not found. Settled by: read $C0n1/0 twice, no frame.
     if (rxState_ != kRxGotFrame) return 0;
 
     // [B] Cirrus AN181 REV1 (Jan 2000) p.2, 8-bit mode: RxStatus and RxLength
@@ -908,14 +919,17 @@ void Cs8900aDevice::latchInterruptStatusQueue()
         // status bits whose positions overlap the hash-index format.
         if (framesReceived_ != receivedBefore) {
             value = rx;
-            // ONE staged frame, TWO ways of noticing it. The ISQ has now
-            // popped a frame the driver has not read RxEvent for, and a
-            // direct RxEvent read is an "implied skip" that pops the NEXT
-            // one — so without this flag the driver's own read discarded the
-            // frame the queue had just told it about, every time, and the
-            // ISQ RX path was dead for the session. The flag makes the next
-            // RxEvent read RE-ANSWER with this frame's status instead.
-            isqStagedFrame_ = true;
+            // The ISQ read IS the RxEvent read. [B] DS271F4 §5.1 p. 78 (page
+            // image): "Each time the host reads the ISQ, the bits in the
+            // corresponding register are cleared". So a direct RxEvent read
+            // after it learns of the NEXT frame, an implied skip, or reads
+            // $0004. Until 2026-12-25 POM2 answered again for this frame. [B]
+            // AN83REV3 p. 5: after such an ISQ read, read the frame or skip it. The
+            // drivers written for the chip (Linux, NetBSD, eCos) go straight
+            // to the frame. RxStatus still shows it.
+            ppWrite16(kPpSeRxEvent, 0x0004);
+            isqStagedFrame_  = false;
+            rxEventReadMask_ = 3;
         }
     }
 
@@ -1017,8 +1031,9 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
         // [B] DS271F2 §5.2.6 p. 85 (page image): the third way to learn of a
         // frame is to "Read the RxStatus register (PacketPage base + 0400h)".
         // It shows the next one when none is committed, and the RxEvent read
-        // after it answers for the same frame, as after an ISQ read. [F] that
-        // this read commits the frame: §5.2.5 names RxEvent and the ISQ only.
+        // after it answers for the same frame (note 4 p. 55: RxStatus is not
+        // RxEvent's clear). [F] that this read commits the frame: §5.2.5 names
+        // RxEvent and the ISQ only.
         if (rxState_ != kRxGotFrame && !frameQueue_.empty()) {
             const uint16_t status = receiveFrame();
             ppWrite16(kPpRxStatus,  status);
@@ -1033,13 +1048,20 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
         // [C] IP65 drivers/cs8900a.s:369-373 @ 25a9c5aa polls RxEvent's HIGH
         // byte alone, so a single-half read has to count as a whole read;
         // [D] MAME cs8900a.cpp:942-979 @ mame0289 does the same. [B] AN181
-        // p.1 asks drivers to read both bytes; [F] what silicon does with
-        // one byte is not documented.
+        // p.1 asks drivers to read both bytes. That the HIGH byte alone is
+        // enough on a card is what IP65 and Contiki need of theirs. The LOW
+        // byte alone leaves the high one: [C] TI SLAA137A p. 13 and its
+        // cs8900.c, a real board in 8-bit mode, read low then high and find
+        // RxOK in the high byte. [F] whether low alone moves the queue.
+        // Settled by: read $0124 twice, then RxStatus at $C0n1/0.
+        // With no next frame the committed one stays: [B] DS271F4 §5.2.5 p. 85
+        // ("and learns of another receive frame"). §4.7.1 p. 72 reads the other
+        // way: after this read it "will no longer be accessible". [F] which.
         const int accessMask = oddAddress ? 1 : 2;
 
-        // The frame the ISQ latch staged is THIS read's answer, not a reason
-        // to pop another one. Consumed here, so the read after it behaves
-        // exactly as MAME's does.
+        // The frame a RxStatus read staged is THIS read's answer, not a
+        // reason to pop another one. Consumed here, so the read after it
+        // behaves exactly as MAME's does.
         if (isqStagedFrame_) {
             isqStagedFrame_ = false;
             rxEventReadMask_ = accessMask;
@@ -1167,6 +1189,9 @@ void Cs8900aDevice::writeRegister(uint16_t ppAddress, uint16_t value)
             value = static_cast<uint16_t>((value & ~0x3F) | regNum);
         }
         if (regNum == 0x01 || regNum == 0x11 || regNum > 0x19) return;
+        // Register 9 is the read-only copy of $0144: [B] DS271F4 §4.4.11 p. 58
+        // (page image).
+        if (regNum == 0x09) return;
     } else if (ppAddress < 0x140) {
         return;   // status registers are read-only
     } else if (ppAddress < 0x150) {
@@ -1375,7 +1400,8 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // and the baseline of the guest-visible register's pending delta.
     putU64(out, framesMissed_);
     putU64(out, rxMissReported_);
-    // Version 3: the ISQ staged-frame flag. The staged frame itself is in
+    // Version 3: the staged-frame flag (RxStatus read, RxEvent not yet). The
+    // staged frame itself is in
     // the PacketPage (RxStatus, RxEvent, the payload) with rxState_, so a
     // restore without the flag made the driver's RxEvent read pop a frame
     // instead of answering for this one, and the frame was lost.

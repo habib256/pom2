@@ -463,9 +463,9 @@ int Z80::step()
             // Parity flag contains a 0": the acceptance clears IFF2 before the
             // flag takes it, and a program asking whether interrupts were on
             // reads "off". An NMI leaves IFF2 alone, so it is not applied
-            // there: the manual says "an interrupt", [A by report] the
-            // redcode/Z80 wiki "Bugs" says "Zilog NMOS … reset PF when an INT
-            // is accepted" (Zilog Data Book 1989 pp. 412-413, not read).
+            // there: the manual says "an interrupt". [A by report] Z80 INT Skip
+            // v4.1 prints "CPU bug" for both on a Zilog Z8400APS of 1986 (photo,
+            // redcode/Z80 wiki "Z80 INT Skip"), and on this core (v5.0).
             if (st.afterLdAIr) st.f = uint8_t(st.f & ~F::PV);
             st.afterLdAIr = false;
             serviceIrq();
@@ -1262,6 +1262,8 @@ void Z80::execED()
             if (repeat && bc()) {
                 st.pc = uint16_t(st.pc - 2);
                 st.wz = uint16_t(st.pc + 1);
+                // [A by report] Z80 Block Flags Test v5.0 (Z80.h): X/Y are PC.11
+                // and PC.13 on a Mostek MK3880 (screenshot, redcode/Z80 wiki).
                 // [D] MAME z80.lst:733-739 (ldir), 808-815 (lddr) @ mame0289
                 // (f34f0250): `m_f.yx_val = PC >> 8` — on a REPEATING
                 // iteration the undocumented
@@ -1297,7 +1299,7 @@ void Z80::execED()
             if (repeat && bc() && r8 != 0) {
                 st.pc = uint16_t(st.pc - 2);
                 st.wz = uint16_t(st.pc + 1);
-                // Same PCH override as LDIR/LDDR — [D] MAME z80.lst:751-757
+                // Same PCH override, same [A by report], as LDIR/LDDR — [D] MAME z80.lst:751-757
                 // (cpir), 826-833 (cpdr) @ mame0289 (`m_f.yx_val = PC >> 8`).
                 st.f = uint8_t((st.f & ~(F::X | F::Y))
                                | ((st.pc >> 8) & (F::X | F::Y)));

@@ -1368,6 +1368,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         if (speaker) {
             const uint64_t now = cycleCounter +
                 (cpu ? static_cast<uint64_t>(cpu->getCurrentInstructionCycles()) : 0);
+            speaker->setTransistorDrive(!isIIcClass());
             speaker->recordToggle(now);
         }
         // The speaker latch doesn't drive the bus — a READ clicks AND

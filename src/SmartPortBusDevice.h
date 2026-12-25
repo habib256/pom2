@@ -195,6 +195,8 @@ public:
     /// the guest for good (bug hunt 2026-09-16). An idle bus reads as $FF on
     /// the wire, which the loop counts, and after 30 of them it takes its own
     /// error path and retries.
+    /// ([B] IWM spec rev 19 page 3 reads an idle line as zeros: $FF is POM2's way
+    /// out of those cases. A UniDisk's CONTROL $00 is $00: serveWriteData.)
     uint8_t readDataRegister();
     /// The ACK line — bit 7 of the status register while addressed.
     bool sense();

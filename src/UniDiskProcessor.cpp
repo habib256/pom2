@@ -11,15 +11,16 @@
 
 namespace pom2 {
 
-// [B] UniDisk TN #5: CPU just below 2 MHz. [C] ROM $E58A/$EBFD:
-// IWM in 8 MHz mode. [F] Model nominal clocks with a 4:1 divider. Probably
-// 7.8336 MHz (a Mac's), 2 % less: inferred from [A] the bits per turn a real
-// UniDisk wrote (Sony35Drive.cpp, kSonyCellNumerator), 2.0425 us a cell
-// against 2.000 at 8 MHz, and TN #5's "slightly under 2 MHz". The writer's own
-// spindle was not measured. Settled by: the marking of the board's crystal.
+// [B] Apple memo "Macintosh versus IIgs Sector Sizes and Two-to-One
+// Interleave", 2 May 1988, p. 1 (page image; bitsavers, apple/disk/sony/
+// Mac_v_IIgs_sectors.pdf): UniDisk 3.5, FCLK 7.8336 MHz, 2.04248366 us a cell.
+// [C] ROM $E58A/$EBFD: the IWM in its 8 MHz mode, 16 clocks a cell.
+// [B] UniDisk TN #5: downloaded code runs "at slightly under 2 MHz". So the
+// CPU is FCLK / 4, 1.9584 MHz: inferred, [F] for the divider itself. Settled
+// by: a scope on the 65C02's clock pin.
 // IWMDevice accepts groups of seven ticks. Convert absolute timestamps
 // so the fractional remainder carries across sparse register accesses.
-static constexpr double kDriveIwmHz = 8'000'000.0;
+static constexpr double kDriveIwmHz = 7'833'600.0;
 static constexpr uint64_t driveTime(uint64_t cycles)
 {
     return cycles * 4 / POM2_IWM_TICKS_PER_CPU_CYCLE;
@@ -67,6 +68,29 @@ bool UniDiskProcessor::start()
     ram_[0x5d] = 0xff;
     cpu_.hardReset();
     return runUntil(0xe79c); // [C] reset and initialize the drive's RAM vectors.
+}
+
+bool UniDiskProcessor::busReset()
+{
+    // The bus reset is the drive CPU's RESET, not a power cycle.
+    // [C] UniDisk ROM: only the reset vector ($E761) leads to $E9A4, which
+    // makes the drive ready for a new INIT; the host's scan after a bus reset
+    // would find no unnumbered drive otherwise. That path tests a signature
+    // in $00-$07 ($E5A5) and rebuilds the hook and mark tables only when it is
+    // gone (power-up). It clears no RAM; $62/$63, FORMAT's interleave and
+    // sides, always go back to $04/$80 ($E7BC).
+    // [B] UniDisk TN #4: those two "are set to defaults whenever the INIT call
+    // is issued"; IIgs Firmware Reference (1987) p. 145 (OCR): the hooks "are
+    // reset when power up occurs or a reset control call is issued".
+    request_ = busEnabled_ = false;
+    gate0_ = gate1_ = 0;
+    iwm_.releaseSony35();
+    cpu_.hardReset();
+    if (!runUntil(0xe79c)) return false;
+    // [C] $E79C: once numbered, the drive passes the enable to the next one.
+    // The host's INIT is answered by SmartPortBusDevice, so do it here.
+    cpu_.setAccumulator(0x44);
+    return call(0xe67c);
 }
 
 uint8_t UniDiskProcessor::read(uint16_t address)
@@ -180,7 +204,10 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
 {
     // Reject malformed parameter sizes before the ROM receives into RAM.
     const size_t dest = ram_[0x64] | (ram_[0x65] << 8);
-    if ((code == 5 && count != 6) || (code == 6 && count != 2) ||
+    // [C] ROM $ECFD, $ED0F, $ED38: the drive never looks at a list's length and
+    // takes the first bytes, so a longer one is served. A shorter one leaves
+    // it old bytes of its buffer for an address: $21 is POM2's choice there.
+    if ((code == 5 && count < 6) || (code == 6 && count < 2) ||
         (code == 7 && (dest > ram_.size() || count > ram_.size()-dest)) ||
         code < 5 || code > 7 || wire.size() < 11 || wire[1] != (0x80 | unit)) return 0x21;
 
@@ -205,9 +232,11 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
             // came later, and no block was read since: a stopped platter
             // passes no flux (Sony35Drive), and the routine read noise. The
             // motor is on for it, the head left where it is. Decided here, so
-            // a power cycle and a restored session are covered too. [F]
-            // Whether a real UniDisk spins a disk up on insertion. Settled by:
-            // its schematic, or an EXECUTE on the iron after an insertion.
+            // a power cycle and a restored session are covered too.
+            // [A] robertrico/a2m2053_controller @ 9eb1d0f7, research_notes.md:
+            // the mechanism spins "for about 0.5 s on its own" at an insertion,
+            // then stops. [F] So whether an EXECUTE after that finds it
+            // turning. Settled by: that EXECUTE on the iron.
             const bool side = drive_.side1();
             drive_.ssW(false);   // MotorOn is register 2: SEL low
             strobe(2);

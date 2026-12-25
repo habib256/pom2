@@ -60,8 +60,8 @@ of the cursor away, because the boot no longer ends at the same instant as on
 | Slinky, carry on an address write | Documented for a clone, inferred for Apple's card. [F] |
 | AY-3-8910 after RESET | The netlist differs from POM2; no real chip was recorded, and the cards carry 8913s |
 | Eve, a read loading CPREG | Inferred from photos, two joints hidden |
-| Epson codes 160-254 in italics | True of the printers; it would put many Apple listings in italics: owner's decision |
-| DOS 3.3 files after the catalog's end mark | POM2 lists them, DOS does not: owner's decision |
+| Epson codes 160-254 in italics | True of the printers; it would put many Apple listings in italics. Settled in [round 7](bug-hunt-2026-12-25-round-7.md): the cards stop bit 7 |
+| DOS 3.3 files after the catalog's end mark | POM2 lists them, DOS does not. Settled in [round 7](bug-hunt-2026-12-25-round-7.md): POM2 follows DOS |
 
 ## Grade audit of the same day
 

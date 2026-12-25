@@ -58,9 +58,21 @@
 //    port address (B or A in the high byte). [B] Rev E schematic, manual
 //    p. 2-36 (page image): the Z80's /IORQ, /MREQ and /M1 are not connected;
 //    /RD and /WR alone run the bus, so the card cannot tell a port from
-//    memory. [F] An I/O cycle is one T longer than a memory cycle: whether
-//    it can cover two Apple cycles, and strobe a soft switch twice, is not
-//    known; one access is modelled. A logic analyser on a card settles it.
+//    memory.
+//  - **One Z80 data cycle can be two Apple cycles.** [B] Manual p. 2-30: both
+//    rising edges of the Z80's clock fall in phase 1, so every second T-state
+//    holds a phase 2 ("each kind of machine cycle always contains one"); the
+//    schematic drives the address bus whenever the card is on, outside the
+//    refresh, with no /MREQ term. So a 3-T cycle that starts on an odd
+//    T-state covers two phase 2s, and a 4-T one (IN, OUT, the read of INC
+//    (HL)) always does: a soft switch there is reached twice. R/W is flip-flop
+//    U6, cleared by /WR and set again by the next rising clock edge: a store
+//    is `write` or `read, write`, an OUT `write, write` or `read, write`.
+//    Derived from the drawing and Zilog's figures 5-7 (UM008011-0816 pp. 9-11,
+//    page images), not measured: a logic analyser on a card settles it.
+//    Only $C000-$CFFF is replayed; elsewhere the second access has no effect.
+//  - The grant ends in phase 2 of the cycle after the store (U5's second half,
+//    clocked by /phase 1), so the Z80 always restarts on an odd T-state.
 //  - Z80 clock = 2× the Apple BUS clock, not the 6502's under an
 //    accelerator. [B] Manual p. 2-30: the Z80 is "synchronized and phase
 //    locked to the Apple clocks … The effective Z-80 clock rate is 2.041
@@ -171,8 +183,8 @@ private:
     uint8_t z80MemRead(uint16_t addr) override;
     uint8_t z80Peek(uint16_t addr) override;
     void    z80MemWrite(uint16_t addr, uint8_t v) override;
-    uint8_t z80IoRead(uint16_t port) override { return z80MemRead(port); }
-    void    z80IoWrite(uint16_t port, uint8_t v) override { z80MemWrite(port, v); }
+    uint8_t z80IoRead(uint16_t port) override;
+    void    z80IoWrite(uint16_t port, uint8_t v) override;
 
     Memory* mem_ = nullptr;
     M6502*  cpu_ = nullptr;
@@ -180,12 +192,22 @@ private:
 
     bool enabled_      = false;   // MAME m_bEnabled — Z80 owns the bus
     bool firstZ80Boot_ = true;    // MAME m_FirstZ80Boot
-    int  tCarry_       = 0;       // odd Z80 T-state carried between dmaRun calls
+    int  tCarry_       = 0;       // odd Z80 T-state carried from one instruction to the next
     double cpuHz_      = 0.0;     // 0 = never given: 1 bus cycle = 1 CPU cycle
     double stockHz_    = 0.0;
     double busCarry_   = 0.0;     // fractional accelerated cycles owed
     double busRatio_   = 1.0;     // dmaRun's CPU cycles per bus cycle, for stampAccess
-    void   stampAccess();         // put the Z80's access position in the 6502's in-flight count
+    void   stampAt(int t);        // put T-state t of the slice in the 6502's in-flight count
+    int    busT() const { return z80_.busT() + tCarry_; }   // the access's first T; odd = holds a phase 2
+    /// The Z80 keeps the address up until its next bus access: from T-state
+    /// heldNext_ on, each phase 2 reads heldAddr_ again. $Cxxx only.
+    void     endHold(int untilT);
+    uint8_t  busRead(uint16_t a, int t);
+    void     hold(uint16_t a, int t) { heldAddr_ = a; heldNext_ = t; heldM1_ = z80_.opcodeFetches(); }
+    static bool isIo(uint16_t a) { return (a & 0xF000) == 0xC000; }
+    uint16_t heldAddr_ = 0;
+    int      heldNext_ = -1;      // -1 = nothing held
+    int      heldM1_   = 0;
     void   beginSlice();          // the 6502's in-flight count cleared, busRatio_ from the clocks
     int    runInstruction();      // one whole instruction; the CPU cycles it advanced
 };

@@ -25,6 +25,7 @@
 #include "diskcommander/DiskCommander_ImGui.h"
 #include "MouseCoordinator.h"
 #include "keyboard/KeyRouting.h"
+#include "keyboard/NationalKeys.h"
 #include "Settings.h"
 #include "SystemProfile.h"
 #include "hgrpaint/PaintLayout.h"
@@ -109,7 +110,14 @@ void MainWindow::onChar(unsigned int codepoint)
     if (appleKeys_.hostOpen || appleKeys_.hostSolid) return;
     if (codepoint >= 0x20 && codepoint < 0x80) {
         injectAscii(static_cast<uint8_t>(codepoint));
+        return;
     }
+    // 'é' on a French //e: the code its keyboard sends. Two codes take the
+    // paste queue: the latch holds one key, the second would erase the first.
+    const std::string keys = pom2::nationalkeys::typed(
+        pom2::nationalkeys::setFor(charRomLocale, activeProfile), codepoint);
+    if (keys.size() == 1) injectAscii(static_cast<uint8_t>(keys[0]));
+    else if (!keys.empty()) controller->memory().pasteText(keys);
 }
 
 void MainWindow::onKey(int key, int scancode, int action, int mods)
@@ -246,7 +254,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     controller->memory().setKeyHeld(static_cast<uint16_t>(key), true);
     const int code = routing::guestCode(key, name, letter, mods, ctx,
         pom2::profileConfig(activeProfile).iieMode, appleKeys_.hostOpen || appleKeys_.hostSolid,
-        shiftedChars_.shifted(key));
+        shiftedChars_.shifted(key), pom2::nationalkeys::setFor(charRomLocale, activeProfile));
     if (code >= 0) injectAscii(static_cast<uint8_t>(code));
     if (code == 0x1E) noteVidHdControlPanelKey();
 }

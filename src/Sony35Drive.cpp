@@ -1261,8 +1261,12 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     both the protected and the writable medium with this gate.
             // [F] Spin-up (ERS sheet 28 § 3.4.4: READY ≤ 600 ms after MOTORON,
             //     ≤ 1.0 s after disk-in) and the step settle (sheet 27
-            //     § 3.4.3.3; both page images) take no time here. Settled by:
-            //     a /READY capture on an Apple 3.5 Drive.
+            //     § 3.4.3.3; both page images) take no time here. [A] One
+            //     800K drive: 79 tracks in about 0.49 s, /READY wait included,
+            //     so about 6.2 ms a track; /READY low "within 2 s" of MotorOn
+            //     (a time-out, not a measure). Source: robertrico/
+            //     a2m2053_controller, milestone 2 notes. Settled by: a timed
+            //     /READY capture on an Apple 3.5 Drive.
             // Pinned by smartport_35_smoke (testSony35MotorStrobe).
             return !(image_ && image_->isLoaded() && motorOn_);
         case 0xF:                                       // REVISED

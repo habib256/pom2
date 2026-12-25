@@ -19,7 +19,10 @@
 //
 // Apple shipped localised char ROMs for each export market (French, UK,
 // German, French Canadian, …). On a Euro IIe the locale was selected by
-// a physical switch under the keyboard that paged between two banks of
+// a physical switch under the keyboard ([B] Apple //e Manuel de référence,
+// Apple 1982, pp. 168-169, text layer: "suivant la position de l'inverseur
+// situé sous le côté droit du clavier", for the keyboard's codes; schematic
+// 050-0054-A for both ROMs, see Memory::loadCharRom) that paged between two banks of
 // the dual 8 KB EPROM; POM2 treats each locale as an independent 4 KB
 // file (the "Single/" community split of the Dual-Euro dumps from
 // downloads.reactivemicro.com — same content as the half of the 2764

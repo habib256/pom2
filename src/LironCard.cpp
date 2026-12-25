@@ -389,16 +389,21 @@ void LironCard::onPowerCycle()
     onReset();
     for (auto& drive : drives_) drive.reset(/*newMechanism=*/true);
     bus_.reset();   // the drives power up unnumbered, as at a bus reset
-    resetDriveProcessors();
+    resetDriveProcessors(true);
 }
 
-void LironCard::resetDriveProcessors()
+void LironCard::resetDriveProcessors(bool powerCycle)
 {
     // [B] IIc Technical Reference 2nd ed. p. 230 (OCR), SmartPort Init:
-    // "causing a hardware reset of all devices". The drive's 65C02 starts
-    // again at its next CONTROL; kept, one that a downloaded routine had
-    // stopped (STP) answered $27 until the card was unplugged.
-    for (auto& unit : busUnits_) { unit.processor_.reset(); unit.lastBlock_ = UINT32_MAX; }
+    // "causing a hardware reset of all devices". Without it, a 65C02 that a
+    // downloaded routine had stopped (STP) answered $27 until the card was
+    // unplugged. A bus reset keeps the drive's RAM, a downloaded routine
+    // included, and moves no head (UniDiskProcessor::busReset).
+    for (auto& unit : busUnits_) {
+        if (!powerCycle && (!unit.processor_ || unit.processor_->busReset())) continue;
+        unit.processor_.reset();
+        unit.lastBlock_ = UINT32_MAX;
+    }
 }
 
 // ── Snapshot / rewind ────────────────────────────────────────────────────
@@ -641,7 +646,7 @@ void LironCard::onPhases(uint8_t phases)
         // PH0 + PH2 high with PH1 + PH3 LOW ($C9E5) is the bus reset before an
         // INIT scan — the exact pattern the drives decode (BMOW, "4th
         // Quarter Fumble", 2021), not any state with PH0 and PH2 high.
-        if ((phases & 0x0F) == 0x05) { bus_.busReset(); resetDriveProcessors(); }
+        if ((phases & 0x0F) == 0x05) { bus_.busReset(); resetDriveProcessors(false); }
         bus_.reqChanged((phases & 0x01) != 0);
         return;
     }

@@ -25,7 +25,16 @@ static bool identify(unsigned blocks)
     }
     pom2::ProFileCard card(std::array<uint8_t, 2048>{});
     EXPECT(card.deviceSelectRead(2) == 0x81 && card.mount(path, blocks));
+    // [B] Apple's PROM listing of 16 Feb 1984 ("turn on 9334", $CEA4; "turn off
+    // card's 9334", $CD44): the slot page moves the lines only between a write
+    // and a read of $C0n3. Off after RESET. Code run in the page must not raise
+    // CMD: a second PR#7 found the drive busy.
+    card.onReset();
+    auto runSlotPage = [&] { for (unsigned at = 0; at < 256; ++at) card.slotRomRead(uint8_t(at)); };
+    runSlotPage();
+    EXPECT(card.deviceSelectRead(2) == 0x80);
     auto handshake = [&](unsigned expected, unsigned reply) {
+        card.deviceSelectWrite(3, 0);
         for (auto line : {7, 5, 4}) card.slotRomRead(line);
         if (card.deviceSelectRead(2) != 0) return false;
         const unsigned offered = card.deviceSelectRead(1);
@@ -35,6 +44,8 @@ static bool identify(unsigned blocks)
         }
         card.deviceSelectWrite(0, reply);
         card.slotRomRead(0);
+        (void)card.deviceSelectRead(3);
+        runSlotPage();
         return card.deviceSelectRead(2) == 0x80;
     };
     auto send = [&](std::initializer_list<unsigned> bytes) {
@@ -53,6 +64,13 @@ static bool identify(unsigned blocks)
     const std::vector<uint8_t> nak{0x80, 0, 0, 0};
     EXPECT(handshake(1, 0xaa));
     EXPECT(receive(4) == nak);
+    // CMD follows its own output of the latch, whatever the other lines did.
+    card.deviceSelectWrite(3, 0);
+    card.slotRomRead(1); card.slotRomRead(3); card.slotRomRead(4);
+    EXPECT(card.deviceSelectRead(2) == 0 && card.deviceSelectRead(1) == 1);
+    card.slotRomRead(0x0c); card.slotRomRead(8);        // the drive's reset, and its end
+    EXPECT(card.deviceSelectRead(2) == 0x80);
+    card.slotRomRead(0);
     // Unacknowledged bytes must not enter the command buffer.
     send({1, 0, 0, 42, 0, 0});
     EXPECT(handshake(1, 0x55));

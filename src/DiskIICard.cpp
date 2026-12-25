@@ -39,12 +39,16 @@ namespace {
 // hardware varies with the LSS state, but DOS 3.3 / ProDOS only need
 // average-rate accuracy because they re-sync on every D5-AA prologue.
 constexpr int kCyclesPerNibble  = 32;
-// POM2's own cap, probably further in than a Disk II goes: the last quarter track it
-// stores, so every WOZ TMAP slot is reachable. Past a .dsk's data: noise.
+// POM2's own cap: the last quarter track it stores, so every WOZ TMAP slot is
+// reachable. Past a .dsk's data: noise. The real stop depends on the cam.
 // [B] Apple, Disk ][ Technical Procedures (1982) p. 3.13 step 15 (page image):
 // at track 34 the head is "almost to its limit"; Shugart SA400 Service Manual
-// 54096-2 p. 8, Fig. 7 (page image) has the same check. [F] The exact stop:
-// settled by a seek count on a drive. [D] MAME floppy.cpp:1080 @ b2a182f0b7: 42.
+// 54096-2 p. 8, Fig. 7 (page image) has the same check. [B] The later SA400
+// manual, 39028-0 (May 1981) p. 34 § 2.3.16 (page image): "Step to track 39 and
+// insure there is clearance between the cam stop extension and the stepper
+// motor shaft". So a later Shugart drive reaches this cap, an older one stops
+// sooner. [F] Which cam a given Disk II has, and its stop: settled by a seek
+// count on dated drives. [D] MAME floppy.cpp:1080 @ b2a182f0b7: 42.
 constexpr int kQuarterTrackMax  = DiskImage::kQuarterTracks - 1;  // 159 = track 39.75
 
 // Apple's boot PROM (341-0027-A, "P5") and sequencer PROM (341-0028-A,

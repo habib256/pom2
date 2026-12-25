@@ -169,6 +169,23 @@ void testFirmware()
         std::printf("  SKIP: roms/apple2e.rom or roms/grappler_plus.bin absent\n");
         return;
     }
+    {   // [C] $CDA2: bit 7 off after PR#n, CTRL-I H lets it through.
+        Rig rig;
+        expect(rig.boot(rom, gp), "boot //e + Grappler+");
+        auto lastHigh = [&] {
+            std::vector<uint8_t> b;
+            rig.card->drainSpoolFrom(0, b);
+            for (std::size_t i = b.size(); i-- > 0;) if ((b[i] & 0x7F) == 'Q') return b[i] == 0xD1;
+            return false;
+        };
+        rig.type("PR#1\r");
+        rig.type("PRINT \"Q\"\r");
+        expect(spooled(*rig.card).find('Q') != std::string::npos && !lastHigh(),
+               "Grappler+: bit 7 off after PR#1");
+        rig.type("PRINT CHR$(9);\"H\"\r");
+        rig.type("PRINT \"Q\"\r");
+        expect(lastHigh(), "Grappler+: CTRL-I H lets bit 7 through");
+    }
     {   // Offline mid-job, then back.
         Rig rig;
         expect(rig.boot(rom, gp), "boot //e + Grappler+");

@@ -190,7 +190,8 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 // dots looked at, so a lone lit HGR dot is about four 560-dots wide. MAME
 // picked that table by eye on a film of the card (its comment names it).
 // [A] The same film rules out the Féline's rule and fits this one better
-// (three frames correlated, plan § 3.1.2).
+// (three frames correlated, plan § 3.1.2). [A] A photo of a later card, the
+// Enhancer IIe, contradicts the table: its white bars have coloured edges.
 // [F] The table dot by dot, and bit 7 changes above all. Settled by: a sharp
 // photo of an AppleColor Monitor 100 showing bytes 00-FF, alone and in pairs.
 void Apple2Display::renderHiResVideo7(Memory& mem, const Memory::DisplayState& state,

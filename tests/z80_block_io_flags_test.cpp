@@ -29,7 +29,7 @@
 // invoked by the inir/otir/indr/otdr macros right after `PC -= 2`
 // (`z80.lst:769-880`) — but WITHOUT the WZ term: MAME added `WZ = PC + 1` in
 // 580447173e (2023-12-03) and dropped it in 0c42667cf0 (2024-06-03).
-// [A] Visual Z80 (transistor-level die simulation, hoglet67/Z80Decoder#2) is
+// [D] Visual Z80 (transistor-level die simulation, hoglet67/Z80Decoder#2) is
 // what backs `WZ = PC + 1`; POM2 keeps it against MAME.
 //
 // Why this needed its own pin: zexdoc and zexall run under CP/M and never
@@ -153,6 +153,74 @@ constexpr Vec kOtdr[] = {
     { 0xE0, 0xB0, 0x70, 0xE4, 0xB7, 0x18CF, 0xFCB9, 0xA4, 0xDF, 0x8F, 0xE4, 0x18CF, 0x18D0 },
 };
 
+// [A by report] Z80 Block Flags Test v5.0 (P. Helcmanovsky, MIT, @ 340f6d35;
+// the screen of a Mostek MK3880N-4 shows these rows as expected). F after one
+// iteration that repeats, the instruction at $80xx, $88xx, $A0xx, $A8xx.
+void checkF(const char* what, uint8_t got, uint8_t want, int at)
+{
+    if (got == want) return;
+    ++failures;
+    std::printf("FAIL %s at %04X: F %02X, want %02X\n", what, unsigned(at), got, want);
+}
+
+uint8_t runOne(FlatBus& bus, uint8_t op, uint16_t pc, uint8_t a, uint8_t b, uint8_t c, uint16_t hl)
+{
+    pom2::Z80 z(bus);
+    pom2::Z80::State s = z.getState();
+    s.a = a; s.f = 0; s.b = b; s.c = c;
+    s.h = uint8_t(hl >> 8); s.l = uint8_t(hl);
+    s.d = 0xD0; s.e = 0x00; s.pc = pc;
+    z.setState(s);
+    bus.ram[pc] = 0xED; bus.ram[uint16_t(pc + 1)] = op;
+    (void)z.step();
+    if (z.getPC() != pc) { ++failures; std::printf("FAIL %02X did not repeat\n", op); }
+    return z.getF();
+}
+
+void testBlockFlagsTestRows()
+{
+    static FlatBus bus;
+    const uint16_t at[4] = { 0x8002, 0x8802, 0xA002, 0xA802 };
+    const struct { const char* name; uint8_t op; uint8_t f[4]; } rows[] = {
+        { "LDIR", 0xB0, { 0x04, 0x0C, 0x24, 0x2C } },
+        { "LDDR", 0xB8, { 0x04, 0x0C, 0x24, 0x2C } },
+        { "CPIR", 0xB1, { 0x96, 0x9E, 0xB6, 0xBE } },
+        { "CPDR", 0xB9, { 0x96, 0x9E, 0xB6, 0xBE } },
+    };
+    std::memset(bus.ram + 0xC000, 0xDE, 0x4000);
+    for (const auto& r : rows)
+        for (int i = 0; i < 4; ++i)
+            checkF(r.name, runOne(bus, r.op, at[i], uint8_t(0xA1 + i), 0, 16, 0xE000), r.f[i], at[i]);
+}
+
+// The same test's rules for OTIR / OTDR / INIR / INDR (its source: the P/V
+// comments of the checkF routines, H in inxr_otxr_b_loop_test), for every B
+// left. Bo = B after the decrement; with a carry, B' = Bo - 1 when bit 7 of
+// the byte is set, else Bo + 1; H = bit 4 of B' ^ Bo; P/V = parity of
+// ((sum & 7) ^ Bo ^ (B' & 7)).
+void testBlockIoEveryB()
+{
+    static FlatBus bus;
+    for (const int op : { 0xB2, 0xBA, 0xB3, 0xBB })
+        for (const int m : { 0x00, 0x7E, 0x80, 0xFF })
+            for (int bo = 1; bo < 255; ++bo) {
+                const uint8_t c = 0xFE;
+                const uint16_t hl = 0xE090;
+                std::memset(bus.ram + 0xE080, m, 0x20);
+                bus.ioValue = uint8_t(m);
+                const uint8_t f = runOne(bus, uint8_t(op), 0xA802, 0, uint8_t(bo + 1), c, hl);
+                const int d = (op & 8) ? -1 : 1;
+                const int sum = m + (((op & 1) ? hl : c) + d) % 256;
+                const bool cf = sum > 0xFF;
+                const int b1 = cf ? bo + ((m & 0x80) ? -1 : 1) : bo;
+                int p = (sum & 7) ^ bo ^ (b1 & 7);
+                p ^= p >> 4; p ^= p >> 2; p ^= p >> 1;
+                const int want = (bo & 0x80) | 0x28 | ((b1 ^ bo) & 0x10) | ((p & 1) ? 0 : 0x04)
+                               | ((m & 0x80) ? 0x02 : 0) | (cf ? 0x01 : 0);
+                checkF("block I/O", f, uint8_t(want), op);
+            }
+}
+
 }  // namespace
 
 int main()
@@ -163,10 +231,13 @@ int main()
     check("INDR", 0xBA, /*isIn=*/true,  kIndr, sizeof(kIndr) / sizeof(*kIndr));
     check("OTDR", 0xBB, /*isIn=*/false, kOtdr, sizeof(kOtdr) / sizeof(*kOtdr));
 
+    testBlockFlagsTestRows();
+    testBlockIoEveryB();
+
     if (failures) {
         std::printf("z80_block_io_flags_test: FAIL (%d mismatch(es))\n", failures);
         return 1;
     }
-    std::puts("z80_block_io_flags_test: OK (16 corpus vectors)");
+    std::puts("z80_block_io_flags_test: OK (16 corpus vectors, the Block Flags Test's rows and rules)");
     return 0;
 }

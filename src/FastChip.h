@@ -66,12 +66,12 @@
 // uses the original 6502/65C02 CPU and clock speed on the Apple //e
 // motherboard". So at any speed but Off the program runs on the board's
 // 65C02 (or 65C816), and an unenhanced //e would execute 65C02 code then.
-// [F] POM2 leaves the CPU alone (runsOwn65C02 false): which of the two
-// processors a given board carries, and whether a 65C816 build runs its
-// emulation mode with the 65C02's extra opcodes, are not known; the switch
-// would also follow the speed register, where the Zip's is fixed. Settled by
-// a 65C02 opcode (PHX, $DA) run at speed 9 and at Off on an unenhanced //e
-// with a FASTChip.
+// The board of the Guide carries a 65C02: its control panel names the CPU in
+// the title, "FASTChip //e Control Panel - 65C02" ([B] pp. 11-18, page
+// images, firmware 0.3c). Not modelled: POM2 leaves the CPU alone
+// (runsOwn65C02 false), because the switch would follow the speed register,
+// where the Zip's is fixed. [F] What a 65C816 board does with the 65C02's
+// extra opcodes. Settled by RMB0 ($07) and PHX ($DA) run at speed 9 on one.
 
 #ifndef POM2_FAST_CHIP_H
 #define POM2_FAST_CHIP_H

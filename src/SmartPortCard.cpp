@@ -510,8 +510,8 @@ bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
 // not model the scan's moment: it numbers at the GUEST's first access to
 // the card after power-on, the boot entry, an INIT call or a rebuilt card
 // (the firmware's scan precedes its first call) — and nowhere else, so a
-// host's question never numbers anything (chainLength, peekChain). How
-// the bus reset reaches the drive's $E799 was not traced.
+// host's question never numbers anything (chainLength, peekChain). The bus
+// reset is the drive CPU's own RESET: [C] $E799 is reached from its vector only.
 void SmartPortCard::ensureChain() const
 {
     if (!chainStale_) return;
@@ -1713,7 +1713,7 @@ uint8_t SmartPortCard::spExecute()
                 return ok();
             }
             if (u->isWriteProtected()) return fail(0x2B);
-            // Fewer bytes than the block: $27, [F] as SmartPortBusDevice says.
+            // Fewer bytes than the block: $27, as SmartPortBusDevice says.
             if (longBlock && (spCollect_[5] | spCollect_[6] << 8) < int(kUniDiskLongBlock))
                 return fail(0x27);
             // Arm the legacy reg-0x3 streaming machinery: the 6502 pushes
@@ -1740,7 +1740,8 @@ uint8_t SmartPortCard::spExecute()
             return ok();
         }
         case 0x04: {                                   // CONTROL
-            // Code 0 (device reset) is a no-op success. Code 4 is EJECT
+            // Code 0 (device reset) is a no-op success; a real UniDisk does
+            // not answer it (SmartPortBusDevice). Code 4 is EJECT
             // since May 1988 ([B] TN SmartPort #2): "all SmartPort devices which
             // support removable media must support this call", and a fixed
             // one "should simply return from this call without an error".

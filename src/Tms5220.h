@@ -45,9 +45,11 @@ int16_t m_excitation_data;
     int32_t lattice_filter();
     static void printbits(long, int) {}
     // [B] TI TMS5220 manual § 6.4 p. 7: after a stop code, "On the next frame
-    // boundary, speech has ended and the Talk Status is cleared". [F] A FIFO
-    // that runs dry clears it "immediately" (§ 5.4 p. 5); here too it waits for
-    // the boundary, as [D] MAME @ mame0289. Settled by: /INT timed on a chip.
+    // boundary, speech has ended and the Talk Status is cleared". A FIFO that
+    // runs dry does the same: [B] US patent 4,335,277 Fig. 8f (page image): BE
+    // resets the talk latch 216b, but TALKST = SPEN or TALKD (gate 216a), and
+    // TALKD (216c) follows 216b only at RESETL4, the frame boundary. The
+    // manual's § 5.4 p. 5 says "immediately"; no chip has been timed.
     bool talk_status() const { return s_.m_SPEN || s_.m_TALKD; }
     bool old_frame_silence_flag() const { return s_.m_OLDE; }
     bool old_frame_unvoiced_flag() const { return s_.m_OLDP; }

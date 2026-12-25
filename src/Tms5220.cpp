@@ -253,7 +253,8 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 					s_.m_excitation_data = (int8_t)m_coeff->chirptable[s_.m_pitch_count];
 			}
 
-			// [D] MAME tms5220.cpp:1117 @ mame0289: update LFSR *20* times every sample (once per T cycle)
+			// [B] US patent 4,335,277 Fig. 11c (page image): 13 stages, set to ones by reset, taps 0, 2, 3, 12,
+			// one shift per T period, so *20* a sample. [D] MAME tms5220.cpp:1117 @ mame0289: the same.
 			for (i=0; i<20; i++)
 			{
 				bitout = ((s_.m_RNG >> 12) & 1) ^
@@ -296,7 +297,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 			s_.m_subcycle++;
 			if ((s_.m_subcycle == 2) && (s_.m_PC == 12)) // RESETF3
 			{
-				/* [D] MAME :1167-1175 @ mame0289: patent circuit 412 resets the pitch counter to 0
+				/* [B] US patent 4,335,277 Fig. 11c (page image), [D] MAME :1167-1175 @ mame0289: circuit 412 resets the pitch counter to 0
 				 * if INHIBIT was true during the most recent frame transition.
 				 * The exact time this occurs is betwen IP=7, PC=12 sub=0, T=t12
 				 * and s_.m_IP = 0, PC=0 sub=0, T=t12, a period of exactly 20 cycles,

@@ -325,6 +325,9 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         // $3FDED / $3FDD7, never a full $40000. Its replay here gives those
         // two values to the cycle (chip IRQ on, as the photo's fourth byte
         // says); a restart gives $4003C each time.
+        // [F] Same issue, comment 2105770429: a case "over 0x70000 cycles",
+        // A/!R disabled, that no single period explains. Settled by: his
+        // program with DR = 00, registers logged, on a real chip.
         // [D] AppleWin SSI263.cpp:200-209 @ 6c579da5 restarts.
         if (prevCtl != 0 && newCtl == 0) {
             // [B] data sheet, Selectable Operation Modes: DR1/DR0 set the mode

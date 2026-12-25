@@ -173,7 +173,8 @@ struct PcmLevelStats {
     // "Part 4"), a real //e on a scope: 87.6 mV of hysteresis at the
     // comparator's input (photograph), so about 175 mV at the jack; a ][
     // clone, 81.4 mV. That is Gayler's figure, not Sather's. [B] Apple II Reference Manual (1979) p. 103 (page
-    // image): input "1 volt peak-to-peak (nominal)", "12K Ohms". That band
+    // image): input "1 volt peak-to-peak (nominal)", "12K Ohms"; the PAL //e
+    // the same, Apple //e Manuel de référence (1982) p. 170 (text layer). That band
     // is ABSOLUTE (a voltage), this one relative to the file: they do not
     // map.
     void calibrate(PcmDurationDecoder& d) const

@@ -20,6 +20,8 @@
 #include "FilePathPicker.h"
 #include "BrowserFiles.h"
 #include "Keyboard.h"
+#include "keyboard/NationalKeys.h"
+#include "SessionMedia.h"
 #include "DriveRackMount.h"
 #include "MediaSource.h"
 #include "PersistentFs.h"
@@ -39,6 +41,15 @@
 #include <fstream>
 #include <string>
 #include <vector>
+
+namespace {
+// With a national set, its own characters keep their accent. Text that is not
+// UTF-8 is Apple high-ASCII (Keyboard::pasteText): left alone.
+std::string nationalPaste(const std::string& text, pom2::nationalkeys::Set set)
+{
+    return pom2::wellFormedUtf8(text) ? pom2::nationalkeys::pasteText(set, text) : text;
+}
+}  // namespace
 
 void MainWindow::pasteFromClipboard()
 {
@@ -68,7 +79,8 @@ void MainWindow::pasteFromClipboard()
     // ROM's poll rate — a second Ctrl-V dropped most of its characters and
     // still reported "N chars queued" with no truncation note. The dropping
     // is the documented DoS guard; only the message was wrong.
-    const size_t queued = controller->memory().pasteText(text);
+    const size_t queued = controller->memory().pasteText(
+        nationalPaste(text, pom2::nationalkeys::setFor(charRomLocale, activeProfile)));
     const bool truncated = controller->memory().lastPasteFull();
     char buf[128];
     std::snprintf(buf, sizeof(buf), "Paste: %zu chars queued from clipboard%s",
@@ -100,7 +112,8 @@ void MainWindow::pasteFromFile(const std::string& path)
             if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         }
     }
-    const size_t queued = controller->memory().pasteText(text);
+    const size_t queued = controller->memory().pasteText(
+        nationalPaste(text, pom2::nationalkeys::setFor(charRomLocale, activeProfile)));
     // Two independent truncations: the file was longer than the cap (above),
     // or the live queue had no room for what we read (same reason as the
     // clipboard path). Either one has to be reported.

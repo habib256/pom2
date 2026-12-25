@@ -10,6 +10,44 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-25 — A seventh round: more primary sources
+
+Ten passes on what the sixth had not reached. Report:
+[docs/audits/bug-hunt-2026-12-25-round-7.md](docs/audits/bug-hunt-2026-12-25-round-7.md).
+
+- **Speaker**: on a ][, ][+ and //e, isolated `$C030` accesses click one time in
+  two, as measured on a real //e. Tones do not change; nor does the //c. A saved
+  SDK state can be 16 bytes longer; an older POM2 refuses it.
+- **ProFile**: a second PR#7 or boot works; it always failed.
+- **SCSI**: the card's registers answer as wired; more than two ID bits select
+  no drive.
+- **UniDisk 3.5**: the drive's own clock, and its memory survives a bus reset.
+- **SoftCard**: a Z80 access can reach a soft switch twice, as its schematic
+  implies.
+- **Saturn 128K**: Ctrl-Reset no longer resets the card. It can hang there, as on
+  the real one; F12 recovers.
+- **SNES MAX, 4play**: buttons A and B are the right ones in the designer's Mario
+  Bros; the 4play answers over its whole page.
+- **Uthernet**: event registers as in the data sheet.
+- **Printers**: forms counted in lines, slower paper feed and the right power-on
+  switches on the ImageWriter I, the DMP, the 8510A and the NEC.
+- **Printers, commands**: `ESC K 2` on an ImageWriter I or a DMP now prints the 2,
+  as their manuals say. The DMP has its foreign letters and ignores `ESC T00`. An
+  Epson prints italics for codes 160-254 when a Grappler lets bit 7 through
+  (`CTRL-I H`), and obeys `ESC >`, `ESC =` and `ESC #`.
+- **National keyboards**: with a French, Canadian, German or British character
+  set, `é`, `ß` or `£` reach the Apple, typed or pasted. American sets do not
+  change.
+- **TransWarp**: the card runs at 1 MHz for half a second after an access to a
+  slot set to slow, as on the board; it was 20 µs. Disk access is therefore not
+  accelerated unless its slot switch says so.
+- **UniDisk 3.5**: the drive does not answer the Reset call, as Apple documents;
+  a program that sends it waits until Ctrl-Reset.
+- **Uthernet II**: a disconnect with no connection is ignored.
+- **//c mouse**: reading its flags no longer drops the interrupt.
+- **DOS 3.3 disks**: the file list stops where DOS stops. Files behind that mark
+  stay on the disk, untouched.
+
 ## 2026-12-25 — Video-7: plain hi-res follows MAME's rule
 
 - **The Video-7 RGB card draws plain hi-res with MAME's rule**, no longer the

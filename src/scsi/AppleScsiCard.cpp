@@ -41,8 +41,9 @@ void AppleScsiCard::onReset()
     // condition". [B] Jerzy Sobola's schematic of the card (2005-02-26, a
     // trace of a real card, not an Apple document; image read): the 5380's
     // RST, pin 16, goes to the SCSI connector alone, and its RESET, pin 28,
-    // comes from U2BC (74LS08). That the slot's RES is one of U2BC's inputs is
-    // MAME's reading; the trace was not followed that far.
+    // comes from U2BC (74LS08): the slot's RES and the select of $C0nB. GG
+    // Labs' schematic, A2SCSI-A01 (traced from their own Rev C, image read)
+    // has the same gate, U12A.
     // Until 2026-12-22 POM2 also pulsed the bus RST here (an owner's choice of
     // 2026-12-12, from the same unknown): a reset mid-write left the block as
     // it was instead of completed with filler. That pulse is onPowerCycle's.
@@ -78,7 +79,14 @@ uint8_t AppleScsiCard::deviceSelectRead(uint8_t reg)
     // Table 3-1 (OCR): the code of ID 7 is $80. [B] Jerzy Sobola's schematic
     // (image read) has J1, eight positions, read through a 74LS240.
     case 9: return 0x80;
-    case 14: return controller_.IsDrq() ? 0x80 : 0;
+    // The decoder (74LS138 U2D) has no R/W input: a read of $C0nA clocks the
+    // bank latch too, one of $C0nB resets the 5380. [B] Both schematics
+    // (onReset). Nothing drives the card's data bus in those reads, nor D0-D6
+    // in one of $C0nE (its PAL drives D7 alone): its 3.3 kOhm pull-ups, RP2,
+    // make them 1. That the latch then takes $FF is derived from that.
+    case 10: bank_ = 0xff; return 0xff;
+    case 11: controller_.Reset(); return 0xff;
+    case 14: return controller_.IsDrq() ? 0xff : 0x7f;
     default: return 0xff;
     }
 }
@@ -89,8 +97,16 @@ void AppleScsiCard::deviceSelectWrite(uint8_t reg, uint8_t value)
     else if (reg == 8) controller_.WriteDma(value);
     else if (reg == 10) bank_ = value;
     else if (reg == 11) controller_.Reset();
-    // $C0nD, "PDMA mode enable" ([B] A2G0029 Table 2-1), is not modelled.
-    // [F] What it gates: the manual says no more. Settled by: the card's logic.
+    // $C0nD, "PDMA mode enable" ([B] A2G0029 Table 2-1), and $C0nC are not
+    // modelled. [C] The card's two PALs (342-0415-A and 342-0416-A, fuse maps
+    // in hkzlab/MiSCUSI_AppleII_Plus on codeberg, decoded): a write to $C0nD
+    // sets a latch, one to $C0nC or RESET clears it. While it is clear, a
+    // start register (5 for a send, 6 or 7 for a receive) turns $C800-$CBFF
+    // into the 5380's DMA port, in that direction, and an access there holds
+    // RDY low until DRQ; any access to register 2 gives the RAM back.
+    // [D] MAME a2scsi.cpp @ mame0289 has it, off after RESET. [C] 341-0437-A
+    // writes $C0nD before each start register but never $C0nC, so nothing here
+    // needs it. A driver that does would find RAM in the window.
 }
 
 uint8_t AppleScsiCard::expansionRomRead(uint16_t offset)

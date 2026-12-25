@@ -31,7 +31,8 @@
 //    $C0n0-3 — izapple2 decodes 0, 1 and 3 exactly:
 //        read  $C0n0  the byte from the Z80 (empties that latch)
 //        read  $C0n1  status: bit 7 = a byte from the Z80 waits,
-//                             bit 0 = the byte for the Z80 is not taken yet
+//                             bit 0 = the byte for the Z80 is not taken yet;
+//                             [F] bits 1-6, given as 0: no known code looks
 //        write $C0n0  a byte for the Z80
 //        write $C0n3  resets the Z80 (and the latches, back to boot mode;
 //                     [F] whether the board pulses the Am2950's CLR inputs
@@ -54,9 +55,10 @@
 //    boot mode and is not itself delivered.
 //  - **Clock**: 6 MHz. [B] Microsoft SoftCard II manual p. 212 (text layer):
 //    a Z80B "three times as fast" as the earlier SoftCards' (2.041 MHz), "not
-//    synchronized or phase-locked to the Apple". sbabcoc's
-//    HARDWARE-REFERENCE.md @ f318c687 reads a 12.000 MHz oscillator (Y1) on
-//    the board; [F] its divide-by-two is inferred. Timed in T-states against
+//    synchronized or phase-locked to the Apple". [A] Board
+//    photo (mirrors.apple2.org.za, Interface Cards/Z80 Cards/Microsoft
+//    SoftCard, "v2 - Front"): Y1 is a 12.000000 MHz oscillator, U21 an SGS
+//    Z8400BB1; [F] the divide-by-two is inferred. Timed in T-states against
 //    the elapsed CPU cycles (the live CPU clock, so an accelerator on the 6502
 //    does not speed the Z80 up). A held Z80 keeps losing its time.
 

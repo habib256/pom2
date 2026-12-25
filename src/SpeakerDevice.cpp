@@ -56,6 +56,9 @@ void SpeakerDevice::appendSdkState(std::vector<uint8_t>& out) const
     for (double value : composedVolume) putDouble(value);
     putU32(out, static_cast<uint32_t>(events.size()));
     for (size_t i = 0; i < events.size(); ++i) putU64(out, events.at(i));
+    // The amplifier's state, absent until the speaker has been driven. A
+    // state written before 2026-12-25 has none: a fresh hold.
+    if (driveAge_ > 0.0) { putDouble(driveAge_); putDouble(lowTime_); }
 }
 
 bool SpeakerDevice::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
@@ -83,13 +86,23 @@ bool SpeakerDevice::loadSdkState(const uint8_t* data, std::size_t size, bool app
         if (!(value >= 0 && value <= 1.000001)) return false;
     }
     const auto count = r.u32();
-    if (count > kMaxEvents || size - r.pos != 8 * size_t(count)) return false;
+    if (count > kMaxEvents) return false;
+    const size_t tail = size - r.pos;
+    const bool hasDrive = tail == 8 * size_t(count) + 16;
+    if (!hasDrive && tail != 8 * size_t(count)) return false;
     const auto eventsStart = r.pos;
     uint64_t previous = 0;
     for (size_t i = 0; i < count; ++i) {
         const auto stamp = r.u64();
         if (stamp < previous || stamp > latest) return false;
         previous = stamp;
+    }
+    double driveAge = 0.0, lowTime = 0.0;
+    if (hasDrive) {
+        driveAge = getDouble();
+        lowTime = getDouble();
+        if (!(driveAge >= 0 && driveAge <= kHoldCycles + kRelaxCycles &&
+              lowTime >= 0 && lowTime < 0x1p62)) return false;
     }
     if (!apply) return true;
 
@@ -110,6 +123,8 @@ bool SpeakerDevice::loadSdkState(const uint8_t* data, std::size_t size, bool app
     composedIdx = index;
     composedVolume = history;
     currentLevel = (flags & 1) != 0;
+    driveAge_ = driveAge;
+    lowTime_ = lowTime;
     resetPending_.store((flags & 2) != 0, std::memory_order_relaxed);
     stampIdentity_ = (flags & 4) != 0;
     return true;
@@ -272,6 +287,32 @@ uint64_t SpeakerDevice::staleDropCount() const
     return staleDrops_;
 }
 
+void SpeakerDevice::flipLevel()
+{
+    currentLevel = !currentLevel;
+    if (currentLevel) driveAge_ *= std::exp(-lowTime_ / kRecoverCycles);
+    else              lowTime_ = 0.0;
+}
+
+// Integral of the output over the next `cycles` of the current half. While the
+// hold lasts it is the plain square wave, to the last bit.
+double SpeakerDevice::levelArea(double cycles, bool transistor)
+{
+    if (!currentLevel) { lowTime_ += cycles; return 0.0; }
+    if (!transistor) return cycles;
+    const double from = driveAge_;
+    const double to   = from + cycles;
+    driveAge_ = std::min(to, kHoldCycles + kRelaxCycles);
+    if (to <= kHoldCycles) return cycles;
+    // Past the hold the level falls in a straight line over kRelaxCycles.
+    const auto ramp = [](double age) {
+        const double x = std::clamp(age - kHoldCycles, 0.0, kRelaxCycles);
+        return x - x * x / (2.0 * kRelaxCycles);
+    };
+    // Never below zero by a rounding: a saved window must stay in [0, 1].
+    return std::max(0.0, kHoldCycles - from) + std::max(0.0, ramp(to) - ramp(from));
+}
+
 void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
 {
     if (frameCount <= 0) return;
@@ -283,6 +324,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         lastToggleCycle_ = 0;
         subSampleAccum = 0.0;
         currentLevel   = false;
+        driveAge_ = lowTime_ = 0.0;
         composedVolume.fill(0.0);
         composedIdx    = 0;
         dcPrevX = dcPrevY = 0.0;
@@ -335,7 +377,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
             events.pop_front();
             ++dropped;
         }
-        if (dropped & 1u) currentLevel = !currentLevel;
+        if (dropped & 1u) flipLevel();
         droppedToggles_.fetch_add(dropped, std::memory_order_relaxed);
         cursorMoves_.fetch_add(1, std::memory_order_relaxed);
         audioCpuCursor = snapTo;
@@ -370,7 +412,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
             events.pop_front();
             ++futureDropped;
         }
-        if (futureDropped & 1u) currentLevel = !currentLevel;
+        if (futureDropped & 1u) flipLevel();
         staleDrops_ += futureDropped;
         droppedToggles_.fetch_add(futureDropped, std::memory_order_relaxed);
         // Consumer-ahead re-anchor — the mirror of the forward catch-up
@@ -450,7 +492,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
             events.pop_front();
             ++dropped;
         }
-        if (dropped & 1u) currentLevel = !currentLevel;
+        if (dropped & 1u) flipLevel();
         droppedToggles_.fetch_add(dropped, std::memory_order_relaxed);
         while (!events.empty() && events.front() <= windowEndApprox) {
             windowEvents.push_back(events.front());
@@ -463,6 +505,7 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
     // Preserve the original 44.1 kHz DC-block decay in seconds. A fixed
     // 0.995 pole at every rate made bass thinner on 96 kHz devices.
     const double dcPole = std::pow(0.995, 44100.0 / sr);
+    const bool transistor = transistorDrive_.load(std::memory_order_relaxed);
     size_t evIdx = 0;
 
     // Emit one output sample after kRateMultiplier complete sub-samples.
@@ -512,13 +555,13 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
                     windowEvents[evIdx] > audioCpuCursor
                         ? static_cast<double>(windowEvents[evIdx] - audioCpuCursor)
                         : 0.0);
-                if (currentLevel) area += edge - position;
+                area += levelArea(edge - position, transistor);
                 position = edge;
-                currentLevel = !currentLevel;
+                flipLevel();
                 lastToggleCycle_ = windowEvents[evIdx];
                 ++evIdx;
             }
-            if (currentLevel) area += end - position;
+            area += levelArea(end - position, transistor);
             composedIdx = (composedIdx + 1) & (kFilterLength - 1);
             composedVolume[composedIdx] = area / cyclesPerSubSample;
             audioCpuCursor = deadline;

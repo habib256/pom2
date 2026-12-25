@@ -213,6 +213,22 @@ void testGrappler1981Firmware(const std::string& rom,
     rig.type("PRINT \"HELLO\"\r");
     expect(spooled(*rig.printer).find("HELLO") != std::string::npos,
            "Grappler 1981: PR#1 + PRINT prints through the card's firmware");
+    // [B] The 1981 manual pp. 3-5: "Eighth Bit = Off" after PR#n; CTRL-I H lets
+    // it pass, CTRL-I X stops it. So an Epson lists upright by default.
+    auto lastHigh = [&] {
+        std::vector<uint8_t> b;
+        rig.printer->drainSpoolFrom(0, b);
+        for (std::size_t i = b.size(); i-- > 0;) if ((b[i] & 0x7F) == 'Q') return b[i] == 0xD1;
+        return false;
+    };
+    rig.type("PRINT \"Q\"\r");
+    expect(!lastHigh(), "Grappler 1981: bit 7 off after PR#1");
+    rig.type("PRINT CHR$(9);\"H\"\r");
+    rig.type("PRINT \"Q\"\r");
+    expect(lastHigh(), "Grappler 1981: CTRL-I H lets bit 7 through");
+    rig.type("PRINT CHR$(9);\"X\"\r");
+    rig.type("PRINT \"Q\"\r");
+    expect(!lastHigh(), "Grappler 1981: CTRL-I X stops it");
     const std::size_t before = spooled(*rig.printer).size();
     rig.printer->setOnline(false);
     rig.type("P");

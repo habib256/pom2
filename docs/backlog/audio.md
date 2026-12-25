@@ -128,6 +128,17 @@ blocked (`SpeakerDevice.h`). A real cone does not follow a step; it rings.
 - [F] Every recording in that repo is acoustic (phone, webcam, desk mic): the
   room, the mic and the phone's own processing are in the numbers, which is
   why the two disagree on the first swing.
+- [A, electrical] K. Kennaway, KansasFest 2022, "Apple II audio from the ground
+  up", slides 10-11 (scope pictures, a //e): one `$C030` access pulls the
+  speaker voltage down 1.2 V within 4 cycles, back to 0.5 V below rest after
+  12, holds about 30 ms, then relaxes over about 70 ms. The hold and release
+  are modelled since 2026-12-25 (`SpeakerDevice.h` `kHoldCycles`); the overshoot
+  is not. The slides after them fit the cone's click at about 3880 Hz and
+  480 Hz, from a recorded one.
+- [A, electrical] W. Gayler, *The Apple II Circuit Description* (1983), Fig. 7-9
+  p. 97: the voltage at a II's speaker for 1002 Hz and 10.4 kHz squares, flat
+  halves after an overshoot. 27 ohms in series there (Fig. C-12), 75 on a //e
+  (Sams CC10 p. 35): the II's speaker is driven harder.
 
 **Why not implemented.** A model tuned on one phone recording would be a
 grade-F voicing presented as the machine's. It would move POM2 away from the

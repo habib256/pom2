@@ -17,6 +17,8 @@ class UniDiskProcessor final : private Memory::ForeignBus {
 public:
     explicit UniDiskProcessor(Disk35Image& image);
     bool start();
+    /// The SmartPort bus reset: the 65C02 restarts, the drive's RAM stays.
+    bool busReset();
     uint8_t control(uint8_t code, size_t count, const std::vector<uint8_t>& wire,
                     uint8_t unit, uint32_t lastBlock);
     void status(uint8_t* result) const;

@@ -5,6 +5,7 @@
 
 #include "KeyChord.h"
 #include "MouseGrab.h"
+#include "NationalKeys.h"
 
 namespace pom2::keyrouting {
 
@@ -104,7 +105,8 @@ inline Route route(int key, char letter, int mods, Edge edge, const Context& ctx
 // -1 leaves text composition to the character callback. Zero is a real
 // Apple keyboard byte (Ctrl+@). Resolve Apple modifiers after AltGr detection.
 inline int guestCode(int key, const char* name, char letter, int mods, const Context& ctx,
-                     bool iieMode, bool appleHeld, char learntShift)
+                     bool iieMode, bool appleHeld, char learntShift,
+                     nationalkeys::Set national = nationalkeys::Set::None)
 {
     switch (key) {
         case Enter: case PadEnter: return 0x0D;
@@ -132,6 +134,8 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
             if (letter == 'P') return 0x00;
         }
         if (letter) return letter - 'A' + 1;
+        if (const int code = nationalkeys::chord(national, name, true, (mods & keychord::kModShift) != 0);
+            code >= 0) return code;
         // Ctrl leaves every other key what it is — digits, Space, most
         // punctuation — and the host sends no character with Ctrl held (GLFW
         // on X11 and Windows): they typed nothing there. The //e's six
@@ -142,12 +146,18 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
         //     ([C]); Apple II Reference Manual (1979) p. 7 Table 2 (page
         //     image) for the ][ / ][+. (The US ROMs and the 1985 manual
         //     disagree on Ctrl+`-` alone: $2D against $1F. The manual's is
-        //     kept, as before.)
+        //     kept, as before. [C] The US half of the international keyboard
+        //     ROM (341-0150-A, inside roms/342-0326-a.f12) gives $1F too; [B]
+        //     Apple's French //e manual of 1982, Table 2-4 a p. 16 (page
+        //     image), prints $2D. Real keyboards may differ.)
         if (const int code = iieMode ? keychord::ctrlPunctCode(name, key) : -1; code >= 0) return code;
         const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
         return c ? c : -1;
     }
     if (appleHeld) {
+        const bool shift = (mods & keychord::kModShift) != 0;
+        if (const int code = nationalkeys::chord(national, name, false, shift);
+            code >= 0 && !(shift && learntShift)) return code;
         const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
         if (c) return c;
     }

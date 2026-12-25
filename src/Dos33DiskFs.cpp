@@ -52,6 +52,14 @@ std::string rtrim(std::string s)
     return s;
 }
 
+/// The catalog as DOS reads it. [C] DOS 3.3 System Master 680-0210-A (file
+/// offsets $1CD4 and $20EE, that is $ADD4 CATALOG and $B1EE the file manager's
+/// search) and DOS 3.2, the same bytes: LDA $B4C6,X / BEQ / BMI on the entry's
+/// track byte. $00 ends the whole catalog, sectors after it included; bit 7
+/// set is a deleted file ([B] Beneath Apple DOS ch. 4: DELETE writes $FF).
+constexpr bool endsCatalog(const uint8_t* e) { return e[0] == 0; }
+constexpr bool deletedEntry(const uint8_t* e) { return (e[0] & 0x80) != 0; }
+
 std::string entryName(const uint8_t* e)
 {
     std::string n;
@@ -214,7 +222,8 @@ std::vector<FileInfo> Dos33Disk::list(std::string* error) const
         const uint8_t* c = sector(t, s);
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
-            if (e[0] == 0 || e[0] == 0xFF) continue;
+            if (endsCatalog(e)) return out;
+            if (deletedEntry(e)) continue;
             out.push_back(catalogInfo(e));
         }
         t = c[0x01]; s = c[0x02];
@@ -245,7 +254,8 @@ bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
         const uint8_t* c = sector(t, s);
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
-            if (e[0] == 0 || e[0] == 0xFF) continue;
+            if (endsCatalog(e)) return found && !ambiguous;
+            if (deletedEntry(e)) continue;
             const std::string listed = entryName(e);
             const Entry here{ t, s, kFirstEntry + i * kEntryBytes };
             if (listed == exact) { at = here; return true; }
@@ -521,7 +531,7 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
             for (int i = 0; i < kEntriesPerSector; ++i) {
                 const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
                 if (e[0] == 0) ++endMarks;
-                if (e[0] == 0 || e[0] == 0xFF) continue;
+                if (endsCatalog(e) || deletedEntry(e)) continue;
                 std::vector<std::pair<int, int>> fileLists, fileData;
                 const bool whole = fileChain(e, fileLists, fileData);
                 // A title line of the catalog points at the catalog itself or
@@ -563,14 +573,15 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
             const uint8_t* c = sector(t, s);
             for (int i = 0; i < kEntriesPerSector && slot.track < 0; ++i) {
                 const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
-                if (e[0] == 0 || e[0] == 0xFF) slot = { t, s, kFirstEntry + i * kEntryBytes };
+                if (endsCatalog(e) || deletedEntry(e)) slot = { t, s, kFirstEntry + i * kEntryBytes };
             }
             t = c[0x01]; s = c[0x02];
         }
     }
     if (slot.track < 0) return fail("catalog full");
-    // Filling the end mark makes DOS read on: end the catalog again before
-    // the damaged entry it would meet.
+    // Filling the end mark makes DOS read on (it writes no new one, [C] $B212-
+    // $B222), so a file behind it is listed again, as under DOS. End the
+    // catalog again only before a damaged entry it would meet.
     if (sector(slot.track, slot.sec)[slot.offset] == 0 && damagedPastEnd) *damagedPastEnd = 0;
 
     std::size_t next = 0;

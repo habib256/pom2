@@ -270,7 +270,7 @@ void testCItohFormatUnitAndEdits()
     auto near = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
 
     // The default format: channel 2 every sixth line, then the top of form.
-    for (M m : { M::ImageWriterI, M::Prowriter8510A, M::NecPc8023A }) {
+    for (M m : { M::ImageWriterI, M::AppleDMP, M::Prowriter8510A, M::NecPc8023A }) {
         assert(near(line(m, "\x0B"), 6));
         assert(near(line(m, "\n\x0B\x0B"), 12));
         assert(near(line(m, "\x1F" "B"), 6));
@@ -301,8 +301,30 @@ void testCItohFormatUnitAndEdits()
     assert(near(line(i2, form + "\x0C"), 12));
     assert(near(run(i2, "\x0B")->status().headY, 2.0 / 144.0));
     assert(near(run(i2, "\x1F\x05")->status().headY, 16.0 / 144.0));
-    // The DMP's guide has no unit: as before.
-    assert(near(line(M::AppleDMP, "\x0B\x1F" "B"), 0));
+    // [B] Apple DMP manual pp. 59, 61, 82: the same unit, no GS 0.
+    const M dmp = M::AppleDMP;
+    assert(run(dmp, form)->currentPageBlank());
+    assert(near(line(dmp, form + "\x1F" "A"), 9) && near(line(dmp, form + "\x1F" "F"), 9));
+    assert(near(line(dmp, form + "\x0C"), 12));
+    std::string over = "\x1D" "A@";
+    for (int i = 0; i < 79; ++i) over += "@@";
+    assert(near(line(dmp, over + "A@\x1E\x0C"), 0) && "80 lines: 66 kept, one sheet");
+    // [B] ImageWriter I pp. 48, 63, DMP pp. 45, 61, 8510A p. 41: a form is 66
+    // lines, whatever a line is. FF after ESC B feeds 66/8 = 8.25 in.
+    const std::string b = "\x1B" "B";
+    for (M m : { i1, dmp, M::Prowriter8510A }) {
+        assert(near(run(m, b + "\x0C")->status().headY, 8.25));
+        assert(near(run(m, b + "\x0B")->status().headY, 6.0 / 8.0));
+        assert(near(run(m, "\n\n\n" + b + "\x0B")->status().headY, 3.0 / 6.0 + 3.0 / 8.0) &&
+               "three lines down, three to go");
+        assert(near(run(m, b + "\n\n\x1B" "A\x0C")->status().headY, 2.0 / 8.0 + 64.0 / 6.0));
+        assert(near(run(m, "\n\n\n" "X" + b + "\x18\x0B")->status().headY, 3.0 / 6.0 + 3.0 / 8.0) &&
+               "CAN keeps the line count too");
+    }
+    assert(near(run(i1, form + b + "\x0C")->status().headY, 12.0 / 8.0));
+    // [B] The NEC does not lose its top of form; the ImageWriter II neither.
+    for (M m : { M::NecPc8023A, i2 })
+        assert(near(run(m, b + "\x0C")->status().headY, 0.0) && "the next sheet");
 
     for (M m : { M::Prowriter8510A, M::NecPc8023A }) {
         const double two = run(m, "AB")->status().headX;
@@ -324,6 +346,33 @@ void testCItohFormatUnitAndEdits()
     for (const char* sel : { "\x1B" "a", "\x1B" "b", "\x1B" "c", "\x1B" "d" })
         assert(near(run(nec, "AB" + std::string(sel) + "C")->status().headX, home + 0.3) &&
                "NEC ESC a-d: a device number, no parameter, no reset");
+    // The power-on switches, [B] ImageWriter I p. 56, Grappler+ manual p. 21,
+    // NEC pp. 34-35, 8510A p. 17.
+    const std::string full(100, 'x');
+    for (M m : { i1, dmp, M::Prowriter8510A, nec }) assert(near(line(m, full), 1));
+    assert(near(line(i2, full), 0));
+    for (M m : { M::Prowriter8510A, nec })
+        assert(near(run(m, "A\x13" "BC\x11")->status().headX, home + 0.1) && "DC3 heard");
+    assert(near(run(dmp, "A\x13" "BC\x11")->status().headX, home + 0.3));
+    assert(run(nec, "0")->currentPage().pix != run(M::Prowriter8510A, "0")->currentPage().pix);
+    // [B] ImageWriter I p. 44: language 2 is American again; Danish on the II.
+    const std::string two2("\x1B" "D\x02\x00", 4), sign = "[\\]";
+    assert(run(i1, two2 + sign)->currentPage().pix == run(i1, sign)->currentPage().pix);
+    assert(run(i2, two2 + sign)->currentPage().pix != run(i2, sign)->currentPage().pix);
+    // [B] DMP p. 55: tabs count 10 to the inch in proportional pitch.
+    assert(near(run(dmp, "\x1Bp\x1B(011.\t")->status().headX, home + 1.0));
+
+    // Line feed speed, [B]: 24 lines a second on the ImageWriter II (Owner's
+    // Manual p. 84), 10 on the older heads (DMP App. E p. 99).
+    for (M m : { i2, i1, dmp, M::Prowriter8510A, nec }) {
+        auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        const std::string feeds(48, '\n');
+        iw->queueBytes(reinterpret_cast<const uint8_t*>(feeds.data()), feeds.size());
+        double t = 0.0;
+        while (iw->pendingBytes() && t < 60.0) { iw->tick(0.01); t += 0.01; }
+        assert(std::fabs(t - (m == i2 ? 2.0 : 4.8)) < 0.2);
+    }
     std::printf("  ok: C. Itoh format unit, BS, CAN, NEC ESC 2 / a-d\n");
 }
 
@@ -660,8 +709,99 @@ void testMxScriptsAndLaserWriterShadow()
     std::printf("  ok: MX scripts, ESC K modulo 8, LaserWriter shadow\n");
 }
 
+// The Apple DMP against its 1983 manual, Part I: p. 34 (an unknown ESC letter
+// goes with its ESC, no more), p. 45 (T00 ignored, 01 to 99), Table 4-2 and
+// Appendix D (its six other languages).
+void testAppleDmpManual()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    auto run = [](M m, const Bytes& job) {
+        auto iw = std::make_unique<ImageWriter>(144, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        iw->setSpeed(ImageWriter::Speed::Instant);
+        iw->printBytes(job.data(), job.size());
+        return iw;
+    };
+    auto pix = [&](M m, const Bytes& b) { return run(m, b)->currentPage().pix; };
+    constexpr uint8_t E = 0x1B;
+    const M dmp = M::AppleDMP, i1 = M::ImageWriterI;
+
+    for (M m : { dmp, i1 }) {
+        assert(pix(m, { E, 'K', '2' }) == pix(m, { '2' }) && "no colour: the 2 prints");
+        assert(pix(m, { E, 'x', 'A' }) == pix(m, { 'A' }));
+        assert(run(m, { E, 'T', '0', '0' })->lineSpacing144() == 24);
+        assert(run(m, { E, 'T', '0', '1' })->lineSpacing144() == 1);
+    }
+    assert(pix(M::ImageWriterII, { E, 'K', '0', 'A' }) == pix(M::ImageWriterII, { 'A' }));
+
+    // Fixed letters as drawn on pp. 94-95, against the same dots sent as an
+    // image: ten characters of eight dots to the inch.
+    struct Letter { uint8_t lang, code, col[8]; const char* what; };
+    const Letter letters[] = {
+        { 3, '#', { 0, 0x48, 0x3E, 0x49, 0x49, 0x42, 0, 0 }, "British pound" },
+        { 4, '[', { 0x70, 0x29, 0x24, 0x22, 0x24, 0x29, 0x70, 0 }, "German A umlaut" },
+        { 1, '~', { 0, 0, 0x49, 0x7A, 0x40, 0, 0, 0 }, "Italian i grave" },
+        { 5, '}', { 0, 0x20, 0x57, 0x55, 0x57, 0x38, 0x40, 0 }, "Swedish a ring" },
+        { 7, 0x5C, { 0x02, 0x7D, 0x09, 0x12, 0x22, 0x7D, 0, 0 }, "Spanish N tilde" },
+        { 6, 0x7C, { 0, 0x3C, 0x41, 0x42, 0x40, 0x3C, 0x40, 0 }, "French u grave" },
+    };
+    for (const Letter& l : letters) {
+        Bytes image = { E, 'N', E, 'G', '0', '0', '0', '8' };
+        image.insert(image.end(), l.col, l.col + 8);
+        const bool same = pix(dmp, { E, 'N', E, 'D', l.lang, 0, l.code }) == pix(dmp, image);
+        if (!same) std::printf("  wrong: %s\n", l.what);
+        assert(same);
+    }
+    // Proportional, p. 96: the width under the drawing (£ 13, ç 10 dots of 1/144").
+    const double x0 = run(dmp, { E, 'p' })->status().headX;
+    assert(std::fabs(run(dmp, { E, 'p', E, 'D', 3, 0, '#' })->status().headX - x0 - 13.0 / 144) < 1e-6);
+    assert(std::fabs(run(dmp, { E, 'p', E, 'D', 6, 0, 0x5C })->status().headX - x0 - 10.0 / 144) < 1e-6);
+    std::printf("  ok: DMP manual: unknown ESC, T00, foreign letters\n");
+}
+
+// Codes 160-254 on the Epsons: 32-126 in italics, when the card sends bit 7.
+// FX Series vol. 1 (code table), vol. 2 pp. 309-313 and App. B (ESC > = #).
+void testEpsonEighthBit()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    auto pix = [](M m, bool eighth, const Bytes& job) {
+        ImageWriter iw(144, ImageWriter::PaperSize::Letter);
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        iw.setEighthDataBit(eighth);
+        iw.printBytes(job.data(), job.size());
+        return iw.currentPage().pix;
+    };
+    constexpr uint8_t E = 0x1B;
+    const M fx = M::EpsonFX80, rx = M::EpsonRX80, mx = M::EpsonMX80Graftrax;
+    for (M m : { fx, rx, mx }) {
+        const auto italic = pix(m, false, { E, '4', 'A', E, '5', 'B' });
+        assert(italic != pix(m, false, { 'A', 'B' }));
+        assert(pix(m, true, { 0xC1, 'B' }) == italic && "193 is an italic A, one letter only");
+        assert(pix(m, false, { 0xC1, 0xC2 }) == pix(m, false, { 'A', 'B' }) && "seven wires");
+        // Control codes repeat at 128-159, so an Applesoft CR is a CR.
+        assert(pix(m, true, { 'A', 0x8D, 0x8A, 'B' }) == pix(m, true, { 'A', 0x0D, 0x0A, 'B' }));
+    }
+    for (M m : { fx, mx }) {
+        const auto italic = pix(m, false, { E, '4', 'A' }), plain = pix(m, false, { 'A' });
+        assert(pix(m, false, { E, '>', 'A' }) == italic && "ESC >: the way round a 7-bit card");
+        assert(pix(m, true, { E, '=', 0xC1 }) == plain);
+        assert(pix(m, true, { E, '=', E, '#', 0xC1 }) == italic);
+        assert(pix(m, false, { E, '>', E, '#', 'A' }) == plain);
+        assert(pix(m, false, { E, '>', E, '@', 'A' }) == plain);
+    }
+    assert(pix(rx, false, { E, '>', 'A' }) == pix(rx, false, { 'A' }) && "not on the RX");
+    for (M m : { M::ImageWriterII, M::AppleDMP })
+        assert(pix(m, true, { 0xC1 }) == pix(m, true, { 'A' }));
+    std::printf("  ok: Epson codes 160-254, ESC > = #\n");
+}
+
 int main()
 {
+    testAppleDmpManual();
+    testEpsonEighthBit();
     testTabCancelAndPageFloor();
     testEpsonAgainstTheManuals();
     testMxScriptsAndLaserWriterShadow();

@@ -52,6 +52,7 @@ void SoftCardZ80::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
             z80_.reset();
         }
         enabled_ = true;
+        tCarry_ = 1;        // the grant's fixed phase (header)
         // Halt the 6502 after the instruction performing this write —
         // M6502::run re-arms `running` on its next call, so this only
         // ends the in-flight chunk (same trick as WAI/STP).
@@ -99,8 +100,29 @@ uint8_t SoftCardZ80::z80MemRead(uint16_t addr)
     // line stops the clock first. Returning open-bus matches MAME.
     if (!enabled_ || !mem_)
         return 0xFF;
-    stampAccess();
-    return mem_->memRead(xlate(addr));
+    const int t = busT();
+    endHold(t);
+    const uint16_t a = xlate(addr);
+    const uint8_t v = busRead(a, t);
+    if (isIo(a)) hold(a, (t | 1) + 2);   // an opcode fetch drops it (endHold)
+    return v;
+}
+
+// IN, 4 T: two phase 2s. The byte is the one latched before T3's falling edge
+// (U15 follows phase 0): the first when the cycle starts on an even T-state,
+// the second on an odd one.
+uint8_t SoftCardZ80::z80IoRead(uint16_t port)
+{
+    if (!enabled_ || !mem_)
+        return 0xFF;
+    int t = busT();
+    endHold(t);
+    const uint16_t a = xlate(port);
+    if ((t & 1) && isIo(a)) (void)busRead(a, t);
+    if (t & 1) t += 2;
+    const uint8_t v = busRead(a, t);
+    if (isIo(a)) hold(a, (t | 1) + 2);
+    return v;
 }
 
 // The 6502 space without the access stamp or an I/O side effect.
@@ -109,26 +131,63 @@ uint8_t SoftCardZ80::z80Peek(uint16_t addr)
     return mem_ ? mem_->peekCpuView(xlate(addr)) : 0xFF;
 }
 
+// On an odd T-state /WR is not down yet in the first phase 2: the Apple sees
+// a read, then the write one cycle later.
 void SoftCardZ80::z80MemWrite(uint16_t addr, uint8_t v)
 {
     if (!enabled_ || !mem_)
         return;
-    stampAccess();
-    mem_->memWrite(xlate(addr), v);
+    int t = busT();
+    endHold(t);
+    const uint16_t a = xlate(addr);
+    if (t & 1) {
+        if (isIo(a)) (void)busRead(a, t);
+        t += 2;
+    }
+    stampAt(t);
+    mem_->memWrite(a, v);
+    if (isIo(a)) hold(a, (t | 1) + 2);
 }
 
-// The Z80 runs on the 6502's bus, two T-states to a 6502 cycle (MAME
-// a2softcard: 2.041 MHz). Every device stamps an access with Memory's
+// OUT: /WR is down from T2 to T3, so on an even T-state both phase 2s write.
+void SoftCardZ80::z80IoWrite(uint16_t port, uint8_t v)
+{
+    const int t = busT();
+    z80MemWrite(port, v);
+    const uint16_t a = xlate(port);
+    if ((t & 1) || !enabled_ || !mem_ || !isIo(a))
+        return;
+    stampAt(t + 2);
+    mem_->memWrite(a, v);
+    hold(a, t + 5);
+}
+
+uint8_t SoftCardZ80::busRead(uint16_t a, int t)
+{
+    stampAt(t);
+    return mem_->memRead(a);
+}
+
+// A refresh follows an opcode fetch and gives the bus to the 6502: no repeat.
+void SoftCardZ80::endHold(int untilT)
+{
+    if (heldNext_ < 0) return;
+    if (z80_.opcodeFetches() == heldM1_)
+        for (int t = heldNext_; t < untilT && enabled_; t += 2)
+            (void)busRead(heldAddr_, t);
+    heldNext_ = -1;
+}
+
+// The Z80 runs on the 6502's bus, two T-states to a 6502 cycle ([B] manual
+// p. 2-30: 2.041 MHz). Every device stamps an access with Memory's
 // counter + the 6502's in-flight cycles; the counter stands at the start
 // of this Z80 instruction, so the in-flight part is where the access falls
 // inside it (Z80::busT, plus the odd half-cycle carried in), scaled like
 // dmaRun's advance. It used to be 0: every access of an instruction at its
 // first cycle — a DEC (IX+d) on a 6522 counter read 9 cycles early.
-void SoftCardZ80::stampAccess()
+void SoftCardZ80::stampAt(int t)
 {
-    if (!cpu_) return;
-    const double c = (z80_.busT() + tCarry_) * 0.5 * busRatio_;
-    cpu_->setInFlightCycles(static_cast<int>(c));
+    if (cpu_) cpu_->setInFlightCycles(static_cast<int>(t * 0.5 * busRatio_));
 }
 
 // Run the Z80 for (up to) a 6502-cycle budget slice. 2 Z80 T-states =
@@ -205,6 +264,7 @@ int SoftCardZ80::runInstruction()
     int prefixes = 0;
     do {
         int t = z80_.step() + tCarry_;
+        endHold(t);
         tCarry_ = t & 1;
         int c = t >> 1;
         if (busRatio_ != 1.0) {

@@ -18,6 +18,7 @@
 // deviations from greg-kennedy/ImageWriter, and the page encoding.
 
 #include "ImageWriter.h"
+#include "ImageWriterDmpForeign.h"
 
 #include "ImageWriterRom.h"
 #include "hgrpaint/HgrFont.h"
@@ -28,6 +29,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 
 namespace pom2 {
@@ -50,7 +52,6 @@ static_assert(sizeof(kPapers) / sizeof(kPapers[0]) ==
               "kPapers must cover every PaperSize");
 
 // [D] imagewriter.cpp:87-98 @ d0d70958 — soft switch A.
-constexpr uint8_t kSwitchACharsetMask    = 0x07;
 constexpr uint8_t kSwitchALfAfterCr      = 0x80;
 // A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
 // Reference p. 34: "The default is for no line feed to be inserted"; p. 79:
@@ -135,10 +136,13 @@ const IwRomBank kBankIw1Fixed { iwrom::kIw1Fixed,     iwrom::kIw1FixedOverrides,
                               iwrom::kIw1FixedOverridesCount,     9, 1.0 / 72.0,  false };
 const IwRomBank kBankIw1Prop  { iwrom::kIw1Prop,      iwrom::kIw1PropOverrides,
                               iwrom::kIw1PropOverridesCount,      9, 1.0 / 72.0,  true  };
-const IwRomBank kBankDmpFixed { iwrom::kDmpFixed,     iwrom::kDmpFixedOverrides,
-                              iwrom::kDmpFixedOverridesCount,     9, 1.0 / 72.0,  false };
-const IwRomBank kBankDmpProp  { iwrom::kDmpProp,      iwrom::kDmpPropOverrides,
-                              iwrom::kDmpPropOverridesCount,      9, 1.0 / 72.0,  true  };
+const IwRomBank kBankDmpFixed { iwrom::kDmpFixed,     iwrom::kDmpFixedForeign,
+                              std::size(iwrom::kDmpFixedForeign), 9, 1.0 / 72.0,  false };
+const IwRomBank kBankDmpProp  { iwrom::kDmpProp,      iwrom::kDmpPropForeign,
+                              std::size(iwrom::kDmpPropForeign),  9, 1.0 / 72.0,  true  };
+// The 8510A and the NEC: the same American face; [F] their own foreign letters.
+const IwRomBank kBankProFixed { iwrom::kDmpFixed,     nullptr, 0, 9, 1.0 / 72.0, false };
+const IwRomBank kBankProProp  { iwrom::kDmpProp,      nullptr, 0, 9, 1.0 / 72.0, true  };
 // Epson FX-80 Roman: 12 columns x 9 wires, like the C. Itoh draft cell. The
 // FX-80's proportional mode derives width at render time rather than from a
 // second bitmap, so there is one bank and `stdProp` points at it too.
@@ -146,10 +150,12 @@ const IwRomBank kBankEpson    { iwrom::kEpsonFx,      nullptr, 0, 9, 1.0 / 72.0,
 
 // ── Per-model ESC codes with no hardware behind them ────────────────────
 //
-// Consumed WITH their parameter bytes. The manuals' rule is that an
-// unrecognised code is dropped along with the ESC; letting the parameter fall
-// through would print it as ordinary text, which is how a "MouseText" command
-// ends up spraying a stray 'm' into somebody's letter.
+// Dropped with their ESC, and nothing more: what follows prints. [B] DMP manual
+// p. 34 (page image) "If the first character after an ESCAPE character is not a
+// legitimate control code identifier, both it and the ESCAPE character will be
+// ignored by the printer"; the ImageWriter manual (text) and TR p. 6 the same.
+// [C] The ImageWriter II's ROM too: 0x368B is a bare RET. So `ESC K 2` prints
+// a 2 on these heads. POM2 swallowed the parameters until 2026-12-25.
 //
 //   w W   half-height              x y z  super/subscript
 //   m M   alternate character map (MouseText)      & MouseText enable
@@ -174,6 +180,11 @@ constexpr uint8_t kDmpIgnored[] = {
 // Manual Part I (single 120 cps face, Elite power-on default, App. E); Apple
 // DMP Reference (rebadged C. Itoh 8510, Pica power-on, App. B command list).
 // Cross-checked against mikedaley/web-a2e's `imagewriter-i.js` / `apple-dmp.js`.
+// [B] Ten lines a second at 6 lpi on the four older heads: DMP manual App. E p.
+// 99 (page image) "Line Feed Speed: Maximum 10 per second at 6 lines per inch",
+// ImageWriter manual Part I App. E p. 101 the same; 8510A manual (Nov 1982)
+// and NEC PC-8023A-C manual p. 2 "100 ms max. (at 1/6"-line-feed)" (text).
+constexpr double kLf10 = 10.0 / 6.0;
 const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // ImageWriter II — the superset.
     { "ImageWriter II", /*colour*/ true, /*tiers*/ true,
@@ -186,12 +197,12 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     { "ImageWriter I", false, false,
       &kBankIw1Fixed, &kBankIw1Prop, nullptr, nullptr, nullptr,
       12.0, 2, 96, 120.0, 120.0, IwLineage::CItoh, 0,
-      kIw1Ignored, sizeof(kIw1Ignored) / sizeof(kIw1Ignored[0]) },
+      kIw1Ignored, sizeof(kIw1Ignored) / sizeof(kIw1Ignored[0]), kLf10 },
     // Apple DMP — mono, one face, powers up at Pica 10 cpi.
     { "Apple DMP", false, false,
       &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
       10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0,
-      kDmpIgnored, sizeof(kDmpIgnored) / sizeof(kDmpIgnored[0]) },
+      kDmpIgnored, sizeof(kDmpIgnored) / sizeof(kDmpIgnored[0]), kLf10 },
     // Epson FX-80 — ESC/P. Pica 10 cpi at power-on, 160 cps draft
     // (FX-80 User's Manual App. A), mono. `escP` routes it to the other
     // parser; the ignored-command list is unused for it, since ESC/P has its
@@ -202,12 +213,12 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // 8510A and NEC share the DMP faces. Their manuals specify ESC S
     // for graphics. Keep ESC G as a compatibility alias.
     { "C. Itoh Prowriter 8510A", false, false,
-      &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0, nullptr, 0 },
+      &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
+      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
     // [B] NEC PC-8023A-C User's Manual §§1, 13: 100 cps, four pitches.
     { "NEC PC-8023A", false, false,
-      &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0 },
+      &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
+      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
     // Epson MX-80 Type II, without Graftrax ([B] its Operation Manual pp.
     // 56-57, page images): ESC K / L graphics; what it lacks is in mxLacks
     // (ImageWriter_EscP.cpp). 80 cps, Pica.
@@ -302,14 +313,13 @@ inline int paramDigit(uint8_t p)
 // @ 10 cpi", "NLQ max 45 cps @ 10 cpi", "Line Feed Speed: Max. 24 lps @ 6
 // lpi" — the TR's Appendix D p. 184 repeats the last; [B] Apple, Technical
 // Procedures ImageWriter II, Basics 1.2 (rev. Aug 87), "Changed Features":
-// "Feeds paper at 4.0 inches per second" (the ImageWriter: 1.67). So the
+// "Feeds paper at 4.0 inches per second" (the ImageWriter: 1.67, kLf10). So the
 // carriage crosses cps/10 inches per second and paper moves 24/6 = 4 in/s.
 // [F] Graphics passes at half that rate (taken
 // as unidirectional) and the 0.02 s draft CR are estimates. Settled by:
 // timing an `ESC G 0576` line and a CR on a real ImageWriter II.
 constexpr double kQuotedCpi = 10.0;
 constexpr double kCorrespondenceCps = 180.0;   // ImageWriter II, same table
-constexpr double kFeedIps  = 4.0;
 // The most paper motion one unit is charged for after it ran (advance): far
 // past any command's (ESC f 255 lines at 255/72 in is about 900 in, 225 s),
 // only a bound on the arithmetic.
@@ -454,6 +464,7 @@ void ImageWriter::rebuildPage()
 
 void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
 {
+    if (softReset && modelProfile().lineage == IwLineage::CItoh) setLineSpacing(1.0 / 6.0);
     const double paperY = curY_;
     if (!softReset) dipActive_ = dip_;   // a power-on reads the switches
     color_        = 7 << 5;             // COLOR_BLACK
@@ -463,7 +474,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // Practically every Apple II printer driver (including GS/OS) assumes
     // the ImageWriter's 1/4 inch left margin ([D] imagewriter.cpp:281 @ d0d70958).
     leftMargin_   = kHomeX;
-    epsonHTabs_.clear(); epsonHTabsSet_ = false;
+    epsonHTabs_.clear(); epsonHTabsSet_ = false; epsonHighBit_ = EpsonHighBit::AsSent;
     epsonVTabs_.clear(); epsonVTabsSet_ = false;
     pageWidthIn_  = defaultPageWidth_;
     // The ImageWriter and the FX-80 strike an 8-inch line (80 Pica columns)
@@ -472,7 +483,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     rightMargin_  = (lin == IwLineage::CItoh || lin == IwLineage::EscP)
                   ? std::min(pageWidthIn_, leftMargin_ + 8.0) : pageWidthIn_;
     bottomMargin_ = pageHeightIn_ = defaultPageHeight_;
-    lineSpacing_  = 1.0 / 6.0;
+    lineSpacing_  = formLineIn_ = 1.0 / 6.0;
     // Power-on pitch is the HEAD's, not a constant: the ImageWriter I comes
     // up at Elite 12 cpi (DIP SW1-6) and the Apple DMP at Pica 10 cpi.
     {
@@ -522,6 +533,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // over the perforation". Powering up with the bit clear would give every
     // fresh printer a half-inch top margin nobody asked for.
     switchb_      = ' ' | kSwitchBPerforationSkip;
+    olderHeadSwitches();                 // ImageWriter_CItoh.cpp
     verticalDot_  = 0;
     numHorizTabs_ = 0;
     incremental_  = false;               // logic seeking (ImageWriter_CItoh.cpp)
@@ -614,7 +626,7 @@ void ImageWriter::selectDefaultMap()
 void ImageWriter::updateSwitch()
 {
     // [D] imagewriter.cpp:447-479 @ d0d70958 (its perforation switch differs, below).
-    const int charmap = switcha_ & kSwitchACharsetMask;
+    const int charmap = charsetIndex();
     for (int i = 0; i < 10; ++i)
         curMap_[kIntlSlots[i]] = kIntlCharSets[charmap][i];
 
@@ -775,7 +787,7 @@ const iwrom::IwGlyph* ImageWriter::romGlyph(uint8_t ch) const
 
     const IwRomBank& bank = currentBank();
     const iwrom::IwLocale loc =
-        kCharsetToLocale[switcha_ & kSwitchACharsetMask];
+        kCharsetToLocale[charsetIndex()];
 
     // A locale substitution replaces one of the ten alternate-language code
     // points outright — this is the real ROM's own mechanism, and it is why
@@ -1015,6 +1027,8 @@ void ImageWriter::printCharInternal(uint8_t ch)
     const bool switchByte = (escCmd_ == 0x44 || escCmd_ == 0x5A) &&
                             numParam_ < neededParam_ &&
                             modelProfile().lineage == IwLineage::CItoh;
+    // Text with bit 7 set is the Epsons' italic set (ImageWriter_EscP.cpp).
+    const bool italicCode = epsonItalicCode(ch);
     if (msb_ != 255 && bitGraph_.remBytes == 0 && !switchByte &&
         epsonNeed_ == 0 && diabloNeed_ == 0)
         ch &= 0x7F;
@@ -1026,8 +1040,11 @@ void ImageWriter::printCharInternal(uint8_t ch)
 
     const double lineStart = curX_;
     const CustomGlyph* custom = customGlyphFor(ch);
+    const uint16_t ownStyle = style_;
+    if (italicCode) style_ |= kStyleItalics;
     if (custom) renderCustomGlyph(*custom);
     else renderGlyph(ch);
+    style_ = ownStyle;
     if (diabloShadow_) { curX_ += 1.0 / 120.0; renderGlyph(ch); curX_ = lineStart; }   // ESC W
     if (glyphTap_) {
         // The sheet it lands on (counted from power-on) and Y on that sheet:
@@ -1440,13 +1457,13 @@ double ImageWriter::byteCost(uint8_t ch) const
             // Paper transport time is positive in both directions (ESC r
             // makes lineSpacing_ negative; a negative cost *credited* the
             // pacing budget and dumped the whole queue in one frame).
-            if (autoFeedActive()) t += std::fabs(lineSpacing_) / kFeedIps;
+            if (autoFeedActive()) t += std::fabs(lineSpacing_) / modelProfile().feedIps;
             return t;
         }
         case 0x0A:     // LF — one line of paper transport
-            return std::fabs(lineSpacing_) / kFeedIps;
+            return std::fabs(lineSpacing_) / modelProfile().feedIps;
         case 0x0C:     // FF — slew to the next top of form
-            return std::max(0.0, pageHeightIn_ - curY_ + topMargin_) / kFeedIps;
+            return std::max(0.0, pageHeightIn_ - curY_ + topMargin_) / modelProfile().feedIps;
         default:
             break;
     }
@@ -1567,7 +1584,7 @@ void ImageWriter::advance(uint64_t cycles)
             credit_ -= ejectCycles() * static_cast<int64_t>(sheetsEjected_ - sheetsBefore);
         } else {
             const double moved = formTopAbs_ + curY_ - headBefore;
-            const double owed = moved / kFeedIps - priced;
+            const double owed = moved / modelProfile().feedIps - priced;
             if (owed > 1e-9)
                 credit_ -= std::llround(std::min(owed, kMaxMotionSeconds) * timebaseHz_);
         }
@@ -1768,7 +1785,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         escCmd_ = ch;
         escSeen_ = fsSeen_ = false;
         numParam_ = 0;
-        if (prowriterEsc(ch)) { escCmd_ = 0; neededParam_ = 0; return true; }
+        if (prowriterEsc(ch) || modelIgnoresEsc(ch)) { escCmd_ = 0; neededParam_ = 0; return true; }
         escCmd_ = ch;
 
         switch (escCmd_) {
@@ -1976,31 +1993,12 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // moment a job moved the left margin right, every low stop landed to the
     // LEFT of the head and HT became a silent no-op — one ragged column
     // again, from a different direction than the nearest-stop bug.
-    auto tabStop = [&]() { return leftMargin_ + (param3() - 1.0) / columnCpi(); };
-
-    // A command this head has no hardware for is DROPPED here, after its
-    // parameter bytes have been collected — the manuals' rule is that an
-    // unrecognised code goes away with its ESC, and letting the parameter
-    // fall through to the text path would print it.
-    // NOTE the escCmd_ = 0: the tail of this function clears it, and an early
-    // return that skips that leaves the parser still armed — every following
-    // byte is then eaten as a parameter and the rest of the job prints
-    // nothing at all. (Which is exactly what happened first time round.)
-    if (modelIgnoresEsc(escCmd_)) {
-        // Graphics is the case that matters, exactly as on the ESC/P head
-        // (kEscPGates): the count has been parsed, and dropping ESC g while
-        // its nnn×8 DATA bytes still stream printed them as text — a screen
-        // of $FF glyphs and stray CRs on a DMP fed an ImageWriter job. The
-        // body is consumed and paints nothing.
-        if (escCmd_ == 0x67) {
-            spacesToZeros(3);
-            setupBitImage(static_cast<uint8_t>(printRes_ & ~8),
-                          static_cast<uint32_t>(param3()) * 8u);
-            bitGraph_.swallow = true;
-        }
-        escCmd_ = 0;
-        return true;
-    }
+    // The DMP's proportional tabs are "based on a pitch of 10 characters per
+    // inch" in ESC p too ([B] its manual p. 55, text).
+    auto tabStop = [&]() {
+        const bool dmp = model_ == IwModel::AppleDMP && (style_ & kStyleProp);
+        return leftMargin_ + (param3() - 1.0) / (dmp ? 10.0 : columnCpi());
+    };
 
     switch (escCmd_) {
     case 0x61: {                                // ESC a n  select quality
@@ -2141,18 +2139,19 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x50: cpi_ = 12.0; columnCpi_ = 10.0; printRes_ = 7; definedUnit_ = 160;
                style_ |= kStyleProp;  updateMetrics(); break;
 
-    // [C] IW II $330F ignores T00. [B] DMP card, NEC §13(15) and 8510A §7
+    // [C] IW II $330F ignores T00. [B] So does the DMP: its 1983 manual p. 45
+    // (page image) "the control code ESCAPE T00 is ignored", nn = 01 to 99; its
+    // 1982 card gives 00-99 without a word on 00. NEC §13(15) and 8510A §7
     // allow 00–99. Preserve direction even across a zero-length feed.
     case 0x54: {
         const int nn = paramDigit(params_[0]) * 10 + paramDigit(params_[1]);
-        const bool zeroAllowed = model_ == IwModel::AppleDMP ||
-            model_ == IwModel::Prowriter8510A || model_ == IwModel::NecPc8023A;
+        const bool zeroAllowed = isProwriter();
         if (nn || (zeroAllowed && params_[0] == '0' && params_[1] == '0'))
-            lineSpacing_ = std::copysign(nn / 144.0, lineSpacing_);
+            setLineSpacing(nn / 144.0);             // ImageWriter_CItoh.cpp
         break;
     }
-    case 0x42: lineSpacing_ = std::copysign(1.0 / 8.0, lineSpacing_); break; // ESC B
-    case 0x41: lineSpacing_ = std::copysign(1.0 / 6.0, lineSpacing_); break; // ESC A
+    case 0x42: setLineSpacing(1.0 / 8.0); break; // ESC B
+    case 0x41: setLineSpacing(1.0 / 6.0); break; // ESC A
 
     case 0x58: style_ |= kStyleUnderline;  break;   // ESC X
     case 0x59: style_ &= ~kStyleUnderline; break;   // ESC Y

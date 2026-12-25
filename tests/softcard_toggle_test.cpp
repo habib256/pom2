@@ -262,12 +262,12 @@ void testControllerArbitration()
 // instruction landed on its first cycle.
 struct StampRecorder : SlotPeripheral {
     M6502* cpu = nullptr;
-    std::vector<int> stamps;
+    std::vector<int> stamps;          // a write is recorded as its cycle + 100
     std::string_view name() const override { return "recorder"; }
     uint8_t deviceSelectRead(uint8_t) override
-    { stamps.push_back(cpu->getCurrentInstructionCycles()); return 0x00; }
+    { stamps.push_back(cpu->getCurrentInstructionCycles()); return uint8_t(stamps.size()); }
     void deviceSelectWrite(uint8_t, uint8_t) override
-    { stamps.push_back(cpu->getCurrentInstructionCycles()); }
+    { stamps.push_back(cpu->getCurrentInstructionCycles() + 100); }
 };
 
 void testZ80AccessStamps()
@@ -283,11 +283,17 @@ void testZ80AccessStamps()
     rec->cpu = &cpu;
     StampRecorder* r = rec.get();
     mem.slotBus().plug(5, std::move(rec));            // $C0D0 = Z80 $E0D0
-    //   LD A,($E0D0)      M1 4, n 3, n 3, read @T10        → cycle 5
-    //   LD ($E0D0),A      +1 T carried: write @T10+1       → cycle 5
-    //   LD HL,$E0D0       (10 T)
-    //   INC (HL)          M1 4, read @T4 (+1 carry → 2), write @T8 (+1 → 4)
-    //   LD ($E0D0),HL     M1 4, n 3, n 3, low @T10, high @T13 (+1 → 5, 7)
+    // [B] SoftCard manual p. 2-30 and rev E schematic (SoftCardZ80.h): the Z80
+    // starts on an odd T-state, each odd T-state holds one Apple phase 2, and
+    // the address stays up for the whole cycle. T = the cycle's first T-state,
+    // the carry included; R / W at T-state t falls in Apple cycle t / 2.
+    //   LD A,($E0D0)      read  T11-13: R 11, R 13          → 5, 6
+    //   LD ($E0D0),A      write T10-12: W 11                → 5
+    //   LD HL,$E0D0       (10 T, starts and ends odd)
+    //   INC (HL)          read  T5-8:   R 5, R 7            → 2, 3
+    //                     write T9-11:  R 9, W 11           → 4, 5
+    //   LD ($E0D0),HL     low   T10-12: W 11                → 5
+    //                     high  T13-15: R 13, W 15          → 6, 7
     //   LD ($E400),A      release
     const uint8_t prog[] = { 0x3A, 0xD0, 0xE0, 0x32, 0xD0, 0xE0,
                              0x21, 0xD0, 0xE0, 0x34, 0x22, 0xD0, 0xE0,
@@ -303,10 +309,31 @@ void testZ80AccessStamps()
     std::printf("  Z80 access stamps:");
     for (int c : r->stamps) std::printf(" %d", c);
     std::printf("\n");
-    // LD A,(nn) 13 T → carry 1; LD (nn),A 13 T → carry 0; LD HL,nn 10 T → 0;
-    // INC (HL) 11 T → carry 1.
-    const std::vector<int> want = { 5, 5, 2, 4, 5, 7 };
+    const std::vector<int> want = { 5, 6, 105, 2, 3, 4, 105, 105, 6, 107 };
     assert(r->stamps == want);
+
+    // IN and OUT, 4 T: always two Apple cycles. T = the port cycle's first
+    // T-state, the carry included; the grant is odd.
+    //   LD A,$E0 / IN A,($D0)   T7-10:  R 7, R 9 → 3, 4, the second byte kept
+    //   LD D,A / LD A,$E0 / OUT ($D0),A   T7:  R 7, W 9        → 3, 4
+    //   LD A,$E0 / LD B,0 / IN A,($D0)    T8:  R 9, R 11       → 4, 5, the first
+    //   LD E,A / LD A,$E0 / OUT ($D0),A   T8:  W 9, W 11       → 4, 5
+    const uint8_t prog2[] = { 0x3E, 0xE0, 0xDB, 0xD0, 0x57, 0x3E, 0xE0, 0xD3, 0xD0,
+                              0x3E, 0xE0, 0x06, 0x00, 0xDB, 0xD0, 0x5F,
+                              0x3E, 0xE0, 0xD3, 0xD0, 0x32, 0x00, 0xE4 };
+    r->stamps.clear();
+    a = uint16_t(0x1000 + card->z80().getPC());
+    for (uint8_t b : prog2) mem.memWrite(a++, b);
+    cpu.setProgramCounter(0x0300);
+    (void)cpu.run(4096);
+    (void)card->dmaRun(4096);
+    std::printf("  IN / OUT stamps:");
+    for (int c : r->stamps) std::printf(" %d", c);
+    std::printf("\n");
+    const std::vector<int> want2 = { 3, 4, 3, 104, 4, 5, 104, 105 };
+    assert(r->stamps == want2);
+    assert(card->z80().getState().d == 2);     // the second read's byte
+    assert(card->z80().getState().e == 5);     // the first read's byte
 }
 
 // [B] Microsoft SoftCard rev E schematic (manual p. 2-36): the Z80's /IORQ

@@ -20,6 +20,7 @@
 // Programs make sound by hitting $C030 in tight loops at frequencies
 // between ~50 Hz and ~5 kHz; the cone's natural mechanical low-pass
 // turns the resulting square wave into recognisable tones.
+// The amplifier behind the flip-flop cannot hold a level: see kHoldCycles.
 //
 // Reconstruction pipeline (based on MAME's oversampled speaker):
 //
@@ -87,6 +88,9 @@ public:
     /// made at 4 MHz as if made at 1 MHz and back again — the tail of a
     /// //c+ bell 4x sharp (bug hunt 2026-10-23).
     void setCpuClockAt(uint64_t cycle, double hz, double stockHz);
+    /// True on a II / II+ / //e: the one-transistor amplifier (kHoldCycles).
+    /// False on a //c, whose push-pull driver holds both levels.
+    void setTransistorDrive(bool on) { transistorDrive_.store(on, std::memory_order_relaxed); }
 
     /// Volume in [0, 2]. UI thread sets, audio thread reads.
     void  setVolume(float v);
@@ -178,6 +182,32 @@ private:
     // routes to "mono" at 0.4.
     // Keep the same nominal level so the AY-to-speaker balance is measurable.
     static constexpr float  kSquareAmp    = 0.4f;
+    // The speaker amplifier of a II, II+ and //e. The flip-flop reaches the
+    // base of ONE Darlington (MPSA13) through 0.1 uF and 47K, a 1N914 to
+    // ground discharging the capacitor. So the transistor pulls the speaker
+    // only for a while after a rising edge, then lets go; the falling edge
+    // that comes later moves nothing. Isolated accesses click one time in two.
+    // [B] W. Gayler, The Apple II Circuit Description (1983) Fig. C-12 (page
+    //     image): C11 .1, R24 47K, CR1, Q4, R25 27 ohms. Sams CC10 Apple IIe,
+    //     main board p. 35 (page image): C79, R39, CR4, Q5 the same, R40 75.
+    // [A] K. Kennaway, KansasFest 2022 slides 11-12, scope on a //e: "Held low
+    //     for ~30ms (30000 cycles)", "Relaxes over ~70ms"; the next access
+    //     "Does not click". Gayler Fig. 7-9 (scope, 1002 Hz): flat halves.
+    // The straight ramp is a reading of that trace. [F] How much of the hold a
+    // short low half gives back: taken as the 47K x .1 = 4.7 ms RC. Settled by
+    // a scope on the speaker: 200 ms high, low for 10 us / 1 ms / 5 ms, high.
+    // The //c does not let go: its driver holds either level and pushes both
+    // ways, so every access clicks. [B] The //c Plus schematic (IIc Technical
+    // Reference 2nd ed. Fig. 11-58, sheet 3, p. 414, page image): SPKR reaches
+    // Q4 (3904) through 33K with no capacitor; Q2 / Q3 (2222A / 2907A) drive
+    // the output through 4.7 ohms and 22 uF. [B] Apple IIc Plus Preliminary
+    // Reference (11/1/88) p. 13 (page image): "The sound hybrid chip has been
+    // replaced with the equivalent discrete circuit", so the //c's AUD too.
+    // Not modelled: 22 uF into the 8 ohm speaker ([B] Sams, Apple IIc, parts
+    // list, OCR) gives each edge a tail of about 0.3 ms, a thinner bass.
+    static constexpr double kHoldCycles    = 30000.0;
+    static constexpr double kRelaxCycles   = 70000.0;
+    static constexpr double kRecoverCycles = 4800.0;
     // The default lead (playbackLeadSeconds). [F] Tuned, not measured.
     static constexpr double kDefaultLeadSecs = 0.10;
     // How much MORE than the lead the producer may get ahead before its
@@ -225,6 +255,13 @@ private:
     uint64_t lastToggleCycle_ = 0;     // stamp of the last toggle played (realtime lead upkeep)
     double   subSampleAccum   = 0.0;   // fractional CPU cycles into next sub
     bool     currentLevel     = false;
+    // Amplifier state, counted in PLAYED cycles, so a cursor move or a purge
+    // never makes the level jump.
+    double   driveAge_        = 0.0;   // how far the hold is spent
+    double   lowTime_         = 0.0;   // since the last falling edge
+    std::atomic<bool> transistorDrive_{ true };
+    void   flipLevel();
+    double levelArea(double cycles, bool transistor);
     // Rolling ring of integrated sub-sample windows. Each slot stores the
     // time-weighted average of `level` over one complete sub-sample period
     // (= [0..1] given binary level). Indexed by `composedIdx` (write

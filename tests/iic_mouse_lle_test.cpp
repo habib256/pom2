@@ -23,6 +23,24 @@ static std::string locate(std::string_view name)
     return {};
 }
 
+// Same drawing: the enable is the latch's D input, so $C058 leaves a flag that
+// is set, and the next active edge clears it.
+static void maskedEdgeClearsTheFlag()
+{
+    IIcMouse mouse;
+    uint8_t out = 0;
+    auto access = [&](uint8_t low) { mouse.iicMouseAccess(low, false, false, 0, out); return (out & 0x80) != 0; };
+    access(0x59);
+    mouse.setHostMouse(1, 0, false);
+    mouse.advanceCycles(2 * 65);
+    assert(access(0x15) && mouse.slotIrqAsserted());
+    access(0x58);
+    assert(access(0x15) && mouse.slotIrqAsserted());
+    mouse.setHostMouse(3, 0, false);
+    mouse.advanceCycles(6 * 65);
+    assert(!access(0x15) && !mouse.slotIrqAsserted());
+}
+
 static void exercise(pom2::SystemProfile profile, const std::string& rom)
 {
     const auto& cfg = pom2::profileConfig(profile);
@@ -56,11 +74,23 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
     mem.advanceCycles(1);
     assert(mouse->slotIrqAsserted());
     assert(mem.memRead(0xC015) & 0x80);
-    assert(!mouse->slotIrqAsserted()); // acknowledge does not clear axis latches
+    // [B] Apple drawing SK3518-00 sheet 2: IRQ is the OR of the latches, and
+    // only $C048-$C04F or RESET clears those. Reading the flags does not.
+    assert(mouse->slotIrqAsserted());
     assert(mem.memRead(0xC017) & 0x80);
+    assert(mouse->slotIrqAsserted());
+    {   // The read travels: a restored latch is as read as the saved one.
+        std::vector<uint8_t> read, again;
+        mouse->saveIicMouseState(read);
+        assert(read[13] == 0 && mouse->loadIicMouseState(read.data(), read.size()));
+        assert(mouse->slotIrqAsserted());
+        mouse->saveIicMouseState(again);
+        assert(again == read);
+    }
     assert(mem.memRead(0xC066) & 0x80);
     assert(mem.memRead(0xC067) & 0x80);
     (void)mem.memRead(0xC048);
+    assert(!mouse->slotIrqAsserted());
     assert(!(mem.memRead(0xC015) & 0x80));
     assert(!(mem.memRead(0xC017) & 0x80));
     mem.memWrite(0xC05D, 0); mem.memWrite(0xC05F, 0); // select falling edges
@@ -75,6 +105,8 @@ static void exercise(pom2::SystemProfile profile, const std::string& rom)
     assert(!(mem.memRead(0xC066) & 0x80));
     assert(!(mem.memRead(0xC067) & 0x80));
     (void)mem.memRead(0xC017);
+    assert(mouse->slotIrqAsserted());
+    (void)mem.memRead(0xC048);
     assert(cpu.getIrqSourceMask() == (1u << M6502::IRQ_SRC_VBL));
     (void)mem.memRead(0xC070);
     assert(cpu.getIrqSourceMask() == 0);
@@ -239,6 +271,7 @@ static void stepsOncePerBeamLine()
 
 int main()
 {
+    maskedEdgeClearsTheFlag();
     stepsOncePerBeamLine();
     using P = pom2::SystemProfile;
     const struct { P profile; const char* rom; } cases[] = {

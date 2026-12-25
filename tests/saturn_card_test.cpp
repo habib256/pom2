@@ -138,16 +138,23 @@ void testBus()
     copy.loadSnapshotState(blob.data(), blob.size());
     CHECK(copy.inhibitsRead() && !copy.inhibitsWrite() && copy.inhRead(0xD000) == 0x77);
 
-    // Reset: ROM, writes off, block 0, bank 2; the RAM survives.
+    // Reset does not reach the card: its RES' line stops at the open jumper
+    // P2 (SaturnCard.h). Block, bank and RAM read stay as they were.
     touch(mem, 0x5);
+    const bool wasBank2 = card->bank2();
+    const uint8_t seen = mem.memRead(0xD000);
+    CHECK(card->inhibitsRead());
     mem.slotBus().reset();
-    CHECK(card->block() == 0 && card->bank2());
-    CHECK(mem.memRead(0xD000) == kRom);
+    CHECK(card->block() == 1 && card->bank2() == wasBank2);
+    CHECK(card->inhibitsRead() && mem.memRead(0xD000) == seen);
+    touch(mem, 0x4);
     touch(mem, 0x3);
     CHECK(mem.memRead(0xD000) == 0x33);
 
     // Power-off is not RESET: the 128 KB go (bug hunt 2026-11-18 round 2).
     mem.slotBus().reset(true);
+    CHECK(card->block() == 0 && card->bank2());
+    CHECK(!card->inhibitsRead() && !card->inhibitsWrite());
     touch(mem, 0x3);
     CHECK(mem.memRead(0xD000) == 0x00);
     touch(mem, 0xA);

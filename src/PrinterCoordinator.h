@@ -100,6 +100,9 @@ public:
         SourceKind source = SourceKind::None;
         int sourceSlot = -1;
         std::vector<std::uint8_t> bytes;
+        /// Bit 7 reaches the printer, and the card's firmware clears it in text
+        /// unless asked: the two Grapplers with their ROM. See drainLocked.
+        bool eighthBit = false;
 
         bool haveSource() const noexcept { return source != SourceKind::None; }
     };

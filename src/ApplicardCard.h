@@ -37,7 +37,8 @@
 //                     Apple's own RESET does not (onPowerCycle)
 //        any   $C0n6  Z80 interrupt through CTC channel 3 ([B] p. 14); the
 //                     CTC is optional (PCPI mini-manual, 1993) and modelled
-//                     as an empty socket: nothing happens
+//                     as an empty socket: nothing happens ([A] empty, U13,
+//                     on the card photographed: see Clock)
 //        any   $C0n7  Z80 NMI
 //        read  $Cnxx  the last byte from the Z80, the latch left full: the
 //                     slot's /IOSEL also enables it (U32), and the card has
@@ -63,7 +64,9 @@
 //  - **Clock**: [B] OEM manual p. 15: "4 MHZ or 6 MHZ Z-80" — two versions.
 //    [B] The schematic: crystal Y1 "8.0 MHz or 12.0 MHz", halved by U17. The
 //    6 MHz one is modelled; timed in T-states against the live CPU clock as the
-//    SoftCard II is.
+//    SoftCard II is. [A] Board photo (mirrors.apple2.org.za, Interface
+//    Cards/Z80 Cards/PCPI Appli-Card): an SGS Z8400BB1 (Z80B), a 12.000
+//    crystal and the V9.0 boot ROM, the one POM2 runs.
 
 #ifndef POM2_APPLICARD_CARD_H
 #define POM2_APPLICARD_CARD_H

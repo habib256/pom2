@@ -117,17 +117,17 @@
 // the board watches the bus and drops itself to 1 MHz around the accesses
 // that care (MAME `hit_slot` / `hit_slot_joy`):
 //
-//   $C090-$C0FF   slot 1-7 device select  → 20 µs at 1 MHz
-//   $C100-$C7FF   slot 1-7 ROM window     → 20 µs at 1 MHz
+//   $C090-$C0FF   slot 1-7 device select  → 0.5 s at 1 MHz (kSlotSlowMicros)
+//   $C100-$C7FF   slot 1-7 ROM window     → 0.5 s at 1 MHz
 //   $C070         paddle strobe           → 11 × 257 µs (a full PREAD)
 //
 // per-slot, gated on DSW2. They are modelled because they are what the board
-// does — at MAME's lengths, which are not the board's: [D] MAME hit_slot
-// (transwarp.cpp:338-351 @ mame0289) says of its 20 µs "should be more than
-// enough" (a guess), and [B] AAL 6:6 says "about 1/2 second after any access
-// to either the slot ROM or the slot registers". Neither the manual nor AAL
-// mentions the paddle window, which is MAME's own reasoning. [F] The real
-// lengths; settled by timing a slot-6 access on a real card. Not seen at
+// does. The slot length is the board's (kSlotSlowMicros); until 2026-12-25 it
+// was MAME's: [D] hit_slot (transwarp.cpp:338-351 @ mame0289) says of its
+// 20 µs "should be more than enough", a guess. Neither the manual nor AAL
+// mentions the paddle window, which is MAME's own reasoning: [F] whether the
+// board has one, and its length; settled by timing a loop after one $C070
+// read, all block 2 switches CLOSED but 8, on a real card. Not seen at
 // all: a //e's INTERNAL-ROM reads of $C100-$C7FF (INTCXROM on, or $C3xx with
 // SLOTC3ROM off) return from Memory without reaching SlotBus, so they open no
 // window — [D] MAME's dma_r (transwarp.cpp:259-279 @ mame0289) sees every
@@ -211,17 +211,19 @@ public:
     static constexpr uint8_t kDsw1HalfSpeed   = 0x80;
     static constexpr uint8_t kDsw2AccelOff    = 0x80;
 
-    /// [D] MAME `hit_slot` (transwarp.cpp:347-348 @ mame0289): "slow down
-    /// for 20 uSec, should be more than enough". Both better sources say it is
-    /// far too short: [B] AAL 6:6, "about 1/2 second after any access to either
-    /// the slot ROM or the slot registers"; [C] the card's own ROM v1.4, whose
-    /// self-test (+$5CE, key 0 or 9 at the logo) reads $C0E0 once and wants
-    /// three whole fields (~50 ms) still at 1 MHz, else SLOT TIMEOUT ERR, which
-    /// is what it prints here. [F] The exact length: no manual gives it;
-    /// the photo shows one 74LS123 (dual one-shot), its R and C not legible;
-    /// settled by timing a loop after one $C0E0 access on a real card. Kept at
-    /// MAME's value until that change is decided (TODO.md, TransWarp).
-    static constexpr int kSlotSlowMicros = 20;
+    /// [B] AAL 6:6: "about 1/2 second after any access to either the slot ROM
+    /// or the slot registers". [A] The v1.4 board photo agrees: beside pins
+    /// 14-16 of its one 74LS123 sit a capacitor marked "10uF 16V" and a
+    /// brown-green-yellow-gold resistor, 150 kohm 5 %. [B] The '123's data
+    /// sheets give K x R x C: TI SDLS043 p. 8, K = 0.33 from 1 uF up, 0.495 s;
+    /// Motorola 1983 p. 4-89 Fig. 4 (the maker on the photo), K about 0.28 at
+    /// 10 uF, 0.42 s. Retriggerable: it runs from the LAST access. [F] That
+    /// these two parts time this window is read from their place, the traces
+    /// run under the chips; settled by timing a loop after one $C0E0 access.
+    /// [C] The card's ROM v1.4 self-test (+$5CE) wants three whole fields
+    /// (~50 ms) at 1 MHz after one $C0E0 read, else SLOT TIMEOUT ERR.
+    /// [D] MAME (transwarp.cpp:347-348 @ mame0289) guesses 20 us.
+    static constexpr int kSlotSlowMicros = 500000;
     /// [D] MAME `hit_slot_joy` (transwarp.cpp:353-363 @ mame0289): "PREAD
     /// main loop counts up to 11*256 uSec, add 1 to cover the setup".
     static constexpr int kJoySlowMicros  = 11 * 257;

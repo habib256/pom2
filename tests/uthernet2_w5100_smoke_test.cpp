@@ -1652,6 +1652,39 @@ void testGuestDisconRaisesTheDisconBit()
     std::printf("  DISCON raises Sn_IR.DISCON\n");
 }
 
+uint16_t freeLoopbackPort()
+{
+    LocalListener probe;              // closed on return: the port is free again
+    return probe.port();
+}
+
+/// [C] Spectranet ROM w5100_sockalloc.asm @ 320a1e5d (a real W5100) and WIZnet
+/// ioLibrary socket.c:606 @ 86f8d55b: "Without a connection (INIT, LISTEN) the
+/// chip ignores DISCON". CLOSE is what ends such a socket.
+void testDisconWithoutAConnectionIsIgnored()
+{
+    for (const bool listening : {false, true}) {
+        UthernetIICard card(3);
+        card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
+        card.chip().setAllowLoopback(true);
+        const auto reg = [](uint8_t r) { return static_cast<uint16_t>(pom2::kW5100S0Base + r); };
+        const uint16_t port = freeLoopbackPort();
+        writeAt(card, reg(pom2::kW5100SnMr), 0x01);                 // TCP
+        writeAt(card, reg(pom2::kW5100SnPort0), static_cast<uint8_t>(port >> 8));
+        writeAt(card, reg(pom2::kW5100SnPort1), static_cast<uint8_t>(port));
+        writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+        if (listening) writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrListen);
+        const uint8_t state = listening ? pom2::kW5100SnSrListen : pom2::kW5100SnSrInit;
+        assert(readAt(card, reg(pom2::kW5100SnSr)) == state);
+        writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrDiscon);
+        assert(readAt(card, reg(pom2::kW5100SnSr)) == state && "DISCON is ignored");
+        assert((readAt(card, reg(pom2::kW5100SnIr)) & pom2::kW5100SnIrDiscon) == 0);
+        writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrClose);
+        assert(readAt(card, reg(pom2::kW5100SnSr)) == pom2::kW5100SnSrClosed);
+    }
+    std::printf("  DISCON without a connection is ignored\n");
+}
+
 int main()
 {
     std::printf("Uthernet II / W5100 smoke test\n");
@@ -1676,6 +1709,7 @@ int main()
     testSendInSockInitKeepsTheRing();
     testSocketInterruptRegister();
     testGuestDisconRaisesTheDisconBit();
+    testDisconWithoutAConnectionIsIgnored();
     testListenIsAnHonestFailure();
     testListenProbeIsBounded();
     testListenAcceptsLocalConnection();

@@ -86,6 +86,24 @@ int main()
     // earlier routine intact and callable.
     if (send(restored, 6, {0xff, 7}) || send(restored, 7, {1, 2}) != 0x21 ||
         !execute(restored, 13)) return 1;
+    // A bus reset restarts the 65C02 and keeps the RAM ([C] $E761-$E799); FORMAT's
+    // interleave and sides go back to $04/$80 ([B] UniDisk TN #4). A routine
+    // that stops the processor (STP) holds it only until then.
+    if (send(restored, 6, {0x62, 0}) || send(restored, 7, {2, 0}) ||
+        send(restored, 6, {0x00, 6}) || send(restored, 7, {0xdb}) ||
+        send(restored, 5, {0, 0, 0, 0x20, 0, 6}) != 0x27) return 1;
+    if (!restored.busReset()) return 1;
+    std::vector<uint8_t> warm;
+    restored.appendState(warm);
+    if (warm[0x62] != 4 || warm[0x63] != 0x80 || !execute(restored, 14)) {
+        std::printf("bus reset: $62=%02X $63=%02X, or the routine is gone\n", warm[0x62], warm[0x63]);
+        return 1;
+    }
+    // [C] $ED0F: the drive takes the list's first six bytes, whatever its length.
+    if (send(restored, 5, {10, 5, 9, 0x20, 0x50, 3, 0})) {
+        std::puts("EXECUTE refused a list of seven bytes");
+        return 1;
+    }
     // $5D is ordinary drive RAM, not a hardwired packet terminator.
     if (send(restored, 6, {0x5d, 0}) || send(restored, 7, {0x42})) return 1;
     restored.status(idle);
@@ -142,6 +160,37 @@ int main()
         }
         if (status[3] || zero != 12) {
             std::printf("the ROM's FORMAT of a track: A=%02X, %d of 12 blocks\n", status[3], zero);
+            return 1;
+        }
+        std::remove(path.c_str());
+    }
+    // The 65C02 against the spindle: sixteen /TACH periods on track 0.
+    // [B] 60 pulses a turn (699-0452-A § 3.2.4.11), 394 rpm there, 7.8336 MHz / 4
+    // (Apple memo, 2 May 1988): 79 529 cycles, 5302 turns of a 15-cycle loop.
+    {
+        const std::string path = pom2test::tempPath("unidisk-tach.po");
+        {
+            const std::vector<char> blank(819200);
+            std::ofstream f(path, std::ios::binary);
+            f.write(blank.data(), std::streamsize(blank.size()));
+        }
+        pom2::Disk35Image disk;
+        if (!disk.loadFile(path)) return 1;
+        pom2::UniDiskProcessor timed(disk);
+        // JSR $E614 (motor), $E640 with $0E (/TACH), one whole period to line up,
+        // then INC $C0 / BNE / INC $C1 / BIT $0A0E on each level, 16 times.
+        if (!timed.start() || send(timed, 6, {0, 5}) ||
+            send(timed, 7, {0x20,0x14,0xe6, 0xa9,14, 0x20,0x40,0xe6, 0x64,0xc0, 0x64,0xc1, 0xa2,16,
+                            0x2c,0x0e,0x0a, 0x10,0xfb, 0x2c,0x0e,0x0a, 0x30,0xfb,
+                            0xe6,0xc0, 0xd0,2, 0xe6,0xc1, 0x2c,0x0e,0x0a, 0x10,0xf5,
+                            0xe6,0xc0, 0xd0,2, 0xe6,0xc1, 0x2c,0x0e,0x0a, 0x30,0xf5,
+                            0xca, 0xd0,0xe7, 0xa5,0xc0, 0xa6,0xc1, 0x60}) ||
+            send(timed, 5, {0, 0, 0, 0x20, 0, 5})) return 1;
+        uint8_t status[8]{};
+        timed.status(status);
+        const int turns = status[3] | status[4] << 8;
+        if (turns < 5270 || turns > 5334) {
+            std::printf("sixteen /TACH periods took %d loops, expected about 5302\n", turns);
             return 1;
         }
         std::remove(path.c_str());

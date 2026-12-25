@@ -324,6 +324,31 @@ Settled by: a sharp photograph of an
 AppleColor Monitor 100 showing `$2000`-page bytes 00-FF, alone and in pairs.
 Pinned against a port of MAME's code: `video7_parity_smoke`.
 
+**A later card of the same maker does not follow MAME's table.** [A] A sharp
+photo of a Video-7 *Enhancer IIe* (one custom chip) on a Commodore 1084:
+MECC's *Computer Inspector*, "Normal text and graphics"
+(applefritter.com/content/enhancer-iie-rgb64k-card, `IMG_5182.JPG`, 2024). The
+white bar has a purple left edge and an aqua, then green, right edge, about
+two and three 560-dots wide. MAME's table and the Féline's rule both draw it
+clean. A colour taken from the last four dots, sliding, gives those edges, and
+fits the four areas compared best (share of the picture left unexplained):
+
+| Area | Féline | MAME | four-dot latch, best phase | last four dots |
+|---|---|---|---|---|
+| "Violet" label | 0.27 | 0.27 | 0.24 | **0.18** |
+| "Normal" | 0.24 | 0.23 | 0.25 | **0.19** |
+| "Boldface" | 0.22 | 0.22 | 0.21 | **0.17** |
+| "Black" label | 0.23 | 0.22 | 0.21 | **0.16** |
+
+It does not explain everything: the blue bar starts with a green line that no
+rule tried predicts. [A] Second-hand, another owner of a Video-7 card of that
+kind: "no logic for the double adjacent pixels", and the other RGB cards do
+the same (forum.vcfed.org, thread 1249574, 2024).
+
+[F] Whether the TTL card modelled here (SL7, AppleColor) does the same. Its
+two LS173 fit the patent's four-bit shift register and latch, but no plain
+hi-res photo of that card is sharp enough. So the code keeps MAME's table.
+
 ### 3.2 The Féline's HGR (also the //c adapter; presumably the Eve's HRAPPLE)
 
 [A] fenarinarsa, //c adapter, «all possible combinations» (AppleWin #764,
@@ -475,6 +500,16 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6. The 80COL written
 there (on for 2, 4, 5, 6) is not the final state: `$9B71` then enters the
 80-column firmware and prints `$11` (40 columns) for 2 and 4, `$12` for 5 and
 6. So 2 and 4 end with 80COL off ([B] manual p. 52: 40 columns, block cursor).
+
+**Apple's own word on HR1 + HR2.** [B] *Apple //e Manuel de référence* (Apple
+1982) p. 19 (page image): «Avec la "Carte RVB étendue" [the Eve], vous aurez une
+meilleure lisibilité en 80 colonnes en faisant POKE -16205,0 et POKE -16203,0.»
+Those are `$C0B3` and `$C0B5`, HR1 and HR2 on: HRSPEC2, which the Eve manual
+gives for characters drawn in HGR. In 80-column TEXT they do nothing in POM2:
+there the two PLA inputs carry TXTGREEN and TXT16 instead (§ 3.5.1, wiring
+inferred).
+[F] Whether they sharpen 80-column text on a real Eve, or Apple's note
+means graphics. Settled by: the two POKEs with 80-column text on an Eve.
 
 | AN3 | HR1 | HR2 | HR3 | Mode | Note |
 |---|---|---|---|---|---|
@@ -1034,7 +1069,7 @@ Purplesoft need.
 | //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter; or the //c calibration disk's reel (M19) filmed on one (calibration_disk_iic.md) |
 | Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX; for the //c adapter, the //c calibration disk's M17 |
 | Mixed-mode boundary: [A] "cut / repeat" (//c adapter) vs [C] the Reloaded author's "quadruplet" deduction. POM2 implements cut / repeat only (the AppleWin oracle); the Féline is untested [F] | a Féline capture of Extasie's *Elephant* |
-| The Video-7's plain HGR dot by dot, bit 7 changes above all: POM2 follows MAME [D] (§ 3.1.2) [F] | a sharp photo of an AppleColor Monitor 100 with bytes 00-FF, alone and in pairs |
+| The Video-7's plain HGR dot by dot, bit 7 changes above all: POM2 follows MAME [D]; a photo of the later Enhancer IIe contradicts it (§ 3.1.2) [F] | a sharp photo of an AppleColor Monitor 100 with bytes 00-FF, alone and in pairs |
 | ~~The Video-7's DIP-switch text colour and inverse-text rule~~ **Done 2026-11-28** (§ 3.1.1) | — |
 
 ## 7. Sources

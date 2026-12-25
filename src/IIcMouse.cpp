@@ -34,7 +34,7 @@ void IIcMouse::onReset()
     // [B] IIc Technical Reference (1986) p. 189 (page image): reset "selects
     // the rising edge of X0 and Y0 ... and masks out all mouse interrupts".
     enabled_ = xEdge_ = yEdge_ = false;
-    x0_ = y0_ = x1_ = y1_ = xIrq_ = yIrq_ = false;
+    x0_ = y0_ = x1_ = y1_ = xIrq_ = yIrq_ = flagRead_ = false;
     countX_ = countY_ = phase_ = 0;
     releasedFor_ = 0;
     assertIrq(false);
@@ -48,14 +48,27 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     // $C048, ends the handler. [B] IIc Technical Reference (1986) p. 189
     // (page image) calls $C015 "Reset mouse X0 interrupt flag"; read
     // literally, that ROM would not work.
-    // [D] MAME apple2e.cpp @ mame0289: c000_iic_r (:2240-2296), do_io
-    // (:1807-1849, $C048 at :1924): the axis latches survive IRQ acknowledge;
-    // $C048 clears both latches. $C015/$C017 release the shared IRQ only.
+    // Nor does the read release the IRQ line. [B] Apple drawing SK3518-00 (IOU
+    // emulator, preliminary, 2/7/83) sheet 2 (page image): T8, two LS74s, holds
+    // XINT and YINT; IRQ is their OR with VBLINT and nothing else; /RESET and
+    // C04X with A3 are their only clears. It draws both machines' chip (the
+    // //c's inputs are gated by VLC): [B] IIc Reference Manual vol. 2 (1984)
+    // p. 81 (page image) calls the //e's and //c's IOU "bonding options".
+    // [B] Apple's listing of the shipped ROM, same volume p. 144 (page image):
+    // $C015 "D7 = x interrupt", $C048 "Clear mouse interrupt".
+    // [B] AGAINST: every manual lists $C015 / $C017 as the resets (Dec. 1983
+    // draft Table 3-10, 2nd ed. Tables 3-6 and 9-2). Their same words for $C019
+    // were withdrawn by Apple's IIc Technical Note #9.
+    // [D] MAME apple2e.cpp:2244-2252 @ mame0289 lowers the line at $C015 and
+    // $C017 and keeps the flag: POM2's rule until 2026-12-25. A program that
+    // looked at the flag with interrupts masked then lost that interrupt.
+    // Not measured. A //c would show it: SEI, move, LDA $C015, CLI, and see
+    // whether the handler runs.
     out = bus;
     // [B] IIc Technical Reference (1986) p. 354 (page image): "reading or
     // writing any address from $C048 through $C04F resets both the X and Y
     // mouse interrupts"; drawing SK3518-00 sheet 2 decodes C04X and A3 only.
-    if (low >= 0x48 && low <= 0x4F) { xIrq_ = yIrq_ = false; assertIrq(false); return true; }
+    if (low >= 0x48 && low <= 0x4F) { xIrq_ = yIrq_ = flagRead_ = false; assertIrq(false); return true; }
     if (low >= 0x58 && low <= 0x5F && !ioudis) {
         switch (low) {
         case 0x58: enabled_ = false; break;
@@ -71,8 +84,8 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     if (write) return false;
     bool bit;
     switch (low) {
-    case 0x15: bit = xIrq_; assertIrq(false); break;
-    case 0x17: bit = yIrq_; assertIrq(false); break;
+    case 0x15: bit = xIrq_; flagRead_ = xIrq_ || yIrq_; break;
+    case 0x17: bit = yIrq_; flagRead_ = xIrq_ || yIrq_; break;
     // $C040 (and $C041, Memory.cpp): 1 = enabled. [B] Apple drawing
     // SK3518-00 (IOU emulator, preliminary, 2/7/83) sheet 2 (page image): S9
     // puts AN0 / AN1 on MD7 uninverted, and they are the D inputs of the
@@ -142,37 +155,38 @@ void IIcMouse::step()
     // the host pointer can move faster than any physical mouse, so the
     // shaping belongs on this side of the quadrature (GitHub issue #17).
     //
-    // The hold ends if the line was released with the latch still set and
-    // nobody clears it — a guest that reads $C015/$C017 with interrupts
-    // masked (READMOUSE under SEI) acknowledges the line without $C048, the
-    // ROM's handler never runs, and a held queue then froze the mouse for
-    // good. A real mouse keeps moving: the next edge raises the line again.
+    // The hold ends if a flag was read and nobody clears it: a guest that
+    // polls $C015/$C017 with interrupts masked and never touches $C048 would
+    // freeze a held queue for good, and a real mouse keeps moving.
     // A handler goes from $C015 to $C048 in well under a scanline, so a few
-    // scanlines of a released line mean no handler is coming.
+    // scanlines after the read mean no handler is coming.
     const bool latched = xIrq_ || yIrq_;
-    releasedFor_ = (latched && !slotIrqAsserted()) ? releasedFor_ + 1 : 0;
+    releasedFor_ = (latched && flagRead_) ? releasedFor_ + 1 : 0;
     const bool stale = releasedFor_ >= kStaleLatchLines;
-    bool irq = false;
+    // The latch takes the ENABLE at its edge (same drawing: AN0 is T8's D
+    // input), so an edge with the interrupts masked clears a flag left over.
     if (countX_ && !(enabled_ && xIrq_ && !stale)) {
         x1_ = (countX_ > 0) != x0_;    // x0_ still the level before the edge
         countX_ += countX_ > 0 ? -1 : 1;
-        if (enabled_ && x0_ == xEdge_) { xIrq_ = true; irq = true; }
+        if (x0_ == xEdge_) { xIrq_ = enabled_; flagRead_ = false; }
         x0_ = !x0_;
     }
     if (countY_ && !(enabled_ && yIrq_ && !stale)) {
         y1_ = (countY_ < 0) != y0_;
         countY_ += countY_ > 0 ? -1 : 1;
-        if (enabled_ && y0_ == yEdge_) { yIrq_ = true; irq = true; }
+        if (y0_ == yEdge_) { yIrq_ = enabled_; flagRead_ = false; }
         y0_ = !y0_;
     }
-    if (irq) assertIrq(true);
+    assertIrq(xIrq_ || yIrq_);
 }
 
 void IIcMouse::appendSnapshotState(std::vector<uint8_t>& out) const
 {
+    // Byte 13 is 1 while a latched flag has not been read. Up to 1.3.3 it was
+    // the line's level, which a read released: the same value either way.
     const uint8_t flags[] = {'I','O','U','1', uint8_t(enabled_), uint8_t(xEdge_),
         uint8_t(yEdge_), uint8_t(x0_), uint8_t(y0_), uint8_t(x1_), uint8_t(y1_),
-        uint8_t(xIrq_), uint8_t(yIrq_), uint8_t(slotIrqAsserted()), uint8_t(phase_)};
+        uint8_t(xIrq_), uint8_t(yIrq_), uint8_t((xIrq_ || yIrq_) && !flagRead_), uint8_t(phase_)};
     out.insert(out.end(), std::begin(flags), std::end(flags));
     for (int v : {countX_, countY_}) {
         out.push_back(uint8_t(v)); out.push_back(uint8_t(uint16_t(v) >> 8));
@@ -204,7 +218,8 @@ bool IIcMouse::loadIicMouseState(const uint8_t* p, size_t n)
     auto signed16 = [](int v) { return v >= 32768 ? v-65536 : v; };
     countX_=signed16(p[15] | (p[16]<<8)); countY_=signed16(p[17] | (p[18]<<8));
     releasedFor_ = n == 20 ? p[19] : 0;
-    assertIrq(p[13]);
+    flagRead_ = (xIrq_ || yIrq_) && !p[13];
+    assertIrq(xIrq_ || yIrq_);
     // Current host position/button stay live across rewind. Only queued
     // emulated edges and chip state travel back in time.
     return true;

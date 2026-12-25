@@ -33,6 +33,14 @@ class ScsiBus;
 //  a receive since REQ, in a send since the byte before. A request that rises
 //  in another phase raises the interrupt and is not recognised ([B] § 8.5 p. 22, OCR).
 //
+//  What Apple's card leaves out, so END OF DMA always reads 0. [B] Jerzy
+//  Sobola's schematic and GG Labs' A2SCSI-A01 (images read): EOP (pin 27) is
+//  tied to +5 V, IRQ (23) and READY (25) go nowhere: no interrupt reaches the
+//  slot, and block mode DMA has no handshake. The parity line (10) is wired;
+//  POM2's targets never send bad parity, so PARITY ERROR reads 0. Not
+//  modelled: the select-enable interrupt (341-0437-A never writes register 4,
+//  and no other initiator is on the bus) and block mode.
+//
 
 class Ncr5380
 {

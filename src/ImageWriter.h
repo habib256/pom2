@@ -228,7 +228,7 @@ struct IwModelProfile {
     /// Four-band colour cartridge. II only — the I and the DMP were black.
     bool colourRibbon;
     /// Draft / NLQ tiers selectable with `ESC a`. II only; the others have a
-    /// single face, so the command is swallowed and quality is pinned.
+    /// single face, so quality is pinned.
     bool qualityTiers;
     /// Character banks. `draft` / `nlqFixed` / `nlqProp` are null on a
     /// single-face model.
@@ -259,6 +259,8 @@ struct IwModelProfile {
     /// would print it as text.
     const uint8_t* ignoredEsc;
     size_t         ignoredEscCount;
+    /// Paper transport, inches a second (sources: kLf10, ImageWriter.cpp).
+    double         feedIps = 4.0;
 };
 
 const IwModelProfile& iwModelProfile(IwModel m);
@@ -664,6 +666,10 @@ public:
     /// Hand `n` bytes to the printer's input buffer. They print as the
     /// mechanism advances; nothing is rendered here.
     void queueBytes(const uint8_t* data, size_t n);
+    /// Does the cable carry the eighth data bit, set only when the text means
+    /// it? (PrinterCoordinator::FeedBatch::eighthBit.) An Epson then prints
+    /// 160-254 in italics.
+    void setEighthDataBit(bool on) { eighthDataBit_ = on; }
     /// The mechanism's clock: cycles per second of `advance`. In a machine
     /// it is the beam's crystal (PrinterMechanism.h: the standard's CPU
     /// clock, which neither the speed menu nor an accelerator moves); the
@@ -1043,6 +1049,10 @@ private:
     uint8_t  vfuPhase_ = 0, vfuKey_ = 0;  // 1 / 2 = byte of a pair, 3 = RS due
     bool     incremental_ = false;        // ESC [ (8510A, NEC)
     bool hasVfu() const;
+    int charsetIndex() const;
+    void olderHeadSwitches();
+    void setLineSpacing(double inches);
+    double formLineIn_ = 1.0 / 6.0;      // the spacing the form is measured in
     bool isProwriter() const;
     void vfuDefault();
     void vfuReset(bool softReset);
@@ -1268,6 +1278,10 @@ private:
     uint8_t  epsonListCmd_     = 0;       // 'D', 'B', 'b' while collecting
     bool     epsonListChannel_ = false;   // ESC b: the channel byte comes first
     int      epsonListPrev_    = -1;
+    enum class EpsonHighBit : uint8_t { AsSent, On, Off };   // ESC # / > / =
+    EpsonHighBit epsonHighBit_ = EpsonHighBit::AsSent;
+    bool     eighthDataBit_    = false;   // setEighthDataBit
+    bool     epsonItalicCode(uint8_t raw) const;
     std::array<uint8_t, 4> epsonGfxMode_{ 0, 1, 2, 3 };   // ESC K/L/Y/Z as ESC * modes (ESC ?)
     uint32_t epsonSkip_        = 0;       // body bytes left to swallow
     std::vector<double> epsonHTabs_;      // inches from the left margin
@@ -1384,7 +1398,7 @@ private:
     /// the glyph it holds for `ch` (nullptr = fall back to the bundled font),
     /// and the advance a proportional face asks for (0 = use the pitch cell).
     const IwRomBank&      currentBank() const;
-    /// True when this head has no hardware for `cmd` — swallow it.
+    /// True when this head has no hardware for `cmd`: it goes with its ESC.
     bool                  modelIgnoresEsc(uint8_t cmd) const;
     /// True when the fitted ESC/P head has `feature` (`IwEscPFeature`).
     bool                  modelHasEscP(uint32_t feature) const;

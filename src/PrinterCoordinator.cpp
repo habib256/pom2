@@ -24,6 +24,7 @@
 #include "EmulationController.h"
 #include "FujiNetCard.h"
 #include "GrapplerCard.h"
+#include "GrapplerClassicCard.h"
 #include "PrinterCard.h"
 #include "PrinterFeedCursor.h"
 #include "PrinterMechanism.h"
@@ -282,6 +283,16 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
 
 PrinterCoordinator::FeedBatch PrinterCoordinator::drainLocked(SlotBus& bus, int justSpooled)
 {
+    // Which cards let an Epson see bit 7 (FeedBatch::eighthBit). Applesoft sets it
+    // on every character, so a card that passed it raw would print italics.
+    //  - Grappler+, Grappler 1981: [C] $CDA2 / $CBEB clear it, unless the program
+    //    sent CTRL-I H. [B] 1981 manual pp. 3-5: "Eighth Bit = Off" after PR#n.
+    //    POM2's own stand-in ROM does not clear it, hence the ROM test.
+    //  - Apple Parallel Interface Card: [B] its manual p. 7, Table 1-4 (page
+    //    image): on an MX-80 the wire of bit 7 "may require grounding".
+    //  - Epson's APL card: [B] its manual p. 9 (page image), jumper P4 grounds D8.
+    //  - [F] a serial card or FujiNet into an Epson: kept masked. Settled by the
+    //    manual of Epson's serial board as set for an Apple II.
     FeedBatch batch;
     const std::size_t fresh = justSpooled > 0 ? static_cast<std::size_t>(justSpooled) : 0;
 
@@ -297,6 +308,7 @@ PrinterCoordinator::FeedBatch PrinterCoordinator::drainLocked(SlotBus& bus, int 
     if (auto* card = findFirst<GrapplerCard>(bus)) {
         batch.source = SourceKind::Grappler;
         batch.sourceSlot = card->getSlot();
+        batch.eighthBit = card->isRomLoaded();
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
                      card->bytesWritten(), fresh);
         consumed_ = card->drainSpoolFrom(consumed_, batch.bytes);
@@ -309,6 +321,8 @@ PrinterCoordinator::FeedBatch PrinterCoordinator::drainLocked(SlotBus& bus, int 
         if (!printer) continue;
         batch.source = SourceKind::Parallel;
         batch.sourceSlot = slot;
+        const auto* classic = dynamic_cast<const GrapplerClassicCard*>(peripheral);
+        batch.eighthBit = classic && classic->romLoaded();
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(printer)},
                      printer->bytesWritten(), fresh);
         consumed_ = printer->drainSpoolFrom(consumed_, batch.bytes);

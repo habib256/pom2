@@ -595,8 +595,9 @@ void testRuntIsVisibleThroughIsq()
     // and IndividualA is set" — a runt to the IA reads Runt alone.
     assert(event == 0x2004);
     assert(card.chip().queuedFrames() == 0);
-    // The direct RxEvent read must report the frame ISQ just staged.
-    assert(readPpWord(card, kPpSeRxEvent) == event);
+    // RxStatus keeps the word; the ISQ read cleared RxEvent ([B] §5.1 p. 78).
+    assert(readPpWord(card, 0x0400) == event);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0004);
 
     // Promiscuous without IndividualA / BroadcastA: the frames are taken,
     // and neither IndividualAdr nor Broadcast is set (same page).
@@ -1375,15 +1376,13 @@ void testRxMissSurvivesSnapshot()
     std::printf("  RxMISS lifetime and read baseline survive snapshot\n");
 }
 
-// The ISQ latch and a direct RxEvent read describe ONE staged frame.
+// The ISQ read is the RxEvent read.
 //
-// The queue pops a frame to report it, which leaves the payload staged for the
-// driver to drain — but the driver's own RxEvent read is an "implied skip"
-// that pops the NEXT frame. So the frame the ISQ had just announced was
-// discarded by the very read the announcement provoked, and with only one
-// frame in flight the driver got "nothing there": the ISQ RX path was dead for
-// the whole session.
-void testIsqStagedFrameSurvivesTheRxEventRead()
+// Reading the ISQ clears RxEvent: [B] DS271F4 §5.1 p. 78 (page image), "Each
+// time the host reads the ISQ, the bits in the corresponding register are
+// cleared". A direct RxEvent read after it learns of the next frame (§5.2.5
+// p. 85, implied skip), or of none and reads $0004.
+void testIsqReadClearsRxEvent()
 {
     pom2::UthernetCard card(3);
     auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
@@ -1394,8 +1393,7 @@ void testIsqStagedFrameSurvivesTheRxEventRead()
     enableTxRx(card);
     acceptOwnMac(card);
 
-    // TWO frames, distinguishable by payload seed: the bug swapped one for
-    // the other, which a single frame cannot show.
+    // Two frames, distinguishable by payload seed.
     constexpr size_t kLen = 64;
     for (int i = 0; i < 2; ++i) {
         const auto f = makeFrame(kOurMac, kOurMac, kLen,
@@ -1411,13 +1409,9 @@ void testIsqStagedFrameSurvivesTheRxEventRead()
     assert((isq & 0x003F) == 0x04 && (isq & 0x0100));
     assert(card.chip().queuedFrames() == 1);
 
-    // Now it reads RxEvent, exactly as the datasheet's flow says to. This
-    // must re-answer with the staged frame, NOT pop the second one.
-    const uint16_t ev = readPpWord(card, kPpSeRxEvent);
-    assert((ev & 0x0100) != 0);                  // still RxOK
-    assert(card.chip().queuedFrames() == 1);     // nothing else consumed
-
-    // And the payload it drains is frame 0's, not frame 1's.
+    // RxEvent was cleared by that: a direct read learns of the second frame.
+    assert((readPpWord(card, kPpSeRxEvent) & 0x0100) != 0);
+    assert(card.chip().queuedFrames() == 0);
     (void)card.deviceSelectRead(kRxTxDataHi);    // RxStatus H
     (void)card.deviceSelectRead(kRxTxDataLo);    // RxStatus L
     (void)card.deviceSelectRead(kRxTxDataHi);    // RxLength H
@@ -1425,12 +1419,20 @@ void testIsqStagedFrameSurvivesTheRxEventRead()
     std::vector<uint8_t> got;
     for (size_t i = 0; i < kLen; ++i)
         got.push_back(card.deviceSelectRead((i & 1) ? kRxTxDataHi : kRxTxDataLo));
-    assert(got[14] == static_cast<uint8_t>(0x10 + 14));
+    assert(got[14] == static_cast<uint8_t>(0x20 + 14));
 
-    std::printf("  ISQ-staged frame survives the driver's RxEvent read\n");
+    // One frame alone: RxEvent is empty, RxStatus (note 4 p. 55) still shows it.
+    const auto f = makeFrame(kOurMac, kOurMac, kLen, 0x30);
+    raw->transmit(f.data(), static_cast<int>(f.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeIsq) == 0x0504);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0004);
+    assert(readPpWord(card, 0x0400) == 0x0504 && card.chip().rxState() == 1);
+
+    std::printf("  reading the ISQ clears RxEvent\n");
 }
 
-// The same staged frame across a rewind. The frame is in the PacketPage with
+// A frame staged by a RxStatus read, across a rewind. It is in the PacketPage with
 // rxState GOT_FRAME, all of it in the blob; the flag was not, so a restored
 // driver's RxEvent read took the implied-skip branch, read $0004 and lost it.
 // Rewind blob v3 carries the flag; a v2 blob still loads, flag clear.
@@ -1447,8 +1449,8 @@ void testIsqStagedFrameSurvivesSnapshot()
     const auto f = makeFrame(kOurMac, kOurMac, kLen, 0x10);
     raw->transmit(f.data(), static_cast<int>(f.size()));
     card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
-    const uint16_t isq = readPpWord(card, kPpSeIsq);
-    assert((isq & 0x013F) == 0x0104);
+    const uint16_t status = readPpWord(card, 0x0400);
+    assert((status & 0x013F) == 0x0104);
 
     std::vector<uint8_t> blob, cardWitness;
     card.appendSnapshotState(blob);
@@ -1458,7 +1460,7 @@ void testIsqStagedFrameSurvivesSnapshot()
     std::vector<uint8_t> restoredWitness;
     restored.appendReplayWitness(restoredWitness);
     assert(restoredWitness == cardWitness);
-    assert(readPpWord(restored, kPpSeRxEvent) == isq);
+    assert(readPpWord(restored, kPpSeRxEvent) == status);
     for (int i = 0; i < 4; ++i)                               // RxStatus, RxLength
         (void)restored.deviceSelectRead((i & 1) ? kRxTxDataLo : kRxTxDataHi);
     std::vector<uint8_t> got;
@@ -1478,7 +1480,7 @@ void testIsqStagedFrameSurvivesSnapshot()
     older.appendReplayWitness(olderWitness);
     assert(olderWitness != cardWitness);
     assert(readPpWord(older, kPpSeRxEvent) == 0x0004);
-    std::printf("  ISQ-staged frame survives a snapshot (blob v3)\n");
+    std::printf("  staged frame survives a snapshot (blob v3)\n");
 }
 
 // [B] DS271F5 §5.1 p.78: an event enters the ISQ only when it "triggers an
@@ -1818,10 +1820,53 @@ void testInternalLoopback()
     assert(readPpWord(card, kPpSeTxEvent) == 0x8008);           // 16coll
     assert(card.chip().queuedFrames() == 0);
 
+    // [B] DS271F4 §4.4.10 p. 58: TxEvent is the LAST packet's, and TxOK needs
+    // 16coll clear. An unread collision does not stay under the next frame.
+    transmitFrame(card, f);
+    writePpWord(card, 0x0118, 0x4219);
+    transmitFrame(card, f);
+    assert(readPpWord(card, kPpSeTxEvent) == 0x0108);
+
     writePpWord(card, 0x0118, 0x0019);                          // normal operation
     transmitFrame(card, f);
     assert(raw->receive(out, sizeof out) == 64);
     std::printf("  internal loopback OK\n");
+}
+
+// [B] DS271F4 Table 26 note 6 and §5.2.13 p. 89 (page image): one LAF and one
+// RxCTL take a broadcast through the hash filter; RxEvent then has Hashed and
+// RxOK with bits F-A = 02h.
+void testBroadcastHashException()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    const auto f = makeFrame({ 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }, kOurMac, 64, 0x44);
+    const auto eventWith = [&](uint16_t rxCtl) {
+        writePpWord(card, kPpCcRxCtl, rxCtl);
+        raw->transmit(f.data(), static_cast<int>(f.size()));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+        return readPpWord(card, kPpSeRxEvent);
+    };
+    writePpWord(card, 0x0154, 0x8000);                          // LAF bit 47
+    assert(eventWith(0x0F45) == ((0x02 << 10) | 0x0200 | 0x0100 | 0x0004));
+    assert(eventWith(0x0F05) == 0x0904);                        // no IAHashA
+    writePpWord(card, 0x0150, 0x0001);                          // another LAF bit
+    assert(eventWith(0x0F45) == 0x0904);
+    std::printf("  broadcast hashing exception OK\n");
+}
+
+// [B] DS271F4 §4.4.11 p. 58: register 9 is read-only; the command goes to $0144.
+void testTxCmdStatusIsReadOnly()
+{
+    pom2::UthernetCard card(3);
+    writePpWord(card, 0x0144, 0x00C9);
+    writePpWord(card, 0x0108, 0x3009);
+    assert(readPpWord(card, 0x0108) == 0x00C9);
+    std::printf("  TxCMD status register is read-only\n");
 }
 
 // [B] DS271F2 §5.2.6 p. 85: RxStatus is a third way to learn of a frame.
@@ -1882,7 +1927,7 @@ int main()
     testTxEventReportsTxOk();
     testRxQueueIsByteBoundedAndCountsMisses();
     testRxMissSurvivesSnapshot();
-    testIsqStagedFrameSurvivesTheRxEventRead();
+    testIsqReadClearsRxEvent();
     testIsqStagedFrameSurvivesSnapshot();
     testIsqHonoursInterruptEnables();
     testIsqImpliedSkipAfterPartialRead();
@@ -1894,6 +1939,8 @@ int main()
     testActOnceBits();
     testInternalLoopback();
     testRxStatusRevealsAFrame();
+    testBroadcastHashException();
+    testTxCmdStatusIsReadOnly();
     std::printf("PASS\n");
     return 0;
 }
