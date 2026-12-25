@@ -1030,7 +1030,7 @@ Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md)
   (HGR/HGR2/GR/DHGR/DLGR, TEXT/TEXT2, 40/80 columns, or a sprite sent from the
   Sprite editor) wrote TEXT, MIXED, PAGE2, 80STORE, LORES/HIRES, 80COL and AN3
   on the running machine. A program that rewrites its switches every frame
-  (TCC3's title) took them back at once; one that sets its mode once kept the
+  (a demo's title) took them back at once; one that sets its mode once kept the
   editor's mode on the Apple II Screen and read the editor's switches back at
   $C018-$C01F. It looked intermittent because only the switches the program
   rewrote came back. Every pick was also a change by hand, so it ended any
@@ -1685,7 +1685,7 @@ clock. On a busy Mac, late wake-ups could extend a 2.5-second budget beyond
 ## 2026-12-20 — Paint, Beam Inspector and debugger workflow
 
 - HGR Fill reads the bits of the original page. White and blue fills now
-  reach the white outlines on the Crazy Cycles III title screen. Hold
+  reach the white outlines of a title screen's lettering. Hold
   Ctrl+Z or Ctrl+Y to repeat. A changed page still needs a fresh keypress.
 - Beam Inspector keeps its colour key visible. Display + HBL shows all
   65 cycles and wraps two VBL lines on each side of the display. Full VBL

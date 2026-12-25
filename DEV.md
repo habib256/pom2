@@ -18560,7 +18560,7 @@ POM2's side is `Pom2HgrPaintHost`:
   Grouik)*: it edits the page and leaves the screen, and every switch the
   program reads back, to the program. Until then a pick wrote TEXT, MIXED,
   PAGE2 (+80STORE), LORES/HIRES, 80COL and AN3; a program that sets its mode
-  once kept the editor's (TCC3, which resets its mode every frame, hid it).
+  once kept the editor's (a program that resets its mode every frame hid it).
   The editor never re-applies a switch behind the program's back,
   and says nothing when the program takes the page off the screen: until
   2026-12-03 a notice with **Show it again** did, and a program flipping its
@@ -19077,7 +19077,7 @@ Since 2026-12-20, `fillRegionMix` classifies the unchanged HGR page
 before writing any dots. A horizontal run of lit dots is white. A dark
 dot between isolated lit dots of equal hue belongs to their field. At
 the canvas edge both samples come from inside the row. This avoids
-composite fringes on the title of Crazy Cycles III while keeping solid
+composite fringes on outlined lettering while keeping solid
 dithered fields connected. See `hgr_paint_fill_edge`. Undo and redo
 repeat until the history runs out or a conflicting change needs a new keypress.
 `Clip::blockMode` is recorded at copy time, required to match in

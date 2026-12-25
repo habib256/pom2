@@ -193,7 +193,7 @@ int main()
             }
     }
 
-    // TCC3 lettering: vary both parity and byte position of thick white
+    // Outlined lettering: vary both parity and byte position of thick white
     // stems. The entire black counter must be painted right up to each stem.
     for (int left = 20; left < 34; ++left)
         for (auto ink : {HgrColor::White, HgrColor::Blue}) {
