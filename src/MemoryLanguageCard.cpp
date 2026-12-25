@@ -76,7 +76,7 @@ uint8_t Memory::languageCardRead(uint16_t addr) const
     if (inhRead_) return lcInhibitor_->inhRead(addr);   // a card holds INH
     if (!lcReadRam) {
         // //c ROMBANK alt firmware overrides motherboard ROM at $D000-$FFFF.
-        // LC RAM path below is unaffected — banking only swaps the ROM side.
+        // LC RAM path below is unaffected ([D] MAME apple2e.cpp:1764-1778 @ mame0289).
         uint8_t out;
         if (iicProfile_ && iicProfile_->languageCardRomRead(addr, out))
             return out;

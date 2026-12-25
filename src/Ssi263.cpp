@@ -32,14 +32,14 @@ namespace {
 //
 // The blob in `Ssi263PhonemeData.cpp` is AppleWin's `g_nPhonemeInfo[62]`
 // byte for byte, and AppleWin indexes it by code MINUS TWO
-// (`SSI263.cpp SSI263::Play`):
+// ([D] SSI263.cpp:360-366 @ 6c579da5, `SSI263::Play`):
 //
 //     if (nPhoneme == 1) nPhoneme = 2;   // "Missing this sample, so map to phoneme-2"
 //     if (nPhoneme == 0) bPause = true;  // PA — silence
 //     else               nPhoneme -= 2;  // "Missing phoneme-1"
 //
-// So code $00 is the PA pause (SILENCE — it is what a speech driver emits
-// between words), code $01 folds onto entry 0, and codes $02..$3F are
+// So code $00 is the PA pause ([B] data sheet p. 3, Phoneme Chart; a speech driver
+// emits it between words), code $01 folds onto entry 0, and codes $02..$3F are
 // entries 0..61. Indexing the table by the raw code played every phoneme
 // as the sound two codes higher, turned every pause into an audible
 // vowel, and left codes $3E/$3F silent because they fell off the end of
@@ -317,8 +317,8 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         cttrAmp_ = val;
         const uint8_t newCtl  = cttrAmp_ & CONTROL_MASK;
         // CTL H→L (1→0): exit power-down, restart the loaded phoneme
-        // (if any). This is how a freshly-powered chip starts speaking
-        // — datasheet "Phoneme Initiation".
+        // (if any) — [D] AppleWin SSI263.cpp:200-209 @ 6c579da5. The data
+        // sheet gives only the mode latch, next:
         if (prevCtl != 0 && newCtl == 0) {
             // [B] data sheet, Selectable Operation Modes: DR1/DR0 set the mode
             // "when the Control bit (CTL) is changed from a logic one to a
@@ -362,9 +362,9 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
     }
     case REG_FILFREQ:
     default:
-        // AppleWin `SSI263.cpp`: `case SSI_FILFREQ: // RegAddr.b2=1 (b1 &
-        // b0 are: don't care)` followed by `default:` — the chip decodes
-        // FILFREQ on A2 alone, so register addresses 4, 5, 6 and 7 all
+        // [B] Data sheet p. 4, Register Input Formats: Filter Frequency is
+        // RS2-RS0 = HI X X ([D] AppleWin SSI263.cpp:222-228 @ 6c579da5 too) — the chip
+        // decodes FILFREQ on A2 alone, so register addresses 4, 5, 6 and 7 all
         // land on it. Dropping 5-7 meant a Sound II driver writing the
         // $FF silence sentinel through `$Cs45`/`$Cs46`/`$Cs47` (which
         // `MockingboardCard::slotRomWrite` forwards as `low8 & 0x07`) was
@@ -385,15 +385,15 @@ bool Ssi263::advance(int cycles)
         phonemeRemainingCycles_ = static_cast<int>(remaining);
         return false;
     }
-    // Phonemes repeat until replaced or powered down (AppleWin SSI263.cpp
-    // RepeatPhoneme/SetSpeechIRQ). Keep the repeat phase even while D7 is
+    // Phonemes repeat until replaced or powered down ([D] AppleWin SSI263.cpp
+    // :727-745, :806-838 @ 6c579da5). Keep the repeat phase even while D7 is
     // held high, so acknowledging via INFLECT/RATEINF permits another
     // request at the next boundary without restarting the phoneme.
     const int period = std::max(1, computePhonemeDurationCycles());
     phonemeRemainingCycles_ = period - static_cast<int>((-remaining) % period);
     anchorUniform_ = true;             // a new period: sixteen slots at today's rate
-    // Phoneme just finished. Per AppleWin SSI263.cpp SetSpeechIRQ, the
-    // A/!R pin is raised on phoneme completion regardless of the DR1:0
+    // Phoneme just finished. [D] AppleWin SSI263.cpp:836-838 @ 6c579da5: the
+    // request (D7) is raised on phoneme completion regardless of the DR1:0
     // mode bits (only power-down — already handled above — suppresses it).
     // The mode bits only gate whether the *host IRQ* fires. The return
     // value signals an IRQ-worthy edge, so in MODE_IRQ_DISABLED (00) we
@@ -750,7 +750,7 @@ void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
         resampleAccum_  = 0.0f;
     }
 
-    // Silence is an output gain, not a pause. AppleWin SSI263.cpp at
+    // Silence is an output gain, not a pause. [D] AppleWin SSI263.cpp at
     // 6c579da5bd94, Update():605-654 zeros amplitude for AMP=0 or
     // FILFREQ=$FF but still consumes PCM. Freezing here resumed the old
     // phoneme position when a guest speech driver restored its gain.

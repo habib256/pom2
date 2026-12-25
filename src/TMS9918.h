@@ -512,7 +512,7 @@ private:
                                          const uint8_t* vram, const uint8_t* regs,
                                          uint16_t vramMask, uint32_t backdrop);
     // Hybrid M1+M2 (or M1+M2+M3 after the M3-XOR rule) "static
-    // vertical bars" glitch — meisei vdp.c:480-488. The chip
+    // vertical bars" glitch — [D] meisei vdp.c:480-488. The chip
     // generates a deterministic 4 px text-color + 2 px backdrop
     // pattern × 40, independent of VRAM contents. POM1 emits this
     // when renderActiveLine's mode-dispatch lands in mode 5.
@@ -550,8 +550,8 @@ private:
     void remapVramForR1Bit7(bool to4k);
     uint16_t liveVramMask() const;
 
-    // Silicon-strict timing: port verbatim of openMSX VDPAccessSlots.cc
-    // (TMS9918/MSX1 branch). Each scanline holds 1368 VDP ticks; the active
+    // Silicon-strict timing: port verbatim of [D] openMSX VDPAccessSlots.cc:89-146
+    // @ a0a4f24199 (TMS9918/MSX1 branch). Each scanline holds 1368 VDP ticks; the active
     // table publishes the absolute tick positions where the chip grants the
     // CPU a VRAM slot. A scheduled access fires `pendingDrainCycles` 6502
     // cycles later (nextSlotDelayCycles); a fresh access arriving before then

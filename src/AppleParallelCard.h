@@ -15,9 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AppleParallelCard — the Apple II Parallel Interface Card (1979, 670-0012),
-// a port of MAME `bus/a2bus/a2pic.cpp` (catalog key `pic`).
+// a port of MAME `bus/a2bus/a2pic.cpp` @ mame0289 (catalog key `pic`).
 //
-// A 512-byte PROM (341-0057) holding the two firmwares the SW1:6 switch picks
+// [D] a2pic.cpp:86-89, 109-111: a 512-byte PROM (341-0057) with the two firmwares SW1:6 picks
 // between: "Parallel Printer" (341-0005 behaviour, adds LF after CR; the
 // default) and "Centronics" (341-0019, no LF). It has NO Pascal 1.1 signature
 // — [C] 341-0057 offsets $45/$47 and $145/$147 both read $48/$48
@@ -25,7 +25,7 @@
 // has to recognise by other bytes (docs/printer-detection.md). The Epson APL
 // and the Fourth Dimension card carry byte-identical firmware.
 //
-// Registers ($C0n0-$C0n7, A3 ignored — a2pic.cpp:210-281 @ mame0289):
+// [D] MAME a2pic.cpp:210-281 @ mame0289 — registers ($C0n0-$C0n7, A3 ignored):
 //   read  n3  status: $97 | PE<<5 | SELECT<<6 | /FAULT<<3
 //   read  n4  ACK latch<<7 | open bus & $7E | /ACK input
 //   n6        enable the ACK interrupt (read or write)
@@ -69,9 +69,9 @@ public:
     bool promLoaded() const { return promLoaded_; }
     const std::array<uint8_t, kPromBytes>& prom() const { return prom_; }   // a session embeds it
 
-    /// SW1:6 — true = "Parallel Printer" firmware (PROM $100-$1FF, MAME's
-    /// default), false = "Centronics" ($000-$0FF). Takes effect on reset, as
-    /// on the card (a2pic.cpp:374 @ mame0289).
+    /// [D] MAME a2pic.cpp:109-111, 374 @ mame0289 — SW1:6: true = "Parallel
+    /// Printer" firmware (PROM $100-$1FF, MAME's default), false = "Centronics"
+    /// ($000-$0FF). Takes effect on reset.
     void setParallelPrinterFirmware(bool on) { sw6ParallelPrinter_ = on; }
     bool parallelPrinterFirmware() const { return sw6ParallelPrinter_; }
 

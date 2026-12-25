@@ -15,8 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // FloppySoundDevice — mechanical sounds for the Disk II and the 3.5" drives (head step,
-// motor spin, disk insert/eject click). Port of MAME's
-// `src/devices/imagedev/floppy.cpp::floppy_sound_device`, sample-based
+// motor spin, disk insert/eject click). Port of [D] MAME's
+// `src/devices/imagedev/floppy.cpp:1422-2072 @ mame0289` (floppy_sound_device), sample-based
 // playback driven by the 10 WAVs per form factor (525_* / 35_*) from `samples/floppy/` of the MAME
 // tree (the WAVs CC0 1.0, the ported code BSD-3-Clause; see
 // `roms/floppy_samples/README.txt`).

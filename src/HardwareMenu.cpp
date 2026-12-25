@@ -111,7 +111,7 @@ void HardwareMenu::wiring(SystemProfile profile) const
                 "that input floats and reads 1. A Shift key mod on $C063 wins.");
     }
     if (!cfg.iieMode) {
-        // The ][ / ][+ Shift-key mods: MAME apple2.cpp's three wirings.
+        // The ][ / ][+ Shift-key mods: [D] MAME apple2.cpp:711-713 @ 5bdf5863, three wirings.
         static const char* const kWirings[] = {
             "Not fitted", "SW2 = Shift ($C063)",
             "PADDL2 = Shift, PADDL3 = Ctrl ($C066/$C067)",
@@ -137,8 +137,8 @@ void HardwareMenu::wiring(SystemProfile profile) const
         profile != SystemProfile::AppleIIcPlus) {
         // The //c keyboard's 80/40 key, read at $C060 (Memory.h). A
         // latching key on the real machine, so it is a setting, not state.
-        // Not on a //c Plus: that machine has no such switch (its
-        // Technical Reference, 2nd ed.), so the item is not offered.
+        // Not on a //c Plus: that machine has no such switch ([B] IIc
+        // Technical Reference, 2nd ed.; see Memory.cpp), so the item is not offered.
         bool forty = settings.getBool("iic_40col_switch", false);
         if (ImGui::MenuItem(ICON_FA_TOGGLE_ON "  40/80 switch in the 40-column position", nullptr, &forty)) {
             settings.setBool("iic_40col_switch", forty);

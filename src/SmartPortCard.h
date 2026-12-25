@@ -226,8 +226,8 @@ public:
     /// MainWindow wires this to EmulationController::floppySound35().
     void setFloppySound(FloppySoundSink* fs) { sound_ = fs; }
 
-    /// Load the REAL Liron controller ROM (BMOW/Yellowstone dump,
-    /// roms/liron.rom, 4 KB = 8 per-slot $Cn00 pages at n×256 + the 2 KB
+    /// Load the REAL Liron controller ROM ([C] BMOW/Yellowstone dump, roms/liron.rom,
+    /// 4 KB = a text page, 7 per-slot $Cn00 pages at n×256, the 2 KB
     /// $C800 bank at 2048). When loaded, buildRom() serves the real page
     /// for this slot — authentic identity bytes ($Cn07=$00 SmartPort
     /// class, $CnFB=$00, $CnFE=$BF, $CnFF=$0A → ProDOS entry $Cn0A) —
@@ -269,7 +269,7 @@ public:
     { out = rom_[low8]; return true; }
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override
     { out = offset < c800_.size() ? c800_[offset] : 0xFF; return true; }
-    bool    takesC800() const override { return true; }  // MAME a2bus.h:136 @ mame0289 take_c800
+    bool    takesC800() const override { return true; }  // [D] MAME a2bus.h:136 @ mame0289
     bool    exposesIicOnboardRom() const override;
     void    onReset() override;
     void    onPowerCycle() override;

@@ -27,9 +27,9 @@ namespace pom2 {
 namespace sony35 {
 namespace {
 
-// the Disk II / IWM data separator needs).
+// The GCR tables. The write side is in Sony35Drive.cpp (`kGcr6fw`).
 //
-// `kGcr6bw[]` is the read-side inverse (MAME `flopimg.cpp:979-998 @ mame0289`).
+// `kGcr6bw[]` is the read-side inverse ([D] MAME `flopimg.cpp:979-998 @ mame0289`).
 // Indexed by an 8-bit disk byte; returns the 6-bit value, or 0 for
 // invalid encodings.
 constexpr uint8_t kGcr6bw[0x100] = {
@@ -51,7 +51,7 @@ constexpr uint8_t kGcr6bw[0x100] = {
     0x00, 0x00, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x00, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
 };
 
-// MAME `flopimg.cpp:522-532 @ mame0289 gcr6_decode` — 4 disk bytes → 3 raw bytes.
+// [D] MAME `flopimg.cpp:522-532 @ mame0289 gcr6_decode` — 4 disk bytes → 3 raw bytes.
 inline void gcr6Decode(uint8_t e0, uint8_t e1, uint8_t e2, uint8_t e3,
                        uint8_t& va, uint8_t& vb, uint8_t& vc)
 {
@@ -129,7 +129,7 @@ std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells)
     const int n = static_cast<int>(cells.size());
     if (n < 8) return out;
 
-    // ─── Initial alignment (MAME flopimg.cpp:1533-1551 @ mame0289) ─────
+    // ─── Initial alignment ([D] MAME flopimg.cpp:1533-1551 @ mame0289) ─────
     int pos = 0;
     while (pos < n) {
         while (pos < n && !cells[pos]) ++pos;
@@ -182,7 +182,7 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
 {
     if (nib.size() < 300 || !sink) return 0;
 
-    // Find every D5AA96 address-prologue position (MAME flopimg.cpp:2136-2141 @ mame0289).
+    // Find every D5AA96 address-prologue position ([D] MAME flopimg.cpp:2136-2141 @ mame0289).
     std::vector<int> hpos;
     uint32_t hstate = (static_cast<uint32_t>(nib[nib.size() - 2]) << 8) |
                       nib[nib.size() - 1];
@@ -205,7 +205,7 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
             pos = wrap(pos + 1);
         }
 
-        // Address-field decode (MAME flopimg.cpp:2153-2163 @ mame0289).
+        // Address-field decode ([D] MAME flopimg.cpp:2153-2163 @ mame0289).
         const uint8_t v2 = kGcr6bw[h[2]];
         const uint8_t v3 = kGcr6bw[h[3]];
         const uint8_t tr = static_cast<uint8_t>(
@@ -218,7 +218,7 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
             h[5] != 0xDE || h[6] != 0xAA) continue;
         if (expectTrack >= 0 && static_cast<int>(tr) != expectTrack) continue;
 
-        // Scan ahead for the matching D5AAAD data prologue (flopimg.cpp:2168-2185 @ mame0289).
+        // Scan ahead for the D5AAAD data prologue ([D] MAME flopimg.cpp:2168-2185 @ mame0289).
         uint32_t st = (static_cast<uint32_t>(nib[wrap(pos)]) << 8);
         pos = wrap(pos + 1);
         st |= nib[wrap(pos)];
@@ -232,10 +232,10 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
         }
         if (!foundData) continue;
 
-        // Skip the sector-number duplicate byte (MAME flopimg.cpp:2186 @ mame0289).
+        // Skip the sector-number duplicate byte ([D] MAME flopimg.cpp:2186 @ mame0289).
         pos = wrap(pos + 1);
 
-        // Decode 175 groups of 4-in/3-out (flopimg.cpp:2191-2223 @ mame0289).
+        // Decode 175 groups of 4-in/3-out ([D] MAME flopimg.cpp:2191-2223 @ mame0289).
         uint8_t sdata[524];
         std::memset(sdata, 0, sizeof(sdata));
         uint8_t ca = 0, cb = 0, cc = 0;
@@ -268,7 +268,7 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
                 sdata[3 * i + 2] = vc;
             }
         }
-        // Data-field checksum + DE AA epilogue (flopimg.cpp:2224-2233 @ mame0289).
+        // Data-field checksum + DE AA epilogue ([D] MAME flopimg.cpp:2224-2233 @ mame0289).
         uint8_t epi[6];
         for (int i = 0; i < 6; ++i) {
             epi[i] = nib[wrap(pos)];

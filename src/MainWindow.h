@@ -1282,8 +1282,8 @@ private:
     // has no GLFW_CURSOR_HIDDEN, so the page hides it itself).
     bool hostCursorHidden_ = false;
     // Running 8-bit Apple II "mouse units" counter — mirrors MAME's
-    // IPT_MOUSE_X/Y (0..0xFF wrapping). The MCU firmware computes
-    // deltas with 8-bit subtraction.
+    // IPT_MOUSE_X/Y (0..0xFF wrapping; [D] mouse.cpp:160-164, 359-373 @ mame0289). The CARD
+    // code (MouseCard::setHostMouse) takes the wrapped deltas; the MCU sees quadrature.
     uint8_t mouseAppleX = 0;
     uint8_t mouseAppleY = 0;
     // Last GLFW cursor position; used to compute per-frame deltas.

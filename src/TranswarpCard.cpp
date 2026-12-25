@@ -173,7 +173,7 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
             in1MHz_ = true;
             break;
         case 3:
-            // MAME `transwarp.cpp:317-323 @ mame0289`: HALT the card's 65C02 **and**
+            // [D] MAME `transwarp.cpp:317-323 @ mame0289`: HALT the card's 65C02 **and**
             // `lower_slot_dma()` — the Apple takes its bus back, which means
             // it reads its OWN $F000-$FFFF again (the shadow lived on the
             // card's DMA map, `dma_r:273 @ mame0289`). POM2 has one CPU, so the halt is
@@ -300,9 +300,9 @@ void TranswarpCard::onUnplug()
 void TranswarpCard::applyCpuSubstitute()
 {
     // Whoever holds the bus runs the program. Until $C074=3 that is the
-    // card's own W65C02 (MAME `transwarp.cpp` instantiates one), and the AE
-    // firmware is 65C02 code: on a ][+ or an unenhanced //e the Apple's
-    // NMOS table ran its `STZ $C072` ($9C) as a 3-byte NOP, the shadow
+    // card's own W65C02 ([D] MAME `transwarp.cpp:172` @ mame0289), and the AE
+    // firmware is 65C02 code: on a ][+ or an unenhanced //e the Apple's NMOS
+    // table ran its `STZ $C072` ([C] ROM v1.4 +$146: 9C) as a 3-byte NOP, the shadow
     // never dropped and the boot hung in 1 MHz mode. The ROM is not the reason —
     // with no dump the card's CPU still runs the program — so neither it
     // nor the DIP switches gate this.
@@ -328,7 +328,7 @@ void TranswarpCard::afterMainRomReload()
 
 void TranswarpCard::powerUp()
 {
-    // MAME `reset_from_bus` (transwarp.cpp:214-234 @ mame0289): re-enable,
+    // [D] MAME `reset_from_bus` (transwarp.cpp:214-234 @ mame0289): re-enable,
     // drop the ROM-passthrough flag, take the bus, and set the clock from the
     // DIPs. POM2 runs it at power-up only (header § Software interface).
     enabled_   = true;

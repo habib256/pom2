@@ -330,8 +330,8 @@ void SmartPortBusDevice::hostWrote(uint8_t wire)
     if (!sense_ && rx_.empty()) return;
     // A refused frame: the drive looks at nothing until REQ falls ($EA69).
     if (discardUntilReqLow_) return;
-    // A reply the host abandoned part-way dies with the next packet; the
-    // firmware's retry paths do exactly that.
+    // A reply the host abandoned part-way dies with the next packet: [C] Liron
+    // ROM $CABD-$CAD8 gives up after five receives, and the next call sends one.
     if (replyExposed_) {
         reply_.clear();
         replyPos_ = 0;
@@ -470,7 +470,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
     pendingBlock_ = 0;
 
     if (body.empty()) return;
-    // Contents are $42..$4A as the firmware sends them: command, parameter
+    // [C] Liron ROM $CCDA-$CD11. Contents are $42..$4A as it sends them: command, parameter
     // count (the $CDE3 table on a ProDOS-entry call, the caller's own on a SmartPort call — not the unit), buffer, 24-bit block. The
     // unit is the packet's DESTINATION: $CD02 swaps the chain number into
     // $5A, and $C837 puts $5A on the wire as dest.
@@ -504,8 +504,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         std::fprintf(stderr, "[SPBUS] cmd=$%02X unit=%u params=%u block=%u\n",
                      cmd, dev, body.size() > 1 ? body[1] : 0, block);
 
-    // A command that carries data is answered after the data packet; the
-    // firmware sends that next without reading anything in between.
+    // A command that carries data is answered after the data packet: [C] Liron
+    // ROM $CD11-$CD57 sends that next without reading anything in between.
     if (dataFollows(cmd)) {
         pendingWrite_ = true;
         pendingUnit_  = dev;
@@ -639,8 +639,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             u->driveStatus(unidisk); // real drive RAM supersedes the idle reply
             buildReply(0x00, unidisk, 8, false);
         } else {
-            // Same manual: the UniDisk 3.5 has no DCB ($01) and is no
-            // character device ($02); the other codes are not defined.
+            // [B] Apple IIc Technical Reference (1987) pp. 129-130 (OCR): $21 for
+            // the UniDisk 3.5's DCB ($01) and for a block device's newline ($02).
             buildReply(kErrBadCtl, nullptr, 0, false);
         }
         break;
@@ -732,8 +732,8 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         buildReply(0x00, nullptr, 0, false);
         return;
     }
-    // WRITE $09 is the UniDisk's 524-byte block; a hard disk refuses it like
-    // READ $08, after the data packet the firmware sends regardless.
+    // WRITE $09 is the UniDisk's 524-byte block (LironCommand.h); a hard disk refuses it
+    // like READ $08, after the data packet sent regardless ([C] Liron ROM $CDE3 = $83).
     const bool tagged = pendingCmd_ == kCmdWriteCh && uniDisk;
     if (pendingCmd_ != kCmdWrite && !tagged) {
         buildReply(kErrBadCmd, nullptr, 0, false);

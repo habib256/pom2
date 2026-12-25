@@ -281,7 +281,7 @@ void M6502::installNmosUndocumented()
 void M6502::Unoff1(void)
 {
     // NMOS 1-byte undocumented NOPs ($1A/$3A/$5A/$7A/$DA/$FA): 2 cycles
-    // (MAME `m6502/om6502.lst` `nop_imp`). Distinct from the 65C02
+    // ([D] MAME `om6502.lst:953-955 @ mame0289` `nop_imp`). Distinct from the 65C02
     // 1-cycle reserved NOPs (Unoff).
     cycles += 1;
 }

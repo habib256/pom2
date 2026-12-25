@@ -114,7 +114,7 @@ void MainWindow::renderKeyboardPanel()
                 code = static_cast<uint8_t>(up - 'A' + 1);
             } else {
                 // ...and Ctrl+punctuation through the SAME table the host
-                // path uses (Apple IIe Technical Reference Table 2-3): `2 @`
+                // path uses ([B] Apple IIe Technical Reference Table 2-3, OCR): `2 @`
                 // -> $00, `6 ^` -> $1E, `- _` -> $1F, `[` -> $1B, `\` ->
                 // $1C, `]` -> $1D. Only A-Z was mapped here, so the panel
                 // sent the plain character for those six caps — and $00,

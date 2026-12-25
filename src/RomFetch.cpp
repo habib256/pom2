@@ -50,8 +50,8 @@ namespace pom2 {
 
 namespace {
 
-// MAME keeps the unenhanced //e firmware as two 8 KB chips; POM2 probes the
-// single 16 KB image, which is the CD ROM followed by the EF ROM.
+// [D] MAME apple2e.cpp:5608-5609 @ mame0289 keeps the unenhanced //e firmware as two 8 KB
+// chips; POM2 probes the single 16 KB image, which is the CD ROM followed by the EF ROM.
 const char* kApple2eUnenhChips[] = {
     "342-0134-a.64",
     nullptr,

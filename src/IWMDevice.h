@@ -42,7 +42,7 @@
 //     Apple II main board; mirroring that structure makes the port
 //     line-for-line traceable to `mame/src/devices/machine/iwm.cpp`.
 //   * Wiring this device behind the //c+ profile's $C0E0-$C0EF slot
-//     mux (the equivalent of MAME `apple2e.cpp:2850-2852 @ mame0289` where
+//     mux (the equivalent of [D] MAME `apple2e.cpp:2850-2853 @ mame0289` where
 //     `m_isiicplus && slot == 6` routes to `m_iwm`) is a thin shim
 //     that doesn't disturb the II / II+ / //e Disk II path.
 //
@@ -77,8 +77,8 @@ class Sony35Drive;
 class IWMDevice
 {
 public:
-    /// Host callback shapes — mirror MAME `iwm.cpp::phases_cb` /
-    /// `devsel_cb` / `sel35_cb`. Wired by EmulationController (via the
+    /// Host callback shapes — [D] MAME `applefdintf.h:31-37` @ mame0289, `phases_cb`
+    /// / `sel35_cb` / `devsel_cb`. Wired by EmulationController (via the
     /// SmartPort hub) so the active 3.5" Sony drive receives phase
     /// strobes and the active drive can be reselected when SEL bit
     /// flips. Each may be left nullptr; the IWM behaves as if the host
@@ -89,7 +89,7 @@ public:
 
     IWMDevice();
 
-    /// Power-on reset. Mirrors MAME `iwm_device::device_reset` (iwm.cpp:59-81 @ mame0289).
+    /// Power-on reset. Mirrors [D] MAME `iwm_device::device_reset` (iwm.cpp:59-81 @ mame0289).
     void reset();
 
     /// CPU access at $C0E0-$C0EF. `offset` is the low nibble (0..15).
@@ -113,7 +113,7 @@ public:
     static constexpr bool drivesBus(uint8_t offset) { return (offset & 1) == 0; }
 
     /// Associate the IWM with a backing 5.25" disk image and its
-    /// currently-selected quarter-track. Mirrors MAME
+    /// currently-selected quarter-track. Mirrors [D] MAME
     /// `iwm_device::set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 splits the two
     /// floppy form factors into separate overloads because the flux-
     /// source backends speak different APIs (`DiskImage` for 5.25",
@@ -123,7 +123,7 @@ public:
     void       setQuarterTrack(int qt) { qt_ = qt; }
 
     /// 3.5" Sony drive variant. Called by `SmartPortHub::recalcActiveDevice`
-    /// after MAME `apple2e.cpp:743-784 @ mame0289 recalc_active_device` resolves
+    /// after [D] MAME `apple2e.cpp:743-784 @ mame0289 recalc_active_device` resolves
     /// the active floppy to one of the two Sony 3.5" drives. Passing
     /// nullptr returns the IWM to the 5.25" path.
     void setSony35(class Sony35Drive* drive);
@@ -139,7 +139,7 @@ public:
     Sony35Drive* getSony35() const { return sony_; }
 
     /// Advance the internal state machine up to the current CPU cycle
-    /// timestamp. Mirrors MAME `iwm_device::sync` (iwm.cpp:387 @ mame0289). The
+    /// timestamp. Mirrors [D] MAME `iwm_device::sync` (iwm.cpp:387 @ mame0289). The
     /// caller must invoke this on every $C0Ex access AND periodically
     /// during long idle stretches (the MAME timer fires once per
     /// `update_timer_tick` interval = 8 388 608 ticks of the 7.16 MHz
@@ -286,17 +286,17 @@ public:
     uint8_t control() const { return control_; }
     uint8_t data()    const { return data_; }
 
-    /// The bit-cell window table MAME selects on mode bits 4-3
+    /// The bit-cell window table [D] MAME selects on mode bits 4-3
     /// (`iwm.cpp:335-361 @ mame0289 window_size` / `half_window_size`), in IWM ticks.
     /// Pure functions of `mode_` + the Q3 clock flag. Public so the smoke
     /// test can diff all four rows against upstream: a slip in a row Apple
     /// firmware never selects (0x18 carried 18 instead of 16 until the
     /// 2026-09-07 audit) is invisible from every other angle.
-    uint64_t windowSize()     const;                        // MAME iwm.cpp:349 @ mame0289
-    uint64_t halfWindowSize() const;                        // MAME iwm.cpp:335 @ mame0289
+    uint64_t windowSize()     const;                        // [D] MAME iwm.cpp:349 @ mame0289
+    uint64_t halfWindowSize() const;                        // [D] MAME iwm.cpp:335 @ mame0289
 
 private:
-    // MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes
+    // [D] MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes
     // (m_rw) packed into one enum with a partition.
     enum {
         MODE_IDLE,                    // m_active = idle  OR  m_rw = idle
@@ -304,7 +304,7 @@ private:
         MODE_READ,   MODE_WRITE,      // m_rw sub-states
     };
 
-    // MAME `iwm.h:51-59 @ mame0289` — state-machine states for the bit-cell
+    // [D] MAME `iwm.h:51-59 @ mame0289` — state-machine states for the bit-cell
     // window walker. Used by both read (SR_*) and write (SW_*) paths.
     enum {
         S_IDLE,
@@ -346,14 +346,14 @@ private:
     std::array<uint64_t, 65536> fluxWrite_{};
     uint32_t                    fluxWriteCount_ = 0;
 
-    // Q3 clock support. MAME gives every //c-class IWM a 2.04 MHz Q3
+    // Q3 clock support. [D] MAME gives every //c-class IWM a 2.04 MHz Q3
     // (apple2e.cpp:5320 @ mame0289); POM2 does not model it and leaves
     // this at 0, so `q3ClockActive_` stays false (the field travels in
     // the snapshot only).
     uint32_t q3Clock_       = 0;
     bool     q3ClockActive_ = false;
 
-    // Drive-disable delay deadline (CPU cycle). MAME schedules an
+    // Drive-disable delay deadline (CPU cycle). [D] MAME schedules an
     // `emu_timer` for `cycles_to_time(8388608)` when the motor enable
     // bit drops in non-timer mode (`iwm.cpp:235-239 @ mame0289`); the timer's
     // expiry runs `update_timer_tick` (iwm.cpp:83-97 @ mame0289) which:
@@ -392,9 +392,9 @@ private:
     int rw_      = MODE_IDLE;
     int rwState_ = S_IDLE;
 
-    // Register set (MAME `iwm.h:69-71 @ mame0289`).
+    // Register set ([D] MAME `iwm.h:69-71 @ mame0289`).
     uint8_t data_      = 0x00;
-    uint8_t whd_       = 0xBF;        // cold value, MAME iwm.cpp:69 @ mame0289
+    uint8_t whd_       = 0xBF;        // cold value, [D] MAME iwm.cpp:69 @ mame0289
     uint8_t mode_      = 0x00;
     uint8_t status_    = 0x00;
     uint8_t control_   = 0x00;
@@ -450,8 +450,8 @@ private:
     /// mode (cb(1 or 2)), and update_timer_tick exit (cb(0)).
     void fireDevsel(uint8_t value);
 
-    bool     isSync() const { return !(mode_ & 0x02); }     // MAME iwm.cpp:330 @ mame0289
-    uint64_t readRegisterUpdateDelay() const;               // MAME iwm.cpp:363 @ mame0289
+    bool     isSync() const { return !(mode_ & 0x02); }     // [D] MAME iwm.cpp:330 @ mame0289
+    uint64_t readRegisterUpdateDelay() const;               // [D] MAME iwm.cpp:363 @ mame0289
 
     // POM2-specific: fetch the next flux transition cycle from the
     // backing disk image. `from` is exclusive (we want a transition

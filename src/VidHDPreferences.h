@@ -55,10 +55,10 @@ namespace pom2::vidhd {
 /// here is the panel's, and only the settings spelling is stored.
 enum class VideoMode : std::uint8_t { Hdtv, HdtvBw, NtscPal, Iigs };
 /// "Monochrome": "Choose whether to force monochrome mode when displaying
-/// Hi-Res or Double Hi-Res graphics" (manual p. 4).
+/// Hi-Res or Double Hi-Res graphics" ([B] manual 1.2 p. 3).
 enum class Monochrome : std::uint8_t { No, HiResAndDhgr, Dhgr };
 /// "Show Scan-lines": "How to display the separation of individual Apple II
-/// scan lines" (manual p. 4).
+/// scan lines" ([B] manual 1.2 p. 4).
 enum class ScanLines : std::uint8_t { Light, Medium, Dark, No };
 
 struct Preferences {
@@ -74,7 +74,7 @@ struct Preferences {
     bool operator!=(const Preferences& o) const { return !(*this == o); }
 };
 
-/// Labels, in enum order, as the manual prints them.
+/// Labels, in enum order: [B] manual 1.2 pp. 3-4 (its "Double High-Res (DHGR)" shortened).
 inline constexpr const char* kVideoModeLabels[4] = { "HDTV", "HDTV Black & White", "NTSC/PAL", "IIGS" };
 inline constexpr const char* kMonochromeLabels[3] = { "No", "Hi-Res and DHGR", "DHGR" };
 inline constexpr const char* kScanLineLabels[4]  = { "Light", "Medium", "Dark", "No" };
@@ -195,7 +195,7 @@ constexpr bool monochromeFlag(std::uint8_t monoColor) { return (monoColor & 0x80
 
 /// The Control Panel's Text colours: the sixteen IIgs colour numbers, then
 /// Green P31 (16) and Amber P3 (17) — the firmware's table order
-/// (VidHDCard::colourTable). Labels as the manual names them (p. 4); the
+/// (VidHDCard::colourTable). Labels as the manual names them ([B] 1.2 p. 4); the
 /// IIgs numbers ("Deep Red" is 1, …) are the table's.
 inline constexpr const char* kColourLabels[18] = {
     "Black", "Deep Red", "Dark Blue", "Purple", "Dark Green", "Dark Gray",
@@ -203,7 +203,7 @@ inline constexpr const char* kColourLabels[18] = {
     "Light Green", "Yellow", "Aquamarine", "White", "Green P31 Monitor II", "Amber P3",
 };
 
-/// The Text choices in the manual's order (p. 4: "White, Green P31 Monitor
+/// The Text choices in the manual's order ([B] 1.2 p. 4: "White, Green P31 Monitor
 /// II, Amber P3, Deep Red, ..."), as colour numbers. Black is not one of
 /// them; a program may still set it through $C022.
 inline constexpr std::uint8_t kTextChoices[17] = {

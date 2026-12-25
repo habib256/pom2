@@ -190,7 +190,7 @@ struct TextEdge {
 };
 
 /// Where the trap's flip-flop samples GR+2: the start of horizontal sync,
-/// two states after the access that GR+2 shows (Sather p. 8-11).
+/// two states after the access that GR+2 shows ([B] Sather IIe p. 8-11, OCR text).
 inline constexpr int kTrapClockHpos = 9;
 inline constexpr int kGrLagStates   = 2;
 

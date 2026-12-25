@@ -34,12 +34,12 @@
 namespace {
 
 // uPD1990AC mode codes carried on C0/C1/C2 (bits 3,4,5 of the $C0n0
-// write). MAME `upd1990a.h:76-91 @ mame0289` defines the full 16-entry table; the
+// write). [D] MAME upd1990a.h:76-91 @ mame0289 defines the full 16-entry table; the
 // parallel uPD1990AC's 3-bit C field reaches codes 0..7 only, so the
 // interval timers (MODE_TP_*_INT, enum 8..11) are uPD4990A-serial-only
 // and unreachable here.
 //
-// Code 7 is NOT "TP 4096 Hz". MAME `upd1990a.cpp:198-205 @ mame0289` (`stb_w`):
+// Code 7 is NOT "TP 4096 Hz". [D] MAME upd1990a.cpp:198-205 @ mame0289 (`stb_w`):
 //
 //     if (is_serial_mode())  m_c = m_shift_reg[6];
 //     else { m_c = m_c_unlatched; if (m_c == 7) m_c = MODE_TEST; }
@@ -67,8 +67,8 @@ constexpr uint8_t kModeTest         = 0x07;   // MAME MODE_TEST, not TP 4096 Hz
 constexpr uint8_t kBitDataIn    = 0x01;
 constexpr uint8_t kBitClk       = 0x02;
 constexpr uint8_t kBitStb       = 0x04;
-constexpr uint8_t kBitIrqEnable = 0x40;   // bit 6 — ThunderClock+ INTERRUPT
-                                          // CONTROL REGISTER (manual 5-1)
+constexpr uint8_t kBitIrqEnable = 0x40;   // bit 6 — [B] ThunderClock Plus manual
+                                          // p. 5-1: INTERRUPT CONTROL REGISTER
 
 // uPD1990AC crystal — 32.768 kHz: [B] NEC uPD1990AC data sheet (1983 NEC
 // Integrated Circuits for Consumer Use p. 792, page image): "employs the oscillation
@@ -128,11 +128,11 @@ ClockCard::ClockCard(int slotNum, TimeFn fn, bool probeDump)
     buildRom();
     if (probeDump) tryLoadDump();
     onReset();
-    // The chip's latched mode starts as REGISTER_HOLD (MAME `upd1990a.cpp`
-    // device_start: `m_c = 0`), and REGISTER_HOLD is a 64 Hz TP mode
-    // (`:222-227 @ mame0289`) — so TP runs. MAME only arms the timer at the first STB,
+    // [D] MAME upd1990a.cpp:85, 222-228 @ mame0289 — the latched mode starts as
+    // REGISTER_HOLD (device_start: `m_c = 0`), and REGISTER_HOLD is a 64 Hz TP
+    // mode, so TP runs. MAME only arms the timer at the first STB,
     // which leaves a freshly started chip with TP off in a mode that drives
-    // it. A real card's chip is battery-backed (two 1.5 V N cells, manual
+    // it. A real card's chip is battery-backed (two 1.5 V N cells, [B] manual
     // App. B) and has been ticking since they went in; A2osX's ThunderClock IRQ setup relies on that:
     // it writes $60 (enable + C2) with no STB and waits for 64 Hz ticks that
     // POM2 never produced, so every task that sleeps never woke (2026-10-23).
@@ -209,8 +209,8 @@ void ClockCard::latchTimeToShiftReg()
     shiftReg[2] = toBcd(lt.tm_hour);
     shiftReg[3] = toBcd(lt.tm_mday);
     // shiftReg[4]: high nibble = month (4-bit binary, NOT BCD), low
-    // nibble = day-of-week. Months 1..12 all fit in 4 bits. MAME
-    // upd1990a.cpp:124 @ mame0289 does the same, and NEC says why in its own words —
+    // nibble = day-of-week. Months 1..12 all fit in 4 bits. [D] MAME
+    // upd1990a.cpp:124 @ mame0289 does the same; [B] NEC says why in its own words —
     // `uPD1990AC Serial I/O Calendar & Clock CMOS LSI`, pp. 792-805 of the
     // `1983 NEC Integrated Circuits for Consumer Use` data book (fetched
     // 2026-11-01 from bitsavers, components/nec/_dataBooks):
@@ -229,7 +229,7 @@ void ClockCard::latchTimeToShiftReg()
     //     automatically performed. But it is possible to set calendar
     //     FEB. 29, and the day after, it will be Mar. 1."
     //
-    // The command table on p. 796 is the one POM2's mode decode follows,
+    // [B] The command table on p. 796 is the one POM2's mode decode follows,
     // and it matches MAME's enum exactly: C2 C1 C0 = 000 Register Hold
     // (DATA OUT = 1 Hz, TEST MODE released), 001 Register Shift (DATA OUT
     // = LSB), 010 Time Set & Counter Hold (DATA OUT = LSB), 011 Time Read
@@ -251,11 +251,11 @@ void ClockCard::latchTimeToShiftReg()
     // Set WRITES is kept, though — a set 29 February and a set weekday read
     // back as written (commitTimeSetFromShiftReg).
     //
-    // NOT in the data sheet, and so a convention rather than silicon: the
-    // TP rate a chip comes up in. NEC documents no power-on default for
-    // group 1; POM2 takes MAME's (`device_start`: m_c = 0, with the
-    // REGISTER_HOLD divider), and a guest that cares must latch a TP
-    // command of its own.
+    // [F] the TP rate a chip comes up in: NEC documents no power-on default
+    // for group 1. POM2 takes [D] MAME's (upd1990a.cpp:85, 222-228 @ mame0289:
+    // m_c = 0, the REGISTER_HOLD divider); a guest that cares must latch a TP
+    // command of its own. To settle: a scope on TP of a real uPD1990AC just
+    // after its battery is connected.
     shiftReg[4] = static_cast<uint8_t>((month << 4) | (dow & 0x0F));
     // No year byte: the uPD1990A(C) has no year counter and the
     // ThunderClock firmware never clocks a 6th byte (see the 40-bit note
@@ -373,9 +373,9 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
     // $C0n0 bit 6 is the INTERRUPT CONTROL REGISTER enable latch: writing
     // $40 enables interrupts, any write with bit 6 clear disables them
-    // (manual 5-1 / 5-2). The clock-read/write driver code always issues
-    // bit-6-clear writes, which is why "interrupts are left disabled after
-    // you read or wrote the THUNDERCLOCK" (manual 5-2). Enable is
+    // ([B] ThunderClock Plus manual p. 5-1 / 5-2). The clock-read/write driver
+    // always issues bit-6-clear writes, which is why "interrupts would be left
+    // disabled after you read or wrote the THUNDERCLOCK" (p. 5-3). Enable is
     // independent of STB, so a bare $40 write arms IRQs without disturbing
     // the latched chip mode / TP rate.
     irqEnabled_ = (v & kBitIrqEnable) != 0;
@@ -391,7 +391,7 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //                   shiftReg so the next 40 CLK pulses serialise it.
     //   MODE_TIME_SET : commit the shift register (loaded by the prior
     //                   40 CLK pulses in MODE_SHIFT) as the user-set
-    //                   time. MAME `upd1990a.cpp:246-311 @ mame0289`.
+    //                   time. [D] MAME upd1990a.cpp:246-311 @ mame0289.
     //                   (40, not 48: NEC's own data sheet calls it a
     //                   "40 Bit Shift Register" — see latchTimeToShiftReg.
     //                   The CLK handler and the generated firmware both
@@ -439,24 +439,24 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         }
         // (Re)program the TP timer for the freshly-latched mode. The chip
         // reprograms TP on STB just like the read/set/shift functions
-        // (MAME `upd1990a.cpp:187-366 @ mame0289`).
+        // ([D] MAME upd1990a.cpp:187-366 @ mame0289).
         programTpTimer(mode);
     }
 
     // CLK rising edge — shift the 40-bit register right by one bit, in
-    // MODE_SHIFT only (MAME `upd1990a.cpp:393 @ mame0289` gates on `m_c == MODE_SHIFT`;
+    // MODE_SHIFT only ([D] MAME upd1990a.cpp:393 @ mame0289 gates on `m_c == MODE_SHIFT`;
     // in the other modes CLK does nothing to the register). Each byte
     // shifts towards LSB, the next byte's LSB sliding into its MSB, and
     // DATA_IN enters the MSB of the last one. POM2 used to shift in every
     // mode on the belief that ProDOS clocks the bits out in TIME_READ; the
-    // card's firmware it calls does not — `$C951` strobes TIME_READ ($18)
+    // card's firmware it calls does not — [C] `$C951` strobes TIME_READ ($18)
     // to latch the time, then SHIFT ($08), before its first CLK.
     if (clkNow && !clkPrev && lastMode == kModeShift) {
-        // 40-BIT register, not 48. MAME `upd1990a.cpp` shifts
-        // `max_shift = is_serial_mode() ? 6 : 5` bytes, and
-        // `is_serial_mode()` requires TYPE_4990A — a plain UPD1990A (what
-        // `a2thunderclock.cpp` instantiates) is ALWAYS 5 bytes. Confirmed
-        // against the shipped firmware: roms/thunderclock_u9_v1.3.bin's
+        // 40-BIT register, not 48. [D] MAME upd1990a.cpp:396 @ mame0289 shifts
+        // `max_shift = is_serial_mode() ? 6 : 5` bytes, and `is_serial_mode()`
+        // (:63-67) requires TYPE_4990A — a plain UPD1990A (what
+        // a2thunderclock.cpp:94 instantiates) is ALWAYS 5 bytes. Confirmed by
+        // the shipped firmware: [C] roms/thunderclock_u9_v1.3.bin's
         // nibble routine at $CACF emits 4 CLK pulses and the time-read
         // path calls it 10× = 40 pulses over sec/min/hour/day/month+dow —
         // there is no year field on this card. Shifting 48 bits made
@@ -477,7 +477,7 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void ClockCard::programTpTimer(uint8_t mode)
 {
-    // MAME `upd1990a.cpp:210-219 @ mame0289`, run before the mode switch: REGISTER_HOLD
+    // [D] MAME upd1990a.cpp:209-218 @ mame0289, run before the mode switch: REGISTER_HOLD
     // and the TP-rate modes re-enable the time counter and LEAVE test mode;
     // SHIFT / TIME_SET / TIME_READ leave the flag alone, which is what makes
     // a TEST → SHIFT sequence give a 32 Hz TP instead of the previous rate.
@@ -495,8 +495,8 @@ void ClockCard::programTpTimer(uint8_t mode)
         dataOutCycles_ = 0;
     }
 
-    // TP rate = XTAL / divider. MAME `upd1990a.cpp:313-322 @ mame0289` (TP modes) and
-    // `:222-228 @ mame0289` (REGISTER_HOLD default) — divider values 512/128/16 for
+    // TP rate = XTAL / divider. [D] MAME upd1990a.cpp:313-323 (TP modes) and
+    // :222-228 (REGISTER_HOLD default) @ mame0289 — divider values 512/128/16 for
     // 64/256/2048 Hz against the 32.768 kHz crystal. Only these modes touch
     // TP; SHIFT / TIME_SET / TIME_READ leave it running at its prior rate in
     // normal (non-test) mode, matching MAME.
@@ -634,7 +634,7 @@ void ClockCard::clearIrqRequest()
 
 bool ClockCard::dataOut() const
 {
-    // MAME `upd1990a.cpp:222-310 @ mame0289`: SHIFT and TIME_SET put the register's
+    // [D] MAME upd1990a.cpp:222-310 @ mame0289: SHIFT and TIME_SET put the register's
     // LSB on the pin; REGISTER_HOLD drives a 1 Hz square wave and TIME_READ
     // a 0.5 Hz one on a uPD1990A (512 Hz in test mode). `lastMode` is the
     // group-0 command, so a TP or TEST command changes none of this (4-7
@@ -691,7 +691,7 @@ void ClockCard::buildRom()
     // The fallback when roms/thunderclock_u9_v1.3.bin is absent. ProDOS
     // finds the card by the bytes at even offsets 0/2/4/6, copies its own
     // clock driver into the global page, and that driver CALLS THE CARD:
-    // `LDA #$A3 / JSR $Cn0B / JSR $Cn08`, then parses $200 (Apple II
+    // `LDA #$A3 / JSR $Cn0B / JSR $Cn08`, then parses $200 ([B] Apple II
     // Technical Note ProDOS #1, "Clock card": the card "deposits an ASCII
     // string in the GETLN input buffer in the form 07,04,14,22,46,57" —
     // month, day of week, date, hour, minute, second). The bytes were read
@@ -700,7 +700,7 @@ void ClockCard::buildRom()
     // card without its dump read no time at all and $Cn0B ran into the
     // padding.
     //
-    // Same entry convention as the Thunderware EPROM: $Cn08 = SEC (read a
+    // Same entry convention as the Thunderware EPROM ([C] v1.3, +$08/+$0B): $Cn08 = SEC (read a
     // string), $Cn0B = CLC (write a character — the format; only `#`, the
     // numeric one ProDOS asks for, exists here, so it is accepted and
     // ignored). The read talks to the emulated uPD1990AC exactly as a
@@ -710,7 +710,7 @@ void ClockCard::buildRom()
     // nibble) and day of week. The slot's screen holes $0478+n / $04F8+n
     // hold the byte being assembled and the output position. Ends in
     // REGISTER_HOLD with interrupts off, as the manual says a read leaves
-    // the card (5-2).
+    // the card ([B] p. 5-2, 5-3).
     const auto dev   = static_cast<uint8_t>(0x80 + 16 * slot);    // $C0n0
     const auto tmp   = static_cast<uint8_t>(0x78 + slot);         // $0478+n
     const auto pos   = static_cast<uint8_t>(0xF8 + slot);         // $04F8+n
@@ -858,7 +858,7 @@ void ClockCard::tryLoadDump()
 
     std::copy_n(bytes.begin(), 256, rom.begin());
     if (bytes.size() == 0x800) {
-        // 2 KB Thunderware EPROM: the same 2 KB chip is decoded into BOTH
+        // [D] MAME a2thunderclock.cpp:181-194 @ mame0289 — the same 2 KB chip is decoded into BOTH
         // the slot ROM window ($CnXX = first 256 B of the chip) AND the
         // shared expansion-ROM window ($C800-$CFFF = the entire 2 KB).
         // Mirroring the full chip into expansionRom_ keeps the firmware's
@@ -993,7 +993,7 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // predates it). Derive it from the mode the blob DOES carry: a snapshot
     // taken while the chip sat in MODE_TEST comes back in test mode. The one
     // case this loses is TEST followed by a SHIFT/TIME_SET/TIME_READ latch,
-    // which leaves the flag up on real silicon (MAME `:210-219 @ mame0289` only clears
+    // which leaves the flag up on real silicon ([D] MAME :209-218 @ mame0289 only clears
     // it for REGISTER_HOLD and the TP modes) — unreachable from the shipped
     // ThunderClock+ firmware, which never writes code 7 at all.
     testMode_ = (lastMode == kModeTest);

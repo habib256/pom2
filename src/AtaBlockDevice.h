@@ -19,10 +19,10 @@
 // DEVICE, READ SECTOR(S), WRITE SECTOR(S), LBA28. Reusable across CFFA / Vulcan
 // / Zip / Focus (TODO.md § Cartes de stockage MAME-fidèles, P1).
 //
-// Register interface is isomorphic to MAME's ata_interface_device cs0 access
-// (machine/ataintf): cs0_r/cs0_w take the taskfile register index 0..7 and the
+// Register interface is isomorphic to MAME's ata_interface_device cs0 access ([D]
+// ataintf.h:132-134 @ mame0289): cs0_r/cs0_w take the taskfile register index 0..7 and the
 // data register (0) defaults to 16-bit. The 8-bit↔16-bit data latch split lives in the
-// owning slot card (CffaCard), exactly as MAME's a2cffa.cpp does it.
+// owning slot card (CffaCard), as [D] MAME a2cffa.cpp:189-270 @ mame0289 does it.
 //
 //   reg 0  Data            (16-bit or CF 8-bit, DRQ-gated PIO)
 //   reg 1  Error (R) / Features (W)
@@ -33,7 +33,7 @@
 //   reg 6  Drive/Head: bits0-3 LBA24..27, bit4 drive, bit6 LBA, bits5,7 obsolete
 //   reg 7  Status (R) / Command (W)
 //
-// CHS addressing for I/O follows MAME `ata_mass_storage_device_base::
+// CHS addressing for I/O follows [D] MAME `ata_mass_storage_device_base::
 // lba_address()` (atastorage.cpp:44-53 @ mame0289): devHead bit 6 picks LBA28, else the
 // cyl/head/sector registers translate through the latched geometry (default
 // 16 heads × 63 sectors = the IDENTIFY page; INITIALIZE DEVICE PARAMETERS $91
@@ -118,7 +118,7 @@ public:
     static constexpr uint8_t kCmdIdentify   = 0xEC;
     static constexpr uint8_t kCmdDiagnostic = 0x90;   // EXECUTE DEVICE DIAGNOSTIC
     // INITIALIZE DEVICE PARAMETERS — latches the CHS translation geometry
-    // (MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269 @ mame0289).
+    // ([D] MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269 @ mame0289).
     static constexpr uint8_t kCmdInitParams = 0x91;
 
     /// The backing this device serves. CffaCard mounts images through it.
@@ -225,7 +225,7 @@ private:
     std::array<uint16_t, 256> wordBuf_{}; // one 512-byte sector as 256 LE words
 
     // CHS translation geometry, used when devHead_ bit 6 (LBA select) is
-    // CLEAR — MAME `ata_mass_storage_device_base::lba_address()`
+    // CLEAR — [D] MAME `ata_mass_storage_device_base::lba_address()`
     // (atastorage.cpp:44-53 @ mame0289) falls back to standard CHS with
     // m_num_heads/m_num_sectors. Defaults match the IDENTIFY geometry
     // (16 heads × 63 sectors); INITIALIZE DEVICE PARAMETERS ($91)

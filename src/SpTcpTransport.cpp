@@ -17,11 +17,11 @@
 // SpTcpTransport — SP-over-SLIP across a loopback TCP connection.
 //
 // POM2 LISTENS and the FujiNet connects in, which is the direction both
-// reference implementations use: the FujiNet AppleWin fork's
-// `devrelay/service/Listener.cpp` ("Creates a Connection object, which is how
-// SP device(s) will register itself with our listener") and
-// `fujinet-go-apple2-desktop`, which joins its embedded firmware to the
-// emulator over loopback TCP 1985. Keeping that direction and that port means
+// reference implementations use: [D] the FujiNet AppleWin fork's
+// `devrelay/service/Listener.cpp:164` @ 67a5056 ("Creates a Connection object, which is
+// how SP device(s) will register itself with our listener"; port 1985, Listener.h:69) and
+// [D] `fujinet-go-apple2-desktop` (README.md:8-10 @ 6d19c42), which joins its embedded
+// firmware to the emulator over loopback TCP 1985. Keeping that direction and that port means
 // an existing FujiNet configuration works against POM2 with nothing changed.
 //
 // Binds 127.0.0.1 only. The peer is a program on the same machine; exposing

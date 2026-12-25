@@ -63,7 +63,7 @@ namespace pom2 {
 
 struct Via6522
 {
-    // ─── Register layout (WDC W65C22 datasheet) ──────────────────────────
+    // ─── Register layout ([B] WDC W65C22 datasheet, Feb 2024, Table 2-1, p. 7) ───
     enum : uint8_t {
         VIA_ORB    = 0x0,  // Output Reg B / Input Reg B
         VIA_ORA    = 0x1,  // Output Reg A (with handshake)

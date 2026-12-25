@@ -473,8 +473,8 @@ void SmartPortCard::onPowerCycle()
 uint8_t SmartPortCard::slotRomRead(uint8_t low8)
 {
     // The boot routine's first byte is fetched only when the slot is booted
-    // (PR#n, the autostart scan, Ctrl-Open-Apple-Reset): the firmware's bus
-    // reset + INIT, so a drive added since the last boot gets its number.
+    // (PR#n, the autostart scan, Ctrl-Open-Apple-Reset). [C] Liron ROM $CE59 /
+    // $CC0B: a boot runs the bus reset + INIT, so a drive added later is numbered.
     if (low8 == kBootOff) chainStale_ = true;
     return rom_[low8];
 }
@@ -1036,7 +1036,7 @@ void SmartPortCard::buildRom()
      .poke(0x07, smartPortClass_ ? 0x00 : 0x01);   // $01: ProDOS block device
 
     // ── Real-hardware driver entry at $Cn0A ────────────────────────────
-    // The UniDisk 3.5 interface card (Liron) firmware exposes its block
+    // [C] roms/liron.rom, $CnFF = $0A: the UniDisk 3.5 card exposes its block
     // driver at a FIXED $Cn0A, and software that talks to it directly —
     // rather than via the ProDOS $CnFF indirection — hardcodes `JSR $Cn0A`
     // (e.g. French Touch DIX `boot_unidisk.a`: `modread JSR $C50A`, with the
@@ -1056,11 +1056,11 @@ void SmartPortCard::buildRom()
     // hardcode entry+3 used to fall through NOP padding INTO the boot
     // routine at $Cn20 (booting block 0 over $0800).
     //
-    // `BIT $CFFF` first, exactly like the real Liron firmware, and it is not
+    // `BIT $CFFF` first, as the Liron reads it ([C] $Cn1B `LDA $CFFF`). Not
     // decoration: on a //e with SLOTC3ROM off (the default), ANY read in
     // $C300-$C3FF latches the MMU's INTC8ROM flip-flop, after which
     // $C800-$CFFF answers from the INTERNAL ROM instead of the slot's
-    // expansion bank (Memory::memRead, MAME `apple2e.cpp:c300_int_r`). The
+    // expansion bank ([D] MAME `c300_int_r`, apple2e.cpp:3010-3018 @ mame0289). The
     // 80-column firmware touches $C3xx constantly, so a bare `JMP $CE00`
     // would regularly fetch motherboard bytes and run them as if they were
     // the SmartPort handler. Reading $CFFF clears INTC8ROM and releases the
@@ -1093,7 +1093,7 @@ void SmartPortCard::buildRom()
      // Boot failure (empty unit 1, unreadable block 0). Not a halt any more:
      // a //e with an EMPTY SmartPort card in slot 7 used to park here and
      // never reach the Disk II in slot 6. $CD30 does what the real Liron
-     // firmware does (roms/liron.rom $E90-$ED3): when the //e autostart
+     // firmware does ([C] roms/liron.rom $E90-$ED3): when the //e autostart
      // scan brought us here it JMPs $FABA, and the scan tries the next slot
      // down; it never returns in that case. Otherwise it puts CSW/KSW back
      // and returns, and the Monitor calls happen HERE, in the $Cn page: on
@@ -1250,7 +1250,7 @@ void SmartPortCard::buildRom()
         log().error("SmartPort", "slot ROM did not assemble: " + a.error());
 
     // ── Real Liron base (roms/liron.rom present) ───────────────────────
-    // Re-base the page on the real dump (per-slot page at slot×256) for
+    // [C] Re-base the page on the real dump (per-slot page at slot×256) for
     // authentic identity — $Cn07=$00 (SmartPort class), $CnFB=$00,
     // $CnFE=$BF, $CnFF=$0A — then overlay POM2's HLE service entries on
     // top: the real firmware's IWM/UniDisk code can't run without the
@@ -1679,8 +1679,8 @@ uint8_t SmartPortCard::spExecute()
                 spResult_[7] = 0xff;
                 return ok();
             }
-            // No DCB ($01), not a character device ($02), nothing else
-            // defined: BADCTL, as the manual gives it for the UniDisk 3.5.
+            // No DCB ($01), no newline ($02): BADCTL, [B] Apple IIc Technical
+            // Reference (1987) pp. 129-130 (OCR). The other codes: the same.
             return fail(0x21);
         }
         case 0x08: case 0x09:                          // READ, WRITE: 524 bytes
@@ -1741,7 +1741,7 @@ uint8_t SmartPortCard::spExecute()
         }
         case 0x04: {                                   // CONTROL
             // Code 0 (device reset) is a no-op success. Code 4 is EJECT
-            // since May 1988 (TN SmartPort #2): "all SmartPort devices which
+            // since May 1988 ([B] TN SmartPort #2): "all SmartPort devices which
             // support removable media must support this call", and a fixed
             // one "should simply return from this call without an error".
             // A 3.5" disk really leaves the drive: the request goes to the
@@ -1750,8 +1750,8 @@ uint8_t SmartPortCard::spExecute()
             // Unit 0 is the controller: codes 0 and 1 (enable / disable its
             // interrupts, which on a //c are the ACIA's) answer $1F — this
             // card, like the Liron, has none — and any other code $21, as
-            // the Liron firmware answers them. A number past the chain is
-            // no device ($28). Every other code is $21 — no DCB, newline or
+            // the Liron firmware answers ([C] $CCB8-$CCCD). A number past the
+            // chain is no device ($28, $CCCF). Every other code is $21 — no DCB, newline or
             // interrupts on these units, and the UniDisk's own code
             // download/EXECUTE is not modelled (SmartPortBusDevice agrees).
             const uint8_t code = spCollect_[5];

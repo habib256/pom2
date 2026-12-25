@@ -205,11 +205,11 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     // 2026-11-07, as Memory's //c+ IWM path): `cycles_` advances per
     // instruction, after it.
     iwm_.tick(cycles_ + busAccessOffset());
-    // SEL is sampled on every access rather than only on a devsel edge: the
-    // firmware flips it ($C0nA / $C0nB) to pick the head *without* changing
-    // the selected drive, and on a Sony that same line is bit 3 of the
-    // register address. Reading a register with a stale SEL answers for the
-    // wrong side of the disk.
+    // SEL is sampled on every access rather than only on a devsel edge. The
+    // bit is the IWM's drive select ([B] IWM spec rev 19 p. 7, page image);
+    // POM2's Sony construct borrows it as the head line (LironCard.h,
+    // "Wiring"), which on a Sony is bit 3 of the register address: a stale
+    // SEL would answer for the wrong side of the disk.
     if (active_ >= 0) {
         drives_[active_].setSel(iwm_.sel());
         drives_[active_].ssW(iwm_.sel());
@@ -236,8 +236,8 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     switch (iwm_.control() & 0xC0) {
     case 0x00: {
         // Q6/Q7 both low = the data register in read mode: the device's next
-        // byte, bit 7 meaning "there is one" — which is why every SmartPort
-        // byte on the wire has it set. $00 while a consumed reply waits for
+        // byte. [C] Liron ROM $C987 `LDA $C08C,X` / BPL: bit 7 means "there is
+        // one", so every byte on the wire has it set. $00 while a consumed reply waits for
         // SENSE, $FF for an idle bus so the firmware's receive timeout can
         // fire (see SmartPortBusDevice::readDataRegister).
         return bus_.readDataRegister();
@@ -273,8 +273,8 @@ void LironCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // the control register AFTER it — which is how the IWM decides too
     // (controlAccess → dataW). Testing it before missed every byte whose own
     // access completed the Q6+Q7 pair, and that includes the packet's first
-    // bytes: the sender establishes write mode with `STA $C08F,X` carrying
-    // the first sync byte.
+    // bytes: [C] Liron ROM $C824-$C826, the sender enters write mode with
+    // `LDA #$FF` / `STA $C08F,X`, the first byte on the wire.
     // Decided BEFORE the access, on the state the byte arrives in: the
     // firmware establishes write mode with `STA $C08F,X` carrying the first
     // sync byte, so the state after the access is what tells a data write
@@ -588,12 +588,12 @@ void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 
 void LironCard::onDevsel(uint8_t devsel)
 {
-    // SEL is HEAD SELECT on this card, so the enable lines must not pick a
+    // SEL is HEAD SELECT for the Sony construct, so the enable lines must not pick a
     // mechanism: both land on bay 0.
     //
-    // Not provisional — this is what the real EPROM says (2026-09-01). The
-    // //c+'s hub maps devsel to the drive because a MIG gate array sits in
-    // front of it; a Liron has no MIG, and mapping devsel the same way here
+    // [C] Liron ROM: every packet selects drive 2 ($C80B `LDA $C08B,X`) and
+    // names its unit in the header ($C837). The //c+'s hub maps devsel to
+    // the drive through its MIG; a Liron has no MIG, and mapping devsel the same way here
     // was one of two bugs the real firmware exposed. Drive selection on this
     // card is the DAISY CHAIN: the second mechanism is never addressed by an
     // enable line at all. Each bay is bound to a bus unit in the constructor
@@ -637,9 +637,9 @@ void LironCard::onPhases(uint8_t phases)
 {
     if (busLive()) {
         // An intelligent drive on the chain: the phase lines are the bus's
-        // control lines, not a stepper's. PH0 is REQ; PH0 + PH2 high with
-        // PH1 + PH3 LOW is the bus reset the firmware issues before an INIT
-        // scan ($C9E5) — the exact pattern the drives decode (BMOW, "4th
+        // control lines, not a stepper's. [C] Liron ROM: PH0 is REQ ($C81F);
+        // PH0 + PH2 high with PH1 + PH3 LOW ($C9E5) is the bus reset before an
+        // INIT scan — the exact pattern the drives decode (BMOW, "4th
         // Quarter Fumble", 2021), not any state with PH0 and PH2 high.
         if ((phases & 0x0F) == 0x05) { bus_.busReset(); resetDriveProcessors(); }
         bus_.reqChanged((phases & 0x01) != 0);

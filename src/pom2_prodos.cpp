@@ -159,7 +159,7 @@ bool parseType(const std::string& text, uint8_t& out)
     return true;
 }
 
-/// ProDOS packs a date as YYYYYYYM MMMDDDDD (Technical Reference § B.4.2.2).
+/// [B] ProDOS 8 Technical Reference § B.4.2.2 Fig. B-13 — a date is YYYYYYYM MMMDDDDD.
 std::string dateText(uint16_t date)
 {
     if (date == 0) return "         ";

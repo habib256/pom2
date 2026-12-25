@@ -119,7 +119,7 @@ uint8_t VidexVideotermCard::slotRomRead(uint8_t low8)
 {
     // [C] VideoTerm 2.4 (50 and 60 Hz), +$311: JMP $C800. Both slot
     // pages enter the expansion firmware whose first instruction is LDA $077B.
-    return rom_[0x300u + low8];   // a2videoterm.cpp:417-420 @ dc524e15
+    return rom_[0x300u + low8];   // [D] MAME a2videoterm.cpp:417-420 @ dc524e15
 }
 
 uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)
@@ -134,7 +134,7 @@ uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)
 
 void VidexVideotermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    // a2videoterm.cpp:464-471 @ dc524e15 — only the VRAM window is writable.
+    // [D] MAME a2videoterm.cpp:464-471 @ dc524e15 — only the VRAM window is writable.
     if (offset >= 0x400 && offset < 0x600)
         vram_[static_cast<std::size_t>((offset & 0x1FF) + bank_)] = v;
 }
@@ -161,8 +161,8 @@ void VidexVideotermCard::onPowerCycle()
 
 uint64_t VidexVideotermCard::crtcFrameAt(uint64_t emuCycles, double cpuHz) const
 {
-    // Fields, the blink's clock (Hd6845Crtc::fieldRateHz). The Videoterm's
-    // firmware runs the chip non-interlaced (R8 = 0): a field is a frame.
+    // Fields, the blink's clock (Hd6845Crtc::fieldRateHz). [C] Videoterm 2.4 (50 and 60 Hz),
+    // CRTC table +$0A1, has R8 = 0: the chip runs non-interlaced, a field is a frame.
     double hz = crtc_.fieldRateHz(kCharClockHz);
     if (!(hz > 0.0)) hz = 60.0;   // registers not programmed yet
     if (!(cpuHz > 0.0)) return 0;

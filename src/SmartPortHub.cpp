@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Port of MAME `apple2e.cpp:743-784 @ mame0289 apple2e_state::recalc_active_device`
+// Port of [D] MAME `apple2e.cpp:743-784 @ mame0289 apple2e_state::recalc_active_device`
 // + the surrounding `phases_w / devsel_w / sel35_w` callback wiring
 // (lines 725-741 @ mame0289).
 
@@ -33,7 +33,7 @@ void SmartPortHub::attach(IWMDevice* iwm)
     if (!iwm_) return;
     iwm_->setPhasesCallback([this](uint8_t p) { onIwmPhases(p); });
     iwm_->setDevselCallback([this](uint8_t d) { onIwmDevsel(d); });
-    // sel35Cb_ is unused by MAME (`apple2e.cpp:739-741 @ mame0289` defines
+    // sel35Cb_ is unused by [D] MAME (`apple2e.cpp:739-741 @ mame0289` defines
     // sel35_w as an empty stub — the MIG's $CE40/$CE60 toggles do
     // the work). We keep the callback wired for symmetry but ignore.
     iwm_->setSel35Callback([](bool) {});
@@ -65,9 +65,9 @@ void SmartPortHub::setMigHdSel(bool hdSel)
 {
     hdSel_ = hdSel;
     // Head select is forwarded to the *currently* active 3.5" drive
-    // (MAME apple2e.cpp:782 @ mame0289 `m_cur_floppy->ss_w(m_hdsel ? 1 : 0)` runs at the
-    // end of recalc_active_device, so head changes always re-evaluate
-    // on the current floppy).
+    // ([D] MAME apple2e.cpp:635-651 @ mame0289: a read of $CE40 / $CE60
+    // calls `m_cur_floppy->ss_w(0 / 1)` at once; recalc_active_device ends
+    // with the same call, :782, for a drive selected later).
     if (active35_) active35_->ssW(hdSel_);
 }
 
@@ -95,7 +95,7 @@ void SmartPortHub::warmReset()
 
 void SmartPortHub::recalcActiveDevice()
 {
-    // MAME apple2e.cpp:745-776 @ mame0289 routing table.
+    // [D] MAME apple2e.cpp:745-776 @ mame0289 routing table.
     bool         is35  = false;
     Sony35Drive* drive = nullptr;
 
@@ -103,22 +103,22 @@ void SmartPortHub::recalcActiveDevice()
         if (!sel35_) {
             // 5.25" internal (MAME `m_floppy[0]`) — DiskIICard handles.
         } else {
-            // 3.5" external (MAME `m_floppy[3]`, apple2e.cpp:753 @ mame0289).
+            // 3.5" external ([D] MAME `m_floppy[3]`, apple2e.cpp:753 @ mame0289).
             is35  = true;
             drive = drive35External_;
         }
     } else if (devsel_ == 2) {
         if (intDrive_) {
-            // On-board 3.5" (MAME `m_floppy[2]`, apple2e.cpp:762 @ mame0289). This is
+            // On-board 3.5" ([D] MAME `m_floppy[2]`, apple2e.cpp:762 @ mame0289). This is
             // the //c+'s integrated drive — by far the common case.
             is35  = true;
             drive = drive35Internal_;
         } else if (!sel35_) {
-            // 5.25" external (MAME `m_floppy[1]`, apple2e.cpp:766 @ mame0289) —
+            // 5.25" external ([D] MAME `m_floppy[1]`, apple2e.cpp:766 @ mame0289) —
             // DiskIICard handles.
         } else {
-            // The second external Apple 3.5: Apple TIL03435 lists two
-            // Sony drives on the rear chain; MAME leaves this connector null.
+            // The second external Apple 3.5: [B] Apple TIL 03435 lists two Apple
+            // 3.5" on the rear chain; [D] MAME has null (apple2e.cpp:768-771 @ mame0289).
             is35 = true;
             drive = drive35External2_;
         }
@@ -156,7 +156,7 @@ void SmartPortHub::recalcActiveDevice()
 
 void SmartPortHub::onIwmPhases(uint8_t phases)
 {
-    // MAME `apple2e.cpp:725-731 @ mame0289 phases_w`: forward to the current
+    // [D] MAME `apple2e.cpp:725-731 @ mame0289 phases_w`: forward to the current
     // floppy. POM2's 5.25" path is owned by DiskIICard (which has its
     // own seekPhaseW hook from the slot-6 mux); 3.5" goes through
     // Sony35Drive.

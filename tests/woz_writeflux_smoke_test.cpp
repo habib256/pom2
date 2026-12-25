@@ -160,7 +160,7 @@ bool checkRoundTrip(uint8_t obt, int targetCell) {
 
 // Anchored splice into the WOZ branch. MAME write_flux maps the window
 // through find_position anchored on m_revolution_start_time
-// (imagedev/floppy.cpp ~:1050-1125); writeFlux's `revolutionStart`
+// ([D] floppy.cpp:1067-1089 @ mame0289); writeFlux's `revolutionStart`
 // parameter is the same anchor. A non-period-multiple anchor several
 // revolutions in must still land the transition in `targetCell` — the
 // old raw `start % period` reduction parked it `anchor % period` cells

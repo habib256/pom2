@@ -19,7 +19,7 @@
 // (so existing MB software works untouched) and software-switches to
 // Phasor-native mode (4× AY-3-8913 → 12 voices, doubled chip clock).
 //
-// Hardware (matches MAME `a2bus/a2mockingboard.cpp` (its Phasor device) + AppleWin `Mockingboard.cpp`):
+// Hardware ([D] VIAs, AYs: MAME a2mockingboard.cpp:192-208 @ mame0289; SSI263s: AppleWin, below):
 //
 //   * 2 × 6522 VIAs (identical to Mockingboard's 2-VIA layout)
 //   * 4 × AY-3-8913 PSGs (vs Mockingboard's 2)

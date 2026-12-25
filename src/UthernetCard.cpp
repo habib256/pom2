@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// UthernetCard — see the header. Port of MAME
-// `src/devices/bus/a2bus/uthernet.cpp` (BSD-3, R. Belmont).
+// UthernetCard — see the header. Port of [D] MAME
+// `src/devices/bus/a2bus/uthernet.cpp` @ mame0289 (BSD-3, R. Belmont).
 
 #include "UthernetCard.h"
 #include "HostIoEpoch.h"
@@ -50,7 +50,7 @@ void UthernetCard::setBackend(std::unique_ptr<NetworkBackend> backend)
     chip_.setBackend(backend_.get());
 }
 
-// `uthernet.cpp:49-53 @ mame0289` — read_c0nx / write_c0nx forward the offset
+// [D] MAME `uthernet.cpp:49-53 @ mame0289` — read_c0nx / write_c0nx forward the offset
 // straight through; the CS8900A does all the decoding.
 
 uint8_t UthernetCard::deviceSelectRead(uint8_t low4)

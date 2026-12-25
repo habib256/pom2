@@ -1,5 +1,5 @@
 // POM2 — GPL-3.0-or-later
-// Applesauce MOOF 1.0 / WOZ 2.1: TRKS/FLUX, delta continuation and CRC32.
+// [B] Applesauce MOOF 1.0 / WOZ 2.1: TRKS/FLUX, delta continuation and CRC32 (Appendix A).
 // https://applesaucefdc.com/moof-reference/ ; /woz/reference2/
 #include "Disk35Image.h"
 #include "Disk35Bitstream.h"

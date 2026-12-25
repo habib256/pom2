@@ -22,7 +22,7 @@
 //
 // Up to 1 MB of RAM that the 6502 cannot address directly: it is reached
 // through a 24-bit address latch and a data port in the card's $C0nX window
-// (MAME `read_c0nx` / `write_c0nx`, a2memexp.cpp:166-232 @ mame0289):
+// ([D] MAME `read_c0nx` / `write_c0nx`, a2memexp.cpp:166-232 @ mame0289):
 //
 //   $C0n0  address bits 0-7    write: set that byte of THE pointer (one
 //                              register — no separate latch, SlinkyCard.cpp)
@@ -48,7 +48,7 @@
 //
 // ─── Firmware ────────────────────────────────────────────────────────────
 //
-// Apple's 341-0344A, 4 KB, the file MAME's ROM_LOAD names (a2memexp.cpp:25 @ mame0289,
+// Apple's 341-0344A, 4 KB, the file MAME's ROM_LOAD names ([D] a2memexp.cpp:25 @ mame0289,
 // CRC32 1e994e17), shipped as `roms/slinky_341-0344a.bin`. Layout, per MAME
 // `read_cnxx` (:238-247 @ mame0289) and `read_c800` (:253-260 @ mame0289):
 //
@@ -67,8 +67,8 @@
 //
 // ─── RamFactor ───────────────────────────────────────────────────────────
 //
-// The Applied Engineering RamFactor is the SAME register model in MAME (the
-// `a2bus_ramfactor_device` subclass): 8 MB mask, no forced high nibble (the manual, p. 45, has one
+// The Applied Engineering RamFactor is the SAME register model in [D] MAME (a2memexp.cpp
+// :133-139, :243, :256 @ mame0289): 8 MB mask, no forced high nibble (the manual, p. 45, has one
 // up to 1 MB) on $C0n2, and an 8 KB bank-switched ROM selected by $C0nF bit 0. Software
 // written for the Slinky (ProDOS, AppleWorks' RAM-disk support) therefore
 // runs on either. POM2 models only the Apple card: no RamFactor ROM is
@@ -99,9 +99,9 @@ class SlinkyCard : public SlotPeripheral
 {
 public:
     static constexpr std::size_t kRamBytes = 1024 * 1024;     // MAME m_addrmask + 1
-    static constexpr uint32_t    kAddrMask = 0xFFFFF;         // a2memexp.cpp:130 @ mame0289
-    static constexpr uint8_t     kBankHiOr = 0xF0;            // a2memexp.cpp:129 @ mame0289
-    static constexpr std::size_t kRomBytes = 4096;            // a2memexp.cpp:24-25 @ mame0289
+    static constexpr uint32_t    kAddrMask = 0xFFFFF;         // [D] a2memexp.cpp:130 @ mame0289
+    static constexpr uint8_t     kBankHiOr = 0xF0;            // [D] a2memexp.cpp:129 @ mame0289
+    static constexpr std::size_t kRomBytes = 4096;            // [D] a2memexp.cpp:24-25 @ mame0289
     static constexpr const char* kRomPath  = "roms/slinky_341-0344a.bin";
 
     explicit SlinkyCard(int slot);

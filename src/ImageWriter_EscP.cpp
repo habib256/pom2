@@ -526,8 +526,8 @@ void ImageWriter::execEpsonEscape()
         break;
     }
     case 0x4E: {                                   // ESC N n  skip perforation
-        // The FX-80 manual restricts n to 1..127 AND to less than the form
-        // length; real firmware ignores anything else. Honour that: an n at or
+        // [B] FX-80 User's Manual (1983) p. 108 (OCR): n is 1..127 AND less than
+        // the form length; otherwise ESC N is ignored. Honour that: an n at or
         // past the form length collapses the bottom margin to zero, and
         // lineFeed() then ejects a blank sheet on EVERY feed — the same
         // failure the C. Itoh head's `ESC H 0000` guard prevents.

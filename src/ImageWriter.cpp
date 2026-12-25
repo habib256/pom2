@@ -34,7 +34,7 @@ namespace pom2 {
 
 namespace {
 
-// Paper sizes in PostScript points (iw_charmaps.h:62-77).
+// [D] iw_charmaps.h:62-77 @ d0d70958 — paper sizes in PostScript points.
 struct PaperDef { const char* name; int wPt; int hPt; };
 constexpr PaperDef kPapers[] = {
     { "US Letter (8.5 x 11 in)",     612,  792 },
@@ -49,7 +49,7 @@ static_assert(sizeof(kPapers) / sizeof(kPapers[0]) ==
                   static_cast<size_t>(ImageWriter::PaperSize::Count),
               "kPapers must cover every PaperSize");
 
-// Soft switch A (imagewriter.cpp:87-98).
+// [D] imagewriter.cpp:87-98 @ d0d70958 — soft switch A.
 constexpr uint8_t kSwitchACharsetMask    = 0x07;
 constexpr uint8_t kSwitchALfAfterCr      = 0x80;
 // A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
@@ -82,18 +82,18 @@ constexpr uint8_t kSwitchAPrintOnLfFf    = 0x40;
 constexpr uint8_t kSwitchBSlashZero      = 0x01;
 constexpr uint8_t kSwitchBPerforationSkip= 0x04;
 constexpr uint8_t kSwitchBEighthDataBit  = 0x20;
-// "the printer skips over the last half inch (3 lines at 6 lines per inch) of
-// a page and the top half inch of the following page" (manual, Perforation
-// Skip). Half an inch, not the quarter POM2 used to leave.
+// [B] ImageWriter II Tech. Ref. p. 25 — "the printer skips over the last half
+// inch (3 lines at 6 lines per inch) of a page and the top half inch of the
+// following page". Half an inch, not the quarter POM2 used to leave.
 constexpr double  kPerforationSkipIn     = 0.5;
 
 // Ten ASCII positions the international charset switches (A-1..A-3) remap
-// (imagewriter.cpp:450-460): # @ [ \ ] ` { | } ~.
+// ([D] imagewriter.cpp:450-460 @ d0d70958): # @ [ \ ] ` { | } ~.
 constexpr uint8_t kIntlSlots[10] = {
     0x23, 0x40, 0x5b, 0x5c, 0x5d, 0x60, 0x7b, 0x7c, 0x7d, 0x7e
 };
 
-// iw_charmaps.h:50-60, transcribed from Unicode to the CP437 code points
+// [D] iw_charmaps.h:50-60 @ d0d70958, transcribed from Unicode to the CP437 code points
 // the bundled 8x8 font is indexed by. Where CP437 has no glyph (O-slash,
 // diaeresis) the closest ASCII stand-in is used — the alternative would be
 // a blank cell.
@@ -449,7 +449,7 @@ void ImageWriter::rebuildPage()
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Reset / paper handling (imagewriter.cpp:262-325, 1222-1252)
+// Reset / paper handling ([D] imagewriter.cpp:262-325, 1222-1252 @ d0d70958)
 // ─────────────────────────────────────────────────────────────────────────
 
 void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
@@ -461,7 +461,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     abandonPendingInput();   // ImageWriter_CustomChars.cpp
     topMargin_    = 0.0;
     // Practically every Apple II printer driver (including GS/OS) assumes
-    // the ImageWriter's 1/4 inch left margin (imagewriter.cpp:281).
+    // the ImageWriter's 1/4 inch left margin ([D] imagewriter.cpp:281 @ d0d70958).
     leftMargin_   = kHomeX;
     epsonHTabs_.clear(); epsonHTabsSet_ = false;
     epsonVTabs_.clear(); epsonVTabsSet_ = false;
@@ -607,13 +607,13 @@ void ImageWriter::selectDefaultMap()
 {
     // The bundled font is already CP437-indexed, so the base map is the
     // identity (the reference walks a CP437→Unicode table for FreeType,
-    // imagewriter.cpp:345-362).
+    // [D] imagewriter.cpp:345-362 @ d0d70958).
     for (int i = 0; i < 256; ++i) curMap_[i] = static_cast<uint8_t>(i);
 }
 
 void ImageWriter::updateSwitch()
 {
-    // imagewriter.cpp:447-479.
+    // [D] imagewriter.cpp:447-479 @ d0d70958 (its perforation switch differs, below).
     const int charmap = switcha_ & kSwitchACharsetMask;
     for (int i = 0; i < 10; ++i)
         curMap_[kIntlSlots[i]] = kIntlCharSets[charmap][i];
@@ -624,7 +624,7 @@ void ImageWriter::updateSwitch()
     // did nothing at all, while `ESC D <0x10><0>`, which a driver sends to
     // restate the defaults, turned a margin ON. Half an inch top and bottom,
     // "the last half inch (3 lines at 6 lines per inch) of a page and the top
-    // half inch of the following page" (manual, Perforation Skip).
+    // half inch of the following page" ([B] Tech. Ref. p. 25).
     //
     // A page too short to hold both margins gets neither: otherwise
     // topMargin_ >= bottomMargin_ and every single line feed ejects — the
@@ -645,7 +645,7 @@ void ImageWriter::updateSwitch()
 void ImageWriter::updateMetrics()
 {
     // Effective pitch, distilled from the reference's font-sizing block
-    // (imagewriter.cpp:394-425) with the FreeType point maths dropped —
+    // ([D] imagewriter.cpp:394-425 @ d0d70958) with the FreeType point maths dropped —
     // only `actcpi` survives into a dot-matrix cell.
     actcpi_ = cpi_;
     if (modelProfile().lineage == IwLineage::EscP) {
@@ -905,7 +905,7 @@ void ImageWriter::renderGlyph(uint8_t ch)
             for (int gy = 0; gy < rows && gy < rowLimit; ++gy) {
                 if (!(col & (1u << gy))) continue;
                 // Italics shear the cell by one dot over its height, matching
-                // the reference's 0.20 FreeType x-shear (imagewriter.cpp:437-442).
+                // the reference's 0.20 x-shear ([D] imagewriter.cpp:437-442 @ d0d70958).
                 const double shear = (style_ & kStyleItalics)
                                    ? dotW * (rows - 1 - gy) * shearSpan : 0.0;
                 fillDots(curX_ + gx * dotW + shear, top + gy * dotH, inkW, inkH, dotW, dotH);
@@ -1037,7 +1037,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
                                above ? ys + defaultPageHeight_ : ys, lineStart, ch });
     }
 
-    // Slashed zero when soft switch B-1 is closed (imagewriter.cpp:1325).
+    // Slashed zero when soft switch B-1 is closed ([D] imagewriter.cpp:1324-1325 @ d0d70958).
     // Overstrike, not substitution: the real switch prints a slash THROUGH
     // the zero, and with a ROM face both glyphs come from the same bank, so
     // simply rendering '/' on top at the same origin is what the head does.
@@ -1594,7 +1594,7 @@ void ImageWriter::tick(double seconds)
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Bit-image graphics (imagewriter.cpp:1432-1603)
+// Bit-image graphics ([D] imagewriter.cpp:1432-1603 @ d0d70958)
 // ─────────────────────────────────────────────────────────────────────────
 
 void ImageWriter::setupBitImage(uint8_t dens, uint32_t numCols)
@@ -1672,7 +1672,7 @@ void ImageWriter::printBitGraph(uint8_t ch)
     const double colW  = (ci && (style_ & kStyleDoubleWidth)) ? 2.0 * dotW : dotW;
     const double inkW  = (ci && (style_ & kStyleBold)) ? colW + 0.5 * dotW : colW;
 
-    // ESC t shifts the LQ column down by n/216 in (imagewriter.cpp:1574-1577).
+    // ESC t shifts the LQ column down by n/216 in ([D] imagewriter.cpp:1574-1577 @ d0d70958).
     if (printRes_ > 7 && verticalDot_ != 0)
         curY_ += static_cast<double>(verticalDot_) / bitGraph_.vertDens;
 
@@ -1710,7 +1710,7 @@ void ImageWriter::printBitGraph(uint8_t ch)
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Command interpreter (imagewriter.cpp:497-1217, ported verbatim)
+// Command interpreter ([D] imagewriter.cpp:497-1217 @ d0d70958; deviations noted below)
 // ─────────────────────────────────────────────────────────────────────────
 
 bool ImageWriter::processCommandChar(uint8_t ch)
@@ -1861,12 +1861,12 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         }
         case 0x09: {                            // HT
             // NEAREST stop to the right, not the farthest. The reference
-            // (imagewriter.cpp:1131-1141) keeps overwriting `moveTo` as it
+            // ([D] imagewriter.cpp:1132-1143 @ d0d70958) keeps overwriting `moveTo` as it
             // scans, so it lands on the LAST stop past the head — with
             // stops at 10/20/30 chars the first TAB jumped to 30 and every
             // later TAB was a no-op, which turns any columnar report into
             // one ragged column. A deliberate deviation from the
-            // reference, matching the ImageWriter II Technical Reference.
+            // reference, matching [B] the ImageWriter II Tech. Ref. p. 65-66.
             double moveTo = -1.0;
             for (uint8_t i = 0; i < numHorizTabs_; ++i)
                 if (horiztabs_[i] > curX_ &&
@@ -1969,8 +1969,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // unlike a margin, which is measured from position 0 and numbered from 0:
     // "Margin position column numbers start with 000, while tab position
     // column numbers start with 001. Thus, for example, a margin setting of 5
-    // starts each line at the same position as a tab setting of 6." (manual,
-    // Setting a Line of Tab Stops; Table 5-8 gives the 001-nnn ranges per
+    // starts each line at the same position as a tab setting of 6." ([B]
+    // ImageWriter II Tech. Ref. p. 66; Table 5-8 gives the 001-nnn ranges per
     // pitch). POM2 measured them from the paper edge and zero-based, so the
     // moment a job moved the left margin right, every low stop landed to the
     // LEFT of the head and HT became a silent no-op — one ragged column
@@ -2020,8 +2020,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // "To set spacing between characters from zero to nine dots in both
         // proportional pitches, use ESC s n, where n represents an ASCII
         // character from 0 to 9 that specifies the number of dot spaces."
-        // (manual, Proportional Character Spacing.) A *dot* is the pitch's
-        // own dot, not a constant: Table 5-2 lists the two proportional
+        // ([B] ImageWriter II Tech. Ref. p. 48, page image.) A *dot* is the pitch's
+        // own dot, not a constant: Table 5-2 (p. 60) lists the two proportional
         // pitches as "144 dpi (Pica)" and "160 dpi (Elite)", which is exactly
         // what `ESC p` / `ESC P` put in `definedUnit_`. POM2 divided by a
         // flat 120, so every proportional line came out 20 % (Pica) to 33 %
@@ -2051,8 +2051,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     case 0x31: case 0x32: case 0x33: case 0x34: case 0x35: case 0x36: {
         // `ESC m` (m = '1'..'6') INSERTS m dot spaces once, here, between the
-        // two characters it sits between — it is not a mode. The manual is
-        // explicit about both halves: "To put extra spaces between individual
+        // two characters it sits between — it is not a mode. [B] Tech. Ref.
+        // p. 48 (page image) is explicit on both halves: "To put extra spaces between individual
         // characters, use ESC m, where m represents an ASCII numeral from 1
         // to 6 corresponding to the number of dot spaces to be inserted", the
         // worked example is "one dot space between each character but two
@@ -2113,7 +2113,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         break;
 
     // Pitch selection — each also fixes the graphics density and the unit
-    // used by ESC F / ESC h (imagewriter.cpp:765-836).
+    // used by ESC F / ESC h ([D] imagewriter.cpp:765-836 @ d0d70958).
     case 0x6e: cpi_ =  9.0; printRes_ = 0; definedUnit_ =  72;
                style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
     case 0x4e: cpi_ = 10.0; printRes_ = 1; definedUnit_ =  80;
@@ -2372,7 +2372,7 @@ bool ImageWriter::adoptRenderedPage(const uint8_t* gray, int w, int h)
 
 void ImageWriter::indexToRgb(uint8_t v, uint8_t& r, uint8_t& g, uint8_t& b)
 {
-    // FillPalette (imagewriter.cpp:101-114) in closed form: each ribbon
+    // FillPalette ([D] imagewriter.cpp:101-114 @ d0d70958) in closed form: each ribbon
     // band names the channels the ink *subtracts*, and 30.9 is the
     // reference's divisor for the 0..31 intensity ramp.
     const uint8_t band = static_cast<uint8_t>(v >> 5);

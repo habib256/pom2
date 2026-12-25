@@ -100,8 +100,8 @@ constexpr OpcodeInfo opcodeInfo[256] = {
 
 // 65C02 (Rockwell/WDC) overrides for opcodes the NMOS table renders as
 // "???". Returns the CMOS info for those opcodes, else the NMOS entry. The
-// Rockwell bit-branch ops BBR/BBS are 3 bytes (zp + relative) — the classic
-// disassembler desync if treated as 2; modelled as AM_ZPR.
+// Rockwell bit-branch ops BBR/BBS are 3 bytes, zp + relative ([D] MAME ow65c02.lst:183-194 @
+// mame0289) — the classic disassembler desync if treated as 2; modelled as AM_ZPR.
 OpcodeInfo cmosInfo(uint8_t op)
 {
     switch (op) {
@@ -148,10 +148,10 @@ OpcodeInfo cmosInfo(uint8_t op)
         case 0x54: case 0xD4: case 0xF4: return {"NOP", AM_ZPX};  // 2 B (UnoffZpX)
         case 0x5C: return {"NOP", AM_ABS};                        // 3 B (Unoff5C)
         case 0xDC: case 0xFC: return {"NOP", AM_ABS};             // 3 B (UnoffAbs4)
-        // The $x3 and $xB columns: 30 opcodes the 65C02 reserves as
+        // [B] NCR sheet (ncrInfo, below) — $x3 and $xB columns: 30 opcodes the 65C02 reserves as
         // ONE-BYTE, one-cycle NOPs (M6502::Unoff — `kCmosTable` gives every
         // one of them `&M6502::Unoff` except $CB WAI and $DB STP, handled
-        // above; MAME `m6502/ow65c02.lst` `nop_c_imp` is fetch-only). They
+        // above; [D] MAME `ow65c02.lst:485-486 @ mame0289` `nop_c_imp` is fetch-only). They
         // used to fall through to `opcodeInfo[op]`, which is the NMOS table
         // where the same slots are 2-byte (SLO/RLA/… (zp,X)) or 3-byte
         // (ANC/LAX #imm, SLO abs,Y): the listing then consumed operand bytes

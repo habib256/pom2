@@ -19,9 +19,9 @@
 // traffic goes through the abstract Z80Bus interface, so the core is unit-
 // testable on a flat 64 KB RAM (zexdoc/zexall harness) before it ever
 // touches Memory. SoftCardZ80 (Phase 2, shipped) implements Z80Bus with
-// the SoftCard's six-window address translation (MAME a2softcard.cpp
-// dma_r/dma_w — NOT a plain +$1000 wrap; see SoftCardZ80.h) and routes
-// everything through Memory::memRead/memWrite.
+// the SoftCard's six-window address translation ([D] MAME a2softcard.cpp:109-176
+// @ mame0289 dma_r/dma_w — NOT a plain +$1000 wrap; see SoftCardZ80.h) and
+// routes everything through Memory::memRead/memWrite.
 //
 // Reference: [D] MAME src/devices/cpu/z80/z80.cpp @ mame0289 (f34f0250)
 // (flag semantics, T-states) and [B] Sean Young's "The Undocumented Z80

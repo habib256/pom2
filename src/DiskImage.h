@@ -379,7 +379,7 @@ public:
     /// The whole track a head at quarter-track `qt` reads and writes on a
     /// format that carries whole tracks only: 4k, 4k+1 and 4k+2 are track
     /// k, 4k+3 is track k+1 — the head is three quarters of the way there.
-    /// AppleWin's `PhaseToTrack` (DiskImageHelper.h:85 @ d3c98bae, `ceil(phase) >> 1`
+    /// [D] AppleWin's `PhaseToTrack` (DiskImageHelper.h:85 @ d3c98bae, `ceil(phase) >> 1`
     /// on half-track phases) gives exactly this. MAME leaves the off-track
     /// positions of a .dsk empty, and their writes never reach the file.
     /// Rounding 4k+3 DOWN (the old `qt & ~3`) wrote fields naming k+1 into
@@ -516,7 +516,7 @@ public:
     /// `revolutionStart` is the SAME angular anchor `getNextTransition`
     /// takes: MAME's write_flux maps start / end / every transition
     /// through `find_position(base, when)`, which is anchored on
-    /// `m_revolution_start_time` (MAME `imagedev/floppy.cpp`
+    /// `m_revolution_start_time` ([D] MAME `imagedev/floppy.cpp`
     /// write_flux :1209-1243 + find_position :1067-1089 @ mame0289). Pass the
     /// drive's revolution anchor here so the spliced window lands at
     /// the angular position the read path would report for the same
@@ -923,7 +923,7 @@ private:
     /// True revolution period (LSS cycles) for quarter-tracks populated
     /// from a WOZ FLUX delta stream; 0 everywhere else. A flux capture's
     /// period is the SUM of its tick deltas, converted by `fluxTicksToLss`
-    /// (MAME `as_dsk.cpp:61-81` @ mame0289 accumulates the same stream into
+    /// ([D] MAME `as_dsk.cpp:81-102` @ mame0289 accumulates the same stream into
     /// the track's total time, then rescales it — see fluxBusHz_) — it is
     /// NOT `bit_count × optimal_bit_timing`, so `trackPeriod` must
     /// return this instead of the synthetic-bitstream-derived product
@@ -1009,8 +1009,8 @@ private:
                                   uint8_t track, uint8_t sector);
     static void writeDataField   (uint8_t*& dst, const uint8_t* src);
 
-    // 13-sector (5-and-3) counterparts — verbatim port of MAME
-    // `formats/ap2_dsk.cpp` a2_13sect_format. Address prologue D5 AA B5
+    // 13-sector (5-and-3) counterparts — verbatim port of [D] MAME
+    // `ap2_dsk.cpp:306-382 @ mame0289` a2_13sect_format. Address prologue D5 AA B5
     // (vs D5 AA 96), data field 5-and-3 (411 nibbles vs 6-and-2 343).
     void nibblizeTrack13(int track, const uint8_t* sectors, uint8_t volume);
     static void writeAddressField13(uint8_t*& dst, uint8_t volume,
@@ -1072,10 +1072,10 @@ private:
                                    SectorOrder order, uint8_t volume,
                                    const std::string& imgPath);
 
-    /// WOZ1/WOZ2 parser. Follower of MAME's
-    /// `src/lib/formats/as_dsk.cpp` `woz_format` chunk walk: looks for
-    /// INFO, TMAP, TRKS in any order; accepts both WOZ1 (160 fixed
-    /// 6656-byte slots, bit_count at offset +6648 LE u16) and WOZ2
+    /// WOZ1/WOZ2 parser. Follower of [D] MAME's
+    /// `as_dsk.cpp:308-396 @ mame0289` `woz_format` chunk walk: looks for
+    /// INFO, TMAP, TRKS in any order; accepts both ([B] WOZ 1.0 / 2.1) WOZ1 (160
+    /// fixed 6656-byte slots, bit_count at offset +6648 LE u16) and WOZ2
     /// (160 × 8-byte TRK headers; data at file offset
     /// starting_block × 512 with bit_count as u32). Bits are MSB-first
     /// within each byte. Each quarter-track 0..159 sources its bit

@@ -154,7 +154,7 @@ class LoopbackNetworkBackend final : public NetworkBackend
 {
 public:
     /// Cap on queued frames — same backstop MAME puts on its CS8900A
-    /// inbound queue (`machine/cs8900a.cpp:39 @ mame0289`), so a guest that
+    /// inbound queue ([D] `machine/cs8900a.cpp:39 @ mame0289`), so a guest that
     /// transmits without ever draining can't grow the heap without bound.
     static constexpr size_t kMaxQueued = 4096;
 

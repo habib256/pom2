@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DHGR NTSC 8-px chroma palette — verbatim from ][-pix palette_ntsc.py
+// DHGR NTSC 8-px chroma palette — verbatim from [D] ][-pix palette_ntsc.py @ b7174778
 // (Kris Kennaway, BSD-2-Clause, github.com/KrisKennaway/ii-pix): the sRGB
 // colour of a DHGR dot under an NTSC decode whose chroma bleeds across 8
 // dots, indexed by [x%4][trailing 8-dot pattern] (pattern bit 7 = the dot

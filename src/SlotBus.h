@@ -29,7 +29,7 @@
 //                 does on all of $CFxx, as its manual says.
 //
 // **$C800 ownership is FIRST-one-wins, and only a populated slot claims.**
-// MAME `apple2e.cpp:2921-2938` @ mame0289 (`read_slot_rom`) / `:2940-2975`
+// [D] MAME `apple2e.cpp:2921-2938` @ mame0289 (`read_slot_rom`) / `:2940-2975`
 // (`write_slot_rom`) claim only under `m_slotdevice[slotnum] != nullptr &&
 // m_cnxx_slot == CNXX_UNCLAIMED && take_c800()`, and `c800_r` (`:3088-3106`)
 // releases at offset $7FF. On real hardware each card latches its own
@@ -38,7 +38,7 @@
 // a bus fight, which MAME resolves as first-one-wins. POM2 used to latch
 // last-one-wins AND to latch on empty slots.
 //
-// **Empty slots read the FLOATING BUS, not $FF.** Every upstream READ
+// **Empty slots read the FLOATING BUS, not $FF.** [D] Every MAME READ
 // handler — `read_slot_rom` (`:2937`), `c800_r` (`:3105`), `c080_r`
 // (`:2833-2870`, return at `:2869`) @ mame0289 — ends in
 // `return read_floatingbus();`. Install the source with `setFloatingBusSource`
@@ -418,7 +418,7 @@ private:
     void rebuildActiveCache();
 
     /// -1 = CNXX_UNCLAIMED. Claimed by the FIRST slot whose $CnXX window is
-    /// touched **and whose card returns true from `takesC800()`** (MAME
+    /// touched **and whose card returns true from `takesC800()`** ([D] MAME
     /// `a2bus.h:136` @ mame0289 `take_c800()`, default false); released by $CFFF (or the
     /// owner's wider decode, releasesC800At), by a power cycle or a RESET the
     /// owner's latch obeys (reset()), and by plug()/unplug()/clear() of the

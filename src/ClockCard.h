@@ -53,7 +53,7 @@
 //     bit 5  C2          mode bit 2
 //
 //   read  $C0n0:
-//     bit 5  IRQ_ASSERTED (this card pulled the slot IRQ line — manual 5-3)
+//     bit 5  IRQ_ASSERTED (this card pulled the slot IRQ line — [B] manual p. 5-3)
 //     bit 6  TP          (the chip's timing pulse — board schematic)
 //     bit 7  DATA_OUT    (LSB of shift register, sampled after CLK)
 //
@@ -62,7 +62,7 @@
 // The uPD1990AC's TP output toggles at a software-selectable rate. The
 // ThunderClock+ wires TP (gated by an enable latch) to the slot IRQ line,
 // giving a periodic interrupt source (used by clock/scheduler utilities).
-// Per the ThunderClock Plus manual ch. V:
+// [B] ThunderClock Plus manual ch. V, pp. 5-1 to 5-4:
 //
 //   write $C0n0 bit 6 ($40)  enable interrupts   ("INTERRUPT CONTROL REG")
 //   write $C0n0 bit 6 = 0     disable: no new request, a pending one stays
@@ -99,8 +99,8 @@
 //
 //   sec, min, hr, day, (month<<4)|dow
 //
-// There is NO year on this chip: MAME's upd1990a shifts 5 bytes for a
-// non-4990A part, and the shipped ThunderClock firmware clocks exactly
+// There is NO year on this chip: [B] NEC data sheet p. 795, a 40-bit register; [D] MAME
+// upd1990a.cpp:396 @ mame0289, 5 bytes; [C] the ThunderClock firmware clocks exactly
 // 10 nibbles = 40 pulses (see the 40-bit note in deviceSelectWrite).
 // The host driver converts BCD → binary and packs into ProDOS DATE/TIME,
 // supplying the year itself.
@@ -184,7 +184,7 @@ public:
     /// Never 4096: that enum value is unreachable through the parallel C
     /// field (see the MODE_TEST note at the top of this file).
     int  tpRateHz() const { return tpRateHz_; }
-    /// MAME `upd1990a.cpp` `m_testmode` — mode code 7 latched.
+    /// [D] MAME upd1990a.cpp:353 @ mame0289 `m_testmode` — mode code 7 latched.
     bool testModeActive() const { return testMode_; }
 
     /// Time-source hook. Defaults to `pom2::hostLocalTimeNow()` (HostClock.h: local time, or a
@@ -208,7 +208,7 @@ public:
     // ROM and the 256 B variant leave it empty (open bus).
     uint8_t expansionRomRead(uint16_t offset) override;
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override;
-    /// MAME `a2thunderclock.cpp:73 @ mame0289` `take_c800() const override { return true; }`
+    /// [D] MAME a2thunderclock.cpp:73 @ mame0289 `take_c800() const override { return true; }`
     /// — the ThunderClock+ drives /IOSTB, but only when the 2 KB Thunderware
     /// EPROM is actually loaded. With the synthetic ROM, or with the 256-byte
     /// slot-ROM-only dump `tryLoadDump` also accepts, `expansionRomRead`
@@ -300,8 +300,8 @@ private:
 
     // ── uPD1990AC TP (Timing Pulse) timer ──────────────────────────────
     //
-    // The chip toggles its TP output at 2× the labelled rate (MAME
-    // `upd1990a.cpp:227`, `:319-320` @ mame0289 programs `m_timer_tp` at `(clock()/div)*2`).
+    // The chip toggles its TP output at 2× the labelled rate ([D] MAME
+    // upd1990a.cpp:227, 319-320 @ mame0289 programs `m_timer_tp` at `(clock()/div)*2`).
     // We track the labelled rate plus the CPU cycles per toggle, and drive
     // the toggle from `advanceCycles()`. A TP rising edge is the IRQ-worthy
     // event, so the slot IRQ fires `tpRateHz_` times per second while
@@ -358,7 +358,7 @@ private:
     int  tpAccumQ8_          = 0;
     bool tpLevel_            = false;     // current TP output level
 
-    // MAME `upd1990a.cpp:216-218 @ mame0289` `m_testmode`. Mode code 7 on the PARALLEL
+    // [D] MAME upd1990a.cpp:216-218 @ mame0289 `m_testmode`. Mode code 7 on the PARALLEL
     // C0/C1/C2 field is MODE_TEST on a plain uPD1990A (`:202-204 @ mame0289`), NOT
     // "TP 4096 Hz" — that enum value is only reachable through a uPD4990A's
     // serial command byte, and `a2thunderclock.cpp:94 @ mame0289` fits the 1990A.
@@ -376,9 +376,9 @@ private:
 
     // ── ThunderClock+ interrupt logic (card-level, POM2-original) ───────
     //
-    // MAME's `a2thunderclock.cpp` never binds the chip's tp_callback, so
-    // the TP→IRQ path is not modelled upstream; the wiring here follows
-    // the ThunderClock Plus manual ch. V. `irqEnabled_` is the $C0n0 bit-6
+    // [D] MAME a2thunderclock.cpp:92-96 @ mame0289 never binds the chip's
+    // tp_callback, so the TP→IRQ path is not modelled upstream; the wiring here
+    // follows [B] the ThunderClock Plus manual ch. V. `irqEnabled_` is the $C0n0 bit-6
     // enable latch; `irqPending_` is the request flip-flop clocked by TP;
     // `irqHeldClear_` is A3 of the last status read (1 = request held clear).
     bool irqEnabled_ = false;

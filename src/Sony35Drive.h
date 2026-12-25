@@ -15,9 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Sony35Drive — 3.5" Sony floppy drive model attached to the IWM. Port
-// of MAME's `applefdintf_device::add_35` device (the Apple "Sony 3.5"
-// 800 KB drive used in the Macintosh 128 / Mac Plus / Apple //c+ /
-// Apple //gs).
+// of [D] MAME's `applefdintf_device::add_35` device @ mame0289 (the Sony 3.5"
+// 800 KB drive of the Mac 512Ke / Mac Plus / Apple //c+ / IIgs; the Mac 128K
+// gets the single-sided `add_35_sd`, mac128.cpp:1186, 1241).
 //
 // The 3.5" drive's interface to the IWM is **fundamentally different**
 // from the Disk II 5.25" drive's stepper-motor wiring:
@@ -192,7 +192,7 @@ public:
     /// SET, i.e. the high bit of the status byte is 1).
     ///
     /// `nowCycles` is the caller's emulated CPU-cycle clock, for register 3
-    /// (the eject latch's 2 s) and 0xB (the tachometer) — MAME reads `machine().time()` there
+    /// (the eject latch's 2 s) and 0xB (the tachometer) — [D] MAME reads `machine().time()` there
     /// (floppy.cpp:3293-3301 @ mame0289). Callers that do not have a clock pass 0 and
     /// get a tach stuck at the start of its cycle, which is what every
     /// register-table test wants.
@@ -275,12 +275,12 @@ public:
     // blocks; a WOZ / MOOF capture serves its own cells and flux.
     //
     // The first call for a given (track, side) lazily builds the bit-
-    // cell cache via the Sony 4:4 GCR encoder (port of MAME
-    // `flopimg.cpp::build_mac_track_gcr`). Cache lifetime: cleared on
+    // cell cache via the Sony GCR encoder (3 bytes in 4 disk bytes; [D] MAME
+    // `flopimg.cpp:2019-2107` @ mame0289). Cache lifetime: cleared on
     // `setImage`, `eject`, `notifyMediaChange`, a head step or side
     // change, `setStandardClock`, and a capture's flux write.
 
-    /// Cells per revolution for the current track's speed zone. MAME
+    /// Cells per revolution for the current track's speed zone. [D] MAME
     /// `flopimg.cpp:2022 @ mame0289 cells_per_speed_zone[]`.
     int cellsPerRev() const;
 
@@ -403,7 +403,7 @@ private:
     bool         side1_         = false;
     bool         sel_           = false;
     bool         directionIn_   = false;  // true → step toward track 0
-                                          // (MAME floppy.cpp:290 @ mame0289 m_dir(0))
+                                          // ([D] MAME floppy.cpp:290 @ mame0289 m_dir(0))
     /// When EjectOn was strobed, while the EJECT latch may still be high
     /// (sense register 3, Sony35Drive.cpp). kNoAnchor: the latch is low.
     int64_t      ejectAt_       = kNoAnchor;
@@ -482,7 +482,7 @@ private:
     void rebuildTransitionsFromCells() const;
 
     // ── Write destination, latched at write start (MAME parity) ──────────
-    // MAME's `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a) latches
+    // [D] MAME's `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a) latches
     // `m_write_cyl` / `m_write_ss` when the controller enters write mode, and
     // `write_do_flush` commits to THAT pair (floppy.cpp:1345 @ 7870bf4b4a). POM2's phase
     // strobes reach `seekPhaseW` without flushing the IWM, so a step or a side
@@ -524,8 +524,8 @@ public:
     // into the cached cell stream — overwriting whatever the encoder
     // produced from the image — then run a GCR decoder over the
     // current cells to recover any complete sectors and push their
-    // payload back into the attached `Disk35Image`. Port of MAME
-    // `flopimg.cpp::extract_sectors_from_track_mac_gcr6` (line 2107).
+    // payload back into the attached `Disk35Image`. Port of [D] MAME
+    // `extract_sectors_from_track_mac_gcr6` (flopimg.cpp:2109-2239 @ mame0289).
     //
     // `startTick` / `endTick` bracket the window the IWM was writing for;
     // `fluxes` is the sorted list of flux-transition timestamps inside it.
@@ -534,7 +534,7 @@ public:
     // or a write lands on a different cell than the read that verifies it.
     //
     // `bitPeriodTicks` is the controller's OWN bit period (IWM
-    // `2 × half_window_size()`, iwm.cpp:335-347 @ mame0289: 14 / 16 / 28 / 32 ticks).
+    // `2 × half_window_size()`, [D] MAME iwm.cpp:335-347 @ mame0289: 14 / 16 / 28 / 32 ticks).
     // It is not the medium's cell period (14.17 ticks on the outer zone) and
     // must not be confused with it: quantising each flux stamp onto the
     // encoder's cell grid collided two consecutive bits into one cell every

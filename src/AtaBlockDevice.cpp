@@ -70,7 +70,7 @@ void AtaBlockDevice::resetTaskFile(bool soft)
 
 uint32_t AtaBlockDevice::currentLba() const
 {
-    // MAME `ata_mass_storage_device_base::lba_address()`
+    // [D] MAME `ata_mass_storage_device_base::lba_address()`
     // (atastorage.cpp:44-53 @ mame0289): devHead bit 6 (IDE_DEVICE_HEAD_L) selects
     // LBA28 direct; clear = standard CHS through the latched geometry.
     // The CFFA firmware always runs LBA, but legacy callers (and the
@@ -461,7 +461,7 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
 
         case kCmdInitParams:
             // INITIALIZE DEVICE PARAMETERS: latch the CHS translation
-            // geometry from sector-count / devHead, exactly MAME's
+            // geometry from sector-count / devHead (a count of 0 is ignored), [D] MAME's
             // `set_geometry(m_sector_count, (m_device_head &
             // IDE_DEVICE_HEAD_HS) + 1)` (atastorage.cpp:267-269 @ mame0289).
             if (sectorCount_ != 0) numSectors_ = sectorCount_;

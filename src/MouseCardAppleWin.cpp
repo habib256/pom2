@@ -32,7 +32,7 @@
 
 namespace {
 
-// AppleWin MouseInterface.cpp — command opcodes (high nibble of first
+// [D] AppleWin MouseInterface.cpp:62-81 @ d3c98bae — command opcodes (high nibble of first
 // byte written to the MCU command port).
 constexpr uint8_t MOUSE_SET   = 0x00;
 constexpr uint8_t MOUSE_READ  = 0x10;
@@ -178,13 +178,13 @@ void MouseCardAppleWin::deviceSelectWrite(uint8_t low4, uint8_t v)
 // so the debugger's peek and the CPU's fetch share it.
 uint8_t MouseCardAppleWin::romByte(uint8_t low8) const
 {
-    // AppleWin SetSlotRom: bank = (m_by6821B << 7) & 0x0700. POM2 reads
+    // [D] AppleWin :239 @ d3c98bae: bank = (m_by6821B << 7) & 0x0700. POM2 reads
     // the bank on demand instead of memcpy'ing into peripheral ROM.
     const uint16_t bank = static_cast<uint16_t>((by6821B << 7) & 0x0700);
     // The //c's forced-INTCXROM punch runs this IIe EPROM in place of
-    // its IOU mouse firmware. INITMOUSE's bank-2 $Cn26-$Cn34 loop polls
-    // VBLBAR, but //c $C019 is a latched VBLINT (MAME apple2e.cpp,
-    // c000_iic_r case 0x19). It hangs at $Cn2B with interrupts disabled:
+    // its IOU mouse firmware. [C] INITMOUSE's bank-2 $Cn26-$Cn34 loop polls
+    // VBLBAR, but //c $C019 is a latched VBLINT ([D] MAME
+    // apple2e.cpp:2256 @ mame0289). It hangs at $Cn2B with interrupts disabled:
     // 816Paint and DeskTop never finish mouse initialisation.
     // Skip only that calibration wait with JMP $Cn35. The MCU is HLE'd
     // and its frame period comes from setVblCycles, so no beam measurement
@@ -380,14 +380,14 @@ void MouseCardAppleWin::onReset()
 
 void MouseCardAppleWin::onPiaPortAOut(uint8_t v)
 {
-    // On6821_A: just stash. The byte is consumed by OnCommand / OnWrite
-    // when the firmware drops BIT5 of Port B (write-strobe).
+    // [D] AppleWin On6821_A (:272-275 @ d3c98bae): just stash. The byte is consumed by
+    // OnCommand / OnWrite when the firmware drops BIT5 of Port B (write-strobe).
     by6821A = v;
 }
 
 void MouseCardAppleWin::onPiaPortBOut(uint8_t v)
 {
-    // AppleWin On6821_B (verbatim): handshake on BIT5 (write-strobe) and
+    // [D] AppleWin On6821_B (:277-325 @ d3c98bae): handshake on BIT5 (write-strobe) and
     // BIT4 (read-strobe); only react when at least one bit in 0x3E
     // changed (the firmware-driven nibble).
     const uint8_t byDiff = (by6821B ^ v) & 0x3E;
@@ -575,7 +575,7 @@ void MouseCardAppleWin::onWrite()
         // Where the 68705 keeps the clamp window, read off the LLE card
         // running the real 341-0269 mask ROM: $47 MinX hi, $48 MinY hi,
         // $49 MinX lo, $4A MinY lo, $4B MaxX hi, $4C MaxY hi, $4D MaxX lo,
-        // $4E MaxY lo — TN Mouse #7's eight bytes, in its order. Other
+        // $4E MaxY lo — [B] TN Mouse #7's eight bytes, in its order. Other
         // addresses are working storage this HLE does not have: 0.
         const int addr = (byBuff[2] << 8) | byBuff[1];
         uint8_t v = 0;

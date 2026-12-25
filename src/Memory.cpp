@@ -248,10 +248,10 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
     //     when iieMode is on. On II+, the same 16 KB image just loads at
     //     $C000 and skips the I/O page (legacy behaviour).
     //   32 KB = TWO common layouts, indistinguishable by size alone:
-    //     * Apple //e "system + video" combined dump. The 16 KB firmware
+    //     * Apple //e dump ([C] roms/apple2e.rom). The 16 KB firmware
     //       lives at file offsets 0x4000-0x7FFF (reset vector at 0x7FFC
-    //       maps to $FFFC); lower 16 KB carries video / char data we
-    //       don't load through this path. → pickLower16KFor32K = false.
+    //       maps to $FFFC); lower 16 KB is slot ROM pages and a copy of
+    //       $D000-$FFFF, not loaded. → pickLower16KFor32K = false.
     //     * Apple //c / //c+ two-bank firmware dump. Bank 0 (cold-reset
     //       entry) at file offsets 0x0000-0x3FFF; bank 1 (alt firmware,
     //       AppleTalk / MouseText / SmartPort drivers) at 0x4000-0x7FFF.
@@ -266,10 +266,10 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
     } else if (size == 16 * 1024) {
         loadAddr = 0xC000;
     } else if (size == 20 * 1024) {
-        // Some Apple II+ dumps (notably the MAME "apple2_plus" combined
-        // pack) prepend 4 KB of filler — typically zeros or an unused
-        // alternate Integer BASIC bank — to the real 16 KB
-        // $C000-$FFFF firmware. The high 16 KB is what every Apple II+
+        // Some Apple II+ dumps prepend 4 KB to the real 16 KB $C000-$FFFF
+        // image. [C] roms/apple2p.rom: that 4 KB is a second copy of the
+        // $C000 page block, zeros but for the Disk II PROM (disk2.rom) at
+        // $C600. The high 16 KB is what every Apple II+
         // expects at $C000 onwards. Skip the first 4 KB so the loader
         // doesn't poke ROM bytes into user RAM at $B000-$BFFF (the old
         // "best effort" branch landed loadAddr there, which clobbered
@@ -402,7 +402,7 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
 {
     auto size = bytes.size();
     // 2K (II/II+) and 4K (IIe-class) dumps are normalized below. An 8K dump is
-    // an INTERNATIONAL //e video ROM: MAME's `gfx1` region is 8K = two 4K
+    // an INTERNATIONAL //e video ROM: `gfx1` ([D] MAME apple2e.cpp:5689-5739 @ mame0289) is two 4K
     // banks, and the machine's charset switch picks one. The US apple2ee fills
     // both banks with the same 4K dump (342-0265-a.chr at offset 0 AND 0x1000);
     // the French apple2eefr ships one 8K part, 342-0274-a.e9, whose low bank is
@@ -559,7 +559,7 @@ void Memory::advanceCyclesVideo()
     // //c PAL demo (Le Chat Mauve / French Touch target) uses as its
     // 50 Hz frame sync: without it such a demo either spins on its
     // "wait for frame" flag forever or free-runs and tears. MAME raises
-    // IRQ_VBL for //c-class the same way (`apple2e.cpp` m_isiic).
+    // IRQ_VBL behind the same mask ([D] apple2e.cpp:1369-1375 @ mame0289).
     //
     // IIe keeps the polling-only behaviour: there $C05A/$C05B really are
     // plain annunciators (POM2 overlays the mask for the vbl_smoke_test
@@ -766,7 +766,7 @@ void Memory::resetSoftSwitches(bool warm)
     if (iicProfile_) iicProfile_->onResetSoftSwitches(warm);  // ROMBANK: kept warm
     if (warm && isIIcClass() && !isIIcPlus()) slots.iwmReset(); // J8-29 → UD2-23
     if (accel_) accel_->onReset(cycleCounter);  // Zip: MAME reset_w → accel_reset
-    // //c boots with INTCXROM forced on (MAME `apple2e.cpp:1275-1283 @ mame0289`,
+    // //c boots with INTCXROM forced on ([D] MAME `apple2e.cpp:1275-1283 @ mame0289`,
     // `apple2e.cpp:1423-1431 @ mame0289`). Gate on `isIIcClass` so BOTH 16 KB
     // rev-255 //c dumps and 32 KB rev-0/3/4 + //c+ dumps re-force the
     // bit on every reset. (Pre-Theme-6 this was gated on iicHasAltBank
@@ -891,7 +891,7 @@ void Memory::setIIEMode(bool on)
     }
 }
 
-// MAME `a2eramworks3.cpp:108-115 @ mame0289 write_c07x`: bank index = data & 0x7F.
+// [D] MAME `a2eramworks3.cpp:108-115 @ mame0289 write_c07x`: bank index = data & 0x7F.
 // One backing slot per bank (including bank 0). Swap is symmetric:
 // snapshot visible → backing[prev], advance ramWorksBank_, load
 // backing[curr] → visible. The visible buffers (`aux`, `auxLcBank1/2`,
@@ -1120,7 +1120,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             const bool latched = vblIrqPending || vblintEdgeInFlight();
             return static_cast<uint8_t>((latched ? 0x80 : 0x00) | low7);
         }
-        // IIe: live VBLBAR beam state (MAME apple2e.cpp:2092-2093 @ mame0289),
+        // IIe: live VBLBAR beam state ([D] MAME apple2e.cpp:2092-2093 @ mame0289),
         // OR m_transchar into the low 7 bits.
         constexpr uint64_t kCyclesPerScanline = 65;
         const uint64_t kScanlinesPerFrame =
@@ -1245,7 +1245,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         return isWrite ? 0 : floatingBus();
     }
 
-    // $C040 utility strobe — MAME `apple2e.cpp:1916-1922 @ mame0289` pulses the
+    // $C040 utility strobe — [D] MAME `apple2e.cpp:1916-1922 @ mame0289` pulses the
     // game I/O connector's STRB pin (high → low → high) on every access, the //c excepted.
     // No POM2 peripheral consumes the strobe, but the address is UNDRIVEN,
     // so a read returns the floating bus like every other undriven $C0xx —
@@ -1253,7 +1253,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // scanner byte, not a hard 0). Writes don't drive the bus.
     if (low == 0x40) return isWrite ? 0 : floatingBus();
 
-    // RDVBLMSK ($C041) — //c-class ONLY. MAME `c000_iic_r`
+    // RDVBLMSK ($C041) — //c-class ONLY. [D] MAME `c000_iic_r`
     // (`apple2e.cpp:2262-2263 @ mame0289`): `(m_vblmask ? 0x80 : 0x00) | uFloatingBus7`.
     // The plain-//e `c000_r` has no case for it and drops out to the
     // floating bus, which is what POM2 returned on EVERY machine: a //c
@@ -1458,7 +1458,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // (PaddleInputs::rearm, MAME apple2e.cpp:2019-2035 @ mame0289).
     //
     // RamWorks III (IIe aux-slot card) sniffs writes to $C071/3/5/7
-    // on the same address window. MAME `a2eramworks3.cpp:108-115 @ mame0289`
+    // on the same address window. [D] MAME `a2eramworks3.cpp:108-115 @ mame0289`
     // predicate `(offset & 0x9) == 1` over the low nibble selects
     // those four addresses; the data byte's low 7 bits (`data & 0x7F`,
     // line 113) is the new bank index. Bank switch and paddle reset
@@ -1468,7 +1468,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // An accelerator (TransWarp) lives entirely in this window: $C070
         // is its joystick-slowdown trigger, $C072 releases its ROM shadow
         // and $C074 is its speed register. $C074 is the one address it
-        // takes OFF the bus — MAME `transwarp.cpp dma_w` returns there —
+        // takes OFF the bus — [D] MAME `transwarp.cpp:286-325 @ mame0289` returns there —
         // so a consumed access skips the paddle rearm and everything below
         // it. Null on any machine without one.
         if (SlotPeripheral* snoop = slots.busSnooper()) {
@@ -1713,7 +1713,7 @@ uint8_t Memory::floatingBus() const
 
 uint8_t Memory::floatingBus(uint64_t absCycle) const
 {
-    // MAME `apple2video.cpp:128-198 @ mame0289 scanner_address`, vs Sather's maps.
+    // [D] MAME `apple2video.cpp:128-198 @ mame0289 scanner_address`, vs Sather's maps.
     // Input: h_clock [0..64] (active video from 25), v_clock [0..261] NTSC /
     // [0..311] PAL (active video from 0). Output: 16-bit DRAM address the video
     // scanner is currently fetching. Used by reads of unimplemented
@@ -1724,8 +1724,8 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     //
     // The earlier POM2 implementation built the address from a
     // text/HGR row-interleave formula; that gave the same byte during
-    // active video but diverged during HBL (where MAME's `addend0=0x0D
-    // + h-carries` produces the "$1000 phantom row" effect) and on
+    // active video but diverged during HBL (MAME's `addend0=0x0D
+    // + h-carries` sum, and the $1000 that only a ][ adds there) and on
     // page-2 HGR (m_hgr2 base differs).
     // Scanner geometry follows the active video standard: 262 lines NTSC,
     // 312 lines PAL (same 65-cycle line). A vapor-locking demo polls this
@@ -1757,7 +1757,7 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     // Uses iieMemMode, as iieMemRead does, so II/II+ (no 80STORE bit) are unaffected.
     const int Page2 = (ds.page2 && !(iieMemMode & MF_80STORE)) ? 1 : 0;
 
-    // MAME `apple2video.cpp:136 @ mame0289`: two 0-states ([0, 0..63]).
+    // [D] MAME `apple2video.cpp:136 @ mame0289`: two 0-states ([0, 0..63]).
     const int h_state = h_clock - (h_clock > 0);
     const int h_0 = (h_state >> 0) & 1;
     const int h_1 = (h_state >> 1) & 1;
@@ -1999,12 +1999,12 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     //
     if (iieMode) {
         // //c-class (isIIcClass): no physical slots — internal ROM is
-        // always mapped at $C100-$CFFF regardless of INTCXROM. MAME
+        // always mapped at $C100-$CFFF regardless of INTCXROM. [D] MAME
         // `apple2e.cpp:1606-1640 @ mame0289` (`update_slotrom_banks`) ORs `m_isiic`
         // into every internal-ROM gate; the softswitch is still
         // writable/readable via $C006/$C007/$C015 but has no effect on
-        // what actually executes from $CnXX. The //c reset routine at
-        // $FA62 immediately `JSR $CE4D` etc. — without this override
+        // what actually executes from $CnXX. The //c reset routine at $FA62 soon does
+        // `JSR $CE4D` ([C] 3420033a.256 $FA69; ROM 255: `JSR $C41C`) — without this override
         // those addresses would fall through to slot bus (empty → $FF),
         // and the //c never boots. Pre-Theme-6 this was gated on
         // `iicHasAltBank`, missing the 16 KB rev-255 //c case (D-1-1).
@@ -2030,7 +2030,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // outside the MIG windows). Bank 0 — and plain //e INTCXROM —
             // fall through to internalIORom. See IIcClassProfile.
             // The CPU-socket Mockingboard 4c comes first, in either ROM bank
-            // (MAME c400_int_r / c400_int_bank_r test m_mockingboard4c first),
+            // ([D] MAME apple2e.cpp:3045-3072 @ mame0289 tests m_mockingboard4c first),
             // and only once a write woke it: awake from power-on it hid the
             // ROM 0 mouse firmware and the //c never said "Check Disk Drive".
             if (iicExpansionAwake_ && addr >= 0xC100 && addr <= 0xC7FF)
@@ -2060,14 +2060,14 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
                 }
             }
             // //c-class $C800-$CFFF: the punched card's EXPANSION bank. The
-            // $C500 stub's driver jumps to $CD00/$CE00 (the real Liron
-            // firmware does the same BIT $CFFF + JMP $CE00); without this the
+            // $C500 stub's driver jumps to $CD00/$CE00 (the real Liron does
+            // LDA $CFFF + JMP $CBE1, [C] liron.rom $C51B); without this the
             // //c ran its internal ROM as the SmartPort handler and the HDV
             // boot looped, block 0 never read (2026-08-30).
             // The fine guard is iicCardWindow_: on a real //c this region is
             // ALWAYS internal (the reset does JSR $CE4D without touching
             // $C3xx), so the SlotBus owner is not enough — after a driver call
-            // it stayed slot 5 and the monitor's first JMP $CExx ($FB4F) ran
+            // it stayed slot 5 and the monitor's JSR $CE0A ([C] $FB4F) ran
             // the card bank. The window opens only on a fetch in the stub's
             // $C5xx page and closes on the first $C0xx access outside the
             // slot's device select (the firmware hits soft switches all the
@@ -2096,8 +2096,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         // $C300-$C3FF with SLOTC3ROM=off: return internal 80-col
         // firmware AND auto-enable `intC8Rom` so the firmware's
         // continuation in $C800-$CFFF (JMP $C803/$C87C/$C9B4/...) reads
-        // internal ROM instead of slot bus. MAME
-        // `apple2e.cpp:c300_int_r`: `m_intc8rom = true; update_slotrom_banks()`.
+        // internal ROM instead of slot bus. [B] UTAIIe p. 5-28 (page image); [D] MAME
+        // `apple2e.cpp:3010-3018 @ mame0289`: `m_intc8rom = true; update_slotrom_banks()`.
         if (addr >= 0xC300 && addr <= 0xC3FF &&
             !(iieMemMode & MF_SLOTC3ROM)) {
             if (iieRebootTraceEnabled() && !intC8Rom) {
@@ -2125,7 +2125,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         // $C800-$CFFF with `intC8Rom` set: shared expansion window
         // mapped to internal ROM. Reading $CFFF additionally clears
         // `intC8Rom` and releases the slot expansion-ROM owner —
-        // MAME `apple2e.cpp:c800_int_r`: `if (offset == 0x7ff) {
+        // [D] MAME `apple2e.cpp:3172-3181 @ mame0289`: `if (offset == 0x7ff) {
         // m_cnxx_slot = CNXX_UNCLAIMED; m_intc8rom = false; ... }`.
         if (intC8Rom && addr >= 0xC800 && addr <= 0xCFFF) {
             uint8_t v = internalIORom[addr - 0xC000];
@@ -2247,8 +2247,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // //c-class: as on the read side (memReadSlowBody), any $C0xx access
     // outside slot 5's device select closes the punched card's $C800
     // window. BEFORE the soft-switch early return: the firmware WRITES them
-    // too (STA $C00D…), and a window left open ran the card bank on the
-    // monitor's next JMP $CExx.
+    // too (STA $C00D, [C] 3420033a.256 $CEAD), and a window left open ran the
+    // card bank on the monitor's next JSR $CExx.
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;
@@ -2293,8 +2293,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         else if (!cxrom) slots.deactivateExpansion();
     }
     // Mirror the memRead INTCXROM override for //c: when internal ROM
-    // is mapped at $C100-$CFFF, writes are absorbed (real silicon: ROM
-    // is read-only, slot bus is not reached). Without this, a //c
+    // is mapped at $C100-$CFFF, writes are absorbed ([B] UTAIIe p. 5-28,
+    // page image: I/O SELECT' stays high). Without this, a //c
     // firmware write into $CnXX would forward to a (non-existent) slot
     // card and possibly latch activeExpansionSlot to a stale value.
     if (iieMode && ((iieMemMode & MF_INTCXROM) ||
@@ -2333,7 +2333,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         // //c-class internal ROM is read-only: writes are absorbed,
         // except the //c+ MIG windows ($CC00/$CE00 in bank 1) which the
         // profile dispatches (drive enable/disable, IWM reset, MIG RAM —
-        // MAME `apple2e.cpp:3238-3241 @ mame0289`).
+        // [D] MAME `apple2e.cpp:3238-3241 @ mame0289`).
         if (iicProfile_ && iicProfile_->internalRomWrite(addr, value) && (addr & 0xFFE0) == 0xCC40)
             slots.iwmReset(); // MIG reset reached the chip, clear the 5.25" copy too
         return;
@@ -2343,8 +2343,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // reach the slot bus (slotRomWrite would both poke a deselected
     // card and latch slot 3 as the $C800 expansion-ROM owner, stealing
     // the window from the rightful card). The access still arms
-    // INTC8ROM, mirroring the read side (UTAIIe 5-28: any $C3xx access;
-    // MAME `apple2e.cpp` write view runs the same c300 internal handler).
+    // INTC8ROM ([B] UTAIIe p. 5-28, page image: any $C3xx access, I/O SELECT' high;
+    // [D] MAME apple2e.cpp:3030-3039 @ mame0289 latches it but still writes to slot 3).
     if (iieMode && addr >= 0xC300 && addr <= 0xC3FF &&
         !(iieMemMode & MF_SLOTC3ROM)) {
         // NSC write-cycle hook — same window as the read-side intercept.

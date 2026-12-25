@@ -27,7 +27,7 @@
 // a handful of `$C0nX` strobes. So POM2 runs a second `M6502` here, over the
 // card's own address space, through `Memory::ForeignBus`.
 //
-// EVERY LINE OF THE MAP BELOW WAS READ OUT OF THE DUMP, then confirmed by
+// [C] EVERY LINE OF THE MAP BELOW WAS READ OUT OF 341-0358-A, then confirmed by
 // running the firmware — the derivation is in `docs/printer_plan_2.md` § 5.2
 // and pinned by `scc8530_workstation_firmware`. It is written here as the
 // card's specification, with the evidence, because there is no MAME oracle
@@ -40,11 +40,11 @@
 //                $Cn00 (see below).
 //   $7000        Status / progress code. The POST writes $03, $0B, $0F, $07
 //                at its phase boundaries and $04 just before halting.
-//   $7200        Read-only entropy. `$DBCC: LDY $7200` feeds an eight-`ROL`
-//                scramble that seeds LocalTalk's random backoff, so it wants
-//                to be free-running, not constant.
+//   $7200        An input. `$DBCC: LDY $7200` keeps it and what changed ($59/$5A);
+//                neither caller ($DAC8, $F3D0) uses the result. The `$2A` run before
+//                it is text ("*"), not `ROL`s. [F] What drives it: trace the board.
 //   $7500-$7503  Zilog 8530 SCC, wired A1 = A//B and A0 = D//C (MAME's
-//                `ab_dc` ordering). `$EE13: LDA #$03 / STA $7502 /
+//                `ab_dc` ordering). `$EE14: LDA #$03 / STA $7502 /
 //                LDA $7502` polls RR3, which exists in channel A only.
 //   $7800-$7900  Eight-bit read/write latches; the POST checks the readback.
 //   $7A00        A **five**-bit latch: the POST writes $FF with a `DEC` and
@@ -322,7 +322,7 @@ public:
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override;
     /// The Workstation Card's $C800 page is real firmware, so it drives
-    /// /IOSTB — MAME `a2bus.h:136` @ mame0289 `take_c800()` (default false, overridden
+    /// /IOSTB — [D] MAME `a2bus.h:136` @ mame0289 `take_c800()` (default false, overridden
     /// true by every card with an expansion ROM, e.g. `a2ssc.cpp:50 @ mame0289`).
     bool takesC800() const override { return true; }
 
@@ -339,7 +339,7 @@ public:
     void setCpuClock(double hz) override;
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
     /// The un-accelerated bus clock: the card's 65C02 and its interval timer
-    /// keep their own crystal's pace whatever accelerator the HOST runs.
+    /// keep the bus's own pace (its Q3) whatever accelerator the HOST runs.
     void setStandardClock(double hz) override;
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
@@ -355,8 +355,8 @@ public:
     bool cardHalted() const { return cardCpu_ && cardCpu_->isHalted(); }
     /// The card 65C02's asserted IRQ sources (bit 1 timer, bit 2 SCC).
     uint32_t cardIrqSources() const { return cardCpu_ ? cardCpu_->getIrqSourceMask() : 0; }
-    /// The firmware's POST error accumulator at $0100; 0 means every test
-    /// passed. It halts at $C174 when a bit survives its `AND #$EF` mask.
+    /// [C] 341-0358-A $C14A-$C174: the POST error accumulator at $0100; 0 means
+    /// every test passed. It halts at $C174 when a bit survives its `AND #$EF`.
     uint8_t postErrors() const { return ram_[0x0100]; }
     static constexpr uint16_t kPostHaltPc = 0xC174;
     /// True once the card has run far enough to have finished its self-test
@@ -365,7 +365,7 @@ public:
 
     uint8_t cardRam(uint16_t addr) const
     { return addr < kRamBytes ? ram_[addr] : 0; }
-    /// The firmware's reset dispatch: $C0F9 tests the warm-start mark, and
+    /// [C] 341-0358-A's reset dispatch: $C0F9 tests the warm-start mark, and
     /// $C103 (`JMP ($01FB)`) is the warm path, $C106 the cold one.
     static constexpr uint16_t kWarmStartPc = 0xC103;
     static constexpr uint16_t kColdStartPc = 0xC106;
@@ -470,7 +470,7 @@ private:
     int  busStall_   = 0;
     int  sccWait_    = kSccAccessWaitCycles;
     bool timerFlag_  = false;
-    /// Free-running counter behind $7200, the LocalTalk backoff entropy.
+    /// Free-running counter behind $7200, POM2's stand-in ([F], header map).
     uint8_t entropy_ = 0;
 
     bool sccInt_ = false;

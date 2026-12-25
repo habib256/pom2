@@ -66,7 +66,7 @@ public:
         int y() const noexcept { return (yHi << 8) | yLo; }
     };
 
-    /// The //c ROM keeps its clamp window in the column-5 screen holes (min
+    /// [B] Mouse TN #7, [C] apple2c-32Kv0.rom $C4C4-$C4D9: clamp window in column 5 (min
     /// X/Y lo $047D/$04FD, hi $057D/$05FD, max X/Y lo $067D/$06FD, hi
     /// $077D/$07FD) and its cursor in the ordinary mouse-port holes, updated
     /// by the IRQ handler. The //c+ ROM moves the cursor and mode holes to

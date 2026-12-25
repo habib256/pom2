@@ -159,8 +159,8 @@ const ProfileConfig& cfgAppleIIc()
         // revision — but no such dump has been tried here. Try the larger one
         // first.
         //
-        // `3420033a.256` is MAME's `apple2c0` part — the "//c (UniDisk 3.5)"
-        // revision, i.e. the ROM whose firmware knows the external UniDisk
+        // `3420033a.256` is the `apple2c0` part of [D] MAME apple2e.cpp:5915, :6396
+        // @ mame0289 — "//c (UniDisk 3.5)", i.e. the ROM whose firmware knows the external UniDisk
         // 3.5. It sits LAST on purpose: it is a fallback for users who own
         // only that dump, not an upgrade. On any 32 KB //c ROM the machine's
         // own firmware drives the external 3.5" as a SmartPort bus device;
@@ -189,12 +189,12 @@ const ProfileConfig& cfgAppleIIc()
         {
             std::nullopt,                                // sl0 reserved
             // Real //c has TWO serial ports (two on-board 6551 ACIAs, the
-            // SSC's chip), exposed as SSC-compatible firmware at $C100
-            // (printer port) and $C200 (modem port). Apple //c Technical
-            // Reference Manual, app. A; MAME apple2e.cpp machine config
-            // apple2c. POM2 used to put a parallel PrinterCard at sl1 —
-            // wrong: the //c had no parallel port, the "printer" name
-            // refers to the serial port wired to the ImageWriter DIN.
+            // SSC's chip; [D] MAME apple2e.cpp:5270-5278 @ mame0289), exposed as
+            // SSC-compatible firmware at $C100 (printer port) and $C200 (modem port):
+            // [C] both pages of apple2c-32Kv0.rom and apple2c-16K.rom carry $Cn05/07/0B/0C
+            // = 38 18 01 31. Apple //c Technical Reference Manual, app. A. POM2 used to
+            // put a parallel PrinterCard at sl1 — wrong: the //c had no parallel port, the
+            // "printer" name refers to the serial port wired to the ImageWriter DIN.
             BuiltInSlot{"ssc",    "built-in printer port (serial)"}, // sl1
             BuiltInSlot{"ssc",    "built-in modem port (serial)"},   // sl2
             std::nullopt,                                // sl3 (AUX 80-col label)

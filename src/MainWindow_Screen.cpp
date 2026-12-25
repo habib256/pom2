@@ -364,7 +364,7 @@ void MainWindow::drawScreenImage()
             break;
         }
         case AspectMode::Measured: {
-            // Same shape as Crt43, but at the ratio a ruler finds on a
+            // Same shape as Crt43, but at the ratio computed for a
             // correctly adjusted monitor instead of the raster's 4:3 — see
             // `measuredWindowAspect` for the derivation and for which
             // half of it is Sather's and which is POM2's.
@@ -415,7 +415,7 @@ void MainWindow::drawScreenImage()
     //
     // NONE OF THE THREE IS THE SHAPE SATHER MEASURES, and that is worth
     // saying rather than leaving `Crt43` to imply otherwise. The 4:3 is the
-    // CRT's whole raster; the Apple does not fill it. `Understanding the
+    // CRT's whole raster; the Apple does not fill it. [B] Sather, `Understanding the
     // Apple II` (1983) § ASPECT RATIO IN THE APPLE DISPLAY, ch. 8: NTSC
     // displays 53.6 µs of a 63.6 µs line (84.3 %) and 242.5 of 262.5 lines
     // (92.4 %), so a 4:3 raster means HD/VD = 1.46; the Apple displays "560
@@ -430,7 +430,7 @@ void MainWindow::drawScreenImage()
     // default: 4:3 is what every other emulator and every screenshot people
     // compare against uses, so the shape stays an explicit choice. And it
     // follows the video standard rather than being a constant, because on
-    // PAL the same derivation gives ~1.51 — a PAL Apple puts 192 lines in a
+    // PAL the same derivation gives [F] ~1.51 (CpuClock.h) — a PAL Apple puts 192 lines in a
     // 312-line field, which is why European machines showed those deep top
     // and bottom borders. See `measuredWindowAspect` for which half of that
     // is Sather's and which is POM2's own.

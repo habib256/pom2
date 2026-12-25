@@ -40,8 +40,8 @@ public:
     virtual ~SmartPortBusPort() = default;
 
     /// A device is on the port: the responder is enabled and a unit behind
-    /// it holds media. Without one the firmware's presence poll times out,
-    /// it reports $28, and the machine boots from its internal drive — so
+    /// it holds media. Without one the firmware's scan numbers no drive, a call gets
+    /// $28 ([C] 32 KB //c rev 0 ROM bank 1 $CF90, $CE3F), and the internal drive boots — so
     /// an empty port must read as silence, not as an absent-media error.
     virtual bool live() = 0;
     /// `live()` without its side effects (no rebind, no media-change report

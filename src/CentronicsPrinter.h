@@ -24,8 +24,8 @@
 //   BUSY     high while it cannot take a byte (buffer full, off line, out of
 //            paper, or no printer at all)
 //   /FAULT   LOW on an error (off line, out of paper)
-// With no printer on the cable every input floats high (MAME ctronics.cpp:
-// 56-73 pulls them up), /ACK included — so it never pulses.
+// [D] MAME ctronics.cpp:56-73 @ mame0289 — with no printer on the cable every
+// input is pulled high, /ACK included, so it never pulses.
 //
 // `strobe(byte)` is the card's /STROBE: a printer that can take the byte
 // prints it and acknowledges at once (the caller then sets its ACK latch).

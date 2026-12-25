@@ -566,14 +566,14 @@ void ProDOSHardDiskCard::buildRom()
     // a JMP-to-self, so a //e with an empty HDV card in slot 7 never reached
     // the Disk II in slot 6: the autostart scan runs $C7 → $C1 and stops at
     // the first slot that signs. The real Liron firmware answers this case
-    // (roms/liron.rom $E90-$ED3, its $CE90 bank): SETVID, SETKBD, then
+    // ([C] roms/liron.rom $E90-$ED3, its $CE90 bank): SETVID, SETKBD, then
     //     LDX $00 / BNE err / LDX $01 / CPX $07F8 / BNE err / JMP $FABA
     // — $00 = 0 and $01 = $07F8 = $Cn is exactly what the scan loop at
-    // $FAB4-$FAD2 leaves behind when it JMP ($0000)s into a slot, so the card
+    // $FAB4-$FAD2 ([C] roms/apple2e.rom) leaves when it JMP ($0000)s into a slot, so the card
     // hands control back to the loop, which DECs $01 and tries the next slot
-    // down. AppleWin's HDD firmware does the same job more bluntly
-    // (`BootSlot6: jmp slot6`). Anything else — PR#n, a direct boot — prints
-    // an error and goes to BASIC (`JMP $E000`).
+    // down. [D] AppleWin's HDD firmware does it more bluntly (hddrvr.a65:181-182
+    // @ d3c98bae, `BootSlot6: jmp slot6`). Anything else — PR#n, a direct boot —
+    // prints an error and goes to BASIC (`JMP $E000`).
     //
     // One check the Liron does not need: the opcode at $FABA must be the
     // scan's `LDY #imm` ($A0). A Liron's code lives in its own card; this

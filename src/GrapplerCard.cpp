@@ -84,7 +84,7 @@ const char* GrapplerCard::printerTypeName(PrinterType t)
 
 uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
 {
-    // MAME `a2bus_grapplerplus_device::read_c0nx` (grappler.cpp:699-708 @ mame0289):
+    // [D] MAME grappler.cpp:699-708 @ mame0289, `a2bus_grapplerplus_device::read_c0nx`:
     // every device-select offset returns the same status byte —
     //   bit 7 IRQ pending · bits 6-4 DIP switches · bit 3 BUSY ·
     //   bit 2 PE (paper empty) · bit 1 SELECT · bit 0 ACK latch.
@@ -98,10 +98,10 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
     // `setPrinterBusy`: a printer whose input buffer is full has not
     // acknowledged the byte yet, so the latch reads back clear.
     //
-    // That bit — not BUSY — is what the genuine firmware's output
-    // routine spins on (4 KB dump, low $C800 bank):
+    // [C] grappler_plus.bin (4 KB dump), low $C800 bank — that bit, not
+    // BUSY, is what the genuine firmware's output routine spins on:
     //     $CD89  JSR $CDE1      ; read $C08n status
-    //     $CD8C  AND #$02       ; SELECT? no → give up
+    //     $CD8C  AND #$02       ; SELECT? no → beep, wait for it ($CDB5)
     //     $CD93  AND #$01       ; ACK latch
     //     $CD95  BEQ $CD89      ; spin until the printer acknowledges
     // so holding it clear is what makes a printing guest wait for the
@@ -123,8 +123,8 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
 
 uint8_t GrapplerCard::lineBits() const
 {
-    // No printer: MAME's empty centronics port pulls every input up
-    // (ctronics.cpp:56-73 @ mame0289).
+    // No printer: [D] MAME ctronics.cpp:56-73 @ mame0289 — an empty
+    // centronics port pulls every input up.
     if (!printerConnected()) return 0x08 | 0x04 | 0x02;
     const bool out = paperOut();
     // [B] Epson FX manual, Table K-1: BUSY "goes HIGH ... 3) When Off-Line",
@@ -191,7 +191,7 @@ void GrapplerCard::setPrinterConnected(bool connected)
 
 void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // MAME base `write_c0nx` (grappler.cpp:547-575 @ mame0289) + Grappler+ overlay
+    // [D] MAME base `write_c0nx` (grappler.cpp:547-575 @ mame0289) + Grappler+ overlay
     // (grappler.cpp:711-744 @ mame0289):
     //   !(offset & 3)  → latch data + strobe (offsets $0/$4/$8/$C)
     //   A0 set         → select the high 2 KB ROM bank at $C800
@@ -208,7 +208,7 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // instantly, so the ACK latch is re-set on the spot.
     if (!(low4 & 0x03)) {
         {
-            // MAME `data_latched` (grappler.cpp:795-808 @ mame0289): S1:1 ON drops
+            // [D] MAME `data_latched` (grappler.cpp:795-808 @ mame0289): S1:1 ON drops
             // bit 7 at the latch.
             const uint8_t latched = dipMsb_ ? v : static_cast<uint8_t>(v & 0x7F);
             if (printerAccepts()) {
@@ -218,7 +218,7 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
                 // the host's pacing (MachineTimeDevice.h).
                 syncHostPrinter(1);
             } else {
-                // Offline, out of paper or no printer: no /ACK. MAME's data
+                // Offline, out of paper or no printer: no /ACK. [D] MAME's data
                 // write clears the latch (grappler.cpp:558-570 @ mame0289); the byte
                 // waits for the printer (setOnline).
                 pendingByte_ = true;
@@ -249,7 +249,7 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 uint8_t GrapplerCard::slotRomRead(uint8_t low8)
 {
     if (romLoaded_) {
-        // MAME `read_cnxx` (grappler.cpp:578-583 @ mame0289) side effects: any $CnXX
+        // [D] MAME `read_cnxx` (grappler.cpp:578-583 @ mame0289) side effects: any $CnXX
         // read resets the ROM bank to 0, and while the ACK latch is CLEAR,
         // address bit 6 is
         // forced low for $Cn80-$CnFF fetches — the firmware senses ACK
@@ -269,8 +269,8 @@ uint8_t GrapplerCard::expansionRomRead(uint16_t offset)
 {
     // The 4 KB Grappler EPROM appears in the shared $C800-$CFFF window
     // 2 KB at a time; A0 device-select writes choose the high bank and
-    // any $CnXX read drops back to the low one (MAME `read_c800`
-    // grappler.cpp:123-126 @ mame0289 / `set_rom_bank` grappler.cpp:160-165 @ mame0289). Stock
+    // any $CnXX read drops back to the low one ([D] MAME `read_c800`
+    // grappler.cpp:123-126 / `set_rom_bank` :160-165 @ mame0289). Stock
     // PR# / status entry points live in the low
     // bank; the graphics-dump code spills into the high one.
     if (!romLoaded_) return 0xFF;
@@ -279,7 +279,7 @@ uint8_t GrapplerCard::expansionRomRead(uint16_t offset)
 
 void GrapplerCard::onReset()
 {
-    // MAME `a2bus_grapplerplus_device_base::reset_from_bus`
+    // [D] MAME `a2bus_grapplerplus_device_base::reset_from_bus`
     // (grappler.cpp:536-539 @ mame0289) sets only the ACK latch back to its inactive
     // (set) level; `a2bus_grapplerplus_device::device_reset`
     // (grappler.cpp:777-787 @ mame0289) disables the IRQ flip-flop and releases the
@@ -295,7 +295,7 @@ void GrapplerCard::onReset()
 
 void GrapplerCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
 {
-    // MAME `a2bus_grapplerplus_device_base::write_cnxx`
+    // [D] MAME `a2bus_grapplerplus_device_base::write_cnxx`
     // (grappler.cpp:586-591 @ mame0289): a write into the $CnXX ROM window is a bus
     // conflict on real hardware, but the address decode still clocks the
     // bank flip-flop back to the low 2 KB, same as a read.
@@ -304,7 +304,7 @@ void GrapplerCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
 
 void GrapplerCard::updateIrq()
 {
-    // MAME models the IRQ as a flip-flop moved on each edge —
+    // [D] MAME models the IRQ as a flip-flop moved on each edge —
     // `ack_latch_set` raises it when enabled (grappler.cpp:811-819 @ mame0289),
     // `ack_latch_cleared` (a data write) lowers it (grappler.cpp:822-831 @ mame0289),
     // A1/A2 writes lower/raise it (grappler.cpp:715-743 @ mame0289), reset lowers it

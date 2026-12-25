@@ -22,7 +22,7 @@
 //
 // A Videoterm reaches the monitor through Videx's Soft Video Switch: the
 // card's 80 columns while annunciator 0 is high and the machine is in text,
-// the Apple's video otherwise (SVS-000 schematic, VidexVideotermCard.h).
+// the Apple's video otherwise ([B] Videoterm manual 6-6; SVS-000 schematic, VidexVideotermCard.h).
 // Software that leaves 80 columns without turning AN0 off — Merlin's VID 0 —
 // keeps the stale 80-column screen up on the real machine. Owners without
 // the switch used a manual one or two monitors. The four choices here are

@@ -27,14 +27,14 @@
 // packets and block services. Liron delegates downloaded drive programs to
 // the UniDisk's own CPU and ROM through the unit interface.
 //
-// Everything here was read out of `roms/liron.rom` with POM2's own
+// [C] Everything here was read out of `roms/liron.rom` with POM2's own
 // disassembler — the addresses in the comments are that dump's:
 //
 //   $C800  send      PH1+PH3 up, mode $07, SEL, motor; poll SENSE HIGH 50x
 //                    (timeout: carry set, no code — $C81B SEC / JMP $C949);
 //                    REQ up; sync `3F CF F3 FC FF C3`; seven header bytes;
 //                    odd section; groups; two checksum bytes; $C8. Then wait
-//                    for SENSE LOW (the ack) within ten polls (else carry
+//                    for SENSE LOW (the ack) within nine polls (else carry
 //                    set: the $01 loaded at $C93B dies at $C949), and drop
 //                    REQ ($C949). A failed send is retried by $CA8A, 3000
 //                    times; what a call returns when they all fail is in
@@ -185,7 +185,7 @@ public:
     /// device's next byte; $00 ("nothing yet") while a reply is on the wire
     /// but already consumed; and $FF when there is NO reply at all.
     ///
-    /// That last case is not a corner. The firmware's receive loop
+    /// That last case is not a corner. [C] The firmware's receive loop
     /// (`$CA02: LDA $C08C,X / BPL / DEY / BMI error` in the //c rev 0's bank 1,
     /// `$C987` in the Liron) waits for a byte with bit 7 set and only then counts it
     /// against its 30-byte timeout — a register stuck at $00 never reaches

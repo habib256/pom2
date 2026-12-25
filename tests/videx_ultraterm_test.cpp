@@ -176,11 +176,11 @@ void testVideoSwitchAndPageLatch()
 // datasheet's "when the total number of rasters is RN, RN-2 shall be
 // programmed"). R8 was latched and read by nothing.
 //
-// The witness is the card's OWN FIRMWARE. roms/videx_ultraterm_frm_b537.bin
-// carries seven 16-byte CRTC tables at 0xF25..0xF95; the three
+// The witness is the card's OWN FIRMWARE: [C] roms/videx_ultraterm_frm_b537.bin
+// carries eight 16-byte CRTC tables at 0xF25..0xF95; the three
 // non-interlaced ones (80x24, 96x24, 160x24) use R8 = 0 with R9 = 8 — the
-// nine rasters a 9x9 glyph needs — and the four interlaced ones use R8 = 3
-// with a SMALLER R9 (14, 11, 7, 11) precisely because the chip adds 2. So
+// nine rasters a 9x9 glyph needs — and the five interlaced ones use R8 = 3
+// with their own R9 (14, 11, 7, 14, 11) precisely because the chip adds 2. So
 // the 80x48 table below asks for nine rasters and used to get eight: the
 // ninth raster of every glyph on all 48 rows was never painted, and the
 // picture came out 48 scanlines short.

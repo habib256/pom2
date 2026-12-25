@@ -12,6 +12,28 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-25 — Ungraded claims: the ones that name a source, and four chips corrected
+
+1127 comments that named a source without a grade were checked against it: 711
+graded, 95 wrong and corrected. Report:
+`docs/audits/provenance-named-sources-2026-12-25.md`; the count is now
+repeatable (`tools/ungraded_claims.py`). Where the source contradicted the code,
+the code follows the document, not MAME:
+
+- **Super Serial Card**: when the 4 KB receive queue is full, the bytes that
+  arrive are lost and the queued ones kept, as the manual says of the 6551. The
+  oldest used to go.
+- **SCC (Workstation Card)**: reading the empty receive FIFO gives the last
+  character again, not 0; a parity bit asked for in SDLC takes its bit time.
+- **NCR 5380 (Apple SCSI card)**: in a send, ACK and DRQ stay up after the last
+  byte until the next DACK or the end of DMA mode, so the target cannot change
+  phase before. ACK used to fall at once. In a receive, ACK now answers REQ
+  before DACK, so a transfer stopped half-way has spent the byte it holds, and a
+  send needs ASSERT DATA BUS. A loss of BSY under MONITOR BUSY now
+  also resets ICR bits 0-5 and DMA MODE, and DMA MODE cannot be set without BSY.
+- **68705P3 (mouse card)**: TCR bit 3 no longer clears the prescaler on a part
+  whose timer is set by its option byte. No effect on the mouse card itself.
+
 ## 2026-12-25 — Restart when a disk is rebuilt
 
 For a developer who assembles a whole `.dsk` in an editor (GROUiK's way of

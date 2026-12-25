@@ -56,7 +56,7 @@ bool stripHostFileTag(std::string& name, std::uint8_t& type, std::uint16_t& aux)
 
 std::uint8_t prodosTypeFromExtension(const std::string& ext)
 {
-    // Common ProDOS file types (cf. Apple ProDOS 8 Technical Reference):
+    // [B] ProDOS 8 Technical Reference § B.4.2.4, Table B-1 (prodos8.com text) — common types:
     //   $00 typeless / unknown   $04 TXT   $06 BIN
     //   $FA INT (Integer BASIC)  $FC BAS (Applesoft)   $FF SYS
     std::string e = ext;

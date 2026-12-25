@@ -211,7 +211,7 @@ void DiskIICard::applyLssOp(uint8_t op)
             lssData = static_cast<uint8_t>(lssData << 1);
             break;
         case 0xA: case 0xE:
-            // The WPT line, not the medium's flag: MAME
+            // The WPT line, not the medium's flag: [D] MAME
             // `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250) is
             // `m_wpt || (m_phases & 2)` — stepper phase 1 drives the
             // same wire, which is why RWTS drops all phases before it

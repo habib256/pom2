@@ -40,11 +40,11 @@
 //
 // ── Two transports, and why TCP is tried first ────────────────────────────
 //
-// TNFS runs over UDP (port 16384) or TCP on the same port. The firmware tries
-// TCP and falls back to UDP, and so does this client — deliberately, because
-// the fallback is not academic: on a host with a per-application outbound
-// firewall, UDP is routinely blocked while TCP is allowed, and TNFS then works
-// only over TCP (measured 2026-08-21; see DEV.md § FujiNet).
+// TNFS runs over UDP ([B] tnfs-protocol.md:91-94 @ c7b1774: port 16384, TCP optional) or
+// TCP on the same port. [C] The firmware tries TCP and falls back to UDP (tnfslib.cpp:1322-1334
+// @ 3e27b25), and so does this client — deliberately, because the fallback is not academic: on
+// a host with a per-application outbound firewall, UDP is routinely blocked while TCP is
+// allowed, and TNFS then works only over TCP (measured 2026-08-21; see DEV.md § FujiNet).
 //
 // **TCP framing is the protocol's weak spot**: there is no length prefix. The
 // reference client just reads a bufferful and trusts that one response arrives

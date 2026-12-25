@@ -18,7 +18,7 @@
 // A CS8900A Ethernet MAC on a card, wired so its 16 I/O registers land
 // directly in the slot's $C0nX device-select window.
 //
-// Port of MAME `src/devices/bus/a2bus/uthernet.cpp` (BSD-3, R. Belmont),
+// Port of [D] MAME `src/devices/bus/a2bus/uthernet.cpp` @ mame0289 (BSD-3, R. Belmont),
 // which is itself a ~60-line shim over `machine/cs8900a.cpp`. POM2 keeps
 // the same split: Cs8900aDevice is the chip, this file is the card.
 //

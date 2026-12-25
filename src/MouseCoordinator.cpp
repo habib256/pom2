@@ -91,7 +91,7 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
 
     if (snapshot.slot > 0 && snapshot.slot < SlotBus::kSlotCount) {
         // The six mouse screen holes live in text page 1 ($0478/$0578/$04F8/
-        // $05F8/$0778/$07F8 + slot), and on a //e that page is exactly what
+        // $05F8/$0778/$07F8 + slot, [C] 341-0270-C), and on a //e that page is what
         // 80STORE + PAGE2 moves to AUX: the firmware writes them through the
         // CPU view, so under a mouse-driven 80-column program `peekMainRam`
         // was reading a stale main-bank copy and the Mouse Inspector showed
@@ -132,7 +132,7 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
                 return int(memory.peekMainRam(
                     static_cast<std::uint16_t>(base + 5)));
             };
-            // Apple II Mouse Technical Note #7, "Mouse Clamping" (Nov 1988),
+            // [B] Apple II Mouse Technical Note #7, "Mouse Clamping" (Nov 1988),
             // § Apple IIc — the authoritative map, fetched and read
             // 2026-11-01 from the Technical Notes archive:
             //     $47D MinXL   $67D MaxXL

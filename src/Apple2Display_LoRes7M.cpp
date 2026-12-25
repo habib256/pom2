@@ -27,8 +27,8 @@
 // Sather describes. A Le Chat Mauve keeps its own lo-res decode [F]: the
 // card samples the stream, and what it makes of a 7 MHz lo-res is unknown.
 //
-// Not modelled: Sather's other way in — holding CONTROL-RESET over a LORES40
-// display, RESET' low forcing AN3 low — POM2 does not hold RESET down.
+// Not modelled: the other way in, [B] Sather p. 8-22 (OCR text) — holding CONTROL-RESET over
+// a LORES40 display, RESET' low forcing AN3 low — POM2 does not hold RESET down.
 
 #include "Apple2Display.h"
 #include "Apple2Display_Internal.h"

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Hd6845Crtc — the register file of a Hitachi HD6845S CRT controller, the
-// chip on the Videx Videoterm (MAME `a2videoterm.cpp:204 @ dc524e15`, `HD6845S(...)`).
+// chip on the Videx Videoterm ([D] MAME `a2videoterm.cpp:204 @ dc524e15`, `HD6845S(...)`).
 //
 // Only what a card that owns the chip needs to PAINT a frame is modelled:
 // the 18 registers with MAME's write masks, the readable subset, the reset,
@@ -99,11 +99,11 @@ public:
     /// RN even for the same mode — a different part; POM2 models the HD6845S.
     /// [A] The Compendium, § 19.4.1 p. 203: on CRTC 0, N-2 in this mode.
     bool interlaceAndVideo() const { return (r_[8] & 0x03) == 0x03; }
-    /// Rasters per character row, interlace adjust included. R8 was latched
-    /// and read by nothing, so every interlaced row was one raster short: the
-    /// UltraTerm's own firmware selects this mode for four of its seven
-    /// display tables (80x24 HQ, 80x32, 80x48, 128x32) and programs a SMALLER
-    /// R9 because the chip adds 2 — its 80x48 table has R9 = 7, i.e. the nine
+    /// Rasters per character row, interlace adjust included. R8 was latched and read by
+    /// nothing, so every interlaced row was one raster short: [C] UltraTerm firmware frm_b537,
+    /// +$F25: R8 = 3 in five of its eight tables (80x24 HQ, 80x32, 80x48, 132x24, 128x32), in
+    /// frm_b5c9 in the 80x48 one alone, with a SMALLER
+    /// R9 because the chip adds 2 — the 80x48 table (+$F75) has R9 = 7, i.e. the nine
     /// rasters the 9x9 glyph needs. With R9+1 the ninth raster of every glyph
     /// on all 48 rows was never painted (descenders, underlines, the bottom
     /// edge of the box-drawing and MouseText cells) and the picture was 48

@@ -184,8 +184,8 @@ void RomInventory::scan(const std::string& virtualIIPath)
     // ── Floppy mechanical samples. Not ROMs, but the same class of
     //    user-supplied asset with the same failure mode: absent means a
     //    feature silently does nothing, and nothing on screen says why.
-    //    The set is MAME's `floppy_sound` samples (imagedev/floppy.cpp),
-    //    named `<ff>_<stem>.wav` under roms/floppy_samples/, one bank per
+    //    The set is [D] MAME's `floppy_sound` samples (imagedev/floppy.cpp:1665-1685
+    //    @ mame0289), named `<ff>_<stem>.wav` under roms/floppy_samples/, one bank per
     //    form factor — see FloppySoundDevice::loadSamples.
     {
         static const char* kStems[] = {

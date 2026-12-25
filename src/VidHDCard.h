@@ -192,10 +192,10 @@ public:
     static constexpr int kRowsPerLine    = 5;   ///< [B] Brooks 2018: 200 lines → 1000
     static constexpr int kPictureWidth   = 640;
     static constexpr int kPictureHeight  = kRowsPerLine * kShrLines;
-    static constexpr uint16_t kPixelBase   = 0x2000;   ///< NTSC.cpp:911
+    static constexpr uint16_t kPixelBase   = 0x2000;   ///< [D] AppleWin NTSC.cpp:911 @ d3c98bae
     static constexpr uint16_t kBytesPerLine = 160;
-    static constexpr uint16_t kScbBase     = 0x9D00;   ///< NTSC.cpp:1879 @ d3c98bae
-    static constexpr uint16_t kPaletteBase = 0x9E00;   ///< NTSC.cpp:1887 @ d3c98bae
+    static constexpr uint16_t kScbBase     = 0x9D00;   ///< [D] NTSC.cpp:1879 @ d3c98bae
+    static constexpr uint16_t kPaletteBase = 0x9E00;   ///< [D] NTSC.cpp:1887 @ d3c98bae
     /// Control Panel text colours past the sixteen IIgs numbers.
     static constexpr uint8_t kGreenP31 = 16, kAmberP3 = 17;
     static constexpr uint8_t kNoPanelText = 0xFF;

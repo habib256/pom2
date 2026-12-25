@@ -120,7 +120,7 @@ bool w5100SessionStatus(uint8_t status)
         return false;
     }
 }
-constexpr uint8_t kW5100SnIrDefined = 0x1F;   // SEND_OK..CON, data sheet v1.2.8 pp. 28-29
+constexpr uint8_t kW5100SnIrDefined = 0x1F;   // SEND_OK..CON, [B] data sheet v1.2.8 pp. 28-29
 
 // ── CS8900A ─────────────────────────────────────────────────────────────────
 // The rewind blob's v2 length (Cs8900aDevice.cpp, loadSnapshotState:
@@ -140,7 +140,7 @@ void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
     out.insert(out.end(), magic, magic + 4);
     out.push_back(modeRegister_);
     byteio::putU16(out, dataAddress_);
-    // The datasheet-defined regions, as the rewind blob takes them.
+    // The regions of [B] data sheet v1.2.8 § 2 p. 14, as the rewind blob takes them.
     out.insert(out.end(), memory_.begin(), memory_.begin() + (kW5100Uport1 + 1));
     out.insert(out.end(), memory_.begin() + kW5100S0Base, memory_.begin() + (kW5100S3Max + 1));
     out.insert(out.end(), memory_.begin() + kW5100TxBase, memory_.end());
@@ -167,7 +167,7 @@ bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
     for (size_t i = 0; i < kSocketCount; ++i) {
         const uint8_t status = data[sockets + i * 6 + 4];
         const uint8_t irq    = data[sockets + i * 6 + 5];
-        // MACRAW is socket 0's alone (datasheet Sn_MR, and openSocket).
+        // MACRAW is socket 0's alone ([B] data sheet v1.2.8 Sn_MR p. 27, and openSocket).
         if (!w5100SessionStatus(status) || (status == kW5100SnSrMacRaw && i != 0) ||
             (irq & ~kW5100SnIrDefined))
             return false;

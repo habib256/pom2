@@ -183,8 +183,8 @@ Keyboard wiring:
   Machine menu, //e profiles). Active LOW: $C063 reads $80 with Shift UP,
   and the game port's button 2 is cut off (`PaddleInputs.h`). A ][ / ][+
   has its own: `keyboard_shift_key_mod_ii` (0 none, 1 SW2, 2 PADDL2 = Shift
-  + PADDL3 = Ctrl, 3 SW0 = Shift + SW1 = Ctrl — MAME `apple2.cpp`'s
-  wirings), host Ctrl feeding the Ctrl wire.
+  + PADDL3 = Ctrl, 3 SW0 = Shift + SW1 = Ctrl — [D] MAME
+  `apple2.cpp:711-713` @ 5bdf5863; mame0289 has two of the three), host Ctrl feeding the Ctrl wire.
 - **`game_port_connected`** (default **on**; Machine menu): off, every
   paddle reads 255 and a ][ / ][+'s PB0/PB1 read PRESSED (their pull-downs
   are in the joystick; MAME "polls high if not connected, unlike IIe").

@@ -82,7 +82,7 @@ public:
     /// Bus ticks per cycle of the transmit/receive clock input.
     void setTiming(double busTicksPerTxClock);
 
-    /// Power on: held in master reset, as the data sheet's power-on logic.
+    /// Power on: held in reset until a master reset. [B] MC6850 data sheet p. 4-531 (image).
     void powerOn();
 
     uint8_t status() const;

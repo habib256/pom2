@@ -42,9 +42,9 @@
 //             MUSIC HIFI), 3 joystick delay (NONE SHORT LONG), 4-7 the
 //             RamFactor / RamWorks emulations and the backlight (kept, inert)
 //
-// The usual sequence (the manual's ENABLE / SET_SPEED, 4cade's
-// hw.accel.a): unlock, write $C06B, write $C06D, lock with $A6. The speed
-// survives the lock; the registers answer only while enabled.
+// The usual sequence ([B] the Guide's ENABLE / SET_SPEED, pp. 24-25, text layer;
+// [C] 4cade @ be5ce928 hw.accel.a:367-376): unlock, write $C06B, write $C06D, lock
+// with $A6. The speed survives the lock; the registers answer only while enabled.
 //
 // Slow-downs: an access to a slot marked normal, or to the speaker / the
 // paddles while their delay is not NONE, runs the next stretch at 1 MHz.

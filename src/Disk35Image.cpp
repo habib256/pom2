@@ -60,7 +60,7 @@ uint32_t rd32(const uint8_t* p) {
 
 int Disk35Image::sectorsForTrack(int track)
 {
-    // MAME `ap_dsk35.cpp` zone schedule: 5 zones of 16 tracks each.
+    // [D] MAME `ap_dsk35.cpp:17-21 @ mame0289` zone schedule: 5 zones of 16 tracks each.
     if (track < 0 || track >= kTracks) return 0;
     return kSectorsPerTrackByZone[track / 16];
 }

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // TranswarpCard — the Applied Engineering **TransWarp** accelerator (1986).
-// Ported from MAME `src/devices/bus/a2bus/transwarp.cpp` (R. Belmont,
+// Ported from [D] MAME `src/devices/bus/a2bus/transwarp.cpp` @ mame0289 (R. Belmont,
 // BSD-3-Clause), with ONE deliberate structural divergence, explained below.
 //
 // ─── What the hardware is ────────────────────────────────────────────────
@@ -145,9 +145,9 @@
 // ─── ROM shadow ──────────────────────────────────────────────────────────
 //
 // The board overlays $F000-$FFFF with its own 4 KB ROM until software writes
-// $C072. That ROM is NOT a patched Monitor: it is the card's boot firmware,
-// W65C02 code (STZ, BRA) with all three vectors at $F000. Disassembled
-// (v1.4, and the v1.3 it grew from by $218 bytes): it tests RAM, copies
+// $C072. [C] That ROM (roms/ae_transwarp_1.4.bin) is NOT a patched Monitor: it is
+// the card's boot firmware, W65C02 code (STZ, BRA) with all three vectors at $F000.
+// Disassembled (v1.4, and the v1.3 it grew from by $218 bytes): it tests RAM, copies
 // itself to $1000 and runs there, writes $C072 to drop the overlay, reads
 // the Apple ROM through the language-card switches ($C081/$C08B), checks
 // it ($F800 must read 4A 08 20 — v1.3 looked for $DE $ED at $FFF8
@@ -318,7 +318,7 @@ public:
 
 private:
     /// Today's power-up: enabled, ROM shadow over $F000-$FFFF, full speed
-    /// (MAME reset_from_bus, transwarp.cpp:214-234 @ mame0289).
+    /// ([D] MAME reset_from_bus, transwarp.cpp:214-234 @ mame0289).
     void powerUp();
     void hitSlot(int slot);
     void hitJoystick();

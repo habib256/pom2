@@ -171,7 +171,7 @@ void LeChatMauveCard::onReset()
         syncAuxShadow();
     }
 
-    // RVB Graph manual p. 13, K: with the registers open, "si vous pressez
+    // [B] RVB Graph manual p. 13, K: with the registers open, "si vous pressez
     // la touche RESET au clavier vous revenez au mode de visualisation
     // usuel (dans ce cas RESET est équivalent à un «POKE -16 144, 0»)";
     // with K = 8, "la touche RESET n'a plus d'action sur la carte". The
@@ -244,7 +244,7 @@ uint8_t LeChatMauveCard::slotRomRead(uint8_t low8)
 void LeChatMauveCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (variant_ != Variant::RvbGraph) return;
-    // RVB Graph manual pp. 12-13: POKE −16144 + S + U + K, 16·(15 − CT).
+    // [B] RVB Graph manual pp. 12-13: POKE −16144 + S + U + K, 16·(15 − CT).
     // −16144 = $C0F0, so the address's low nibble IS the option set —
     // S = bits 0-1 (0..3), U = bit 2 (0 or 4), K = bit 3 (0 or 8) — and the
     // data's high nibble is the text colour, inverted. The manual's own
@@ -545,7 +545,7 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
 
     case Variant::RvbGraph:
         // Its own decoder whatever the switches: monochrome is not a mode
-        // of this card but a choice of colours (manual p. 11: every
+        // of this card but a choice of colours ([B] manual p. 11: every
         // register at 15 gives "une image identique à celle obtenue sur un
         // moniteur noir et blanc", every one at 12 a green monitor).
         return HgrMode::RvbGraph;

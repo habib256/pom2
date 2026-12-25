@@ -84,7 +84,7 @@ constexpr int kSeqCount = 1 << kSeqBits; // NTSC_NUM_SEQUENCES 4096 (NTSC.cpp:13
 // The arithmetic below is AppleWin's, TYPE FOR TYPE, so the tables come out
 // byte for byte (pinned by applewin_ntsc_tables): AppleWin spells pi, the
 // angles and every coefficient as FLOAT literals (NTSC.cpp:58-68, 151-170,
-// 968-974) and runs the filters in double (`#define real double`, :70). So a
+// 980-986) and runs the filters in double (`#define real double`, :70). So a
 // coefficient is the float nearest the decimal, widened; an angle is
 // computed in float and then accumulated in double; the YIQ sum is double,
 // clamped as float and scaled by 255 in float. Until 2026-12-05 POM2 used
@@ -380,7 +380,7 @@ void AppleWinNtsc::renderFrame(const uint8_t* src,
     }
     // Tv sub-mode: AppleWin draws every Apple scanline twice and makes the
     // in-between output line 50 % this line + 50 % the previous Apple line
-    // (NTSC.cpp:509-551 updateFramebufferTVDoubleScanline, GH#650) — a
+    // (NTSC.cpp:534-551 updateFramebufferTVDoubleScanline, GH#650) — a
     // VERTICAL blend inside one frame, not phosphor persistence, over
     // whatever table each line went through, black-and-white included. POM2
     // shows one row per Apple line and leaves scanlines to the CRT pass, so

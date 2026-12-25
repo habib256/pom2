@@ -163,7 +163,7 @@ inline const char* motherboardIoTip(uint16_t address, bool iieClass, bool iicCla
                     : motherboardIoName(address, false, false, IoAccess::ReadWrite);
 }
 
-/// Public BASIC.SYSTEM global-page names from the ProDOS 8 Technical Reference, A.3.
+/// [B] ProDOS 8 Technical Reference, A.3 (prodos8.com text): BASIC.SYSTEM global-page names.
 inline const char* basicSystemName(uint16_t address)
 {
     switch (address) {

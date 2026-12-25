@@ -48,7 +48,7 @@ std::string shown(uint8_t c)
     return std::string("^") + char(c + 0x40);
 }
 
-// The OSBYTEs Applecorn's software uses (izapple2 traceApplecorn.go;
+// The OSBYTEs Applecorn's software uses ([D] izapple2 traceApplecorn.go @ 9d8aafa5;
 // beebwiki.mdfs.net/OSBYTEs).
 const char* osbyteName(uint8_t a)
 {

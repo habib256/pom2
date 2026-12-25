@@ -773,7 +773,7 @@ void testAcceleratorKeepsBusClock()
 }
 
 // The AY data bus is the VIA's port-A PINS: a bit whose DDRA says "input"
-// is undriven and floats HIGH (MAME `via6522.cpp output_pa()` hands its
+// is undriven and floats HIGH ([D] MAME `6522via.cpp output_pa()` @ mame0289 hands its
 // handler `(m_out_a & m_ddr_a) | ~m_ddr_a`). Masking with ddrA alone fed
 // the chip zeros for every undriven bit.
 void testAyBusUndrivenBitsFloatHigh()

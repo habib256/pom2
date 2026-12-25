@@ -12047,7 +12047,8 @@ test sharing them could not catch a bad table), round-tripped byte-exact
 across a zone boundary on both heads.
 
 *IWM wiring*. `IWMDevice` exposes `phasesCb_/devselCb_/sel35Cb_`
-(MAME `iwm_device::phases_cb/devsel_cb/sel35_cb`); wired via
+([D] MAME `applefdintf_device::phases_cb/devsel_cb/sel35_cb`,
+`applefdintf.h:31-37` @ mame0289); wired via
 `SmartPortHub::attach`. `nextTransition()` dispatches between
 `DiskImage*` and `Sony35Drive*` via `setFloppy/setSony35`. `$C0EE`
 WPT bit consults `Sony35Drive::senseR()`.
@@ -12366,7 +12367,9 @@ documented.
 **One departure is kept, and is now written down**: the receiver. The 6551
 "single-buffers data transfers" (p. 46) and a byte arriving before the last
 was read sets OVERRUN and is lost (glossary). POM2 queues 4 KB on the host
-side and raises overrun only when that overflows — a TCP peer delivers a
+side and raises overrun only when that overflows, losing the bytes that
+arrive then and keeping the queued ones ([B] SSC manual 1981 p. 116, page
+image: "subsequent characters are lost") — a TCP peer delivers a
 screenful in one segment, and RTS/DTR, the wires a real card uses to hold a
 sender off, are not modelled toward the peer. The header of
 `SuperSerialCard.h` states it, with what would settle it.
@@ -13814,6 +13817,14 @@ commands. [B] X3.131-1986 (SCSI-1) and X3.131-1994 (SCSI-2); pages in the code.
 * **Record.** Version 1, plus 1 with the pending UNIT ATTENTIONs, plus 2 with
   the state of the messages (unit, phase to go back to, partial message).
 
+In a pseudo-DMA send the 5380 holds ACK, and raises DRQ, until DACK cycles again
+or DMA MODE is reset, the last byte included ([B] NCR SP-1051 pp. 25 and 28, page
+images; `Ncr5380::SendByte`, 2026-12-25). With MONITOR BUSY set, a loss of BSY
+resets ICR bits 0-5 and DMA MODE (pp. 13 and 16, `CheckBusy`); DMA MODE cannot be
+set on a free bus (p. 14). In a receive, ACK answers REQ without waiting for
+DACK (p. 30, T9, page image; `WatchReq`, 2026-12-25): the byte is in the Input
+Data Register when DRQ rises, and a transfer stopped there has spent it. A send
+needs ASSERT DATA BUS (p. 14), or the target reads zeros.
 Pinned by `apple_scsi_firmware` (`messagesAndUnits` needs no ROM).
 
 ### Zilog Z8530 SCC (`Scc8530Device`)
@@ -14022,6 +14033,25 @@ master (`19d729b6`) does: the overrunning character overwrites the **newest**
 FIFO entry, which carries the Overrun flag — *"only the character that has
 been written over is flagged"* (RR1 D5). `scc8530_smoke`
 (`testReceiveFifoOverrun`) pins it.
+
+**The fourth unread character overruns.** [B] Zilog 00-2057-03 p. 2-2 (page
+image): the three-deep FIFO "creates a 3-byte delay time" for the first
+interrupt, so the loss comes with the fourth character, not one later; [B] AMD's
+Am8530H/Am85C30 manual 1992 p. 4-6 (page image) says the same. [B] Zilog's SCC
+User's Manual 1992 p. 4-2 (page image) counts the ESCC alike: 8 bytes deep, "a
+8-character buffer", the shift register not counted. [B] Zilog's *Z80-SIO
+Technical Manual* (OCR), the receiver the SCC descends from: "the fourth
+character assembled replaces the third". MAME does this too. Against: the 1992
+manual's questions and answers, p. 8-3 (page image), "the fifth character just
+arrived causes an overrun", which its own p. 4-2 contradicts. No measurement was
+found; four characters sent to a real 8530 before the first read would be [A].
+
+**A read of the empty FIFO returns the last character again** *(2026-12-25)*,
+[B] the same p. 8-3: "You read the last character in the buffer". MAME returns
+0, as POM2 did. [F] What it returns after a reset. Nor is WR4 D0's parity bit
+left out of SDLC any more ([B] 1992 p. 4-20, page image: appended to every
+character, though "not normally used in SDLC mode"): nine bit times, not
+eight. Both pinned in `scc8530_smoke`.
 
 **What the manuals add around a character and a frame** *(2026-12-24)*, [B]
 Zilog SCC User's Manual 1992 and 00-2057-03 (page images):
@@ -16785,7 +16815,11 @@ Same bits, same behaviour — only label differs; Y labels match MAME.
 `:765-768 @ mame0289 get_mask_options`): with `MOR_TOPT` (`$40`) set, MAME takes the
 **TIMER_MOR** path — the prescaler divisor is `MOR & MOR_PS`, a TCR write
 can no longer reprogram source or divisor (`tcr_w`, `m68705.cpp:994-1015 @ mame0289`,
-only forces TIE), and `tcr_r` returns with `TCR_PSC` **set** (`m68705.h:86 @ mame0289`).
+only forces TIE), and `tcr_r` returns with `TCR_PSC` **set** (`m68705.h:86 @ mame0289`). On such a
+part PSC "has no effect on the prescaler" ([B] Motorola 1984 MCU data book,
+MC68705P3, TCR bit b3, OCR text), where MAME still clears it; POM2 follows the
+sheet since 2026-12-25, invisible on the mouse card, whose divisor is 1
+(pinned `m68705_decode_smoke`).
 The Apple mouse dump's MOR is `$40` — TOPT set, PS = 0, so the prescaler
 divides by **one** — not the TIMER_PGM path at ÷128 (the firmware only
 ever touches TCR bits 6 and 7). `configureTimerFromMor()`
@@ -16819,7 +16853,7 @@ Software finds the mouse by scanning slots for the Apple signature
 same card and ROM, slot 3 reads `00 00 00 00` and slot 4 reads
 `38 18 01 20`. **French mouse software often does not scan at all**:
 Extasie reads the entry-point table at `$C412+` and calls the firmware by
-self-modified `JSR $C4xx` (DET `$75FA/$7639`) — slot 4 or nothing, which is
+self-modified `JSR $C4xx` ([C] DET `$7636-$763F`) — slot 4 or nothing, which is
 why slot 4 is the fresh-install default and Slot Config warns on any other
 (`tests/extasie_mouse_probe.cpp` is the reproduction). So A2DeskTop / MousePaint / MultiScribe find the
 80-column firmware where the signature should be, decide there is no

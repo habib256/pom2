@@ -159,7 +159,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     pom2::ay::DcBlocker dcR;
 
     // ── Stereo ────────────────────────────────────────────────────────
-    // MAME gives the Phasor a second 2-channel speaker and splits the
+    // [D] MAME gives the Phasor a second 2-channel speaker and splits the
     // chips by VIA pair (`a2mockingboard.cpp:192-208 @ mame0289`): ay1 and ay2 land
     // on channel 0 of their respective speakers, ay3 and ay4 on channel 1,
     // and both speakers are `.front()`, so the audible result is
@@ -1027,10 +1027,10 @@ void PhasorCard::onViaPortBChange(int viaIdx)
 
     auto& v  = *via_[viaIdx];
     // PA *pins*, not the output latch — undriven bits float high. See the
-    // MAME citation in MockingboardCard::onViaPortBChange (same wiring,
-    // `via6522.cpp output_pa()` = `(m_out_a & m_ddr_a) | ~m_ddr_a`).
+    // MAME citation in MockingboardCard::onViaPortBChange (same wiring, [D]
+    // `6522via.cpp:584-588 @ mame0289 output_pa()` = `(m_out_a & m_ddr_a) | ~m_ddr_a`).
     const uint8_t pa = v.readPortA();
-    // ...and PB likewise (`output_pb()` = `(m_out_b & m_ddr_b) | ~m_ddr_b`).
+    // ...and PB likewise (`output_pb()`, :613-621, = `(m_out_b & m_ddr_b) | ~m_ddr_b`).
     // Here it decides two things at once: PB2 is /RESET, and PB3/PB4 are the
     // ACTIVE-LOW chip selects, so reading an undriven pin as 0 both wiped the
     // pair and reported "select BOTH" where the board selects neither.

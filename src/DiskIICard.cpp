@@ -1317,11 +1317,11 @@ void DiskIICard::lssSync(uint64_t extraCycles)
     // four quarter-tracks per whole-track inside DiskImage.
     const int qt = headQuarterTrack[activeDrive];
 
-    // MAME passes `cycles_to_time(cycles - 1)` to `get_next_transition`, but
+    // [D] MAME passes `cycles_to_time(cycles - 1)` to `get_next_transition`, but
     // that's NOT a "look one cycle into the past" — it's compensating for
     // MAME's `cycles_to_time` ⇄ `time_to_cycles` round-trip having a +1
     // LSS-tick offset baked into both halves (see `time_to_cycles` body in
-    // `wozfdc.cpp` line 331). In MAME's reference frame, `cycles_to_time(c)`
+    // `wozfdc.cpp:331-344, :363 @ mame0289`). In MAME's reference frame, `cycles_to_time(c)`
     // returns a time *strictly after* the floppy-stored time of the event at
     // MAME cycle c — so passing `c-1` finds the event at c (or later), never
     // at c-1.
@@ -1392,7 +1392,7 @@ void DiskIICard::lssSync(uint64_t extraCycles)
     // And READ-MODE only: Q6 low. With Q6 high the guest is not reading data
     // at all, it is sensing write-protect (`LDA $C08D,X / LDA $C08E,X / BMI`),
     // and the sequencer's shift-right state puts the WP line into bit 7
-    // (MAME `wozfdc.cpp` case 0xa/0xe). Noise there has bit 7 SET on every
+    // ([D] MAME `wozfdc.cpp:411-413 @ mame0289`). Noise there has bit 7 SET on every
     // byte, so a writable blank disk read as protected and DOS 3.3 refused to
     // INIT it — on every machine with slots, where the //c's $C0nE status
     // hook is off; the hook answered the sense itself and hid it (bug hunt
@@ -1471,10 +1471,10 @@ void DiskIICard::lssSync(uint64_t extraCycles)
                 } else if (writePosition >= 30) {
                     const int64_t now = static_cast<int64_t>(lssCycle);
                     if (writeBackEnabled && !writingInhibited()) {
-                        // Pass the drive's revolution anchor — MAME's
+                        // Pass the drive's revolution anchor — [D] MAME's
                         // write_flux maps the window through the same
                         // find_position(m_revolution_start_time) the
-                        // read side uses (floppy.cpp ~:1050-1125), so
+                        // read side uses (floppy.cpp:1067-1089, 1209-1243 @ mame0289), so
                         // the splice must share getNextTransition's
                         // anchor or it lands at the wrong angle.
                         img.writeFlux(qt, writeStartTime, now,
@@ -1630,7 +1630,7 @@ void DiskIICard::control(int offset)
                     motorOn = true;
                     active  = MODE_ACTIVE;
                     driveSeesPhases();
-                    // UNCONDITIONAL, as in MAME (`wozfdc.cpp` case 0x9:
+                    // UNCONDITIONAL, as in [D] MAME (`wozfdc.cpp:249-257 @ mame0289`:
                     // `if(floppy) lss_start();`). There `floppy` is the
                     // selected DRIVE — a device that exists whether or not a
                     // disk is in it — and POM2 always has both drives. This
@@ -1831,8 +1831,8 @@ void DiskIICard::switchAccess(uint8_t low4)
 //
 // MMIO accesses from the 6502 happen at a specific cycle within the
 // instruction (e.g. `LDA $C0EC`'s data fetch is the 4th of 4 cycles).
-// MAME's `m6502.cpp` is a per-cycle state machine — its `wozfdc_device`
-// observes each access at the precise sub-instruction time.
+// [D] MAME's 6502 is a per-cycle state machine (om6502.lst:742-749 @ mame0289,
+// `lda_aba`) — its `wozfdc_device` sees each access at the sub-instruction time.
 //
 // POM2's M6502 batches the whole instruction's cycles into a single
 // `memory->advanceCycles(N)` after `executeOpcode` returns; during
@@ -1893,10 +1893,10 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
             lssSync(1);
             return iwmStatus();
         }
-        // IWM write-handshake read hook (MAME `iwm.cpp:122-130` @ mame0289, case
+        // IWM write-handshake read hook ([D] MAME `iwm.cpp:122-130` @ mame0289, case
         // 0x80): read $C0nC with Q7 high + Q6 low → return m_whd.
         //
-        // `wozfdc_device::read` ends EVERY even offset with `lss_sync(1);
+        // [D] `wozfdc_device::read` ends EVERY even offset with `lss_sync(1);
         // return data_reg` (wozfdc.cpp:209-213 @ mame0289) — the extra sequencer cycle
         // the FDC gets between the CPU's address and its data phase. This
         // hook returned before it, so a write-mode $C0nC read left the LSS
@@ -1908,8 +1908,8 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         // request pending") low. The transient bit-6-set state that
         // a real IWM enters on entering MODE_WRITE only matters for
         // software with bit-cell-accurate timing requirements; the
-        // //c+ alt firmware's `$C8A6: BIT $C0EC / BPL` ready loop and
-        // its `$C960` companion both pass with bit-6-clear.
+        // //c+ alt firmware's `$C8A6: BIT $C0EC / BPL` ready loop and its `$C960`
+        // companion both pass with bit-6-clear ([C] roms/apple2cp.rom, bank 1).
         if (iwmHost_ && low4 == 0xC && writeMode) {
             lssSync(1);
             return iwmWhd;
@@ -2032,12 +2032,12 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         lssSync(0);
         const bool wasQ6 = loadMode;
         handleSwitchAccess(low4);
-        // IWM mode_w hook (MAME `iwm.cpp:287-293` dispatch + `mode_w` 296-309,
+        // IWM mode_w hook ([D] MAME `iwm.cpp:287-293` dispatch + `mode_w` 296-309,
         // tag `mame0289`): a write to an odd address with Q6=Q7=1 reaches
         // the mode register ONLY while the IWM is idle —
         // `if(m_active) data_w(data); else mode_w(data);`. With the motor
         // running the byte is write DATA, never a mode. `IWMDevice::write`
-        // applies the rule (`IWMDevice.cpp:543-546`); this shadow did not
+        // applies the rule (`IWMDevice::controlAccess`); this shadow did not
         // (audit `docs/audits/parite-iwm-2026-11-01.md`, constat 1), so the
         // first $FF sync byte of a 5.25" write on a //c landed in `iwmMode`,
         // arming mode bit 2 (`iwmTimerOff()`) and killing the 1.17 s motor
@@ -2045,7 +2045,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // `spinning()` is this class's `m_active`: true through MODE_DELAY,
         // false once `stopSpindle()` has run. Real wozfdc has no mode
         // register at all, so the hook itself stays: without it the //c+
-        // alt-firmware probe at $E512-$E522 (bank 1) spins forever.
+        // alt-firmware probe at $E512-$E522 ([C] roms/apple2cp.rom, bank 1) spins forever.
         if (iwmHost_ && low4 == 0xF && wasQ6 && !spinning()) {
             iwmMode = v;
         }

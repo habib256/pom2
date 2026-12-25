@@ -23,7 +23,7 @@
 // "clock without using a slot" solution for the Apple //c (which has
 // no expansion slots) and for any //e/II+ owner short on slot count.
 //
-// Protocol — read off Dallas's OWN `DS1216E SmartWatch ROM 64/256K` data
+// [B] Protocol — read off Dallas's OWN `DS1216E SmartWatch ROM 64/256K` data
 // sheet, pp. 5-22..5-25 of the `1992 Dallas Semiconductor Product Data Book`
 // (fetched 2026-11-01 from bitsavers, components/dallasSemiconductor/
 // _dataBooks), and cross-checked against AppleWin's `NoSlotClock.cpp` (itself
@@ -49,7 +49,7 @@
 //
 //   Mismatch behaviour: a single wrong A0 bit DISABLES further
 //   writes — the matcher stays "dead" until the host issues an A2=1
-//   read (or until system reset clears state). The data sheet's own
+//   read (or until system reset clears state). [B] p. 5-23, its own
 //   words, under OPERATION: "If a match is not found, the pointer does
 //   not advance and all subsequent write cycles are ignored", and "if a
 //   read cycle occurs at any time during pattern recognition, the

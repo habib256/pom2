@@ -16,11 +16,11 @@
 // IIcExternalSmartPort — the plain //c's external disk port, as far as an
 // intelligent 3.5" drive is concerned.
 //
-// On a //c the same IWM drives the internal 5.25" and the rear connector; the
-// enable line picks the drive. POM2 keeps the 5.25" on `DiskIICard` (its LSS
-// is the write authority everywhere, and a second controller on those soft
-// switches once sent DOS 3.3 into seek storms — `iic_diskii_no_iwm_conflict`
-// pins that the machine's shared IWM stays out of it). So this port carries
+// [B] Apple IIc Technical Reference (1987) p. 273 and Table 11-11 (OCR): one IWM drives
+// the internal 5.25" and the rear connector, DR1* / DR2* pick the drive. POM2 keeps the 5.25"
+// on `DiskIICard` (its LSS is the write authority everywhere, and a second controller on those
+// soft switches once sent DOS 3.3 into seek storms — `iic_diskii_no_iwm_conflict` pins that
+// the machine's shared IWM stays out of it). So this port carries
 // its OWN IWM, used as nothing more than a register tracker — Q6/Q7, enable,
 // SEL, the phases — with no mechanism attached, and a `SmartPortBusDevice`
 // that answers the bytes. It claims an access only while the firmware is

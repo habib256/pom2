@@ -1038,10 +1038,10 @@ static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte, const uint8_t* charRom,
     GlyphLookup g{};
     if (charRomSize < 2048) { return g; }
 
-    // NO lowercase fold. A stock 2513 generator has 64 glyphs and the screen
-    // code's low 6 bits address it, so $E1 ('a') shows the glyph at $21 ('!'),
-    // NOT the 'A' at $C1 — the Videx manual's own rule, "characters 80-BF are
-    // identical to characters C0-FF", and exactly what the 2 KB dump holds
+    // NO lowercase fold. [B] Videx Lower Case Chip manual (Nov 1980) pp. 4-1/4-2 (text layer),
+    // the original Apple map: 64 glyphs, so $E1 ('a') shows the glyph at $21 ('!'),
+    // NOT the 'A' at $C1 — "Characters 80 - BF are identical to
+    // characters C0 - FF", and exactly what the 2 KB dump holds
     // (videx_lowercase_char_rom asserts $E1 == $A1 at the ROM level). Folding
     // a-z onto A-Z here overrode the dump and drew letters where real hardware,
     // MAME and AppleWin all draw punctuation. Whatever the dump has at the
@@ -1198,13 +1198,13 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     col1 = std::min(40, col1);
     if (col0 >= col1) return;
     // IIe scanner routing for text/lo-res page 1 ($0400-$07FF):
+    // [D] MAME apple2video.cpp:772-783 @ mame0289 (text_update: m_ram_ptr alone in 40-col) —
     // 40-column text always displays MAIN page 1; the //e video scanner only
     // multiplexes aux RAM in 80-column mode (renderText80) — NOT here. The
     // page-1/page-2 base is already chosen by videoTextPage2() = page2 &&
-    // !80store (MAME use_page_2()); reading that base from aux when
+    // !80store (MAME use_page_2(), :411); reading that base from aux when
     // 80STORE+PAGE2 was a bug that showed aux garbage for 40-col programs
-    // page-flipping via 80STORE (MAME apple2video.cpp:781 @ mame0289:
-    // text_update reads only m_ram_ptr in 40-col).
+    // page-flipping via 80STORE.
     const uint8_t* ram = mem.data();
 
     // Flash phase: 0 = invert as-stored, 1 = flip back to normal. Toggles
@@ -1418,7 +1418,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // fillCompositeSignal's paintLoResDouble; the pattern generator is locked
     // to the subcarrier, not restarted per 7-dot half-cell).
     //
-    // The phases are MAME `lores_update<Double>`'s word builder, verbatim
+    // [D] The phases are MAME `lores_update<Double>`'s word builder, verbatim
     // (apple2video.cpp:719-720 @ mame0289):
     //     aux  = (NIBBLE(vaux) * 0x111) & 0x007f    → dot absX = aNib[absX & 3]
     //     main = (NIBBLE(vram) * 0x0880) & 0x3f80   → dot absX = mNib[(absX+1) & 3]
@@ -1583,7 +1583,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     if (effMode == HiResMode::ColorNTSC
         || effMode == HiResMode::ColorCompMedium
         || effMode == HiResMode::ColorComp4Bit) {
-        // MAME-style 7-bit sliding-window decode. ContextBits = 3 leaves
+        // [D] MAME-style 7-bit sliding-window decode. ContextBits = 3 leaves
         // the centre sub-pixel at bit 3 of the window, with 3 bits of
         // left context (the tail of the previous byte) and 3 bits of
         // right context (the head of the next byte) on either side.
@@ -1657,7 +1657,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
             // A ][: hblDot (_Beam.cpp) has the two readings.
             uint32_t w = static_cast<uint32_t>(words[0]) << kContextBits;
             if (squareFilter) {
-                // 4-bit square filter — literal port of MAME
+                // [D] 4-bit square filter — literal port of MAME
                 // composite_color_mode 2: rotl4(w & 0x0f,
                 // x + is_80_column - 1) (apple2video.cpp:554-561 @ mame0289).
                 // is_80_column = 0 for HGR, so the rotation is
@@ -1841,14 +1841,14 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //
 // Three color paths, picked by `hiResMode`:
 //
-//   ColorNTSC   — composite artifact decode. 7-bit sliding window over
+//   ColorNTSC   — [D] composite artifact decode. 7-bit sliding window over
 //                 the raw 560-dot stream, indexed into MAME's
 //                 `kArtifactColorLut[128]`, then `rotl4b(value, absX+1)`
 //                 selects the 4-bit lo-res palette index. Per-pixel
 //                 (560 lookups/scanline) → produces the inter-cell
 //                 fringing real composite Apple IIe monitors show. The
 //                 `+1` matches MAME's `is_80_column = 1` for DHGR in
-//                 `apple2video.cpp::render_line_artifact_color`.
+//                 `render_line_artifact_color` (apple2video.cpp:510-518, :941 @ mame0289).
 //
 //   ChatMauveRGB — the RGB card's own modes, by its latch and variant:
 //                  BW560, COL140, Mixed, the Video-7's 160 mode and the
@@ -1936,7 +1936,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
 
         if (useComposite) {
             // Composite color mode selection: NTSC = LUT row 0, Medium =
-            // LUT row 1, 4Bit = square filter. Matches MAME
+            // LUT row 1, 4Bit = square filter. [D] Matches MAME
             // `apple2video.cpp:545-563 @ mame0289` for DHGR.
             const int lutRow = (m == HiResMode::ColorCompMedium) ? 1 : 0;
             const bool squareFilter = (m == HiResMode::ColorComp4Bit);
@@ -2408,7 +2408,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     auto paintSignalBand = [&](int scanY0, int scanY1, int col0, int col1) {
         int lo = 0, hi = 0;
         if (state.textMode) {
-            setSignalPhase((mem.isIIE() && state.eightyCol) ? 1 : 0, scanY0, scanY1);  // MAME apple2video.cpp:764 @ mame0289, text_update is_80_column
+            setSignalPhase((mem.isIIE() && state.eightyCol) ? 1 : 0, scanY0, scanY1);  // [D] MAME apple2video.cpp:764 @ mame0289, is_80_column
             if (bandRows(scanY0, scanY1, 0, 24, &lo, &hi)) {
                 if (signalPhaseOffset_) paintText80(lo, hi, col0, col1, scanY0, scanY1);
                 else
@@ -2422,7 +2422,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
             // so a block straddling a beam split is painted by both bands,
             // each within its own scanlines (same policy as bandRows).
             const bool isDlgr   = mem.isIIE() && state.eightyCol && state.dhgr;
-            // MAME's `is_80_column` term is Double for lores_update, exactly
+            // [D] MAME's `is_80_column` term is Double for lores_update, exactly
             // as it is `true` for dhgr_update — the demod's colour reference
             // advances one 14.318 MHz sample in every 80-column mode
             // (apple2video.cpp:738 @ mame0289 `render_line(..., monochrome, Double)`).

@@ -149,8 +149,8 @@ public:
 
     /// A card that takes the bus away with its OWN 65C02 (the TransWarp)
     /// makes the program run on CMOS silicon whatever the motherboard
-    /// carries: its firmware is 65C02 code, and on an NMOS table its
-    /// `STZ $C072` decodes as SHY abs,X, so the boot never leaves the card's
+    /// carries: its firmware is 65C02 code, and on an NMOS table its `STZ
+    /// $C072` ([C] ae_transwarp_1.4.bin $F146) decodes as SHY, so the boot never leaves the card's
     /// ROM. While set, dispatch is CMOS; clearing it restores the
     /// machine's own mode. `setCpuMode` keeps the substitute in force.
     void    setCmosSubstitute(bool on) { setSubstituteSource(cmosSubstitute_, on); }
@@ -164,11 +164,11 @@ public:
     /// source is set, the machine's own mode once both are clear.
     void    setSocketCmos(bool on) { setSubstituteSource(socketCmos_, on); }
     bool    socketCmos() const { return socketCmos_; }
-    /// The 65C02 Apple documents: the NCR65C02 (IIe and IIc Technical
-    /// Reference, Appendix A, the NCR data sheet). It has neither the
+    /// The 65C02 Apple documents: the NCR65C02 ([B] IIc Technical Reference
+    /// (1984), Appendix A, the NCR data sheet). It has neither the
     /// Rockwell bit instructions ($x7 RMB/SMB, $xF BBR/BBS) nor WDC's WAI /
-    /// STP ($CB/$DB): "X3, X7, XB, XF: 1 byte, 1 cycle" — NOPs. MAME (a plain
-    /// W65C02 on every Apple config) and AppleWin agree. Set on the Apple's
+    /// STP ($CB/$DB): "X3, X7, XB, XF: 1 byte, 1 cycle" — NOPs. [D] MAME (a plain
+    /// W65C02, dw65c02.lst @ mame0289) and AppleWin (@ d3c98bae) agree. Set on the Apple's
     /// own CPU; card coprocessors keep the superset. A stray $DB used to
     /// halt the machine, and a $07 executed as data ate two bytes.
     void    setNcr65C02(bool on) { ncr_ = on; applyDispatch(substituted() ? CpuMode::CMOS : ownCpuMode); }
@@ -505,8 +505,8 @@ private :
     uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and
-    /// the modified-value write. On NMOS (MAME `om6502.lst:178-181` @ mame0289 (asl_aba))
-    /// it's a write of the *original* value; on CMOS (`ow65c02.lst`)
+    /// the modified-value write. [D] MAME @ mame0289: on NMOS (`om6502.lst:178-181`, asl_aba)
+    /// it's a write of the *original* value; on CMOS (`ow65c02.lst:144-147`, asl_c_aba)
     /// it's a dummy read. Both dispatch through `softSwitchAccess`
     /// when the address is in $C000-$C07F, which is what makes
     /// `INC $C030` actually toggle the speaker twice on writes (vs
@@ -556,8 +556,8 @@ private :
     /// `WAI` (with `waiting_`). While set, `step()` skips opcode dispatch; for
     /// STP and KIL it skips IRQ/NMI service too and only `softReset()` /
     /// `hardReset()` (or a restore, `setHaltCode`) clear it, while a WAI is
-    /// lifted by `step()` once NMI or an IRQ source is asserted. (STP matches WDC + MAME
-    /// `ow65c02.lst:784-787` @ mame0289 (stp_imp) where STP is a `for(;;)` loop that only
+    /// lifted by `step()` once NMI or an IRQ source is asserted. (STP as WDC and [D] MAME
+    /// `ow65c02.lst:784-787` @ mame0289 (stp_imp), where STP is a `for(;;)` loop that only
     /// `reset_c` can exit). Previously POM2 parked PC and let NMI vector
     /// out, which woke STP spuriously.
     bool halted = false;

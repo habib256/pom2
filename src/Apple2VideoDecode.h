@@ -26,7 +26,7 @@
 // definitions are `inline` / `inline constexpr` (C++17) → single definition
 // across translation units, no ODR violation, no duplicated storage.
 //
-// Source of truth: MAME `apple2video.cpp` (PR #10773 by benrg). Citations
+// Source of truth: [D] MAME `apple2video.cpp` @ mame0289 (PR #10773 by benrg). Citations
 // preserved verbatim from the original Apple2Display.cpp block.
 //
 // Convention: bit 0 of an HGR byte is the LEFTMOST pixel, bit 6 the
@@ -54,9 +54,9 @@ inline constexpr std::array<uint16_t, 128> makeBitDoubler()
 }
 inline constexpr std::array<uint16_t, 128> kBitDoubler = makeBitDoubler();
 
-// Verbatim from MAME `apple2video.cpp:433-473 @ mame0289` `artifact_color_lut[2][128]`.
-// Each byte packs four 4-bit lo-res palette indices, one per NTSC sub-
-// cycle phase; `rotl4b` selects which. Row 0 is the canonical
+// [D] Verbatim from MAME `apple2video.cpp:433-473 @ mame0289` `artifact_color_lut[2][128]`.
+// Each byte holds one 4-bit lo-res palette index, twice (both nibbles), so `rotl4b`
+// can rotate it to the dot's subcarrier phase. Row 0 is the canonical
 // composite/NTSC table; row 1 is MAME's "medium-color biased" variant
 // (4n colored pixels for runs of medium colors against black/white, at
 // the cost of uglier 40-col text). Picked by `composite_color_mode()`

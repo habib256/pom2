@@ -1,7 +1,7 @@
 // POM2 — adapted from MAME, BSD-3-Clause.
 // Copyright Frank Palazzolo, Aaron Giles, Jonathan Gevaryahu, Raphael Nabet,
 // Couriersud, Michael Zapf. See THIRD-PARTY.md and Tms5220Tables.h.
-// MAME src/devices/sound/tms5220.cpp:960-1373,1561-1664 @ mame0289 (2026-10-18).
+// [D] MAME src/devices/sound/tms5220.cpp:960-1373,1561-1664 @ mame0289 (2026-10-18).
 // TMS5220C: native clock/80 synthesis, patent interpolation/lattice/DAC.
 #include "Tms5220.h"
 #include "Tms5220Tables.h"
@@ -111,7 +111,7 @@ void Tms5220::write(uint8_t value)
     case 0x00: case 0x20: s_.m_c_variant_rate = value & 15; break;
     case 0x10:
         // Read Byte while talking is HELD in the command register and run when
-        // talk status falls (MAME tms5220.cpp:1395-1415, :794-807 @ mame0289). Executed at
+        // talk status falls ([D] MAME tms5220.cpp:1395-1415, :794-807 @ mame0289). Executed at
         // once, it made the next status read return $FF mid-utterance.
         if (talk_status()) { s_.m_command_register = value; break; }
         s_.m_read_byte_register = 0xFF; s_.m_RDB_flag = true; break;
@@ -240,11 +240,11 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 			else /* (!old_frame_unvoiced_flag()) */
 			{
 				// generate voiced samples here
-				/* US patent 4331836 Figure 14B shows, and logic would hold, that a pitch based chirp
-				 * function has a chirp/peak and then a long chain of zeroes.
-				 * The last entry of the chirp rom is at address 0b110011 (51d), the 52nd sample,
-				 * and if the address reaches that point the ADDRESS incrementer is
-				 * disabled, forcing all samples beyond 51d to be == 51d
+				/* [B] US patent 4,331,836, chirp ROM 409 (Google Patents text): the ROM "outputs all
+				 * zeros after a predetermined count is reached in register 410 ... decimal 51".
+				 * [B] US patent 4,335,277, same ROM (text): latch 409c forces the address to 51
+				 * past it. [D] MAME tms5220.cpp:1105-1110 @ mame0289: the last entry is address
+				 * 51d, the 52nd sample, and all samples beyond 51d are == 51d
 				 */
 				if (s_.m_pitch_count >= 51)
 					s_.m_excitation_data = (int8_t)m_coeff->chirptable[51];
@@ -252,7 +252,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 					s_.m_excitation_data = (int8_t)m_coeff->chirptable[s_.m_pitch_count];
 			}
 
-			// Update LFSR *20* times every sample (once per T cycle), like patent shows
+			// [D] MAME tms5220.cpp:1117 @ mame0289: update LFSR *20* times every sample (once per T cycle)
 			for (i=0; i<20; i++)
 			{
 				bitout = ((s_.m_RNG >> 12) & 1) ^
@@ -295,7 +295,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 			s_.m_subcycle++;
 			if ((s_.m_subcycle == 2) && (s_.m_PC == 12)) // RESETF3
 			{
-				/* Circuit 412 in the patent acts a reset, resetting the pitch counter to 0
+				/* [D] MAME :1167-1175 @ mame0289: patent circuit 412 resets the pitch counter to 0
 				 * if INHIBIT was true during the most recent frame transition.
 				 * The exact time this occurs is betwen IP=7, PC=12 sub=0, T=t12
 				 * and s_.m_IP = 0, PC=0 sub=0, T=t12, a period of exactly 20 cycles,
@@ -367,8 +367,8 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 
 int16_t Tms5220::clip_analog(int16_t cliptemp) const
 {
-	/* clipping, just like the patent shows:
-	 * the top 10 bits of this result are visible on the digital output IO pin.
+	/* [B] Clipping: US patent 4,335,277, truncation logic 425 (Google Patents text).
+	 * [D] MAME :1245-1255 @ mame0289: the top 10 bits also show on the digital IO pin.
 	 * next, if the top 3 bits of the 14 bit result are all the same, the
 	 * lowest of those 3 bits plus the next 7 bits are the signed analog
 	 * output, otherwise the low bits are all forced to match the inverse of
@@ -408,8 +408,8 @@ int32_t Tms5220::lattice_filter()
 {
 	// Lattice filter here
 	// Aug/05/07: redone as unrolled loop, for clarity - LN
-	/* Originally Copied verbatim from table I in US patent 4,209,804, now
-	  updated to be in same order as the actual chip does it, not that it matters.
+	/* [B] Table I of US patent 4,209,844 (Google Patents text; MAME misprints it 4,209,804),
+	  in the order [D] MAME :1312-1313 @ mame0289 gives the chip, not that it matters.
 
 	  notation equivalencies from table:
 	  Yn(i) == s_.m_u[n-1]
@@ -469,9 +469,9 @@ void Tms5220::parse_frame()
 	'past the end' of the FIFO will be read as zeroes; the FIFO being emptied
 	will set the /BE latch which will halt speech exactly as if a stop frame
 	had been encountered (instead of whatever partial frame was read).
-	The same exact circuitry is used for both functions on the real chip, see
-	us patent 4335277 sheet 16, gates 232a (decode stop frame) and 232b
-	(decode /BE plus DDIS (decode disable) which is active during speak external).
+	[B] US patent 4,335,277 (Google Patents text): 232a or 232b resets the talk latches
+	on "energy equals 15" (stop frame) or on buffer empty with the command decoder
+	disabled (DDIS, active during speak external). [D] MAME :1574-1581 @ mame0289.
 	*/
 
 	/* if the chip is a tms5220C, and the rate mode is set to that each frame (0x04 bit set)

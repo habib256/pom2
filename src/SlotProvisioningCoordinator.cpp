@@ -52,11 +52,11 @@ int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass)
         return preferred;
     }
     for (int slot = SlotBus::kSlotCount - 1; slot >= 1; --slot) {
-        // Slot 3 is not a free slot on a //e-class machine: with SLOTC3ROM
-        // off (the reset default) the motherboard owns $C300-$C3FF and the
-        // card has no $Cn00 page the guest can reach, so bootFromSlot(N)
-        // fails its Appx-C signature check. Slot Config already warns about
-        // this for a hand-plugged card (SlotCardPicker.cpp, slots::Slot3Warning) — and on the
+        // Slot 3 is not a free slot on a //e-class machine: [B] Sather, Understanding
+        // the Apple IIe pp. 5-23, 5-28 (OCR), with SLOTC3ROM off (the reset default)
+        // the motherboard owns $C300-$C3FF. The card has no $Cn00 page the guest can
+        // reach, so bootFromSlot(N) fails its Appx-C signature check. Slot Config warns
+        // for a hand-plugged card (SlotCardPicker.cpp, slots::Slot3Warning) — and on the
         // shipped default map slot 3 is the ONLY free one, so every
         // `POM2 game.hdv` on a fresh install auto-plugged into a dead slot
         // and then blamed the image. Refusing is the honest answer.

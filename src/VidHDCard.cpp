@@ -316,7 +316,7 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
     uint32_t row[kPictureWidth];
     uint32_t gapRow[kPictureWidth];
     for (int y = 0; y < kShrLines; ++y) {
-        // NTSC.cpp:1872-1887 — SCB, palette, then the line's 160 bytes.
+        // [D] AppleWin NTSC.cpp:1872-1887 @ d3c98bae — SCB, palette, then the line's 160 bytes.
         const uint8_t scb = aux[kScbBase + y];
         const uint8_t* pal = aux + kPaletteBase + (scb & 0x0F) * 32;
         const uint8_t* src = aux + kPixelBase + y * kBytesPerLine;

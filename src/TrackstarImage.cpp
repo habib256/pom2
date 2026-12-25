@@ -11,7 +11,7 @@ namespace pom2::trackstar {
 bool toWoz(const std::vector<uint8_t>& image, std::vector<uint8_t>& woz,
            std::string& note, std::string& error, bool recoverUnanalysed)
 {
-    // Layout from CiderPress II's Trackstar format notes. The Trackstar E
+    // Layout: [D] CiderPress II DiskArc/Disk/Trackstar-notes.md @ 8f0bfad. The Trackstar E
     // manual describes the 40 whole-track and 80 whole/half-track modes.
     constexpr std::size_t recordSize = 0x1a00;
     constexpr std::size_t dataOffset = 0x81;

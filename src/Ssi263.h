@@ -606,8 +606,8 @@ private:
     // Current phoneme being rendered + position into its PCM segment.
     // `playbackPhoneme_` is sticky — it follows the most recently
     // WRITTEN phoneme; when the chip is requesting next (aRequest=true)
-    // we keep playing the same phoneme in a loop (datasheet behaviour
-    // for the "auto-rate, no inflection" modes).
+    // we keep playing the same phoneme in a loop ([D] AppleWin
+    // SSI263.cpp:727-745 @ 6c579da5; the data sheet does not say).
     int    playbackPhoneme_ = 0;
     size_t playbackOffset_  = 0;
     // Resampler accumulator (host-rate fraction of a source-rate sample).
@@ -626,7 +626,7 @@ private:
     int64_t cpuClockHz_     = static_cast<int64_t>(POM2_CPU_CLOCK_HZ);
     int64_t xckHz_          = static_cast<int64_t>(POM2_CPU_CLOCK_HZ);   // see setXckHz
 
-    /// The phoneme (or frame) period in CPU cycles, from the data sheet:
+    /// The phoneme (or frame) period in CPU cycles, [B] data sheet p. 3 (page image):
     /// 4096 x (16 - R) x (4 - D) XCK periods, XCK = the bus's 1.023 MHz,
     /// frame mode forcing D = 3. Inflection and articulation synthesis
     /// remain outside the PCM model; the A/!R cadence does not.

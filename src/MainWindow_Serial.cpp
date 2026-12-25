@@ -250,7 +250,7 @@ void MainWindow::renderSscPanelWindow()
                 }
 
                 if (!ssc.builtInPort) {
-                    // SW1:5-6 (MAME a2ssc.cpp:118-122 @ mame0289), in the order of their values.
+                    // SW1:5-6 ([D] MAME a2ssc.cpp:118-122 @ mame0289), in order of their values.
                     static const char* kModes[] = {
                         "Communications", "SIC P8 emulation", "Printer",
                         "SIC P8A emulation" };

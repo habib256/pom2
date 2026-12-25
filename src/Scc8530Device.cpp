@@ -16,7 +16,7 @@
 
 // Scc8530Device — see Scc8530Device.h for what is ported and what is not.
 // Every function carries the MAME `z80scc.cpp` symbol and line it came
-// from (commit 588eeb33707f8d392701716c41b0420a48c41f28).
+// from, each with its own revision: mame0289, or a later commit it names.
 
 #include "Scc8530Device.h"
 
@@ -30,7 +30,7 @@ namespace pom2 {
 
 namespace {
 
-// ─── Register bit definitions — MAME z80scc.cpp:144-365 @ mame0289, verbatim ────────
+// ─── Register bit definitions — [D] MAME z80scc.cpp:144-365 @ mame0289, same values ─
 
 enum : uint8_t {
     RR0_RX_CHAR_AVAILABLE = 0x01,
@@ -165,7 +165,7 @@ enum : uint8_t {
     WR15_BREAK_ABORT= 0x80,
 };
 
-// MAME register indices (z80scc.h). Only the names actually reachable on
+// [D] MAME z80scc.h:192-207 @ mame0289, indices. Only the names reachable on
 // an NMOS 8530 after `scc_register_read`'s remap are spelled out here.
 enum : uint8_t {
     REG_RR0_STATUS          = 0,
@@ -180,7 +180,7 @@ enum : uint8_t {
     REG_RR15_WR15_EXT_STAT  = 15,
 };
 
-/// MAME `bitswap<4>(src, 3, 0, 1, 2)` for the Status High vector layout
+/// [D] MAME `bitswap<4>(src, 3, 0, 1, 2)` for the Status High vector layout
 /// (z80scc.cpp:702 @ mame0289). Bit 3 stays put; bits 2,1,0 are reordered 0,1,2.
 inline uint8_t bitswap4_3012(uint8_t v)
 {
@@ -196,7 +196,7 @@ inline uint8_t bitswap4_3012(uint8_t v)
 
 Scc8530Device::Scc8530Device()
 {
-    // MAME `z80scc_channel::z80scc_channel` (z80scc.cpp:995 @ mame0289) zeroes every
+    // [D] MAME `z80scc_channel::z80scc_channel` (z80scc.cpp:995 @ mame0289) zeroes every
     // register; the Channel member initialisers already did that. What is
     // left is the power-on reset the machine performs on top.
     reset();
@@ -218,7 +218,7 @@ void Scc8530Device::setRtxc(int channel, uint32_t hz)
     updateBaudTimer(channel & 1);
 }
 
-/// MAME `z80scc_channel::device_reset` (z80scc.cpp:1125 @ mame0289). Channel reset:
+/// [D] MAME `z80scc_channel::device_reset` (z80scc.cpp:1125 @ mame0289). Channel reset:
 /// the values the SCC user manual gives for a Channel Reset command, which
 /// is also what a hardware reset applies before the device-level overrides.
 void Scc8530Device::channelReset(int index)
@@ -262,7 +262,7 @@ void Scc8530Device::channelReset(int index)
     c.rr0  |= 0x44;
     c.rr1  &= 0x07;
     c.rr1  |= 0x06;            // required reset value
-    c.rr1  |= RR1_ALL_SENT;    // "don't care" in the manual, drivers hang without it
+    c.rr1  |= RR1_ALL_SENT;    // [D] MAME z80scc.cpp:1156 @ mame0289: drivers hang without
     // No `rr3 = 0` here: RR3 lives in channel A only, and
     // `resetInterrupts(index)` clears this channel's three bits of it.
     c.rr10 &= 0x40;
@@ -271,7 +271,7 @@ void Scc8530Device::channelReset(int index)
     setRts(index, c.rts = (c.wr5 & WR5_RTS) ? 0 : 1);
     setDtr(index, c.dtr = (c.wr14 & WR14_DTR_REQ_FUNC) ? 0 : ((c.wr5 & WR5_DTR) ? 0 : 1));
 
-    // Interrupts of THIS channel only. MAME master z80scc.cpp:1176 @ b84b1638.
+    // Interrupts of THIS channel only. [D] MAME z80scc.cpp:1176 @ b84b1638.
     resetInterrupts(index);
 
     c.extIntLatch = 0;
@@ -280,7 +280,7 @@ void Scc8530Device::channelReset(int index)
     c.brgAcc = 0;
 }
 
-/// MAME `z80scc_device::device_reset_after_children` (z80scc.cpp:502 @ mame0289).
+/// [D] MAME `z80scc_device::device_reset_after_children` (z80scc.cpp:502 @ mame0289).
 /// device_t resets children first, so both channel resets run before these
 /// hardware-only overrides land.
 void Scc8530Device::reset()
@@ -324,7 +324,7 @@ void Scc8530Device::reset()
 //  Interrupts
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_device::z80daisy_irq_state` (master z80scc.cpp:560-591 @ b84b1638).
+/// [D] MAME `z80scc_device::z80daisy_irq_state` (z80scc.cpp:560-591 @ b84b1638).
 // [B] Zilog SCC/ESCC User Manual UM010902-0609 p. 36: Rx A > Tx A >
 // Ext/Status A > Rx B > Tx B > Ext/Status B. intState_ is indexed by the
 // *_PRIO values (Ext 0, Tx 1, Rx 2; +3 for channel B), so walking it in index
@@ -340,9 +340,9 @@ int Scc8530Device::daisyIrqState() const
         if (elem & kDaisyIeo) { state |= kDaisyIeo; break; }
         state |= elem;
     }
-    // MIE gates the request, not the IP bits: "This bit, when reset, has the
-    // same effect as pulling the IEI pin Low". MAME master z80scc.cpp:579-583
-    // @ b84b1638.
+    // MIE gates the request, not the IP bits: [B] Zilog 1992 p. 2-19 (page
+    // image), "This bit, when reset, has the same effect as pulling the IEI
+    // pin Low". [D] MAME z80scc.cpp:580-583 @ b84b1638.
     if (!(wr9_ & WR9_BIT_MIE))
         state &= ~kDaisyInt;
     // Last chance to keep the control of the interrupt line
@@ -350,7 +350,7 @@ int Scc8530Device::daisyIrqState() const
     return state;
 }
 
-/// MAME `z80scc_device::check_interrupts` (z80scc.cpp:651 @ mame0289).
+/// [D] MAME `z80scc_device::check_interrupts` (z80scc.cpp:651 @ mame0289).
 void Scc8530Device::checkInterrupts()
 {
     bool state = (daisyIrqState() & kDaisyInt) != 0;
@@ -360,9 +360,9 @@ void Scc8530Device::checkInterrupts()
     }
 }
 
-/// MAME master `z80scc_device::reset_interrupts(int index)`
-/// (z80scc.cpp:671-684 @ b84b1638). A channel reset "resets all IPs and IUSs and
-/// disables all interrupts in that channel" - that channel's three daisy
+/// [D] MAME `z80scc_device::reset_interrupts(int index)`, z80scc.cpp:671-684 @
+/// b84b1638. [B] Zilog 1992 p. 5-13 (page image): a channel reset "resets all IPs
+/// and IUSs and disables all interrupts in that channel" - that channel's three daisy
 /// entries and its three RR3 bits, nothing of the other channel's.
 void Scc8530Device::resetInterrupts(int index)
 {
@@ -373,7 +373,7 @@ void Scc8530Device::resetInterrupts(int index)
     checkInterrupts();
 }
 
-/// MAME `z80scc_device::modify_vector` (z80scc.cpp:679 @ mame0289).
+/// [D] MAME `z80scc_device::modify_vector` (z80scc.cpp:679 @ mame0289).
 uint8_t Scc8530Device::modifyVector(uint8_t vec, int index, uint8_t src) const
 {
     src &= 3;
@@ -390,7 +390,7 @@ uint8_t Scc8530Device::modifyVector(uint8_t vec, int index, uint8_t src) const
     return vec;
 }
 
-/// MAME `z80scc_device::get_extint_priority` (z80scc.cpp:714 @ mame0289).
+/// [D] MAME `z80scc_device::get_extint_priority` (z80scc.cpp:714 @ mame0289).
 int Scc8530Device::extIntPriority(int type)
 {
     switch (type) {
@@ -402,17 +402,17 @@ int Scc8530Device::extIntPriority(int type)
     }
 }
 
-/// MAME `z80scc_device::trigger_interrupt` (master z80scc.cpp:740-797 @ b84b1638).
+/// [D] MAME `z80scc_device::trigger_interrupt` (z80scc.cpp:740-797 @ b84b1638).
 void Scc8530Device::triggerInterrupt(int index, int type)
 {
     uint8_t vector = ch_[CHAN_A].rr2;
 
     // The Master Interrupt Enable (MIE) bit, WR9 D3, gates the REQUEST, not
-    // the IP bit: "Another way of polling SCC is to enable one of the
+    // the IP bit: [B] Zilog 1992 p. 2-22 (page image), "enable one of the
     // interrupt modes and then reset the MIE bit in WR9. The processor may
     // then poll the IP bits in RR3A". The pinned port returned here, so RR3
     // read zero in polled mode for ever. MIE is applied in daisyIrqState()
-    // and intAck() instead. MAME master z80scc.cpp:750-754 @ b84b1638.
+    // and intAck() instead. [D] MAME z80scc.cpp:750-754 @ b84b1638.
 
     int source = type;
     int prioLevel = extIntPriority(type);
@@ -436,7 +436,7 @@ void Scc8530Device::triggerInterrupt(int index, int type)
     checkInterrupts();
 }
 
-/// MAME `z80scc_device::update_extint` (z80scc.cpp:793 @ mame0289).
+/// [D] MAME `z80scc_device::update_extint` (z80scc.cpp:793 @ mame0289).
 int Scc8530Device::updateExtInt(int index)
 {
     int ret = 1;    // assume there are more external/status interrupts to serve
@@ -446,21 +446,21 @@ int Scc8530Device::updateExtInt(int index)
 
     if (((lrr0 & wr15 & 0xf8) ^ (rr0 & wr15 & 0xf8)) == 0) {
         // All serviced: reset the IP bit for external interrupts in both the
-        // internal structure and RR3 (z80scc.cpp:806-811 @ mame0289).
+        // internal structure and RR3 ([D] z80scc.cpp:806-811 @ mame0289).
         intState_[INT_EXTERNAL_PRIO + (index == CHAN_A ? 0 : 3)] = 0;
         ch_[CHAN_A].rr3 &= static_cast<uint8_t>(
             ~(1 << (INT_EXTERNAL_PRIO + ((index == CHAN_A) ? 3 : 0))));
         ret = 0;
     } else {
-        // z80scc.cpp:819-826 @ b84b1638 — "Update latched value to match current
-        // status": the next Reset Ext/Status compares RR0 against it, and the
-        // Workstation Card ROM's ISR at $EE13 loops until they agree.
+        // [D] MAME z80scc.cpp:819-826 @ b84b1638, "Update latched value to match
+        // current status": the next Reset Ext/Status compares RR0 against it. [C]
+        // 341-0358-A's ISR ($EE13) sends that command at $EE32 and $EE40.
         ch_[index].extIntStates = rr0;
     }
     return ret;
 }
 
-/// MAME `z80scc_device::z80daisy_irq_ack` (z80scc.cpp:592 @ mame0289), reached
+/// [D] MAME `z80scc_device::z80daisy_irq_ack` (z80scc.cpp:592 @ mame0289), reached
 /// through `m1_r` (z80scc.cpp:823 @ mame0289). The vector is the datasheet's,
 /// not MAME's (whatever RR2 last held): [B] Zilog 1992 p. 5-14 (WR9 D0): with
 /// VIS set its variable field depends "on the highest priority IP that is
@@ -472,8 +472,8 @@ int Scc8530Device::intAck()
         uint8_t& elem = intState_[k];
         if (elem & kDaisyIeo)
             break;      // in service: it and everything below it wait
-        // "No IUS bit is set after the MIE bit is cleared to zero" - MAME
-        // master z80scc.cpp:605-606 @ b84b1638.
+        // [B] Zilog 1992 p. 5-13 (page image): "No IUS bit is set after the MIE bit
+        // is cleared to zero". [D] MAME z80scc.cpp:605-606 @ b84b1638.
         if ((elem & kDaisyInt) && (wr9_ & WR9_BIT_MIE)) {
             elem = kDaisyIeo;   // set IUS
             checkInterrupts();
@@ -493,7 +493,7 @@ int Scc8530Device::intAck()
 //  Bus access
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_device::ab_dc_r` (z80scc.cpp:946 @ mame0289).
+/// [D] MAME `z80scc_device::ab_dc_r` (z80scc.cpp:946 @ mame0289).
 uint8_t Scc8530Device::readAbDc(uint8_t offset)
 {
     const int ab = (offset >> 1) & 1;
@@ -501,7 +501,7 @@ uint8_t Scc8530Device::readAbDc(uint8_t offset)
     return dc ? dataRead(ab ? CHAN_A : CHAN_B) : controlRead(ab ? CHAN_A : CHAN_B);
 }
 
-/// MAME `z80scc_device::ab_dc_w` (z80scc.cpp:967 @ mame0289).
+/// [D] MAME `z80scc_device::ab_dc_w` (z80scc.cpp:967 @ mame0289).
 void Scc8530Device::writeAbDc(uint8_t offset, uint8_t data)
 {
     const int ab = (offset >> 1) & 1;
@@ -510,7 +510,7 @@ void Scc8530Device::writeAbDc(uint8_t offset, uint8_t data)
     else    controlWrite(ab ? CHAN_A : CHAN_B, data);
 }
 
-/// MAME `z80scc_device::dc_ab_r` (z80scc.cpp:903 @ mame0289).
+/// [D] MAME `z80scc_device::dc_ab_r` (z80scc.cpp:903 @ mame0289).
 uint8_t Scc8530Device::readDcAb(uint8_t offset)
 {
     const int ab = offset & 1;
@@ -518,7 +518,7 @@ uint8_t Scc8530Device::readDcAb(uint8_t offset)
     return dc ? dataRead(ab ? CHAN_A : CHAN_B) : controlRead(ab ? CHAN_A : CHAN_B);
 }
 
-/// MAME `z80scc_device::dc_ab_w` (z80scc.cpp:923 @ mame0289).
+/// [D] MAME `z80scc_device::dc_ab_w` (z80scc.cpp:923 @ mame0289).
 void Scc8530Device::writeDcAb(uint8_t offset, uint8_t data)
 {
     const int ab = offset & 1;
@@ -527,7 +527,7 @@ void Scc8530Device::writeDcAb(uint8_t offset, uint8_t data)
     else    controlWrite(ab ? CHAN_A : CHAN_B, data);
 }
 
-/// MAME `z80scc_channel::control_read` (z80scc.cpp:1716 @ mame0289).
+/// [D] MAME `z80scc_channel::control_read` (z80scc.cpp:1716 @ mame0289).
 uint8_t Scc8530Device::controlRead(int channel)
 {
     const int index = channel & 1;
@@ -543,7 +543,7 @@ uint8_t Scc8530Device::controlRead(int channel)
     return registerRead(index, static_cast<uint8_t>(reg));
 }
 
-/// MAME `z80scc_channel::control_write` (z80scc.cpp:2333 @ mame0289).
+/// [D] MAME `z80scc_channel::control_write` (z80scc.cpp:2333 @ mame0289).
 void Scc8530Device::controlWrite(int channel, uint8_t data)
 {
     const int index = channel & 1;
@@ -560,7 +560,7 @@ void Scc8530Device::controlWrite(int channel, uint8_t data)
     registerWrite(index, reg, data);
 }
 
-/// MAME `z80scc_channel::scc_register_read` (z80scc.cpp:1656 @ mame0289).
+/// [D] MAME `z80scc_channel::scc_register_read` (z80scc.cpp:1656 @ mame0289).
 ///
 /// The variant fold: this is an NMOS part with no Status FIFO, so MAME's
 /// first branch (`BIT(m_wr15, 2) == 0 || SET_NMOS`) is always taken and
@@ -590,7 +590,7 @@ uint8_t Scc8530Device::registerRead(int index, uint8_t reg)
     }
 }
 
-/// MAME `z80scc_channel::do_sccreg_rr0` (z80scc.cpp:1433 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_rr0` (z80scc.cpp:1433 @ mame0289).
 uint8_t Scc8530Device::doRr0(int index) const
 {
     const Channel& c = ch_[index];
@@ -627,7 +627,7 @@ int Scc8530Device::pendingSource(int k) const
     return (rr1View(k < 3 ? CHAN_A : CHAN_B) & special) ? INT_SPECIAL : INT_RECEIVE;
 }
 
-/// MAME `z80scc_channel::do_sccreg_rr2` (z80scc.cpp:1467 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_rr2` (z80scc.cpp:1467 @ mame0289).
 uint8_t Scc8530Device::doRr2(int index)
 {
     // Assume the unmodified value in polled mode.
@@ -667,7 +667,7 @@ uint8_t Scc8530Device::doRr3(int index) const
 //  Write registers
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_channel::scc_register_write` (z80scc.cpp:2287 @ mame0289).
+/// [D] MAME `z80scc_channel::scc_register_write` (z80scc.cpp:2287 @ mame0289).
 void Scc8530Device::registerWrite(int index, uint8_t reg, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -697,7 +697,7 @@ void Scc8530Device::registerWrite(int index, uint8_t reg, uint8_t data)
     }
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr0` (z80scc.cpp:1739 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_wr0` (z80scc.cpp:1739 @ mame0289).
 void Scc8530Device::doWr0(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -732,9 +732,9 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         break;
 
     case WR0_ERROR_RESET:
-        // "Resets the error bits in RR1" — End Of Frame, CRC/framing, overrun
-        // and parity (Zilog manual, WR0 Error Reset) — and releases the FIFO
-        // lock they took: unlock == step to the next slot.
+        // [B] Zilog 1992 p. 5-4 (page image): "resets the error bits in RR1" — End
+        // Of Frame, CRC/framing, overrun and parity (p. 5-23, image) — and frees
+        // the data held in the FIFO: unlock == step to the next slot.
         {
             const uint8_t mode = c.wr1 & WR1_RX_INT_MODE_MASK;
             const bool held = (mode == WR1_RX_INT_FIRST || mode == WR1_RX_INT_PARITY) &&
@@ -744,7 +744,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
                      ((c.wr1 & WR1_PARITY_IS_SPEC_COND) ? RR1_PARITY_ERROR : 0))));
             c.rr1 &= static_cast<uint8_t>(~(RR1_END_OF_FRAME | RR1_RESIDUE_CODE_MASK |
                 RR1_CRC_FRAMING_ERROR | RR1_RX_OVERRUN_ERROR | RR1_PARITY_ERROR));
-            c.rr1 |= 0x06;      // the reset residue value (z80scc.cpp:1155 @ mame0289)
+            c.rr1 |= 0x06;      // reset residue: [B] 1992 p. 5-23 (image), "set to 011"
             // Only the HELD character is released (it was already read).
             // Stepping whenever the FIFO was non-empty threw away a good,
             // unread character in every mode that does not hold.
@@ -791,7 +791,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         // 1992 p. 5-3, command 100: "The next character to enter the Receive
         // FIFO causes a Receive interrupt. Alternatively, the first previously
         // stored character in the FIFO causes a Receive interrupt." MAME has
-        // the first sentence only. The Workstation Card's ROM ($C3D8/$DF82)
+        // the first sentence only. The Workstation Card's ROM ($DF80-$DF82)
         // finds the next frame's first byte in the FIFO already.
         checkReceiveInterrupt(index);
         break;
@@ -822,7 +822,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
     wr0PtrBits_ |= static_cast<uint8_t>(c.wr0 & WR0_REGISTER_MASK);
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr1` (master z80scc.cpp:1877-1934 @ b84b1638).
+/// [D] MAME `z80scc_channel::do_sccreg_wr1` (z80scc.cpp:1877-1934 @ b84b1638).
 void Scc8530Device::doWr1(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -836,12 +836,12 @@ void Scc8530Device::doWr1(int index, uint8_t data)
     c.wr1 = data;
     checkDmaRequest(index);
 
-    // A source only has its IP set while its IE is set: "If the
-    // corresponding IE bit is not set, the IP for that source of interrupt
-    // will never be set". Turning an enable OFF therefore withdraws a
+    // A source only has its IP set while its IE is set: [B] Zilog 00-2057-03
+    // p. 4-2 (page image), "If the corresponding IE bit is not set, the IP for
+    // that source of interrupt will never be set". Turning an enable OFF therefore withdraws a
     // pending request (the pinned port left it, /INT and all); the latched
     // external/status and receive conditions come back with the enable.
-    // MAME master z80scc.cpp:1913-1932 @ b84b1638.
+    // [D] MAME z80scc.cpp:1913-1932 @ b84b1638.
     const auto resetIp = [this, index](int prio) {
         intState_[prio + (index == CHAN_A ? 0 : 3)] &= static_cast<uint8_t>(~kDaisyInt);
         ch_[CHAN_A].rr3 &= static_cast<uint8_t>(
@@ -870,7 +870,7 @@ void Scc8530Device::doWr2(int /*index*/, uint8_t data)
     checkInterrupts();
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr3` (z80scc.cpp:1925 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_wr3` (z80scc.cpp:1925 @ mame0289).
 void Scc8530Device::doWr3(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -887,7 +887,7 @@ void Scc8530Device::doWr3(int index, uint8_t data)
     resumeTransmit(index);  // [B] transmitAllowed; [D] z80scc.cpp:2016 @ `c80d0854`
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289), without
+/// [D] MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289), without
 /// its safe_transmit_register_reset(): the character in the shifter is sent
 /// out (doWr5). Dropping it also stranded the byte waiting behind it.
 void Scc8530Device::doWr4(int index, uint8_t data)
@@ -929,7 +929,7 @@ void Scc8530Device::doWr5(int index, uint8_t data)
     checkDmaRequest(index);
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr9` (z80scc.cpp:2014 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_wr9` (z80scc.cpp:2014 @ mame0289).
 void Scc8530Device::doWr9(int /*index*/, uint8_t data)
 {
     wr9_ = data;    // one WR9, written from either channel
@@ -944,10 +944,10 @@ void Scc8530Device::doWr9(int /*index*/, uint8_t data)
         channelReset(CHAN_A);
         break;
     case WR9_CMD_HW_RESET:
-        // "Identical to a hardware reset, except that the Shift Right /
-        // Shift Left bit is not changed and the MIE, Status High/Status
-        // Low and DLC bits take the programmed values." The Shift bits are
-        // Z80X30-only, so only the second clause applies here.
+        // [B] Zilog 1992 p. 5-13 (page image): "identical to those of a hardware
+        // reset, except that the Shift Right/Shift Left bit is not changed and
+        // the MIE, Status High/Status Low and DLC bits take the programmed
+        // values". The Shift bits are Z80X30-only: only the second clause applies.
         reset();
         wr9_ &= static_cast<uint8_t>(~(WR9_BIT_MIE | WR9_BIT_SHSL | WR9_BIT_DLC));
         wr9_ |= static_cast<uint8_t>(data & (WR9_BIT_MIE | WR9_BIT_SHSL | WR9_BIT_DLC));
@@ -958,11 +958,11 @@ void Scc8530Device::doWr9(int /*index*/, uint8_t data)
 
     // MIE gates the pending interrupts onto /INT, so a write that clears it
     // must drop the line (and one that sets it raise a pending request).
-    // MAME master z80scc.cpp:2087-2089 @ b84b1638.
+    // [D] MAME z80scc.cpp:2087-2089 @ b84b1638.
     checkInterrupts();
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr14` (z80scc.cpp:2178 @ mame0289). The DPLL
+/// [D] MAME `z80scc_channel::do_sccreg_wr14` (z80scc.cpp:2178 @ mame0289). The DPLL
 /// commands in D7-D5 are all logged as "not implemented" by MAME; the BRG
 /// enable in D0 is the half that has behaviour.
 void Scc8530Device::doWr14(int index, uint8_t data)
@@ -986,7 +986,7 @@ void Scc8530Device::doWr14(int index, uint8_t data)
         updateBaudTimer(index);
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr15` (z80scc.cpp:2266 @ mame0289).
+/// [D] MAME `z80scc_channel::do_sccreg_wr15` (z80scc.cpp:2266 @ mame0289).
 void Scc8530Device::doWr15(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -1000,13 +1000,13 @@ void Scc8530Device::doWr15(int index, uint8_t data)
 //  Data registers
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_channel::data_read` (z80scc.cpp:2361 @ mame0289).
+/// [D] MAME `z80scc_channel::data_read` (z80scc.cpp:2361 @ mame0289).
 uint8_t Scc8530Device::dataRead(int channel)
 {
     const int index = channel & 1;
     Channel& c = ch_[index];
-    uint8_t data = 0;
-
+    // Empty: "the last character in the buffer", [B] Zilog 1992 p. 8-3 (image; DEV § SCC).
+    uint8_t data = c.rxData[(c.rxFifoRp ? c.rxFifoRp : Channel::kRxFifoSz) - 1];
     if (c.rxFifoWp != c.rxFifoRp) {
         data = c.rxData[c.rxFifoRp];
 
@@ -1017,8 +1017,8 @@ uint8_t Scc8530Device::dataRead(int channel)
         c.rr1 = static_cast<uint8_t>(
             (c.rr1 & ~RR1_CRC_FRAMING_ERROR) | charError);
 
-        // SDLC (datasheet, not MAME): the frame's last byte carries End Of
-        // Frame and the residue code of whole 8-bit characters.
+        // SDLC (datasheet, not MAME): the frame's last byte carries End Of Frame and
+        // the code of "no residue" at 8 bits, 011: [B] 1992 Table 5-12 p. 5-24 (image).
         bool eof = false;
         if (c.rxEof[c.rxFifoRp]) {
             eof = true;
@@ -1033,8 +1033,8 @@ uint8_t Scc8530Device::dataRead(int channel)
         const bool special = eof || (charError & (RR1_CRC_FRAMING_ERROR | RR1_RX_OVERRUN_ERROR |
                      ((c.wr1 & WR1_PARITY_IS_SPEC_COND) ? RR1_PARITY_ERROR : 0)));
         // The Special Receive Condition interrupts when WR1 enables receive
-        // interrupts at all (every non-zero mode includes "or Special
-        // Condition"; MAME master z80scc.cpp:2424-2428 @ b84b1638)...
+        // interrupts at all: every non-zero mode has it, [B] Zilog 1992 Fig. 2-14
+        // p. 2-22 (page image); [D] MAME z80scc.cpp:2424-2428 @ b84b1638...
         if (special && mode != WR1_RX_INT_DISABLE)
             triggerInterrupt(index, INT_SPECIAL);
         // ...but the FIFO is HELD only in modes 01 and 11, until Error Reset:
@@ -1064,7 +1064,7 @@ uint8_t Scc8530Device::dataRead(int channel)
     return data;
 }
 
-/// MAME `z80scc_channel::data_write` (z80scc.cpp:2456 @ mame0289).
+/// [D] MAME `z80scc_channel::data_write` (z80scc.cpp:2456 @ mame0289).
 void Scc8530Device::dataWrite(int channel, uint8_t data)
 {
     const int index = channel & 1;
@@ -1119,7 +1119,7 @@ void Scc8530Device::dataWrite(int channel, uint8_t data)
     }
 }
 
-/// MAME `z80scc_channel::m_rx_fifo_rp_step` (z80scc.cpp:2422 @ mame0289).
+/// [D] MAME `z80scc_channel::m_rx_fifo_rp_step` (z80scc.cpp:2422 @ mame0289).
 void Scc8530Device::rxFifoRpStep(int index)
 {
     Channel& c = ch_[index];
@@ -1142,7 +1142,7 @@ void Scc8530Device::loadShifter(int index)
     txFifoRpStep(index);
 }
 
-/// MAME `z80scc_channel::m_tx_fifo_rp_step` (z80scc.cpp:2439 @ mame0289).
+/// [D] MAME `z80scc_channel::m_tx_fifo_rp_step` (z80scc.cpp:2439 @ mame0289).
 void Scc8530Device::txFifoRpStep(int index)
 {
     Channel& c = ch_[index];
@@ -1151,7 +1151,7 @@ void Scc8530Device::txFifoRpStep(int index)
         c.txFifoRp = 0;
 }
 
-/// MAME `z80scc_channel::receive_data` (z80scc.cpp:2559 @ mame0289).
+/// [D] MAME `z80scc_channel::receive_data` (z80scc.cpp:2559 @ mame0289).
 void Scc8530Device::receiveData(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -1166,9 +1166,9 @@ void Scc8530Device::receiveData(int index, uint8_t data)
 
     if (c.rxFifoWp + 1 == c.rxFifoRp ||
         ((c.rxFifoWp + 1 == Channel::kRxFifoSz) && (c.rxFifoRp == 0))) {
-        // Overrun: the new character overwrites the NEWEST entry, which then
-        // carries the flag ("only the character that has been written over
-        // is flagged", RR1 D5; MAME master `(wp ? wp : sz) - 1`).
+        // Overrun: the FOURTH unread character ([B] Zilog 00-2057-03 p. 2-2, DEV
+        // § SCC) overwrites the NEWEST entry, which then carries the flag ([B] Zilog 1992 p. 5-23, page
+        // image, RR1 D5: "Only the character that has been written over is flagged").
         const int newest = (c.rxFifoWp ? c.rxFifoWp : Channel::kRxFifoSz) - 1;
         c.rxError[newest] =
             static_cast<uint8_t>((c.rxError[newest] & ~RR1_CRC_FRAMING_ERROR) |
@@ -1192,7 +1192,7 @@ void Scc8530Device::receiveData(int index, uint8_t data)
     checkReceiveInterrupt(index);
 }
 
-/// MAME `z80scc_channel::rcv_callback` + `rcv_complete`
+/// [D] MAME `z80scc_channel::rcv_callback` + `rcv_complete`
 /// (z80scc.cpp:1285 / 1302 @ mame0289): the receiver only shifts while it is allowed to.
 void Scc8530Device::receiveByte(int channel, uint8_t data)
 {
@@ -1217,7 +1217,7 @@ void Scc8530Device::receiveByteFrom(int index, uint8_t data, bool loopback)
     receiveData(index, data);
 }
 
-/// MAME `z80scc_channel::check_receive_interrupt` (z80scc.cpp:3031 @ mame0289).
+/// [D] MAME `z80scc_channel::check_receive_interrupt` (z80scc.cpp:3031 @ mame0289).
 void Scc8530Device::checkReceiveInterrupt(int index)
 {
     Channel& c = ch_[index];
@@ -1239,7 +1239,7 @@ void Scc8530Device::checkReceiveInterrupt(int index)
     }
 }
 
-/// MAME `z80scc_channel::check_dma_request` (z80scc.cpp:3008 @ mame0289).
+/// [D] MAME `z80scc_channel::check_dma_request` (z80scc.cpp:3008 @ mame0289).
 void Scc8530Device::checkDmaRequest(int index)
 {
     Channel& c = ch_[index];
@@ -1302,7 +1302,7 @@ void Scc8530Device::resumeTransmit(int index)
         triggerInterrupt(index, INT_TRANSMIT);
 }
 
-/// MAME `z80scc_channel::cts_w` (z80scc.cpp:2597 @ mame0289).
+/// [D] MAME `z80scc_channel::cts_w` (z80scc.cpp:2597 @ mame0289).
 void Scc8530Device::ctsW(int channel, bool state)
 {
     const int index = channel & 1;
@@ -1321,7 +1321,7 @@ void Scc8530Device::ctsW(int channel, bool state)
     }
 }
 
-/// MAME `z80scc_channel::dcd_w` (z80scc.cpp:2634 @ mame0289).
+/// [D] MAME `z80scc_channel::dcd_w` (z80scc.cpp:2634 @ mame0289).
 void Scc8530Device::dcdW(int channel, bool state)
 {
     const int index = channel & 1;
@@ -1338,7 +1338,7 @@ void Scc8530Device::dcdW(int channel, bool state)
     }
 }
 
-/// MAME `z80scc_channel::sync_w` (z80scc.cpp:2673 @ mame0289). With the crystal
+/// [D] MAME `z80scc_channel::sync_w` (z80scc.cpp:2673 @ mame0289). With the crystal
 /// oscillator selected in WR11 D7 the pin does not exist; MAME calls
 /// `fatalerror` there, POM2 ignores the edge.
 void Scc8530Device::syncW(int channel, bool state)
@@ -1357,20 +1357,20 @@ void Scc8530Device::syncW(int channel, bool state)
     }
 }
 
-/// MAME `z80scc_channel::set_rts` (z80scc.cpp:1345 @ mame0289).
+/// [D] MAME `z80scc_channel::set_rts` (z80scc.cpp:1345 @ mame0289).
 void Scc8530Device::setRts(int index, int state)
 {
     if (rtsCb_) rtsCb_(index, state != 0);
 }
 
-/// MAME `z80scc_channel::set_dtr` (z80scc.cpp:2960 @ mame0289).
+/// [D] MAME `z80scc_channel::set_dtr` (z80scc.cpp:2960 @ mame0289).
 void Scc8530Device::setDtr(int index, int state)
 {
     ch_[index].dtr = state;
     if (dtrCb_) dtrCb_(index, state != 0);
 }
 
-/// MAME `z80scc_channel::update_rts` (z80scc.cpp:1351 @ mame0289).
+/// [D] MAME `z80scc_channel::update_rts` (z80scc.cpp:1351 @ mame0289).
 void Scc8530Device::updateRts(int index)
 {
     Channel& c = ch_[index];
@@ -1392,7 +1392,7 @@ void Scc8530Device::updateRts(int index)
 //  Clocks and framing
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_channel::get_clock_mode` (z80scc.cpp:1319 @ mame0289).
+/// [D] MAME `z80scc_channel::get_clock_mode` (z80scc.cpp:1319 @ mame0289).
 int Scc8530Device::clockMode(int index) const
 {
     switch (ch_[index].wr4 & WR4_CLOCK_RATE_MASK) {
@@ -1438,14 +1438,14 @@ int Scc8530Device::frameHalfBits(int index) const
 {
     const Channel& c = ch_[index];
 
-    // SDLC (datasheet, not MAME): a character on an SDLC line is exactly its
-    // data bits — no start bit, no stop bit, no parity. MAME's
-    // `update_serial` always passes a start bit to diserial, which is
-    // harmless there because MAME does not implement SDLC at all; here it
-    // would make every byte 9/8 too long and put the transmit timing out by
-    // 12 %, which a 230.4 kbit/s LocalTalk driver would notice.
+    // SDLC (datasheet, not MAME): no start and no stop bit ([B] 00-2057-03
+    // above); WR4 D0 adds its parity bit here too, though it is "not normally
+    // used in SDLC mode": [B] Zilog 1992 p. 4-20 (page image). [D] MAME's
+    // `update_serial` (z80scc.cpp:2873 @ mame0289) always passes a start bit;
+    // here it would make every byte 9/8 too long, the transmit timing 12 % out,
+    // which a 230.4 kbit/s LocalTalk driver would notice.
     if (sdlcMode(index))
-        return 2 * txWordLength(index);
+        return 2 * (txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
 
     int halfBits = 2 * (txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
 
@@ -1458,7 +1458,7 @@ int Scc8530Device::frameHalfBits(int index) const
     return halfBits;
 }
 
-/// MAME `z80scc_channel::get_brg_rate` (z80scc.cpp:2782 @ mame0289).
+/// [D] MAME `z80scc_channel::get_brg_rate` (z80scc.cpp:2782 @ mame0289).
 unsigned Scc8530Device::brgRateOf(int index) const
 {
     const Channel& c = ch_[index];
@@ -1468,13 +1468,13 @@ unsigned Scc8530Device::brgRateOf(int index) const
     return rate / (2u * static_cast<unsigned>(clockMode(index)));
 }
 
-/// MAME `z80scc_channel::get_rtxc_rate` (z80scc.cpp:2806 @ mame0289).
+/// [D] MAME `z80scc_channel::get_rtxc_rate` (z80scc.cpp:2806 @ mame0289).
 unsigned Scc8530Device::rtxcRateOf(int index) const
 {
     return ch_[index].rtxc / static_cast<unsigned>(clockMode(index));
 }
 
-/// MAME `z80scc_channel::update_baudtimer` (z80scc.cpp:2815 @ mame0289). The timer
+/// [D] MAME `z80scc_channel::update_baudtimer` (z80scc.cpp:2815 @ mame0289). The timer
 /// only runs when the BRG is enabled AND WR15's Zero Count interrupt is
 /// armed; its period is the *undivided* BRG output.
 void Scc8530Device::updateBaudTimer(int index)
@@ -1492,7 +1492,7 @@ void Scc8530Device::updateBaudTimer(int index)
     c.brgTimerRate = src / (brgConst == 0 ? 1 : brgConst);
 }
 
-/// MAME `z80scc_channel::update_serial` (z80scc.cpp:2851 @ mame0289).
+/// [D] MAME `z80scc_channel::update_serial` (z80scc.cpp:2851 @ mame0289).
 void Scc8530Device::updateSerial(int index)
 {
     Channel& c = ch_[index];
@@ -1531,7 +1531,7 @@ void Scc8530Device::updateSerial(int index)
     updateBaudTimer(index);
 }
 
-/// MAME `z80scc_channel::tra_complete` (z80scc.cpp:1217 @ mame0289): the shift
+/// [D] MAME `z80scc_channel::tra_complete` (z80scc.cpp:1217 @ mame0289): the shift
 /// register has finished the character on the wire.
 void Scc8530Device::traComplete(int index)
 {
@@ -1596,9 +1596,9 @@ void Scc8530Device::traComplete(int index)
         }
     } else {
         c.rr1 |= RR1_ALL_SENT;
-        // SDLC (datasheet, not MAME): the transmitter has underrun. The
-        // Tx Underrun/EOM latch still clear means End Of Message: the CRC
-        // goes out, then the frame closes.
+        // SDLC (datasheet, not MAME): the transmitter has underrun. [B] Zilog
+        // 1992 p. 4-21 (page image): the Tx Underrun/EOM latch still clear means
+        // End Of Message, the CRC goes out, then a flag closes the frame.
         const bool endOfMessage = !(c.rr0 & RR0_TX_UNDERRUN);
         if (sdlc) raiseTxUnderrun(index);
         if (sdlc && endOfMessage && (c.wr5 & WR5_TX_CRC_ENABLE) && !(c.wr10 & WR10_ABORT_ON_UNDERRUN)) {
@@ -1649,7 +1649,7 @@ void Scc8530Device::tick(uint64_t pclkCycles)
                 c.txAcc = 0;
         }
 
-        // MAME `brg_tick` (z80scc.cpp:1173 @ mame0289): WR15's Zero Count is
+        // [D] MAME `brg_tick` (z80scc.cpp:1173 @ mame0289): WR15's Zero Count is
         // implied by the timer running at all. The BRG can outrun the caller's
         // tick (time constant 0: PCLK/2): the periods are counted, and the
         // interrupt, a level to the guest, is raised once.
@@ -1764,7 +1764,7 @@ void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
 }
 
 /// SDLC (datasheet, not MAME). The FIFO holds three characters (a 3 + 1
-/// ring, MAME master z80scc.cpp:1060-1062 @ b84b1638, full at `wp + 1 == rp`)
+/// ring, [D] MAME z80scc.cpp:1060-1062 @ b84b1638, full at `wp + 1 == rp`)
 /// and an LLAP data frame is up to 603 bytes: the tail is fed as the reader
 /// drains, as the wire does.
 void Scc8530Device::pumpRxPending(int index)

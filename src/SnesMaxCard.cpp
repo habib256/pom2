@@ -7,7 +7,7 @@ void SnesMaxCard::setButtons(int player, uint16_t pressed)
 {
     if (player < 0 || player >= 2) return;
     pressed &= 0x0FFF;
-    // MAME joypad.cpp:84-95: suppress contradictory directions.
+    // [D] MAME bus/snes_ctrl/joypad.cpp:94-100 @ mame0289: suppress contradictory directions.
     if (pressed & Left) pressed &= ~Right;
     if (pressed & Up) pressed &= ~Down;
     buttons_[player].store(pressed, std::memory_order_relaxed);

@@ -15,8 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // VidexVideotermCard — the Videx Videoterm 80-column card for the Apple ][ /
-// ][+ (1980), catalog key `videoterm`. A port of MAME
-// `a2bus_videx80_device` (src/devices/bus/a2bus/a2videoterm.cpp).
+// ][+ (1980), catalog key `videoterm`. A port of [D] MAME
+// `a2bus_videx80_device` (src/devices/bus/a2bus/a2videoterm.cpp @ dc524e15).
 //
 // [B] The CRTC is a "Hitachi HD46505SP": Videoterm manual p. 5-1 (page image);
 // its parts list, p. A-3, allows "Hitachi HD46505SP/Motorola MCM6845". [B] That
@@ -108,7 +108,7 @@ class VidexVideotermCard : public SlotPeripheral, public pom2::CardVideoSource
 public:
     static constexpr std::size_t kRomBytes     = 2048;  ///< EPROM (1 KB dumps pad with $FF)
     static constexpr std::size_t kCharSetBytes = 2048;  ///< 128 glyphs × 16 rasters
-    static constexpr std::size_t kVramBytes    = 2048;  ///< a2videoterm.cpp:125 @ dc524e15
+    static constexpr std::size_t kVramBytes    = 2048;  ///< [D] MAME a2videoterm.cpp:125 @ dc524e15
     static constexpr int kCellWidth  = 9;               ///< m_char_width
     static constexpr int kColumns    = 80;
     static constexpr int kRows       = 24;

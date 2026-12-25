@@ -18,12 +18,12 @@
 // `uthernet2`). A WIZnet W5100 wired to the slot bus through the chip's
 // indirect ("PPP over 4 registers") interface.
 //
-// MAME has no Uthernet II device, so the reference is AppleWin's
-// `source/Uthernet2.cpp` + `source/W5100.h` (GPL-2.0+, Andrea Odetti),
+// MAME has no Uthernet II device (@ mame0289), so the reference is [D] AppleWin's
+// `source/Uthernet2.cpp` + `source/W5100.h` @ d3c98bae (GPL-2.0+, Andrea Odetti),
 // cross-checked against the Uthernet II manual (2018-11-17). The chip
 // itself is W5100Device; this file is only the bus glue.
 //
-// Address decode (`Uthernet2.cpp:1411-1472` @ d3c98bae, `W5100.h:5-11` @ d3c98bae)
+// Address decode ([D] AppleWin `Uthernet2.cpp:1411-1472` @ d3c98bae, `W5100.h:5-11` @ d3c98bae)
 // ----------------------------------------------------------
 // Only A0 and A1 reach the card, so the four registers repeat four times
 // across the 16-byte $C0nX window. The canonical addresses are the

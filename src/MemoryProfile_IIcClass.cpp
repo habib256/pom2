@@ -64,7 +64,7 @@ bool IIcClassProfile::romBankToggle()
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared
     // (the hub recomputes the active floppy on its next access). RAM
-    // contents survive (MAME `apple2e.cpp:1904-1910 @ mame0289`).
+    // contents survive ([D] MAME `apple2e.cpp:1904-1910 @ mame0289`).
     // MAME gates this MIG reset on `m_isiicplus` (do_io:1905-1910 @ mame0289): the MIG
     // gate-array only exists on the //c+. A plain 32 KB //c (rev 0/3/4) has
     // an alt bank but no MIG, so it must not poke MIG/hub state.
@@ -122,13 +122,13 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
 
 bool IIcClassProfile::servesExternalSmartPort()
 {
-    // The plain 32 KB //c, with a device on its port. Its bank-0 $C500 page
-    // is the real controller firmware (the Liron's routines, relocated) and its
-    // bank 1 the SmartPort bus code; with something answering on the bus,
+    // The plain 32 KB //c, with a device on its port ([C] 3420033a.256). Its bank-0 $C500 page
+    // is the real controller firmware (the Liron's entry code, relocated) and its
+    // bank 1 the SmartPort bus code ($C897, 50 polls); with something answering on the bus,
     // that firmware enumerates and boots the drive itself, and the
     // host-served substitute must stay out of its way.
     // …and the //c+ as well: its own firmware probes the rear connector for
-    // an intelligent device at boot ($F223 in bank 1, the same 50-poll
+    // an intelligent device at boot ([C] apple2cp.rom $F223 in bank 1, the same 50-poll
     // scan), and boots or lists what answers. With a device answering, the
     // real $C500 must run, not the substitute.
     return hasAltBank_ && extPort_ && extPort_->live();
@@ -162,7 +162,7 @@ bool IIcClassProfile::ioReadIWM(uint16_t addr, uint64_t cyc, uint8_t& out)
     // stays untouched here — `iic_diskii_no_iwm_conflict` pins why.
     if (hasAltBank_ && !isPlus_ && extPort_)
         return extPort_->read(static_cast<uint8_t>(addr & 0xF), cyc, out);
-    // $C0E0-$C0EF on-board IWM (MAME wires A2BUS_IWM at sl6 for 32 KB
+    // $C0E0-$C0EF on-board IWM ([D] MAME wires A2BUS_IWM at sl6 for 32 KB
     // //c-class — see `apple2e.cpp:5333-5357 @ mame0289` + `:6396-6410 @ mame0289`). The
     // slot-6 DiskIICard still observes the access for motor sound /
     // turbo / head tracking; the **value** returned to the CPU is the
@@ -254,7 +254,7 @@ bool IIcClassProfile::internalRomRead(uint16_t addr, uint8_t floatBus, uint8_t& 
 
 bool IIcClassProfile::internalRomWrite(uint16_t addr, uint8_t value)
 {
-    // //c+ MIG window writes (MAME `apple2e.cpp:3238-3241 @ mame0289`, gated
+    // //c+ MIG window writes ([D] MAME `apple2e.cpp:3238-3241 @ mame0289`, gated
     // `m_isiicplus && m_romswitch`): drive enable/disable, IWM reset,
     // MIG RAM cache. Plain //c bank-1 writes fall through and are
     // absorbed by the caller (ROM is read-only on real silicon).
@@ -274,7 +274,7 @@ bool IIcClassProfile::internalRomWrite(uint16_t addr, uint8_t value)
 bool IIcClassProfile::languageCardRomRead(uint16_t addr, uint8_t& out)
 {
     // //c ROMBANK alt firmware overrides motherboard ROM at $D000-$FFFF.
-    // The LC RAM path is unaffected — banking only swaps the ROM side.
+    // The LC RAM path is unaffected ([D] MAME apple2e.cpp:1764-1778 @ mame0289).
     if (hasAltBank_ && romBank_) {
         out = altFirmware_[addr - 0xC000];
         return true;
@@ -326,7 +326,7 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
     // single bytes, as POM2 did until 2026-12-22. In those two blocks the shipped ROM uses only the
     // first byte.
     if (migOffset >= 0x40 && migOffset < 0x60) {
-        // IWM reset (MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
+        // IWM reset ([D] MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
         // writes here on every boot; without it stale mode/control/whd
         // state leaks into the fresh IWM probe sequence (E-5-4).
         if (iwm_) iwm_->reset();
@@ -467,8 +467,8 @@ size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
         migIntDrive_ = data[kMigBlobBytes + 1] != 0;
         migHdSel_    = data[kMigBlobBytes + 2] != 0;
         // …and PUSH them into the hub. SmartPortHub has no snapshot section
-        // of its own: it is pure derived state (MAME recomputes the same
-        // thing in recalc_active_device after a state load). Restoring the
+        // of its own: it is pure derived state ([D] MAME @ mame0289 saves
+        // m_intdrive/m_35sel/m_hdsel, apple2e.cpp:1185-1187). Restoring the
         // profile's copy alone left the two halves disagreeing — the hub
         // kept whatever the live machine had, and because
         // SmartPortHub::setMigIntDrive early-returns on an unchanged value,

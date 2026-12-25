@@ -501,6 +501,72 @@ static bool messagesAndUnits()
     EXPECT("VERIFY, equal bytes", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, same) == 0);
     EXPECT("VERIFY, another byte", command({0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}, other) == 2 && senseIs(0x0e, 0x1d));
 
+    // [B] NCR SP-1051 p. 14 (page image): DMA MODE cannot be set without BSY.
+    write(1, 0); write(2, 2);
+    EXPECT("DMA MODE set on a free bus", phase() == 0 && !(read(2) & 2));
+    // [B] NCR SP-1051 pp. 13 and 16 (page images): with MONITOR BUSY set, losing
+    // BSY latches the error and IRQ, clears ICR bits 0-5 and DMA MODE.
+    for (const bool monitor : {true, false}) {
+        EXPECT("a selection to lose", select(false));
+        for (const uint8_t b : test) put(b);
+        EXPECT("the status and the message", take() == 0 && phase() == kMessageIn);
+        (void)read(7); write(2, monitor ? 6 : 2);
+        EXPECT("DMA MODE under BSY", read(2) == (monitor ? 6 : 2) && !(read(5) & 0x04));
+        write(1, 0x13); write(1, 3);                    // the last ACK: the target lets go
+        EXPECT("ICR after the loss of BSY", read(1) == (monitor ? 0 : 3));
+        EXPECT("DMA MODE after the loss of BSY", read(2) == (monitor ? 4 : 2));
+        EXPECT("BUSY ERROR, IRQ and ATN", (read(5) & 0x16) == (monitor ? 0x14 : 0x02));
+        write(2, 0); write(1, 0); (void)read(7);
+        EXPECT("the error outlived its reset", !(read(5) & 0x14) && phase() == 0);
+    }
+
+    // [B] NCR SP-1051 § 10.5.2 p. 25 and § 11.4 p. 28 (page images): in an
+    // initiator send ACK stays asserted, and DRQ up, after the last byte until
+    // DACK cycles again or DMA MODE is reset; the phase cannot change before.
+    for (const bool byDack : {true, false}) {
+        EXPECT("a send's selection", select(false));
+        for (const uint8_t b : {0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}) put(b);
+        write(3, 0); write(1, 1); (void)read(7); write(2, 2); write(5, 0);
+        for (const uint8_t b : same) { EXPECT("DRQ in a send", read(14) & 0x80); write(8, b); }
+        EXPECT("ACK and DRQ held after the last byte", (read(5) & 0x59) == 0x49);
+        EXPECT("the phase changed under ACK", !(read(4) & 0x2c) && (read(4) & 0x40));
+        std::vector<uint8_t> held;                      // a record keeps the held ACK
+        card->appendSnapshotState(held);
+        EXPECT("a record with ACK held", card->restoreRuntime(held.data(), held.size()) && (read(5) & 0x59) == 0x49);
+        if (byDack) write(8, 0xee); else write(2, 0);
+        EXPECT("STATUS once ACK is let go", phase() == kStatus && !(read(5) & 0x41));
+        EXPECT("the mismatch interrupt wants DMA MODE", bool(read(5) & 0x10) == byDack);
+        write(2, 0); write(1, 0); (void)read(7);
+        EXPECT("the extra DACK reached the disk", take() == 0 && take() == 0 && phase() == 0);
+    }
+
+    // [B] NCR SP-1051 § 11.6 p. 30 (page image), T7-T9: in an initiator receive
+    // ACK answers REQ before DACK, so the byte DRQ announces is already taken.
+    EXPECT("a receive's selection", select(false));
+    for (const uint8_t b : inquiry) put(b);
+    write(3, 1); write(1, 0); (void)read(7); write(2, 2);
+    EXPECT("ACK before the start register", (read(5) & 0x41) == 0 && phase() == kDataIn);
+    write(7, 0);
+    EXPECT("DRQ, ACK and the byte, REQ down", (read(5) & 0x59) == 0x49 && !(read(4) & 0x20) && read(6) == whole[0]);
+    for (int i = 0; i < 3; ++i) EXPECT("a received byte", (read(14) & 0x80) && read(8) == whole[i]);
+    std::vector<uint8_t> taken;                         // a record keeps this ACK too
+    card->appendSnapshotState(taken);
+    EXPECT("a record in a receive", card->restoreRuntime(taken.data(), taken.size()) && (read(5) & 0x59) == 0x49);
+    EXPECT("the byte after it", read(8) == whole[3]);
+    write(2, 0);                                        // stopped: whole[4] is spent
+    EXPECT("the byte a stopped receive has taken", read(6) == whole[4] && !(read(5) & 0x41) && phase() == kDataIn);
+    for (size_t i = 5; i < whole.size(); ++i) EXPECT("the bytes after a stopped receive", take() == whole[i]);
+    EXPECT("the end of the receive", take() == 0 && take() == 0 && phase() == 0);
+
+    // [B] NCR SP-1051 p. 14: ASSERT DATA BUS "must be true (1) for all DMA send
+    // operations". Without it the target reads an undriven bus: zeros.
+    EXPECT("a send's selection", select(false));
+    for (const uint8_t b : {0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}) put(b);
+    write(3, 0); write(1, 0); (void)read(7); write(2, 2); write(5, 0);
+    for (const uint8_t b : same) write(8, b);
+    write(2, 0);
+    EXPECT("a send without ASSERT DATA", take() == 2 && take() == 0 && phase() == 0 && senseIs(0x0e, 0x1d));
+
     // NCR SP-1051 § 8.5, p. 22: with DMA MODE set, a REQ that rises in another
     // phase than the TCR's interrupts, started transfer or not; one already
     // up when the bit is set does not.

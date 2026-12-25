@@ -442,8 +442,8 @@ bool Core::bootDisk()
     }
     coldBoot();
     impl_->diskII->seekTrack0();
-    // The bus, not the card, after the reset — see bootSlot(): a //e maps
-    // its 80-column firmware at $C300 out of reset.
+    // The bus, not the card, after the reset — see bootSlot(): a //e maps its
+    // 80-column firmware at $C300 out of reset ([B] Sather IIe pp. 5-23, 5-28, OCR).
     const int slot = impl_->diskII->getSlot();
     const auto cnxx = static_cast<std::uint16_t>(0xC000 | (slot << 8));
     if (!hasBootSignature([this, cnxx](std::uint8_t off) {
@@ -1125,11 +1125,11 @@ bool Core::bootSlot(int slot)
     }
     // …then of the BUS, after the reset, because the CPU runs what the bus
     // maps at $Cn00, not what the card holds. A //e comes out of reset with
-    // SLOTC3ROM off ($C300 = the internal 80-column firmware); a //c forces
-    // INTCXROM and shows a slot-5 card only while armed — the arm every
-    // reset clears and EmulationController::bootFromSlot re-applies. Checking
-    // the card alone returned true there and jumped into the machine's own
-    // firmware.
+    // SLOTC3ROM off ($C300 = the internal 80-column firmware; [B] Sather IIe
+    // pp. 5-23, 5-28, OCR); a //c forces INTCXROM ([D] MAME apple2e.cpp:1424-1427
+    // @ mame0289) and shows a slot-5 card only while armed — the arm every reset
+    // clears and EmulationController::bootFromSlot re-applies. Checking the card
+    // alone returned true there and jumped into the machine's own firmware.
     coldBoot();
     impl_->memory.setIicSmartPortArmed(slot == 5);
     const auto cnxx = static_cast<std::uint16_t>(0xC000 | (slot << 8));
@@ -1446,12 +1446,12 @@ bool Core::setMouse(int x, int y, bool button)
         x = std::clamp(x, s.iMinX, std::max(s.iMinX, s.iMaxX));
         y = std::clamp(y, s.iMinY, std::max(s.iMinY, s.iMaxY));
     } else {
-        // The MCU keeps its position to itself; the firmware publishes it in
-        // the slot's screen holes when the guest reads the mouse. The MCU
-        // replays a push as quadrature edges over several frames, so a
-        // correction computed before it has been replayed — and published —
-        // stacks on the previous one and overshoots (the A2FILECMD jump,
-        // MouseSync.h). Wait for both.
+        // The MCU keeps its position to itself; the firmware publishes it in the
+        // slot's screen holes when the guest reads the mouse ([C] mouse_341-0270-c.bin:
+        // STA $03B8,X with X = $Cn, offset $34E). The MCU replays a push as quadrature
+        // edges over several frames, so a correction computed before it has been
+        // replayed — and published — stacks on the previous one and overshoots (the
+        // A2FILECMD jump, MouseSync.h). Wait for both.
         // The //c's IOU: settled() = every edge emitted and serviced by the
         // ROM's IRQ handler, so the screen holes are final (MouseCoordinator).
         const bool pending = impl_->mouseIic ? !impl_->mouseIic->settled()

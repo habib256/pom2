@@ -14,7 +14,7 @@ class ScsiBus;
 //
 //  Ncr5380
 //
-//  NCR's 5380 SCSI bus controller as an initiator, from its data sheet:
+//  NCR's 5380 as an initiator. [B] NCR 5380 Design Manual, May 1985, § 6.0 p. 10 (page image):
 //
 //      reg  read                          write
 //      0    current SCSI data             output data
@@ -29,8 +29,9 @@ class ScsiBus;
 //  Arbitration completes as soon as the bus is free, since the chip is the
 //  bus's only initiator. In DMA mode the chip asserts DRQ while the target
 //  requests a byte in the phase the target command register specifies, and
-//  a DACK access moves one byte with its REQ/ACK handshake. A request that
-//  rises in another phase raises the interrupt and ends the transfer.
+//  a DACK access moves one byte. ACK is up while DRQ asks for that access: in
+//  a receive since REQ, in a send since the byte before. A request that rises
+//  in another phase raises the interrupt and is not recognised ([B] § 8.5 p. 22, OCR).
 //
 
 class Ncr5380
@@ -104,7 +105,8 @@ private:
     uint8_t  GetBusAndStatus    ();
     void  WatchReq           ();
     void  CheckBusy          ();
-    void  PulseAck           ();
+    void  SendByte           ();
+    void  StartDma           (DmaMode mode);
 
     ScsiBus  & m_bus;
     uint8_t       m_odr         = 0;
@@ -117,6 +119,7 @@ private:
     bool       m_irq         = false;
     bool       m_busyError   = false;
     bool       m_lastReq     = false;   // REQ as WatchReq last saw it
+    bool       m_dmaAck      = false;   // ACK the DMA logic holds (SendByte, WatchReq)
     DmaMode    m_dma         = DmaMode::None;
 };
 

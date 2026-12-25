@@ -317,8 +317,8 @@ public:
     void setFastChipInstalled(bool on);
     void setFastChipInstalled(const pom2::StateAccess& state, bool on);
     bool fastChipInstalled() const { return fastInstalled_.load(); }
-    /// The //c Plus's built-in accelerator (the CGGA, Zip-licensed and
-    /// Zip-compatible — MAME apple2e.cpp header): always present on that
+    /// The //c Plus's built-in accelerator (the CGGA, Zip-licensed and Zip-
+    /// compatible — [D] MAME apple2e.cpp:98-100,117-127 @ mame0289): always present on that
     /// profile, never the user's `zip_chip` option. Its ROM drives it at
     /// reset (unlock, fast, slot mask, lock — then Esc held → normal speed).
     pom2::ZipChip& iicPlusAccelerator() { return iicPlusZip_; }

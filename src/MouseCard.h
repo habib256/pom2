@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MouseCard — Apple II Mouse Interface card. Verbatim port of MAME
-// `src/devices/bus/a2bus/mouse.cpp`. The card is a small PCB with:
+// MouseCard — Apple II Mouse Interface card. Port of MAME
+// `src/devices/bus/a2bus/mouse.cpp` @ mame0289. The card is a small PCB with:
 //
 //   * MC68705P3 microcontroller — the on-card CPU running the mouse
 //     firmware (Apple part 341-0269), responsible for sampling host
@@ -27,7 +27,7 @@
 // [B] Apple II Misc. Tech Note #8 (Nov. 1988), Apple II Mouse Card row.
 // [C] 341-0270-C bank 0 matches its Pascal ID at $Cn05/07/0B/0C: 38 18 01 20.
 //
-// MAME wiring (PCB schematic at apple2.org.za, MAME mouse.cpp lines 42-58):
+// [D] MAME mouse.cpp:42-59 @ mame0289 (which links the schematic) — wiring:
 //
 //   PIA Port A      ↔ MCU Port A      (bidirectional, internal pull-ups)
 //   PIA PB4..PB7    ↔ MCU PC0..PC3    (bidirectional)
@@ -55,13 +55,13 @@
 // drive A8, A9, A10 of the EPROM. The Apple II reads the slot ROM via
 // the standard $C100-$C7FF window (16 reads return the same byte; the
 // firmware writes PIA Port B, then the next slot-ROM read reflects the
-// new bank). MAME `read_cnxx`: `m_rom[offset | m_rom_bank]`.
+// new bank). [D] MAME mouse.cpp:277, 293 @ mame0289: `m_rom[offset | m_rom_bank]`.
 //
 // IRQ generation. The MCU drives PB6 low to assert the slot IRQ. POM2
 // forwards this to the slot IRQ with SlotPeripheral::assertIrq — from
 // onMcuPortWrite when the MCU writes port B, and again after a restore. PIA's IRQ-A and IRQ-B outputs are wired in MAME
-// but go unused (the firmware doesn't enable PIA-side interrupts on the
-// stock Mouse Card).
+// but go unused ([D] mouse.cpp:296-302 @ mame0289, empty; the firmware
+// doesn't enable PIA-side interrupts on the stock Mouse Card).
 //
 // What's NOT modelled (deliberate, scope-bounded omissions):
 //
@@ -150,7 +150,7 @@ public:
     /// Telemetry: total MCU machine cycles actually retired since the last
     /// `onReset()`. Divided by the CPU cycles handed to `advanceCycles()`
     /// this must converge on MCU_CLOCK_NUMERATOR / MCU_CLOCK_DENOMINATOR
-    /// (0.5), i.e. MAME's `M68705P3(config, m_mcu, 2043600)` divided by 4
+    /// (0.5), i.e. [D] MAME mouse.cpp:188 @ mame0289 `M68705P3(…, 2043600)` divided by 4
     /// against the 1.02 MHz bus. Pinned by tests/mouse_card_smoke_test.cpp — dropping
     /// the run overshoot instead of billing it used to clock the MCU
     /// 26-50 % fast. Never affects emulation.

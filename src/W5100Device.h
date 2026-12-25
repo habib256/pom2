@@ -49,7 +49,7 @@
 // SEND above 1480 bytes leaves as one oversized frame ([F] on the chip, which
 // does not fragment: p. 5).
 //
-// Memory map (`W5100.h`, datasheet v1.2.8 § 2 "Memory Map" p. 14)
+// Memory map ([B] datasheet v1.2.8 § 2 p. 14, page image; [D] AppleWin `W5100.h:15-36` @ d3c98bae)
 // ------------------------------------
 //   $0000-$002F  common registers (mode, gateway, subnet, MAC, our IP,
 //                retry timing, RX/TX memory-size allocation)
@@ -58,10 +58,10 @@
 //   $6000-$7FFF  8 KB RX buffer, carved between sockets by RMSR
 //
 // The Uthernet II reaches all 32 KB through a 4-register indirect window
-// (datasheet "indirect bus mode"), which UthernetIICard maps onto $C0n4-7
+// ([B] datasheet v1.2.8 § 6.2 p. 60), which UthernetIICard maps onto $C0n4-7
 // and this class implements as modeRegister/dataAddress/readData/writeData.
 //
-// Virtual DNS (`Uthernet2.cpp:32-37` @ d3c98bae)
+// Virtual DNS ([D] AppleWin `Uthernet2.cpp:32-37` @ d3c98bae)
 // ----------------------------------
 // An AppleWin extension the real card does not have: setting bit 3 of a
 // socket's protocol nibble means "the destination is a hostname, not an
@@ -98,7 +98,7 @@ namespace pom2 {
 
 class W5100Resolver;
 
-// ── W5100 memory map (AppleWin `W5100.h`) ─────────────────────────────
+// ── W5100 memory map ([B] datasheet v1.2.8 pp. 14-31; [D] AppleWin `W5100.h:15-109` @ d3c98bae)
 inline constexpr uint16_t kW5100Mr       = 0x0000;
 inline constexpr uint16_t kW5100Gar0     = 0x0001;
 inline constexpr uint16_t kW5100Gar3     = 0x0004;
@@ -160,9 +160,9 @@ inline constexpr uint8_t kW5100SnCrSendMac  = 0x21;
 inline constexpr uint8_t kW5100SnCrSendKeep = 0x22;
 inline constexpr uint8_t kW5100SnCrRecv    = 0x40;
 
-// Socket interrupt register bits (data sheet v1.2.8 § 4.2 p. 28-29 "Sn_IR"). Write-1-to-clear.
+// Socket interrupt register bits ([B] data sheet v1.2.8 § 4.2 pp. 28-29). Write-1-to-clear.
 inline constexpr uint8_t kW5100SnIrCon     = 0x01;  // connection established
-inline constexpr uint8_t kW5100SnIrDiscon  = 0x02;  // FIN / FIN-ACK received
+inline constexpr uint8_t kW5100SnIrDiscon  = 0x02;  // termination requested or finished
 inline constexpr uint8_t kW5100SnIrRecv    = 0x04;  // data staged in the RX ring
 inline constexpr uint8_t kW5100SnIrTimeout = 0x08;  // ARP / TCP timeout
 inline constexpr uint8_t kW5100SnIrSendOk  = 0x10;  // SEND completed
@@ -259,8 +259,8 @@ public:
     W5100Device& operator=(const W5100Device&) = delete;
 
     /// `powerCycle` false = the MR RST soft reset (registers and buffers
-    /// clear, the indirect data address survives — Uthernet II manual
-    /// p.10). True additionally drops caches and the data address.
+    /// clear, the indirect data address survives — [B] Uthernet II manual
+    /// p. 10). True additionally drops caches and the data address.
     void reset(bool powerCycle);
 
     // ── Indirect bus interface (Uthernet II $C0n4-$C0n7) ──────────────
@@ -399,7 +399,7 @@ private:
         /// substitutes to drive device behaviour without opening anything.
         std::unique_ptr<W5100HostSocket> host;
         uint8_t status     = kW5100SnSrClosed;
-        /// Sn_IR, the socket's interrupt register (data sheet v1.2.8 § 4.2 p. 28-29). Backed
+        /// Sn_IR, the socket's interrupt register ([B] data sheet v1.2.8 § 4.2 p. 28). Backed
         /// by a real byte rather than by `memory_`: the register is
         /// write-1-to-clear, which the plain register file cannot express.
         /// Not in the rewind blob: a TCP/UDP socket comes back CLOSED and
@@ -449,7 +449,7 @@ private:
     uint16_t readNetworkWord(uint16_t a) const;
     uint32_t readAddress(uint16_t a) const;
 
-    // Socket lifecycle (`Uthernet2.cpp:910-1102` @ d3c98bae).
+    // Socket lifecycle ([D] AppleWin `Uthernet2.cpp:910-1102` @ d3c98bae).
     void setSocketStatus(size_t i, uint8_t status);
     /// Set bits in Sn_IR. [B] W5100 data sheet v1.2.8 § 4.2 "Sn_IR" pp. 28-29:
     /// a bit stays set until the host writes a 1 to it, and the matching IR
@@ -571,7 +571,7 @@ public:
 private:
     bool reattachPending_ = false;
 
-    // Buffer geometry (`Uthernet2.cpp:441-547` @ d3c98bae).
+    // Buffer geometry ([D] AppleWin `Uthernet2.cpp:441-547` @ d3c98bae).
     void     setTxSizes(uint8_t value);
     void     setRxSizes(uint8_t value);
     /// Re-fit rxWrite/rxSize to the socket's (possibly just rebuilt)
@@ -585,14 +585,14 @@ private:
     void     resetRxTxBuffers(size_t i);
     void     updateRsr(size_t i);
 
-    // RX ring writers (`Uthernet2.cpp:119-180` @ d3c98bae).
+    // RX ring writers ([D] AppleWin `Uthernet2.cpp:119-180` @ d3c98bae).
     void ringWrite8(size_t i, uint8_t v);
     void ringWrite16(size_t i, uint16_t v);
     void ringWriteData(size_t i, const uint8_t* data, size_t len);
     bool ringHasRoomFor(size_t i, size_t len) const;
     uint16_t ringFreeRoom(size_t i) const;
 
-    // Receive paths (`Uthernet2.cpp:549-770` @ d3c98bae).
+    // Receive paths ([D] AppleWin `Uthernet2.cpp:549-770` @ d3c98bae).
     void receiveOnePacket(size_t i);
     void receiveOnePacketFromSocket(size_t i);
     void receiveOnePacketRaw();
@@ -603,7 +603,7 @@ private:
     void receiveOnePacketIpRaw(size_t i, const uint8_t* payload, size_t len,
                                uint32_t source);
 
-    // Transmit paths (`Uthernet2.cpp:772-895` @ d3c98bae).
+    // Transmit paths ([D] AppleWin `Uthernet2.cpp:772-895` @ d3c98bae).
     void sendData(size_t i);
     /// False when the datagram was refused (TIMEOUT raised, no SEND_OK).
     bool sendDataToSocket(size_t i, const std::vector<uint8_t>& data);
@@ -614,7 +614,7 @@ private:
     void sendDataMacRaw(const std::vector<uint8_t>& data);
     void sendDataIpRaw(size_t i, const std::vector<uint8_t>& payload);
 
-    // Register decode (`Uthernet2.cpp:1104-1354` @ d3c98bae).
+    // Register decode ([D] AppleWin `Uthernet2.cpp:1104-1354` @ d3c98bae).
     uint8_t readSocketRegister(uint16_t address);
     /// The common IR register — DERIVED from the four Sn_IR bytes, never
     /// stored ([B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 22-23: IR(0)-IR(3)
@@ -624,7 +624,7 @@ private:
     void    writeCommonRegister(uint16_t address, uint8_t value);
     void    autoIncrement();
 
-    // Virtual DNS + ARP (`Uthernet2.cpp:1012-1037`, `:1487-1525` @ d3c98bae).
+    // Virtual DNS + ARP ([D] AppleWin `Uthernet2.cpp:1012-1037`, `:1487-1525` @ d3c98bae).
     void resolveDns(size_t i);
     void macForAddress(uint32_t ipv4, MacAddress& out);
 

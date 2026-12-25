@@ -118,7 +118,7 @@ double Hd6845Crtc::frameRateHz(double charClockHz) const
 {
     // One frame = (R0+1) characters per line × ((R4+1) rows × rasterCount()
     // + R5 adjust) lines. rasterCount() carries the interlace adjust: +1
-    // non-interlaced, +2 in interlace-and-video (mc6845.cpp:301,1213-1215 @ mame0289).
+    // non-interlaced, +2 in interlace-and-video ([D] MAME mc6845.cpp:301-307,1213-1215 @ mame0289).
     // Without it the UltraTerm's 80x48 mode reported 33.9 Hz against MAME's
     // 30.1, skewing the cursor blink period by ~12 %.
     const double lines =
@@ -157,7 +157,7 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
 bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
                                int& cursorX) const
 {
-    // HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
+    // [D] MAME HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
     if (!blinkOn || cursorOff()) return false;
     // [B] Hitachi HLN062, HD6845S block diagram: cursor compare uses MA0..MA13.
     const int column = (cursorAddress() + 0x4000 - lineAddr) & 0x3FFF;

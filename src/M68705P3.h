@@ -14,18 +14,18 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// M68705P3 — Motorola MC68705P3 microcontroller. Verbatim port of MAME's
+// M68705P3 — Motorola MC68705P3 microcontroller. Port of MAME (@ mame0289)
 // `src/devices/cpu/m6805/m6805.cpp` + `m68705.cpp` HMOS variant, stripped
 // of the MAME machine-config plumbing and condensed into a single self-
 // contained class for use by the Apple II Mouse Card (which embeds a
 // real 68705P3 + 6821 PIA per Apple's original schematic, mirrored by
 // MAME `bus/a2bus/mouse.cpp`).
 //
-// Memory map (11-bit address space, $0000-$07FF):
+// [B] Motorola 1984 MCU data book p. 3-831 — memory map (11-bit, $0000-$07FF):
 //
 //   $0000  Port A data (R: pin levels masked by DDR; W: data latch)
 //   $0001  Port B data
-//   $0002  Port C data (4 bits — bits 7..4 are not present, forced to 0)
+//   $0002  Port C data (4 bits — bits 7..4 are not present, read as 1)
 //   $0003  unused on P3
 //   $0004  Port A DDR (write-only; reads back as $FF)
 //   $0005  Port B DDR
@@ -40,8 +40,8 @@
 //   $000C-$000F  unused
 //   $0010-$007F  112 bytes of internal RAM (stack lives in $0060-$007F)
 //   $0080-$07F7  User EPROM (firmware) — for the 68705P3 specifically
-//                $0080-$0784 is the user EPROM proper and $0785-$07F7 is
-//                the bootstrap ROM. We treat the whole window as one
+//                $0080-$0783 is the user EPROM proper, $0784 the MOR and
+//                $0785-$07F7 the bootstrap ROM. We treat the whole window as one
 //                read-only image loaded from a 2 KB file.
 //   $07F6/$07F7  Bootstrap vector (unused at run-time)
 //   $07F8/$07F9  Timer interrupt vector (big-endian)
@@ -61,7 +61,7 @@
 //
 //   * Reset vector fetched big-endian from $07FE/$07FF and SP set to $7F.
 //   * SEI on reset (IRQ disabled until firmware clears I).
-//   * Push order on IRQ: PCH, PCL, X, A, CC (low to high addresses).
+//   * Push order on IRQ: PCL, PCH, X, A, CC, SP going down ([B] p. 3-831).
 //   * Pull order on RTI: CC, A, X, PCH, PCL.
 //   * IRQ vector at $07FA/$07FB; timer at $07F8/$07F9; SWI at $07FC/$07FD.
 //   * SP wraps strictly inside $60-$7F (push past $60 wraps to $7F; pull
@@ -153,8 +153,8 @@ public:
     /// drive a fresh input value into the chip before the read composes
     /// its result. The Apple II Mouse Card uses this for Port B, where
     /// each read of PB by the MCU's firmware triggers a quadrature-edge
-    /// computation in `mcu_port_b_r()` (mirroring MAME `mouse.cpp`'s
-    /// per-call edge synthesis). Returns the byte to use as the input
+    /// computation in `mcu_port_b_r()` ([D] MAME mouse.cpp:316-340 @
+    /// mame0289, per-call edge synthesis). Returns the byte to use as the input
     /// pin level for that port.
     using PortReadFn = std::function<uint8_t(int port)>;
     void setPortReadCallback(PortReadFn fn) { portReadCb = std::move(fn); }
@@ -196,10 +196,10 @@ private:
     static constexpr uint16_t kSwiVector  = 0x07FC;
     static constexpr uint16_t kIntVector  = 0x07FA;
     static constexpr uint16_t kTmrVector  = 0x07F8;
-    /// Mask Option Register — MAME `m68705.cpp:54 @ mame0289` (`{ 0x0784, "MOR" }`).
+    /// Mask Option Register — [D] MAME `m68705.cpp:54 @ mame0289` (`{ 0x0784, "MOR" }`).
     static constexpr uint16_t kMorAddr    = 0x0784;
 
-    // MOR bit assignments — MAME `m68705.h:249-253 @ mame0289`.
+    // MOR bit assignments — [D] MAME `m68705.h:249-253 @ mame0289`.
     static constexpr uint8_t MOR_PS   = 0x07;   // prescaler divisor
     static constexpr uint8_t MOR_TIE  = 0x10;   // timer external enable
     static constexpr uint8_t MOR_CLS  = 0x20;   // clock source
@@ -211,7 +211,7 @@ private:
     static constexpr uint8_t TCR_TIN  = 0x20;
     static constexpr uint8_t TCR_TIM  = 0x40;
     static constexpr uint8_t TCR_TIR  = 0x80;
-    // m6805_timer::timer_source — MAME `m68705.h:40-45 @ mame0289`.
+    // m6805_timer::timer_source — [D] MAME `m68705.h:40-46 @ mame0289`.
     static constexpr uint8_t kSrcClock      = 0;   // internal clock
     static constexpr uint8_t kSrcClockTimer = 1;   // internal AND external
     static constexpr uint8_t kSrcDisabled   = 2;
@@ -245,7 +245,7 @@ private:
         uint8_t latch = 0xFF;     // data latch (what the firmware wrote)
         uint8_t ddr   = 0x00;     // 1 = output, 0 = input
         uint8_t input = 0xFF;     // pin level driven from outside
-        uint8_t mask  = 0x00;     // bits NOT present (force 0 on read)
+        uint8_t mask  = 0x00;     // bits NOT present (read as 1)
     };
     std::array<Port, 3> ports;
 

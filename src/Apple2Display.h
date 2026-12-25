@@ -130,8 +130,8 @@ public:
     };
 
     // Variant selector for the ColorAppleWin path. Monitor and Tv are
-    // AppleWin's VT_COLOR_MONITOR_NTSC and VT_COLOR_TV. Idealized is NOT
-    // AppleWin's VT_COLOR_IDEALIZED (a palette-cell renderer,
+    // AppleWin's VT_COLOR_MONITOR_NTSC and VT_COLOR_TV ([D] Video.h:21-24 @ d3c98bae).
+    // Idealized is NOT AppleWin's VT_COLOR_IDEALIZED (a palette-cell renderer,
     // RGBMonitor.cpp): the name is kept for compatibility (settings, SDK,
     // libretro option values) and the mode is POM2's own.
     enum class AppleWinSubMode {
@@ -504,7 +504,7 @@ public:
         return (b || !cardVideoAlt_) ? b : cardVideoAlt_->borderColour();
     }
     /// What reaches the monitor when a card has its own picture. `Auto` is
-    /// the card's rule (the Videoterm's Soft Video Switch: TEXT + AN0);
+    /// the card's rule (the Videoterm's Soft Video Switch: TEXT + AN0, [B] manual § 6 p. 6-6);
     /// `Apple` and `Card` hold the monitor on one source, as a manual
     /// switch or a second monitor would — for software that leaves the
     /// 80 columns without turning AN0 off (Merlin's VID 0). sbabcoc's
@@ -567,7 +567,7 @@ public:
     /// every other hi-res mode.
     bool signalProduced() const { return signalProducedFlag; }
     /// NTSC subcarrier phase offset (0 = HGR/text, 1 = DHGR) applied by
-    /// OE CPU/GPU demod and ColorAppleWin — matches MAME's `x + is_80_column`
+    /// OE CPU/GPU demod and ColorAppleWin — [D] matches MAME's `x + is_80_column`
     /// (apple2video.cpp:517, :561 @ mame0289).
     int signalPhaseOffset() const { return signalPhaseOffset_; }
     int signalPhaseAt(int y) const { return (y >= 0 && y < 192) ? signalPhaseRow_[static_cast<std::size_t>(y)] : signalPhaseOffset_; }
@@ -802,7 +802,7 @@ private:
     int  signalPhaseOffset_ = 0;
     // The same, per scanline: a frame that switches HGR <-> DHGR (or 40 <->
     // 80 columns) mid-picture demodulates each band with its own phase, as
-    // MAME's per-line render_line (apple2video.cpp:520 @ mame0289) does.
+    // [D] MAME's per-line render_line (apple2video.cpp:520 @ mame0289) does.
     // signalPhaseOffset_ is the last band's,
     // for the GPU shader's single uniform; a non-uniform frame goes to the
     // CPU demod instead (DISPLAY-004).
@@ -1162,7 +1162,7 @@ private:
     // 560-dot output (each HGR dot = 2 frame80 dots). `hm` is what the card
     // makes of the switches (LeChatMauveCard::hgrMode): the LCM colour rule
     // (2-bit cell colour, 3-bit window — docs/chatmauve_plan.md § 3.2, pixel
-    // for pixel AppleWin `UpdateHiResRGBCell`, RGBMonitor.cpp:652
+    // for pixel [D] AppleWin `UpdateHiResRGBCell`, RGBMonitor.cpp:652
     // @ d3c98bae), plain monochrome, or the
     // Eve's own changes to it (eveHgrRules). FgBg is not handled here (see
     // renderHgrDuochrome).

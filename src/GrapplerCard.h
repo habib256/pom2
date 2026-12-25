@@ -123,11 +123,11 @@ public:
     }
 
     /// $CnXX writes are a bus conflict on the real card but still reset
-    /// the ROM bank (MAME `write_cnxx`, grappler.cpp:586-591 @ mame0289).
+    /// the ROM bank ([D] MAME `write_cnxx`, grappler.cpp:586-591 @ mame0289).
     void    slotRomWrite    (uint8_t low8, uint8_t v) override;
     uint8_t expansionRomRead(uint16_t offset) override;
     /// Only a card that can actually SERVE the shared /IOSTB window may
-    /// latch it (MAME `a2bus.h:136` @ mame0289 take_c800 + `apple2e.cpp:2928`). MAME's
+    /// latch it ([D] MAME a2bus.h:136 take_c800 + apple2e.cpp:2928 @ mame0289). MAME's
     /// Grappler+ (`grappler.cpp:64 @ mame0289`) always has its ROM region, so `true`
     /// is unconditional there; POM2 supports a ROM-LESS Grappler
     /// (SlotCardFactory's documented "PR#n still works" fallback) whose
@@ -175,7 +175,7 @@ public:
     /// `PrinterCard::drainSpoolFrom`.
     size_t drainSpoolFrom(size_t from, std::vector<uint8_t>& out) const;
 
-    // ─── S1 DIP block (MAME INPUT_PORTS_START(grapplerplus),
+    // ─── S1 DIP block ([D] MAME INPUT_PORTS_START(grapplerplus),
     //      grappler.cpp:498-512 @ mame0289) ─────────────────────────────────────────
     // Bits 2-0 = printer type, read back at status bits 6-4; the firmware
     // branches on it to pick which dialect of control codes it emits for
@@ -221,8 +221,8 @@ public:
     bool msbSoftwareControl() const { return dipMsb_; }
 
     // ─── Printer BUSY input (connector pin 11) ───────────────────────────
-    /// MAME reads BUSY live off the centronics device
-    /// (`a2bus_grapplerplus_device::read_c0nx` → `busy_in()`); POM2's
+    /// [D] MAME grappler.cpp:699-708 @ mame0289 (`read_c0nx` → `busy_in()`) reads
+    /// BUSY live off the centronics device; POM2's
     /// printer is host-side, so its mechanism (PrinterMechanism, on the CPU
     /// thread through PrinterCoordinator::setBusyLocked) pushes the line whenever the
     /// ImageWriter's input buffer fills. The Grappler firmware polls the
@@ -232,7 +232,7 @@ public:
     /// Written under the machine lock (PrinterMechanism on the CPU thread,
     /// PrinterPortControl's `busy=`), read by the CPU thread.
     ///
-    /// MAME raises the ACK IRQ on the printer's asynchronous /ACK edge
+    /// [D] MAME raises the ACK IRQ on the printer's asynchronous /ACK edge
     /// (`ack_latch_set`, grappler.cpp:811-819 @ mame0289); POM2's equivalent edge is
     /// BUSY clearing while a byte's ACK is latched, so the line is
     /// re-derived on every transition — an IRQ-mode driver parked in WAI
@@ -247,11 +247,11 @@ public:
     bool printerBusy() const { return busy_.load(std::memory_order_relaxed); }
 
     /// The rest of the printer's side of the cable, as the status byte shows
-    /// it (MAME `read_c0nx`, grappler.cpp:699-707 @ mame0289 — raw pin levels, no
+    /// it ([D] MAME `read_c0nx`, grappler.cpp:699-707 @ mame0289 — raw pin levels, no
     /// inversion): bit 3 BUSY, bit 2 PAPER EMPTY, bit 1 SELECT.
     ///
     ///   setOnline(false)       SELECT low: the printer's ON LINE button is
-    ///                          off. Firmware 3.1 checks SELECT before every
+    ///                          off. [C] grappler_plus.bin checks SELECT before every
     ///                          byte ($CD89) and, low, flashes NOT SELECTED on
     ///                          row 10, beeps three times and waits for SELECT
     ///                          with no timeout ($CDB5-$CDD2).
@@ -263,8 +263,8 @@ public:
     ///                          loop ($CD90), silently.
     ///   setPrinterConnected(false)
     ///                          no printer on the cable: every input is pulled
-    ///                          up (BUSY = PE = SELECT = 1, MAME ctronics.cpp:
-    ///                          56-73) and /ACK never pulses.
+    ///                          up (BUSY = PE = SELECT = 1, [D] MAME ctronics.cpp:
+    ///                          56-73 @ mame0289) and /ACK never pulses.
     ///
     /// A byte strobed while the printer cannot take it is held, unacknowledged,
     /// and delivered — with its ACK — when the printer is ready again, so a
@@ -283,9 +283,9 @@ public:
     /// The status byte's line bits (BUSY | PE | SELECT), as read at $C0n0.
     uint8_t lineBits() const;
 
-    /// The ACK latch as the firmware sees it. `ackLatch_` is the MAME
-    /// flip-flop (cleared by a data write, set by the printer's /ACK
-    /// pulse); a printer with no room in its buffer simply hasn't pulsed
+    /// The ACK latch as the firmware sees it. `ackLatch_` is [D] MAME's flip-flop
+    /// (grappler.cpp:558-566, 610-625 @ mame0289: cleared by a data write, set by
+    /// the printer's /ACK pulse); a printer with no room in its buffer simply hasn't pulsed
     /// yet, so a busy printer reads back as "not acknowledged".
     /// CPU-thread side of `setPrinterBusy`.
     bool ackEffective() const { return ackLatch_ && !printerBusy(); }
@@ -305,7 +305,7 @@ private:
     size_t spoolBase_ = 0;
     size_t spoolTotal_ = 0;
 
-    // ─── MAME a2bus_grapplerplus register state (grappler.cpp) ──────────
+    // ─── [D] MAME grappler.cpp:479-480, 664-667 @ mame0289: register state ─
     bool romBankHigh_ = false;  // A0 write sets; any $CnXX read clears
     bool ackLatch_    = true;   // reset = 1 (MAME m_ack_latch); instant ACK
     bool irqDisable_  = true;   // A1 disables / A2 enables the ACK IRQ

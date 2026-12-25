@@ -187,7 +187,7 @@ int slotOfSector(int sector, int n, int interleave);
 int blockIndexFor(int track, int head, int sector);
 
 /// One byte per bit-cell (0/1) → the self-synced disk-byte stream, as the
-/// IWM's shifter would see it. MAME `flopimg.cpp:1533-1551 @ mame0289` alignment.
+/// IWM's shifter would see it. [D] MAME `flopimg.cpp:1533-1551 @ mame0289` alignment.
 std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells);
 
 /// Expand WOZ-style PACKED bits (MSB first) into the one-byte-per-cell form

@@ -363,10 +363,10 @@ void MainWindow::renderMenuBar()
                                 aspectMode == AspectMode::Integer))
                 aspectMode = AspectMode::Integer;
             {
-                // The shape a ruler finds on a correctly adjusted monitor,
+                // The shape COMPUTED for a correctly adjusted monitor,
                 // which is none of the three above. Labelled with the live
-                // number because it follows the video standard: 1.225 on
-                // NTSC (Sather's own figure) and ~1.51 on PAL, where the
+                // number because it follows the video standard: 1.225 on NTSC
+                // ([B] Sather, CpuClock.h) and [F] ~1.51 on PAL, where the
                 // Apple fills only 192 of 312 lines.
                 const float r = measuredWindowAspect(
                     controller->getVideoStandard());

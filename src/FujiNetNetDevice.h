@@ -33,7 +33,7 @@
 // ── Protocol ──────────────────────────────────────────────────────────────
 //
 // Command bytes are ASCII letters, from the firmware's own table
-// (`include/fujiCommandID.h`):
+// ([C] fujinet-firmware `include/fujiCommandID.h:126-137` @ 3e27b25):
 //
 //     'O' 0x4F  OPEN    control list carries the devicespec, e.g.
 //                       "N:HTTP://THEOLDNET.COM/"
@@ -43,8 +43,8 @@
 //     'W' 0x57  WRITE
 //     'E' 0x45  GET_ERROR
 //
-// The status reply's byte count is capped at 512 by the firmware, and this
-// follows suit: guest code sizes its buffer from that number.
+// The firmware caps the status reply's byte count at 512 ([C] fujinet-firmware
+// device/iwm/network.cpp:516-517 @ a42569f), as here: guest code sizes its buffer from that number.
 //
 // ── Scope, deliberately ───────────────────────────────────────────────────
 //
@@ -77,8 +77,8 @@ namespace pom2 {
 
 class FujiNetNetDevice : public FujiNetNetwork {
 public:
-    /// The firmware caps a status reply's byte count at 512 and guest code
-    /// sizes its buffer from it, so promising more would overrun the guest.
+    /// The firmware caps a status reply's byte count at 512 ([C] network.cpp:516-517
+    /// @ a42569f) and guest code sizes its buffer from it: more would overrun the guest.
     static constexpr uint16_t kMaxStatusAvail = 512;
 
     ~FujiNetNetDevice();
@@ -207,7 +207,7 @@ private:
     bool                 allowLoopback_ = false;
     bool                 firstHopLoopbackForTest_ = false;
     bool                 open_   = false;
-    uint8_t              error_  = 1;      ///< 1 = SUCCESS in the firmware's table
+    uint8_t              error_  = 1;      ///< 1 = SUCCESS ([C] status_error_codes.h:11 @ a42569f)
     std::vector<uint8_t> body_;
     std::size_t          cursor_ = 0;
     std::string          description_;

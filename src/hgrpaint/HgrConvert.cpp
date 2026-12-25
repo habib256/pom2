@@ -37,7 +37,7 @@
 namespace hgrpaint {
 namespace {
 
-// ─── MAME palette + artifact LUT (verbatim from GraphicsCard.cpp) ─────────────
+// ─── Palette + artifact LUT: [D] MAME apple2video.cpp:984-1002, :433-460 @ mame0289 ──────
 struct Rgb { uint8_t r, g, b; };
 constexpr Rgb kPalette[16] = {
     {0x00,0x00,0x00},{0xa7,0x0b,0x40},{0x40,0x1c,0xf7},{0xe6,0x28,0xff},

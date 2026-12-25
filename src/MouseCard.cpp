@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MouseCard — see header. Verbatim port of MAME `bus/a2bus/mouse.cpp`,
+// MouseCard — see header. Port of MAME `bus/a2bus/mouse.cpp` @ mame0289,
 // re-expressed for POM2's slot bus + the M68705P3 / MC6821 emulators
 // just landed in Phases 2 + 3. Read this side-by-side with MAME's
 // `a2bus_mouse_device::pia_out_a/b`, `mcu_port_a/b/c_*`, and
@@ -37,7 +37,7 @@
 namespace {
 
 // MCU Port-B pin assignments. The bit->function mapping is verbatim from
-// MAME src/devices/bus/a2bus/mouse.cpp `mcu_port_b_r()`: PB0/PB2 carry the
+// [D] MAME mouse.cpp:316-340 @ mame0289, `mcu_port_b_r()`: PB0/PB2 carry the
 // X/Y *direction*, PB1/PB3 the X/Y *gate* (toggles once per pixel moved),
 // PB7 the button. NOTE the X labels: POM2 names them lower-bit-first
 // (X0=PB0=direction, X1=PB1=gate); MAME uses the opposite digits there
@@ -440,7 +440,7 @@ uint8_t MouseCard::onMcuPortRead(int port)
 
 uint8_t MouseCard::mcuPortBRead()
 {
-    // Mirrors MAME `mcu_port_b_r()` (mouse.cpp:316-340 @ mame0289). On every
+    // Mirrors [D] MAME `mcu_port_b_r()` (mouse.cpp:316-340 @ mame0289). On every
     // call: refresh button bit; emit at most one quadrature edge per
     // axis if there's pending motion.
     const bool buttonPressed = hostButton.load(std::memory_order_relaxed);

@@ -671,8 +671,8 @@ void DiskImage::refitMacBinaryEnvelope(std::vector<uint8_t>& header,
 }
 
 // A .nib holds nibbles, not cells, so where the self-sync bytes were has to
-// be inferred. MAME's rule (ap2_dsk.cpp a2_nib_format,
-// generate_levels_from_nibbles): only "FF ... FF D5" is a sync pattern —
+// be inferred. [D] MAME ap2_dsk.cpp:880-963 @ c5712ea62b0f (2026-08-29; tag
+// mame0289 still counts any run of 4+ $FF): only "FF ... FF D5" is a sync pattern —
 // every $FF of a run that the next bit-7 byte ends with $D5 is 10 cells, any
 // other $FF stays 8, and a byte with bit 7 clear (padding MAME drops; kept
 // here at 8 cells) neither ends nor joins a run. It used to give every .nib

@@ -268,8 +268,8 @@ void M6502::nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always)
 {
     if (cpuMode == CpuMode::CMOS) return;
     if (!always && (base & 0xFF00) == (indexed & 0xFF00)) return;
-    // The dummy read is the bus cycle JUST BEFORE the real access (SingleStep
-    // Tests 6502 traces for bd/9d/91/fe; MAME om6502.lst). Every caller has
+    // The dummy read is the bus cycle JUST BEFORE the real access ([D] SingleStepTests @ 2f6980a2
+    // 6502 traces bd/9d/91/fe; MAME om6502.lst:1294-1300 @ mame0289). Every caller has
     // already advanced `cycles` to the real access, so step back one for it:
     // `STA $C08F,X` used to stamp its Q7H dummy and its latch-load write on
     // the same cycle, and the Disk II LSS saw no cycle between them.
@@ -287,7 +287,7 @@ void M6502::indexDummyRead(uint16_t addr)
     else discard(addr);
 }
 
-// 65C02 indexed-WRITE dummy read (STA/STZ/INC/DEC abs,X, STA abs,Y). The
+// [A] 65C02 indexed-WRITE dummy read (STA/STZ/INC/DEC abs,X, STA abs,Y). The
 // 65C02 fixed the NMOS's read of the WRONG page, not the double access: with
 // no page crossing the extra cycle still READS the target, the page-crossing
 // one re-reads the operand's high byte (PC+2, nothing emitted here). Read off
@@ -687,7 +687,7 @@ uint8_t Op1 = accumulator;
             setStatusRegisterNZ((uint8_t)tmp);
             // NMOS decimal SBC: "undefined" V is in fact deterministic —
             // real silicon derives it from the binary difference, exactly
-            // like binary mode (MAME `m6502.cpp` `do_sbc_d` sets F_V from
+            // like binary mode ([D] MAME `m6502.cpp:263-283 @ mame0289` `do_sbc_d` sets F_V from
             // `(A^val) & (A^diff) & 0x80` unconditionally). The NMOS
             // decimal ADC branch above already does this; leaving V stale
             // here was an oversight, not a modelling choice.
@@ -772,8 +772,8 @@ void M6502::rmwSecondBusCycle(uint16_t addr, uint8_t origValue)
 void M6502::ASL(void)
 {
     const uint8_t orig = memory->memRead(op);
-    // RMW bus pattern (MAME `om6502.lst:178-181` @ mame0289 (asl_aba) for NMOS,
-    // `ow65c02.lst` for CMOS). The third bus cycle is a write of the
+    // RMW bus pattern: [D] MAME `om6502.lst:178-181` (asl_aba) for NMOS and
+    // `ow65c02.lst:144-147` (asl_c_aba) for CMOS @ mame0289. The third bus cycle is a write of the
     // original on NMOS, a dummy read on CMOS. Both cases dispatch the
     // intermediate cycle through `softSwitchAccess` when `op` is in
     // $C000-$C07F, so `INC $C030` / `ROL $C030` toggle the speaker
@@ -896,7 +896,7 @@ void M6502::INC(void)
                      // 2, undercounting the dummy cycle that ASL/LSR/ROL/
                      // ROR/TSB/TRB already charge. The 1-cycle shortfall
                      // drifted disk timing on tight RWTS loops (Mr. Robot
-                     // 4am boot). MAME `om6502.lst` / `ow65c02.lst`: INC
+                     // 4am boot). [D] MAME om6502.lst:654-700, ow65c02.lst:363-409 @ mame0289: INC
                      // mem = 5/6/6/7 (zp/abs/zp,X/abs,X).
 }
 
@@ -1053,8 +1053,8 @@ void M6502::BRK(void)
     statusRegister |= M6502::Status::I;
     if (cpuMode == CpuMode::CMOS) statusRegister &= ~M6502::Status::D;
     memory->noteInterruptEntry();
-    // BRK = 7 cycles on both NMOS and CMOS (MAME `om6502.lst` /
-    // `ow65c02.lst:255-282` @ mame0289). fetch(1)+Imp(1)+pushPC(2)+P(1)+vector(2) = 7.
+    // BRK = 7 cycles on both NMOS and CMOS: [D] MAME `om6502.lst:310-338`,
+    // `ow65c02.lst:255-282` @ mame0289. fetch(1)+Imp(1)+pushPC(2)+P(1)+vector(2) = 7.
     programCounter = sequenceVector(Sequence::Brk);
 }
 
@@ -1471,7 +1471,7 @@ void M6502::STP(void)
     // `step()` short-circuits to a cycle-consuming no-op while the
     // flag is set, and `softReset()` / `hardReset()` clear it.
     halted = true;
-    // 3 cycles total for the instruction itself (MAME `ow65c02.lst` STP);
+    // 3 cycles for STP itself: [B] W65C816S sheet (2024) p. 40 (text), the sibling; MAME has none;
     // the halt then eats cycles via the `halted` short-circuit in step().
     cycles += 2;
 }
@@ -1525,7 +1525,7 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0xFA] = u1; // PLX
 
     // 2-byte additions. On NMOS these decode as undocumented NOPs whose
-    // TIMING follows the addressing mode (MAME om6502.lst) — the generic
+    // TIMING follows the mode ([D] MAME om6502.lst:2251-2267 @ mame0289) — the generic
     // 3-cycle Unoff2 is only right for the zp forms. zp,X costs 4 (same
     // class as $54/$D4/$F4 = UnoffZpX) and #imm costs 2 (same class as
     // $82/$C2/$E2 = UnoffImm); the old flat mapping drifted 1 cycle per
@@ -1562,8 +1562,8 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0x62] = kil;
 
     // 3-byte additions. Same rule: NMOS NOP abs ($0C) and NOP abs,X
-    // ($1C/$3C/$7C) cost 4 cycles (MAME om6502 — abs,X is 4+p: UnoffAbsX
-    // charges the page cross). SHY/SHX ($9C/$9E) are 5;
+    // ($1C/$3C/$7C) cost 4 cycles ([D] MAME om6502.lst:2232-2249 @ mame0289; abs,X
+    // is 4+p: UnoffAbsX charges the page cross). SHY/SHX ($9C/$9E) are 5;
     // installNmosUndocumented() replaces these u3 entries below.
     opcodeTable[0x0C] = OpcodeEntry{&M6502::UnoffAbs4, nullptr}; // NOP abs (4)
     opcodeTable[0x1C] = OpcodeEntry{&M6502::UnoffAbsX, nullptr}; // NOP abs,X (4+p)

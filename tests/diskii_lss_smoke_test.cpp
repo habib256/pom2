@@ -238,7 +238,7 @@ bool testAddressMarkRecovery() {
 // instead of the legacy 32-cycle gate.
 //
 // The positional assertion pins the MAME write_flux ↔ find_position
-// anchor parity (imagedev/floppy.cpp ~:1050-1125): the motor spins up
+// anchor parity ([D] floppy.cpp:1067-1089 @ mame0289): the motor spins up
 // at a non-zero lssCycle, so the drive's revolution anchor is non-zero,
 // and the written bits must land at `(writeStart - revStart) mod
 // period` — NOT at `writeStart mod period`, which is one full anchor

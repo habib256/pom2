@@ -14,17 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Port of MAME `src/devices/machine/iwm.cpp` (`iwm_device`).
+// Port of [D] MAME `src/devices/machine/iwm.cpp` @ mame0289 (`iwm_device`).
 // Line refs throughout point back at the MAME source so future
 // updates can be diff-checked against MAME `src/devices/machine/iwm.cpp`
-// at the revision each citation names (DEV § IWM; many older ones are
-// still unpinned, docs/audits/parite-iwm-2026-11-01.md).
+// at the revision each citation names; a bare "MAME line" is mame0289
+// too (DEV § IWM; docs/audits/parite-iwm-2026-11-01.md).
 //
 // Adaptations from MAME:
 //   * `attotime` / `machine().time()` → POM2's CPU cycle counter
 //     (`uint64_t`, advanced by the caller via `tick(nowCycles)`).
 //   * `emu_timer` → POM2 has no timer subsystem, so the 1-emu-second
-//     drive-disable delay (MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`)
+//     drive-disable delay ([D] MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`)
 //     runs inline from `sync()` when the recorded `delayDeadline_`
 //     is reached. EmulationController pulses `tick()` every video
 //     frame so the deadline still fires when no $C0Ex traffic
@@ -54,8 +54,8 @@
 //
 // Not yet ported (groundwork for a follow-up pass):
 //   * `applefdintf_device::device_start/reset` base members.
-//   * The Q3 fast clock MAME gives every //c-class IWM (1021800*2 Hz,
-//     apple2e.cpp:5320 @ mame0289; used for synchronous-mode writes).
+//   * The Q3 fast clock MAME gives every //c-class IWM (1021800*2 Hz, [D]
+//     apple2e.cpp:5320, a2iwm.cpp:42 @ mame0289; for synchronous-mode writes).
 //   * Full `set_write_splice` handling — the call site fires but
 //     `DiskImage::setWriteSplice` is still a stub (the WOZ1 splice point,
 //     TRK +6650, is ignored).
@@ -162,7 +162,7 @@ void IWMDevice::reset()
     q3ClockActive_    = false;
     syncUpdate_       = 0;
     asyncUpdate_      = 0;
-    // MAME `iwm.cpp:78-79 @ mame0289` fires `m_devsel_cb(0)` once during reset
+    // [D] MAME `iwm.cpp:78-79 @ mame0289` fires `m_devsel_cb(0)` once during reset
     // so the host hub can drop any latched device-select state. POM2
     // mirrors via `fireDevsel(0)` (idempotent if already 0).
     fireDevsel(0);
@@ -197,7 +197,7 @@ void IWMDevice::notifyMonW(bool motorOff)
 
 void IWMDevice::setFloppy(DiskImage* disk, int qt)
 {
-    // MAME `iwm.cpp:99-115 @ mame0289 set_floppy`. When the active floppy changes
+    // [D] MAME `iwm.cpp:99-115 @ mame0289 set_floppy`. When the active floppy changes
     // while the motor is enabled, MAME drops mon_w on the OLD drive
     // then raises mon_w on the NEW drive — i.e. the new drive sees the
     // motor come on as part of the rebind. POM2 mirrors this for the
@@ -207,7 +207,7 @@ void IWMDevice::setFloppy(DiskImage* disk, int qt)
     sync(now_);
     flushWrite();
     // The 3.5" drive left behind loses its enable while one is asserted
-    // (MODE_DELAY included: /ENBL stays low through the timer). MAME tests
+    // (MODE_DELAY included: /ENBL stays low through the timer). [D] MAME tests
     // the motor bit (iwm.cpp:109 @ mame0289); the drive sees the line.
     if (active_ != MODE_IDLE) notifyMonW(true);
     disk_ = disk;
@@ -263,7 +263,7 @@ void IWMDevice::setSony35(Sony35Drive* drive)
         revStart35_ = now_;
         sony_->invalidateCache();
         if (motorOn) notifyMonW(false); // raise mon_w on new drive
-        // MAME iwm.cpp:114 @ mame0289 set_floppy calls update_phases after
+        // [D] MAME iwm.cpp:114 @ mame0289 set_floppy calls update_phases after
         // rebinding. The firmware sets SENSE's address before enabling
         // the external Sony; the selected drive must see those levels.
         if (phasesCb_) phasesCb_(phases_);
@@ -272,7 +272,7 @@ void IWMDevice::setSony35(Sony35Drive* drive)
 
 uint8_t IWMDevice::read(uint8_t offset)
 {
-    // MAME `iwm.cpp:122-135 @ mame0289 read`. The `!machine().side_effects_disabled()`
+    // [D] MAME `iwm.cpp:122-135 @ mame0289 read`. The `!machine().side_effects_disabled()`
     // guard there protects debugger peeks; POM2 doesn't expose a
     // side-effect-disabled read yet, so we always run `control()`.
     controlAccess(offset & 0xF, 0x00, /*isRead=*/true);
@@ -289,7 +289,7 @@ uint8_t IWMDevice::read(uint8_t offset)
     switch (control_ & 0xC0) {
         case 0x00: return active_ ? data_ : 0xFF;
         case 0x40: {
-            // (status & 0x7F) | wpt. MAME `iwm.cpp:129 @ mame0289` reads
+            // (status & 0x7F) | wpt. [D] MAME `iwm.cpp:129 @ mame0289` reads
             // `m_floppy->wpt_r()`. For 3.5" Sony drives this is the
             // SENSE line on the currently-selected register (see
             // Sony35Drive::senseR comment block) — the //c+ firmware
@@ -305,7 +305,7 @@ uint8_t IWMDevice::read(uint8_t offset)
             // no banner, no boot).
             bool wpt;
             const char* src;
-            // `now_` goes with it: MAME's mac wpt_r reads `machine().time()`
+            // `now_` goes with it: [D] MAME's mac wpt_r reads `machine().time()`
             // for the tachometer register (floppy.cpp:3293-3301 @ mame0289).
             if (sony_)      { wpt = sony_->senseR(now_);       src = "sony"; }
             else if (disk_ && devsel_ != 0)
@@ -333,13 +333,13 @@ uint8_t IWMDevice::read(uint8_t offset)
 
 void IWMDevice::write(uint8_t offset, uint8_t data)
 {
-    // MAME `iwm.cpp:137-140 @ mame0289 write`.
+    // [D] MAME `iwm.cpp:137-140 @ mame0289 write`.
     controlAccess(offset & 0xF, data);
 }
 
 void IWMDevice::flushWrite(uint64_t when)
 {
-    // MAME `iwm.cpp:142-171 @ mame0289 flush_write`. Slice the buffered transitions
+    // [D] MAME `iwm.cpp:142-171 @ mame0289 flush_write`. Slice the buffered transitions
     // into the backing disk image, leaving the bit-cell write splice
     // pinned at the next event.
     if (!fluxWriteStart_) return;
@@ -380,7 +380,7 @@ void IWMDevice::flushWrite(uint64_t when)
             // revolution anchor, which the DRIVE keeps in CPU cycles.
             // The controller's own bit period goes with them: the FSM emits
             // one bit every SW_WINDOW_MIDDLE → SW_WINDOW_END → MIDDLE round
-            // trip, i.e. `2 × half_window_size()` ticks (MAME iwm.cpp:508-533
+            // trip, i.e. `2 × half_window_size()` ticks ([D] MAME iwm.cpp:508-533
             // against :335-347 @ mame0289 — 14, 16, 28 or 32). Without it the drive
             // quantised each stamp onto the medium's 14.17-tick cell grid and
             // dropped every ~84th bit on the floor.
@@ -404,7 +404,7 @@ void IWMDevice::flushWrite(uint64_t when)
 
 void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
 {
-    // MAME `iwm.cpp:173-294 @ mame0289 control`. Long function — split into:
+    // [D] MAME `iwm.cpp:173-294 @ mame0289 control`. Long function — split into:
     //   1. Phase 0-3 vs control-bit update (low 8 vs 8-15 offsets)
     //   2. Active state transition (motor-enable bit 4 of m_control)
     //   3. Read/write transition (Q7 bit 7 of m_control)
@@ -423,7 +423,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         // these; in addition, we forward the 4-bit pattern to the
         // host-installed `phasesCb_` so a Sony 3.5" drive (the //c+
         // SmartPort target) can interpret them as a CA0/CA1/CA2/LSTRB
-        // command bus. MAME `iwm.cpp:177-182 @ mame0289` updates `m_phases` then
+        // command bus. [D] MAME `iwm.cpp:177-182 @ mame0289` updates `m_phases` then
         // calls `update_phases()` which in turn fires `phases_cb`.
         const uint8_t bit = static_cast<uint8_t>(1u << ((offset >> 1) & 3));
         const uint8_t prev = phases_;
@@ -435,13 +435,13 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         const uint8_t prevControl = control_;
         if (offset & 1) control_ |=  (1u << ((offset >> 1) & 7));
         else            control_ &= ~(1u << ((offset >> 1) & 7));
-        // SEL (bit 5) is exposed to the host so 3.5" drives can fold
-        // it into their register-select bus on the next phase strobe.
-        // MAME `iwm.cpp` doesn't expose SEL via a dedicated callback —
-        // it's read by `m_floppy` on every `seek_phase_w` from the
-        // host's `update_phases()`. POM2 mirrors the same effect by
-        // notifying `phasesCb_` whenever SEL transitions, so the
-        // active 3.5" drive can re-evaluate its sense address.
+        // Bit 5 is the drive select: [B] IWM spec rev 19 p. 7 (page image),
+        // "A 1 on this bit selects /ENBL2; a 0 selects /ENBL1". It is not
+        // a Sony register-address bit. [D] MAME iwm.cpp:243-247 @ mame0289
+        // turns it into devsel, and set_floppy re-sends the phases (:114).
+        // POM2 calls `phasesCb_` on each change of the bit: a host may use
+        // it as the head line (LironCard.h, "Wiring"), and its drive then
+        // sees the same phases with the new `sel()`.
         if (((prevControl ^ control_) & 0x20) && phasesCb_) {
             phasesCb_(phases_);
         }
@@ -466,7 +466,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         if (active_ != MODE_ACTIVE) {
             active_      = MODE_ACTIVE;
             status_     |= 0x20;
-            // MAME `iwm.cpp:194-195 @ mame0289`: `m_floppy->mon_w(false)`. For 5.25"
+            // [D] MAME `iwm.cpp:194-195 @ mame0289`: `m_floppy->mon_w(false)`. For 5.25"
             // DiskIICard fires the motor sample on its own $C0E9 path
             // and stays source of truth. For the 3.5" the enable edge
             // starts nothing: the motor follows the MotorOn / MotorOff
@@ -488,7 +488,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             notifyMonW(true);
         } else {
             // Normal mode: 1 emulated-second drive-disable delay.
-            // MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
+            // [D] MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
             // `cycles_to_time(8388608)` and fires `m_devsel_cb`
             // with the current drive number BEFORE the timer
             // fires (so the host hub can pre-emptively recalc the
@@ -536,7 +536,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
                 writeTail_ = 0;
                 gcrFieldBytes_ = -1;
                 writeClockStart();
-                // MAME `iwm.cpp:218-220 @ mame0289`:
+                // [D] MAME `iwm.cpp:218-220 @ mame0289`:
                 //   m_floppy->set_write_splice(
                 //       cycles_to_time(m_flux_write_start));
                 // The splice position pins the bit cell where a WOZ
@@ -567,7 +567,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         : 0;
     fireDevsel(newDevsel);
 
-    // Read-side state reset (MAME iwm.cpp:249-250 @ mame0289).
+    // Read-side state reset ([D] MAME iwm.cpp:249-250 @ mame0289).
     if ((control_ & 0xC0) == 0x40 &&
         active_ == MODE_ACTIVE && rw_ == MODE_READ) {
         rsh_ = 0;
@@ -590,7 +590,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         asyncUpdate_ = lastSync_ + 14;
     }
 
-    // Mode register / data register write (MAME iwm.cpp:287-293 @ mame0289).
+    // Mode register / data register write ([D] MAME iwm.cpp:287-293 @ mame0289).
     if ((control_ & 0xC0) == 0xC0 && (offset & 1)) {
         if (active_) { if (!busCapture_) dataW(data); }
         else         modeW(data);
@@ -599,7 +599,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
 
 void IWMDevice::modeW(uint8_t data)
 {
-    // MAME `iwm.cpp:296-309 @ mame0289 mode_w`.
+    // [D] MAME `iwm.cpp:296-309 @ mame0289 mode_w`.
     mode_   = data;
     status_ = static_cast<uint8_t>((status_ & 0xE0) | (data & 0x1F));
 }
@@ -643,8 +643,8 @@ void IWMDevice::dataW(uint8_t data)
     }
 }
 
-// MAME's IWM window sizes are in IWM-clock ticks (the //c / //c+ runs
-// the IWM off A2BUS_7M ≈ 7.16 MHz — see `apple2e.cpp` machine config),
+// [D] MAME's IWM window sizes are in IWM-clock ticks (the //c / //c+ runs
+// the IWM off A2BUS_7M ≈ 7.16 MHz — `apple2e.cpp:5320` @ mame0289),
 // and since 2026-09-01 so is POM2's state machine
 // (`POM2_IWM_TICKS_PER_CPU_CYCLE`, CpuClock.h). The constants below are
 // therefore MAME's own, unscaled: dividing them by ≈ 7 used to collapse
@@ -655,7 +655,7 @@ void IWMDevice::dataW(uint8_t data)
 
 uint64_t IWMDevice::halfWindowSize() const
 {
-    // MAME `iwm.cpp:335-347 @ mame0289 half_window_size`, VERBATIM — the state machine
+    // [D] MAME `iwm.cpp:335-347 @ mame0289 half_window_size`, VERBATIM — the state machine
     // is clocked in IWM ticks now (7 per CPU cycle, CpuClock.h), which is
     // the unit these numbers were always in. They used to be divided by 7
     // and rounded, which collapsed 14/16 to 2 and 7/8 to 1: two of the four
@@ -675,7 +675,7 @@ uint64_t IWMDevice::halfWindowSize() const
 
 uint64_t IWMDevice::windowSize() const
 {
-    // MAME `iwm.cpp:349-361 @ mame0289 window_size`, verbatim except row
+    // [D] MAME `iwm.cpp:349-361 @ mame0289 window_size`, verbatim except row
     // 0x10. See halfWindowSize.
     if (q3ClockActive_) {
         return (mode_ & 0x08) ? 4 : 8;
@@ -718,7 +718,7 @@ uint64_t IWMDevice::readRegisterUpdateDelay() const
 
 void IWMDevice::writeClockStart()
 {
-    // MAME `iwm.cpp:368-376 @ mame0289`. With Q3 inactive on //c+, just records
+    // [D] MAME `iwm.cpp:368-376 @ mame0289`. With Q3 inactive on //c+, just records
     // the splice cycle.
     if (isSync() && q3Clock_) {
         q3ClockActive_ = true;
@@ -726,8 +726,8 @@ void IWMDevice::writeClockStart()
     }
     fluxWriteStart_ = lastSync_;
     fluxWriteCount_ = 0;
-    // MAME `iwm.cpp:342-343 @ c690a9ed43`: `m_floppy->write_start(cycles_to_time(m_last_sync))`.
-    // That is where the destination cylinder/side is latched and where the
+    // [D] MAME `iwm.cpp:342-343 @ c690a9ed43`: `m_floppy->write_start(cycles_to_time(
+    // m_last_sync))`. That is where the destination cylinder/side is latched and where the
     // "no medium / motor off" refusal lives (floppy.cpp:1261-1279 @ 7870bf4b4a); POM2 was
     // calling neither, so a step between the last flux and the flush wrote
     // the previous track's bits onto the new one.
@@ -736,7 +736,7 @@ void IWMDevice::writeClockStart()
 
 void IWMDevice::writeClockStop()
 {
-    // MAME `iwm.cpp:378-385 @ mame0289`.
+    // [D] MAME `iwm.cpp:378-385 @ mame0289`.
     if (q3ClockActive_) {
         q3ClockActive_ = false;
         lastSync_      = now_ * POM2_IWM_TICKS_PER_CPU_CYCLE;
@@ -776,19 +776,19 @@ int64_t IWMDevice::nextTransition(int64_t from) const
 
 int64_t IWMDevice::noiseTransition(int64_t from) const
 {
-    // No media (or an unformatted track) — but the head is parked over a
-    // spinning, empty drive. A real Apple drive feeds the IWM a stream of
-    // noise flux in this state, so the read shift register keeps assembling
-    // garbage bytes with bit-7 ("byte ready") set. The boot firmware relies
-    // on that: its wait-for-byte loop ($C0EC bit 7) must keep advancing so
-    // the per-read retry counter can drain and the machine can fall through
-    // to its "no disk" path (//c "Check Disk Drive", //c+ "UNABLE TO FIND A
-    // BOOTABLE DISK ONLINE."). If we instead returned INT64_MAX the FSM only
-    // ever shifts in 0-bits, bit-7 never asserts, and the firmware spins
-    // forever on the un-cleared power-up screen. MAME models this implicitly:
-    // the floppy reports no transition but the IWM's window timer still
-    // cycles the SR; POM2 collapsed that timer into nextTransition(), so the
-    // garbage has to be injected here.
+    // No media, or an unformatted track. [B] Sather, Understanding the Apple
+    // II p. 9-11 (quoted in DiskFormatMap.h): with no field reversals "the
+    // MC3470 starts putting out false read pulses", so the shift register
+    // keeps assembling garbage bytes with bit 7 set. [C] The boot firmware
+    // relies on it: its wait-for-byte loops have no timeout (`LDA $C08C,X` /
+    // BPL at $C65E, roms/apple2c-32Kv0.rom; `LDA $C0EC` / BPL in the //c Plus
+    // ROM's bank 1), and only bytes drain the retry count and lead to its "no
+    // disk" path (//c "Check Disk Drive", //c+ "UNABLE TO FIND A BOOTABLE
+    // DISK ONLINE."). [D] MAME does not do it: floppy.cpp:1177-1178 @ mame0289
+    // returns `never` with no image, and its walker shifts in 0-bits only.
+    // [F] What the read line of an EMPTY 3.5" drive carries, and the density
+    // of the pulses here. Settled by: RDDATA captured on a real Sony drive
+    // with no disk in it.
     const uint64_t w = windowSize() ? windowSize() : 1;
     // Deterministic LCG keyed on the window index: reproducible for tests,
     // yet straddles window boundaries so the SR accumulates a mix of 1s and
@@ -801,13 +801,13 @@ int64_t IWMDevice::noiseTransition(int64_t from) const
 
 void IWMDevice::sync(uint64_t nowCycles)
 {
-    // MAME `iwm.cpp:387-543 @ mame0289 sync`. Verbatim port of the read/write
+    // [D] MAME `iwm.cpp:387-543 @ mame0289 sync`. Verbatim port of the read/write
     // state-machine walker. The read side rebuilds the SR data byte
     // by sliding a window over flux transitions from the disk image;
     // the write side drains the CPU's loaded data byte into the IWM
     // shift register, scheduling flux events into `fluxWrite_`.
 
-    // Drive-disable delay drain (MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`).
+    // Drive-disable delay drain ([D] MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`).
     // The MAME implementation runs this from an emu_timer at the
     // scheduled deadline; POM2 has no timer system so we check the
     // deadline at every sync() entry instead. Idempotent: zeroing

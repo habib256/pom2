@@ -17,6 +17,7 @@ uint8_t Ncr5380::ReadRegister (int reg)
     constexpr uint8_t  kTcrMask     = 0x0F;
     uint8_t            value        = 0;
 
+    CheckBusy();
     WatchReq();
     UpdateArbitration();
 
@@ -68,6 +69,7 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
     constexpr uint8_t  kIcrWritable = 0x9F;
     constexpr uint8_t  kTcrMask     = 0x0F;
 
+    CheckBusy();
     WatchReq();   // an edge before this write is judged by the old registers
 
     switch (reg & kRegisterMask)
@@ -96,8 +98,13 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
 
         case 2:
             // [B] NCR SP-1051 p. 14 (page image): "BSY must be active in order
-            // to set the DMA Mode bit". Not modelled: the bit is taken as
-            // written. [C] 341-0437-A sets it only with a target selected.
+            // to set the DMA Mode bit". One already set stays.
+            // [C] 341-0437-A sets it only with a target selected.
+            if (!m_bus.IsBsy() && (m_mode & kModeDma) == 0)
+            {
+                value &= (uint8_t) ~kModeDma;
+            }
+
             m_mode = value;
 
             if ((m_mode & kModeArbitrate) == 0)
@@ -121,14 +128,14 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
             break;
 
         case 5:
-            m_dma = ((m_mode & kModeDma) != 0) ? DmaMode::Send : DmaMode::None;
+            StartDma (DmaMode::Send);
             break;
 
         case 6:
             break;
 
         default:
-            m_dma = ((m_mode & kModeDma) != 0) ? DmaMode::InitiatorReceive : DmaMode::None;
+            StartDma (DmaMode::InitiatorReceive);
             break;
     }
 
@@ -139,27 +146,48 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
 //
 //  ReadDma
 //
-//  A DACK read: the byte the target offers, taken with one REQ/ACK
-//  handshake. With no request pending, the last byte is read again.
+//  A DACK read: the byte WatchReq latched. It ends that byte's handshake, so
+//  the target may offer the next one, latched in its turn. With no request
+//  pending, the last byte is read again.
 //
 
 uint8_t Ncr5380::ReadDma()
 {
-    bool  isDrq = IsDrq();
+    bool     isDrq = IsDrq();
+    uint8_t  value = m_idr;
 
     if (isDrq && m_dma == DmaMode::InitiatorReceive)
     {
-        m_idr = m_bus.GetData();
-        PulseAck();
+        m_dmaAck = false;
+        Drive();
     }
 
-    return m_idr;
+    return value;
+}
+
+//
+//  StartDma
+//
+//  A start register, taken with DMA MODE set. Another kind of transfer drops
+//  the ACK of the one before.
+//
+
+void Ncr5380::StartDma (DmaMode mode)
+{
+    if ((m_mode & kModeDma) == 0)
+        mode = DmaMode::None;
+
+    if (mode != m_dma)
+        m_dmaAck = false;
+
+    m_dma = mode;
 }
 
 //
 //  WriteDma
 //
-//  A DACK write: the byte goes on the bus with one REQ/ACK handshake.
+//  A DACK write. It ends the handshake of the byte before, then puts this one
+//  on the bus if the target asks for it (SendByte).
 //
 
 void Ncr5380::WriteDma (uint8_t value)
@@ -170,10 +198,32 @@ void Ncr5380::WriteDma (uint8_t value)
 
     if (isDrq && m_dma == DmaMode::Send)
     {
-        PulseAck();
+        SendByte();
     }
     else
     {
+        Drive();
+    }
+}
+
+//
+//  SendByte
+//
+//  [B] NCR SP-1051 § 10.5.2, p. 25, and § 11.4, p. 28, T10 (page images): in an
+//  initiator send the chip "requires DACK to cycle before ACK goes inactive".
+//  "Since phase changes cannot occur if ACK is active, either DACK must be
+//  cycled after the last byte is sent or the DMA MODE bit must be reset in
+//  order to receive the phase mismatch interrupt."
+//
+
+void Ncr5380::SendByte()
+{
+    m_dmaAck = false;
+    Drive();                    // ACK falls: the target asks again, or moves on
+
+    if (m_dma == DmaMode::Send && m_bus.IsReq() && IsPhaseMatch())
+    {
+        m_dmaAck = true;
         Drive();
     }
 }
@@ -188,7 +238,14 @@ bool Ncr5380::IsDrq()
 
     WatchReq();
 
-    return m_dma != DmaMode::None && isDmaMode && m_bus.IsReq() && IsPhaseMatch();
+    // [B] NCR SP-1051 § 11.4, p. 28 (page image), T9: in an initiator send DRQ
+    // rises when REQ falls, with ACK still up, and asks for the next byte.
+    // § 11.6, p. 30 (page image), T7 and T9: in a receive DRQ and ACK both
+    // follow REQ.
+    if (m_dmaAck)
+        return isDmaMode;
+
+    return m_dma == DmaMode::Send && isDmaMode && m_bus.IsReq() && IsPhaseMatch();
 }
 
 //
@@ -206,6 +263,7 @@ void Ncr5380::Reset()
     m_arbitrating = false;
     m_irq         = false;
     m_busyError   = false;
+    m_dmaAck      = false;
     m_dma         = DmaMode::None;
 
     Drive();
@@ -222,15 +280,19 @@ void Ncr5380::Drive()
 {
     ScsiInitiatorLines  lines;
 
+    if (m_dma == DmaMode::None)     // DMA MODE reset
+        m_dmaAck = false;
+
     lines.data      = m_odr;
     // [B] NCR SP-1051 (March 1986), p. 12, ICR bit 0. Release DB0..7
     // when the target changes to Status, even with ASSERT DATA still set.
+    // P. 14: it "must be true (1) for all DMA send operations" too.
     lines.driveData = m_arbitrating || ((m_icr & kIcrAssertData) &&
                       !(m_mode & 0x40) && !m_bus.IsIo() && IsPhaseMatch());
     lines.bsy       = (m_icr & kIcrAssertBsy)  != 0 || m_arbitrating;
     lines.sel       = (m_icr & kIcrAssertSel)  != 0;
     lines.atn       = (m_icr & kIcrAssertAtn)  != 0;
-    lines.ack       = (m_icr & kIcrAssertAck)  != 0;
+    lines.ack       = (m_icr & kIcrAssertAck)  != 0 || m_dmaAck;
     lines.rst       = (m_icr & kIcrAssertRst)  != 0;
 
     m_bus.SetInitiatorLines (lines);
@@ -297,7 +359,6 @@ uint8_t Ncr5380::GetBusAndStatus()
 {
     uint8_t  value = 0;
 
-    CheckBusy();
     value |= IsDrq()          ? kBsrDrq        : 0;
     value |= m_irq            ? kBsrIrq        : 0;
     value |= IsPhaseMatch()   ? kBsrPhaseMatch : 0;
@@ -317,6 +378,15 @@ uint8_t Ncr5380::GetBusAndStatus()
 //  bit 1) is active and a phase mismatch occurs when REQ (pin 20) transitions
 //  from false to true, an interrupt (IRQ) is generated." No start register is
 //  needed, and a request already up when the bit is set is not an edge.
+//  DRQ reads 0 with that interrupt, as in § 8.5's register table (page
+//  image). P. 15 (page image) says a mismatch "does not reset" DRQ: a DACK
+//  or a cleared DMA MODE does, and a send needs one of them before the phase
+//  can change (SendByte).
+//  [B] NCR SP-1051 § 11.6, p. 30 (page image), T9 and T8: in an initiator
+//  receive "REQ true to ACK true", 160 ns at most, without waiting for DACK,
+//  whose end lets ACK fall. So the byte is already taken, in the Input Data
+//  Register, when DRQ rises: a transfer stopped there has cost the target
+//  that byte.
 //
 
 void Ncr5380::WatchReq()
@@ -331,52 +401,38 @@ void Ncr5380::WatchReq()
         m_irq = true;
         m_dma = DmaMode::None;
     }
+
+    if (m_dma == DmaMode::InitiatorReceive && isReq && !m_bus.IsAck() && IsPhaseMatch())
+    {
+        m_idr    = m_bus.GetData();
+        m_dmaAck = true;
+        Drive();
+    }
 }
 
 //
 //  CheckBusy
 //
 //  With MONITOR BUSY set, a target that lets go of BSY is a busy error.
-//  [B] NCR SP-1051 pp. 13 and 16 (text layer): that loss of BSY also resets
-//  the lower six bits of the Initiator Command Register and the DMA MODE
-//  bit; not modelled. [C] 341-0437-A never sets MONITOR BUSY.
+//  [B] NCR SP-1051 pp. 13 and 16 (page images): that loss of BSY also resets
+//  the lower six bits of the Initiator Command Register and the DMA MODE bit,
+//  and takes the chip's signals off the bus. Seen at the next register access.
+//  [C] 341-0437-A never sets MONITOR BUSY.
 //
 
 void Ncr5380::CheckBusy()
 {
     bool  isMonitoring = (m_mode & kModeMonitorBsy) != 0;
 
-    if (isMonitoring && !m_bus.IsBsy())
+    if (isMonitoring && !m_bus.IsBsy() && !m_busyError)
     {
         m_busyError = true;
         m_irq       = true;
+        m_icr      &= 0xC0;
+        m_mode     &= (uint8_t) ~kModeDma;
+        m_dma       = DmaMode::None;
+        Drive();
     }
-}
-
-//
-//  PulseAck
-//
-//  One byte's handshake: ACK asserted with the chip's byte on the data lines
-//  for a send, then released.
-//
-
-void Ncr5380::PulseAck()
-{
-    ScsiInitiatorLines  lines;
-
-    lines.data      = m_odr;
-    lines.driveData = m_dma == DmaMode::Send;
-    lines.bsy       = (m_icr & kIcrAssertBsy) != 0;
-    lines.atn       = (m_icr & kIcrAssertAtn) != 0;
-    lines.ack       = true;
-
-    m_bus.SetInitiatorLines (lines);
-    WatchReq();
-
-    lines.ack = false;
-    m_bus.SetInitiatorLines (lines);
-
-    Drive();
 }
 
 } // namespace pom2::scsi

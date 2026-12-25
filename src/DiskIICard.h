@@ -773,7 +773,7 @@ private:
         return static_cast<int>((iwmHost_ ? kIwmMotorOffSeconds : kMotorOffSeconds)
                                 * motorClock_.busHz() + 0.5);
     }
-    /// IWM mode bit 2: "motor-off immediately" (MAME `iwm.cpp` control():
+    /// IWM mode bit 2: "motor-off immediately" ([D] MAME `iwm.cpp:226-234 @ mame0289`:
     /// `if(m_mode & 0x04)` drops to MODE_IDLE with no timer). A Disk II has
     /// no mode register, so only an IWM host honours it.
     bool iwmTimerOff() const { return iwmHost_ && (iwmMode & 0x04) != 0; }
@@ -796,11 +796,11 @@ private:
     // IWM (Apple Integrated Wozniak Machine) register shadows. The
     // Apple //c / //c+ internal firmware drives slot 6 as an IWM, not
     // as a Disk II / wozfdc. The four "real" registers MAME tracks
-    // (iwm.cpp:49-52 @ mame0289) plus the data path are unified into the LSS
+    // ([D] iwm.cpp:49-52 @ mame0289) plus the data path are unified into the LSS
     // state above; the bits that diverge from a plain Disk II are:
     //
     //   * mode   — written by `STA $C0EF` when Q6 is already high
-    //              (MAME `iwm.cpp:296-309 mode_w` @ mame0289). Low 5 bits are
+    //              ([D] MAME `iwm.cpp:296-309 mode_w` @ mame0289). Low 5 bits are
     //              echoed in the status register at $C0EE+Q6 (line 299).
     //   * whd    — write-handshake register. Returned by reads of
     //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
@@ -868,7 +868,7 @@ private:
     // ── Bit-level LSS state (when useBitLss == true) ─────────────────
     //
     // Port of the Apple Disk II Logic State Sequencer, faithful to MAME's
-    // `wozfdc.cpp lss_sync()`. The 256-byte P6 PROM (Apple part 341-0028-A)
+    // `wozfdc.cpp:358-437 lss_sync()` @ mame0289 [D]. The 256-byte P6 PROM (341-0028-A)
     // is indexed by a persistent 8-bit address register whose bits are:
     //
     //   bit 7  state[3]  (= prev opcode bit 7)
@@ -1184,7 +1184,7 @@ private:
     // //c / //c+ on-board IWM. Non-owning. When set, DiskIICard
     // forwards floppy + head-position changes via `iwm_->setFloppy`
     // so the IWM state machine stays in lock-step with the active
-    // drive. This mirroring has NO upstream counterpart: MAME's
+    // drive. This mirroring has NO upstream counterpart: [D] MAME's
     // `phases_w` (`apple2e.cpp:725-731` @ tag `mame0289`) only calls
     // `seek_phase_w`, and `set_floppy` happens solely in
     // `recalc_active_device` (778) on a DRIVE change, never on a head
@@ -1197,7 +1197,7 @@ private:
     // ── MAME wozfdc API ─────────────────────────────────────────────────
     //
     // Ports of `wozfdc_device::lss_start()`, `lss_sync(extra)`, and
-    // `control(offset)`. Together these implement the full Disk II
+    // `control(offset)` ([D] wozfdc.cpp:236-329, :346-437 @ mame0289): the full Disk II
     // controller behaviour as MAME models it: per-LSS-cycle PROM lookup,
     // per-cycle WRITE_DATA toggle detection, and flux event splicing on
     // mode transitions. Where the schematic says otherwise they diverge on
@@ -1209,7 +1209,7 @@ private:
     void clearSequencerFlipFlops();
     void lssSync(uint64_t extraCycles = 0);
     void control(int offset);
-    /// MAME `floppy_image_device::writing_disabled` (floppy.cpp:1202-1207 @
+    /// [D] MAME `floppy_image_device::writing_disabled` (floppy.cpp:1202-1207 @
     /// f34f0250):
     ///
     ///     return m_wpt || (m_phases & 2);
@@ -1231,7 +1231,7 @@ private:
     ///     (050-5014-D) (page images): phase 1 blocks the write, but the sense
     ///     line is the optical sensor alone. POM2 models the Disk II.
     ///
-    /// Sampled at each splice, as MAME @ f34f0250 does (write_flux tests
+    /// Sampled at each splice, as [D] MAME @ f34f0250 does (write_flux tests
     /// writing_disabled() on every call, floppy.cpp:1214). MAME master
     /// (after mame0289) samples it once in `write_start` and latches it in
     /// `m_writing` (floppy.cpp:1310-1321 @ 734fee1168). The two differ only
@@ -1241,7 +1241,7 @@ private:
                images[activeDrive].isWriteProtected();
     }
 
-    /// The WPT line as the CONTROLLER senses it — MAME
+    /// The WPT line as the CONTROLLER senses it — [D] MAME
     /// `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250):
     ///
     ///     return m_wpt || (m_phases & 2);
@@ -1310,8 +1310,8 @@ private:
     // the mode latch. That is right on the 32 KB //c (rev 0/3/4) and the
     // //c+, whose firmware drives slot 6 as an IWM and reaches this card
     // whenever `IIcClassProfile::ioReadIWM` falls through to it. It is wrong
-    // on a ][+ / //e: MAME's `wozfdc_device` has no mode register at all and
-    // returns open bus for every odd offset, so a protection that reads
+    // on a ][+ / //e: [D] MAME's `wozfdc_device` has no mode register at all and
+    // reads $FF at every odd offset (wozfdc.cpp:204-216 @ mame0289), so a protection that reads
     // $C0nE under Q6 gets `wpt | iwmMode` — and `iwmMode` is whatever the
     // guest last wrote through `STA $C08F,X`.
     //

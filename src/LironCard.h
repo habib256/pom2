@@ -164,7 +164,7 @@ public:
     uint8_t expansionRomRead(uint16_t offset) override;
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override;   // no side effect
     /// The upper 2 KB of the Liron EPROM IS the /IOSTB window, so the card
-    /// takes it — MAME `a2bus.h:136` @ mame0289 `take_c800()` defaults to false and
+    /// takes it — [D] MAME `a2bus.h:136` @ mame0289 `take_c800()` defaults to false and
     /// only a card with an expansion ROM overrides it (`a2ssc.cpp:50 @ mame0289` etc.).
     bool takesC800() const override { return true; }
     /// The enable latch lets go on $CFFE as well as $CFFF, and RESET clears
@@ -369,7 +369,7 @@ private:
     int                                unitCount_ = kDefaultUnits;
 
     // ── The SmartPort bus ────────────────────────────────────────────────
-    // The firmware's device scan is not talking to a disk: it drives PH1 and
+    // [C] Liron ROM $CDED, $CA05: the device scan talks to no disk. It drives PH1 and
     // LSTRB high, then exchanges BYTES through the IWM's data register with
     // an intelligent device (a UniDisk 3.5 carries its own 65C02). The UniDisk CPU
     // executes downloaded routines. SmartPortBusDevice handles packets, at the byte level, which is the same seam

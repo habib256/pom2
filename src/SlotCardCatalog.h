@@ -104,18 +104,18 @@ inline constexpr CardType kCardTypes[] = {
     // See markadev/AppleII-RevEng/Orange-Micro-Grappler+.
     { "grappler",     "Grappler+ (Orange Micro)" },
     // The ORIGINAL Grappler (1981): its own 2 KB ROM, one $Cn page per slot
-    // — only slot 1's carries the Pascal signature. Needs
-    // roms/grappler_eps-1.bin. MAME `a2bus_grappler_device`.
+    // — only slot 1's carries the Pascal signature ([C] the EPROM, roms/grappler_eps-1.bin,
+    // which it needs). [D] MAME `a2bus_grappler_device`, grappler.cpp:321-324 @ mame0289.
     { "grappler1",    "Grappler (Orange Micro, 1981)" },
-    // Apple II Parallel Interface Card (1979): 512-byte PROM 341-0057, no
-    // Pascal signature at all. Needs roms/341-0057.bin. MAME `a2pic`.
+    // Apple II Parallel Interface Card (1979): 512-byte PROM 341-0057, no Pascal signature
+    // at all ([C] roms/341-0057.bin, which it needs). [D] MAME a2pic.cpp @ mame0289.
     { "pic",          "Apple Parallel Interface" },
     // Videx Videoterm (1980) — the ][ / ][+ 80-column card: its own HD6845S,
     // 2 KB of VRAM and character generator; its picture replaces the Apple's
-    // while TEXT and AN0 are on. The v2.4 firmware hard-codes $C0B0, so
+    // while TEXT and AN0 are on. [C] The v2.4 firmware hard-codes $C0B0 (offset $1D), so
     // SLOT 3 only. Needs roms/videx_videoterm_v24_60hz.bin (or _50hz) and
-    // roms/videx_videoterm_char_normal.bin. Not offered on a //e-class
-    // machine: its 80 columns are built in. MAME `a2videoterm`.
+    // roms/videx_videoterm_char_normal.bin. Not offered on a //e-class machine: its
+    // 80 columns are built in. [D] MAME a2videoterm.cpp:125, :204 @ mame0289.
     { "videoterm",    "Videx Videoterm 80-column" },
     // VidHD (Blue Shift, 2018) — the IIgs Super Hi-Res modes on a //e: the
     // card latches $C029 NEWVIDEO (and $C021/$C022/$C02B/$C034/$C035/$C068/
@@ -128,13 +128,13 @@ inline constexpr CardType kCardTypes[] = {
     // only: the Apple-side stack (IP65, Contiki, ADTPro-ethernet) does
     // the TCP/IP. Needs a host Ethernet transport to see traffic, which
     // in practice means a libslirp-enabled build; the card still plugs
-    // and probes without one. MAME `bus/a2bus/uthernet.cpp` port.
+    // and probes without one. [D] MAME bus/a2bus/uthernet.cpp:43-53 @ mame0289 port.
     { "uthernet",     "Uthernet I (CS8900A)", CardScope::Frozen },
     // Uthernet II (a2RetroSystems) — WIZnet W5100 hardware TCP/IP stack.
     // Its four TCP/UDP sockets map onto host BSD sockets, so IRC / telnet
     // / FTP clients work with no libslirp and no privileges; only its
     // MACRAW / IPRAW modes need a backend. No MAME device — ported from
-    // AppleWin `source/Uthernet2.cpp`.
+    // [D] AppleWin `source/Uthernet2.cpp` @ d3c98bae.
     { "uthernet2",    "Uthernet II (W5100)" },
     // FujiNet — SmartPort controller relaying peer-backed calls over
     // SP-over-SLIP, with local count/N: services. Its peer can be a FujiNet
@@ -148,7 +148,7 @@ inline constexpr CardType kCardTypes[] = {
     { "fujinet",      "FujiNet (SP over SLIP)" },
     // Microsoft SoftCard — Z80 DMA bus-master card for CP/M. No ROM
     // needed (the card has none; the CP/M boot disk finds it by toggling
-    // slot ROM windows). MAME a2bus/a2softcard.cpp port.
+    // slot ROM windows). [D] MAME a2bus/a2softcard.cpp:86-107 @ mame0289 port.
     { "softcard",     "SoftCard Z80 (CP/M)" },
     // Advanced Logic Systems "The CP/M Card" — 6 MHz Z80B, 64 KB of its
     // own, CP/M Plus. No ROM either; slot 4 or 7 as ALS's software says.
@@ -157,21 +157,21 @@ inline constexpr CardType kCardTypes[] = {
     // 6502 through an Am2950 latch at $C0n0. No ROM; CP/M 2.28B wants slot 4.
     { "softcard2",    "SoftCard II (CP/M 2.28B)" },
     // PCPI Appli-Card — 6 MHz Z80 with its own 64 KB and a 2 KB boot ROM
-    // (roms/applicard_v9.bin, ROM-gated). MAME a2applicard.cpp port.
+    // (roms/applicard_v9.bin, ROM-gated). [D] MAME a2applicard.cpp:30, :108 @ mame0289.
     { "applicard",    "PCPI Applicard (CP/M 2.2)" },
     // Saturn 128K — eight 16 KB language cards; takes $D000-$FFFF over the
-    // bus INH line (Memory::LcInhibitor). MAME ramcard128k.cpp port.
+    // bus INH line (Memory::LcInhibitor). [D] MAME ramcard128k.cpp @ mame0289 port.
     { "saturn",       "Saturn 128K RAM card" },
     // CCS 7710 — a 6850 ACIA serial card; what the SoftCard II CP/M calls a
     // type 3 card (slot 1 = its buffered printer). POM2's own firmware page
-    // unless CCS's two nibble PROMs are in roms/. MAME ccs7710.cpp.
+    // unless CCS's two nibble PROMs are in roms/. [D] MAME ccs7710.cpp:152-180 @ mame0289.
     { "ccs7710",      "CCS 7710 serial (6850)" },
     // E-Z Color Graphics Interface (BYTE, Aug 1982) — a TMS9918A with 16 KB
-    // of VRAM and its own monitor (Display ▸ Card Monitor). No ROM. MAME
-    // ezcgi.cpp decode; the VDP is POM1's TMS9918.
+    // of VRAM and its own monitor (Display ▸ Card Monitor). No ROM. [D] MAME
+    // ezcgi.cpp:121-122, :234-258 @ mame0289; the VDP is POM1's TMS9918.
     { "ezcolor",      "E-Z Color (TMS9918A)" },
     // Videx UltraTerm — 80 to 160 columns, its own video switch; ROM-gated
-    // (roms/videx_ultraterm_*). MAME a2ultraterm.cpp port.
+    // (roms/videx_ultraterm_*). [D] MAME a2ultraterm.cpp @ mame0289 port.
     // DAN ][ Controller (ThorstenBr) — an 8255 talking to an ATmega that
     // serves two SD cards as ProDOS volumes. POM2's own page unless the
     // card's EPROM (zlib licence) is roms/dan2_eprom.bin. izapple2 cardDan2Controller.go.
@@ -219,16 +219,16 @@ inline constexpr CardType kCardTypes[] = {
     // ROM, no $C0nX window and no way to detect it by reading: it is
     // controlled entirely through $C072/$C074, which it snoops off the bus.
     // Speeds the machine's own 6502 to 3.5x (or 1.75x on the half-speed
-    // DIP). MAME `bus/a2bus/transwarp.cpp` port.
+    // DIP). [D] MAME bus/a2bus/transwarp.cpp:214-234, :286-336 @ mame0289 port.
     { "transwarp",    "TransWarp accelerator (Applied Engineering)" },
     // Apple II Memory Expansion Card (670-0024, "Slinky") — 1 MB behind a
     // 24-bit auto-incrementing address latch at $C0n0-$C0n3; its 341-0344A
     // firmware serves the RAM to ProDOS as a RAM disk. Needs
-    // roms/slinky_341-0344a.bin. MAME `bus/a2bus/a2memexp.cpp` port.
+    // roms/slinky_341-0344a.bin. [D] MAME a2memexp.cpp:125-131, :166-232 @ mame0289 port.
     { "slinky",       "Memory Expansion (Slinky RAM disk)" },
     // Don't Ask Software S.A.M. — any write to $C0nX drives an 8-bit DAC;
     // the S.A.M. software synthesises speech on the 6502 and streams the
-    // samples. No ROM. MAME `bus/a2bus/a2sam.cpp` port.
+    // samples. No ROM. [D] MAME bus/a2bus/a2sam.cpp:44, :56 @ mame0289 port.
     { "sam",          "SAM (8-bit DAC speech)" },
     // MEGA Audio (a2heaven) — the S.A.M. as that card emulates it: FOUR DACs
     // at $C0n0-$C0n3 ("4 channels of S.A.M.", its User's Guide p. 6). A key
@@ -237,7 +237,7 @@ inline constexpr CardType kCardTypes[] = {
     { "megaaudio_sam", "MEGA Audio — S.A.M. (4 DACs, a2heaven)" },
     // ALF Products' Apple Music II ("Music Card MC1") — three TI SN76489
     // PSGs, nine voices, no ROM; the third card a MEGA Audio emulates.
-    // AlfMusicCard.h, MAME a2alfam2.cpp.
+    // AlfMusicCard.h, [D] MAME a2alfam2.cpp:89-102 @ mame0289.
     { "alf",          "A.L.F. Apple Music II (3x SN76489)" },
     // Ediciel "Porte Parole" (Matra & Hachette, 1983) — French text-to-speech
     // on an MEA8000: data / status at $C0n0, command at $C0n1, no ROM (the
@@ -246,7 +246,7 @@ inline constexpr CardType kCardTypes[] = {
     // Passport MIDI Interface (Passport Designs; Yamaha and clones): an
     // MC6840 timer + an MC6850 ACIA at $C0nX, no ROM. Slot 2 is what MIDI
     // software expects (Ultima V, Master Tracks). Its bytes go to a host
-    // MIDI output and/or a .mid recording (Audio panel). MAME a2midi.cpp.
+    // MIDI output and/or a .mid recording (Audio panel). [D] MAME a2midi.cpp:69-85 @ mame0289.
     { "passportmidi", "Passport MIDI (6840 + 6850)" },
 };
 

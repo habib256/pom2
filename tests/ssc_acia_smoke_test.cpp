@@ -324,9 +324,12 @@ void testOverrunAndRdrClear()
     SuperSerialCard ssc(2);
     ssc.deviceSelectWrite(kCommandAddr, 0x01);  // DTR on, RX IRQ enabled
 
-    // Push more than the 4 K ring can hold so the oldest get evicted and
-    // SR_OVERRUN latches.
+    // Push more than the 4 K ring can hold: SR_OVERRUN latches and the LATER
+    // bytes are lost ([B] SSC manual 1981 p. 116, page image: "subsequent
+    // characters are lost").
     std::vector<uint8_t> blast(5000, 0xAA);
+    blast[0] = 0x5C;
+    blast[4095] = 0x5D;
     ssc.deliverRxBytes(blast.data(), blast.size());
     assert(ssc.rxQueueDepth() == 4096);
     assert((ssc.statusErrorBits() & SR_OVERRUN) != 0);
@@ -349,8 +352,11 @@ void testOverrunAndRdrClear()
     assert(ssc.irqState() == 0);                // cleared by status read
 
     // RDR read clears SR_OVERRUN per MAME `mos6551.cpp:231-236`.
-    ssc.deviceSelectRead(kRdrAddr);
+    assert(ssc.deviceSelectRead(kRdrAddr) == 0x5C && "the oldest byte is kept");
     assert((ssc.statusErrorBits() & SR_OVERRUN) == 0);
+    uint8_t last = 0;
+    while (ssc.rxQueueDepth() > 0) last = ssc.deviceSelectRead(kRdrAddr);
+    assert(last == 0x5D && "the bytes past the ring are the ones lost");
 
     std::printf("  ok: overrun set on overflow, cleared on RDR read\n");
 }

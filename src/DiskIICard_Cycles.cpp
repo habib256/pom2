@@ -831,10 +831,10 @@ uint8_t DiskIICard::legacyShiftRegister() const
     return static_cast<uint8_t>(next >> (8 - bits));
 }
 
-// Q7 falling. MAME: `floppy->write_flux(write_start_time, now, write_position,
-// write_buffer);` — splice the in-flight events into the track, on the same
+// Q7 falling. [D] MAME wozfdc.cpp:306-315 @ mame0289: `floppy->write_flux(write_start_time,
+// now, write_position, write_buffer);` — splice the in-flight events into the track, on the same
 // revolution anchor as the read path (write_flux → find_position, floppy.cpp
-// ~:1050-1125).
+// :1209-1243, :1067-1089).
 //
 // Then the head is where the burst ended. A WOZ needs nothing for that: its
 // cells do not move. A nibble image does: its angles come from the width of

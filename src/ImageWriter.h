@@ -59,7 +59,7 @@
 // Proportional mode (ESC p / ESC P) advances by each glyph's own ROM
 // escapement (`glyphAdvance`), in 144 or 160 dots to the inch.
 //
-// Page raster encoding (verbatim from the reference, imagewriter.cpp:203-208)
+// Page raster encoding ([D] verbatim from imagewriter.cpp:203-208 @ d0d70958)
 // -------------------------------------------------------------------------
 // One byte per page pixel, `yyyxxxxx`: the low 5 bits are ink intensity
 // (31 = full) and the top 3 bits are the colour-ribbon band. The bands are
@@ -254,7 +254,7 @@ struct IwModelProfile {
     /// ESC/P capability mask (`IwEscPFeature`). Ignored unless ESC/P.
     uint32_t escPFeatures;
     /// ESC codes this head has no hardware for. They are still CONSUMED with
-    /// their parameter bytes — the manual's rule is that an unrecognised code
+    /// their parameter bytes — [B] Tech. Ref. p. 6: an unrecognised code
     /// is dropped along with the ESC, and letting the parameter fall through
     /// would print it as text.
     const uint8_t* ignoredEsc;
@@ -266,7 +266,7 @@ const IwModelProfile& iwModelProfile(IwModel m);
 class ImageWriter
 {
 public:
-    // ─── Style bits (imagewriter.h:74-83) ────────────────────────────────
+    // ─── Style bits ([D] imagewriter.h:74-83 @ d0d70958) ────────────────────────────────
     enum : uint16_t {
         kStyleProp         = 0x001,
         kStyleCondensed    = 0x002,
@@ -281,7 +281,7 @@ public:
     };
 
     /// Paper sizes offered by the GS/OS ImageWriter LQ driver, in
-    /// PostScript points (iw_charmaps.h:62-77).
+    /// PostScript points ([D] iw_charmaps.h:62-77 @ d0d70958).
     enum class PaperSize : uint8_t {
         Letter = 0,     // 8.5 x 11 in
         Legal,          // 8.5 x 14 in
@@ -328,9 +328,9 @@ public:
 
     static constexpr int    kDefaultDpi = 144;
     /// The head's power-on position, position 0 / column 000: "as far left
-    /// as the print head can travel" (ImageWriter II Tech. Ref. p. 59). The
-    /// manual gives no distance from the paper edge; 0.25" is the reference
-    /// emulator's and every GS/OS driver's assumption. Margins count from it.
+    /// as the print head can travel" ([B] ImageWriter II Tech. Ref. p. 59). The
+    /// manual gives no distance from the paper edge; 0.25" is the assumption
+    /// of [D] imagewriter.cpp:281 @ d0d70958 and GS/OS drivers. Margins count from it.
     static constexpr double kHomeX = 0.25;
     static constexpr int    kMinDpi     = 72;
     static constexpr int    kMaxDpi     = 300;
@@ -919,7 +919,7 @@ private:
     uint32_t          revision_     = 1;
     uint64_t          bytesIn_      = 0;
 
-    // ─── Printer state (imagewriter.h:214-294) ───────────────────────────
+    // ─── Printer state ([D] imagewriter.h:214-294 @ d0d70958) ───────────────────────────
     uint8_t  color_ = 7 << 5;             // COLOR_BLACK
     uint8_t  switcha_ = 0, switchb_ = ' ';
     /// Character positions per inch for MARGINS and TAB STOPS. [B] TR p. 60:
@@ -1000,7 +1000,7 @@ private:
         reply_.assign(id.begin(), id.end());
     }
 
-    // ─── Custom characters (ImageWriter II Technical Reference, ch. 7) ──
+    // ─── Custom characters ([B] ImageWriter II Tech. Ref. ch. 7, pp. 94-98) ──
     // `ESC -` / `ESC +` pick an 8- or 16-dot maximum and erase the set;
     // `ESC I KEY WIDTH DATA… … CTRL-D` loads it; `ESC '` / `ESC *` print
     // from it and `ESC $` returns to the standard font. Kept across a
@@ -1163,7 +1163,7 @@ private:
     uint32_t repeatRemaining_ = 0;      // pattern bytes still owed
     /// ESC V / ESC U force bit 7 through for the duration of their run
     /// (phase 1 sets `msb_ = 255`); the reference restores it when the run
-    /// ends (imagewriter.cpp:1160-1200), which is now a tick or more later.
+    /// ends ([D] imagewriter.cpp:735, 757 @ d0d70958), which is now a tick or more later.
     bool     repeatRestoresMsb_ = false;
 
     /// Emit one outstanding pattern byte. Goes through
@@ -1232,7 +1232,7 @@ private:
     void traceFlushRow();
     void traceCommand();
 
-    /// Bit-image state (imagewriter.h:254-262).
+    /// Bit-image state ([D] imagewriter.h:254-262 @ d0d70958).
     struct BitGraph {
         uint16_t horizDens = 72, vertDens = 72;
         bool     adjacent  = true;

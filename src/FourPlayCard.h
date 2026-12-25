@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // FourPlayCard — the **4play** joystick card, a port of MAME's
-// `src/devices/bus/a2bus/4play.cpp`.
+// `src/devices/bus/a2bus/4play.cpp` @ mame0289.
 //
 // Four DIGITAL joysticks on an Apple II. That is the whole point: the
 // machine's own game port is *analogue* and carries two paddles, so two
@@ -24,7 +24,7 @@
 // get one player's directions and buttons, no timing, no calibration.
 //
 // It is **modern homebrew**, not period hardware: Lukazi designed it in
-// 2016 (MAME's own header links the blog). So the software that uses it is
+// 2016 ([D] 4play.cpp:7-8, which links the blog). So the software that uses it is
 // the current Apple II homebrew scene rather than a 1980s catalogue — which
 // is the honest reason to want it here, and the reason it is a small card
 // rather than a big one.

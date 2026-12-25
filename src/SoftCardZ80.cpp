@@ -38,7 +38,7 @@ SoftCardZ80::SoftCardZ80() : z80_(*this)
     z80_.reset();
 }
 
-// MAME a2softcard.cpp:86-107 @ mame0289 `write_cnxx` — any $CnXX write flips bus
+// [D] MAME a2softcard.cpp:86-107 @ mame0289 `write_cnxx` — any $CnXX write flips bus
 // ownership. Grant side: release the Z80's WAIT line + raise slot DMA
 // (here: enabled_=true and halt the 6502 at its next instruction
 // boundary); the FIRST grant after a reset also resets the Z80 so CP/M's
@@ -62,7 +62,7 @@ void SoftCardZ80::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
     }
 }
 
-// MAME a2softcard.cpp:80-84 @ mame0289 `reset_from_bus`: z80 reset + device_reset
+// [D] MAME a2softcard.cpp:80-84 @ mame0289 `reset_from_bus`: z80 reset + device_reset
 // (disarm, re-latch FirstZ80Boot, assert WAIT).
 void SoftCardZ80::onReset()
 {
@@ -178,7 +178,7 @@ void SoftCardZ80::beginSlice()
     // its in-flight cycle count is what getCycleCountNow() /
     // getCurrentInstructionCycles() add to every bus timestamp. Left at that
     // STA's 4, every Z80 access to a VIA, the Disk II or the floating bus
-    // was stamped up to 7 cycles off the Z80's own position. MAME's
+    // was stamped up to 7 cycles off the Z80's own position. [D] MAME's
     // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:109-176 @ mame0289).
     if (cpu_) cpu_->clearInFlightCycles();
     // Bus cycles → the CPU-cycle timebase every stamp uses. Identity with no

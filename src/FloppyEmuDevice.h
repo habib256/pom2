@@ -31,8 +31,8 @@
 //   * SD-card directory navigation (bounded to the SD root),
 //   * favdisks.txt parsing (automount directive + favorite paths).
 //
-// Reference: BMOW Floppy Emu Model C instruction manual, §3 (Disk Emulation
-// Mode, Selecting a Disk Image, Favorites) and §5 (Apple II Usage).
+// Reference: [B] BMOW Floppy Emu Model C instruction manual, § 3.2 (Disk Emulation
+// Mode), § 3.3 (Selecting a Disk Image, Favorites) and § 5 (Apple II Usage).
 
 #ifndef POM2_FLOPPY_EMU_DEVICE_H
 #define POM2_FLOPPY_EMU_DEVICE_H

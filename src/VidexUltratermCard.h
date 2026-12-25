@@ -16,13 +16,13 @@
 
 // VidexUltratermCard — the Videx UltraTerm (1984), catalog key `ultraterm`:
 // the Videoterm's successor, 80 to 160 columns and up to 48 lines, with its
-// own video switch. A port of MAME `a2bus_videx160_device`
-// (src/devices/bus/a2bus/a2ultraterm.cpp, R. Belmont), with izapple2's
-// `cardVidexUltraterm.go` (after the UltraTerm manual) where MAME is silent.
+// own video switch. A port of [D] MAME `a2bus_videx160_device`
+// (src/devices/bus/a2bus/a2ultraterm.cpp @ mame0289, R. Belmont), with [D] izapple2's
+// `cardVidexUltraterm.go` @ 9d8aafa5 (after the UltraTerm manual) where MAME is silent.
 //
-// The card: an HD6845S (Hd6845Crtc.h) clocked at 17.43 or 28.7595 MHz / 9,
-// 4 KB of video RAM, a 4 KB firmware EPROM, a 4 KB character ROM (a high-
-// and a low-density set of 128 glyphs × 16 rasters).
+// The card ([D] a2ultraterm.cpp:62-63, :89-93, :138, :181 @ mame0289): an HD6845S
+// (Hd6845Crtc.h) clocked at 17.43 or 28.7595 MHz / 9, 4 KB of video RAM, a 4 KB firmware EPROM,
+// a 4 KB character ROM (a high- and a low-density set of 128 glyphs × 16 rasters).
 //
 // Bus map (a2ultraterm.cpp:254-382 @ mame0289):
 //   $C0n0 W   6845 address latch           $C0n1 R/W  the selected register
@@ -195,7 +195,7 @@ public:
     static constexpr const char* kRomPathEnh  = "roms/videx_ultraterm_enh_frm_b5c9.bin";
     static constexpr const char* kCharPathEnh = "roms/videx_ultraterm_enh_chs_5604.bin";
 
-    // MCP bits (a2ultraterm.cpp:65-69 @ mame0289).
+    // MCP bits ([D] MAME a2ultraterm.cpp:65-69 @ mame0289).
     static constexpr uint8_t kMemSel  = 0x80;
     static constexpr uint8_t kVidSel  = 0x40;
     static constexpr uint8_t kClkSel  = 0x20;

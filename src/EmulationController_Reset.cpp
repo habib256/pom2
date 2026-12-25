@@ -108,7 +108,7 @@ void EmulationController::hardResetLocked()
 {
     pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
-    // Same soft-switch policy as softReset (MAME reset_w / machine_reset):
+    // Same policy as softReset ([D] MAME apple2e.cpp:1404-1476, apple2.cpp:325-331 @ mame0289):
     // II/II+ preserve LC + display switches; IIe-class wipes MMU/IOU/LC.
     // Pre-fix hardReset called resetSoftSwitches() unconditionally, which
     // forced TEXT+no NTSC on every F12 even on II/II+.

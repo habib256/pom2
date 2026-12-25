@@ -180,7 +180,7 @@ public:
 
     // ── The 558 timer, from Sather's formula ──────────────────────────────
     //
-    // `Understanding the Apple II` (1983) ch. 7: the paddle knobs are on
+    // [B] `Understanding the Apple II` (1983) p. 7-11 (OCR): the paddle knobs are on
     // 150 kOhm pots, each part of an R/C network feeding one output of a
     // quad timer, "designed so that the pulse width in microseconds will be
     // equal to (RP + 100) X .022 where RP is the resistance of a paddle.
@@ -260,7 +260,7 @@ public:
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //
     // Sather says the same in his own words, which is a stronger claim than
-    // MAME parity — `Understanding the Apple II` (1983), ch. 7, on exactly
+    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (OCR), on exactly
     // this Applesoft symptom: "the timer pulse may still be high from the
     // previous PREAD routine which read Timer 0, and the timers are not
     // retriggered by C07X if they have not yet reset from the previous

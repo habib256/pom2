@@ -199,7 +199,7 @@ public:
     };
 
     /// RVB Graph register file. Colours are indices into the lo-res table
-    /// (the manual's "table des couleurs", chapter II); the card stores them
+    /// ([B] manual p. 8, "Table des couleurs"; pp. 9-10 for n); the card stores them
     /// inverted (15 − colour) and these are decoded. n = 0..3 is the dot
     /// position: 0 even column bit 7 = 0 (violet), 1 odd/0 (green), 2 even/1
     /// (blue), 3 odd/1 (orange).

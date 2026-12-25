@@ -37,8 +37,8 @@ Ccs7710Card::Ccs7710Card(int slot) : slot_(slot)
     buildOwnFirmware();
 }
 
-// POM2's page, written to behave as CCS's 7710-03 does (disassembled from
-// the PROMs; `ccs7710_card` runs both and compares). The first nine bytes are
+// POM2's page, written to behave as CCS's 7710-03 does ([C] PROMs 7710-03h.u5 /
+// 7710-03l.u6, $Cn00-$CnFF; `ccs7710_card` runs both and compares). The first nine bytes are
 // the serial-card ID, kept byte for byte because they ARE the interface:
 // $Cn00 BIT $FF58 sets V (an RTS there) and branches to the common entry —
 // the first call after PR#n / IN#n; $Cn05 CLC (the BCS is never taken) is

@@ -450,6 +450,8 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     c.m_odr = p[2]; c.m_icr = p[3]; c.m_mode = p[4]; c.m_tcr = p[5];
     c.m_ser = p[6]; c.m_idr = p[7]; c.m_arbitrating = p[8]; c.m_irq = p[9];
     c.m_busyError = p[10]; c.m_dma = Ncr5380::DmaMode(p[11]);
+    // ACK up without ICR's bit: the DMA logic's (Ncr5380::SendByte, WatchReq).
+    c.m_dmaAck = c.m_dma != Ncr5380::DmaMode::None && p[17] && !(c.m_icr & Ncr5380::kIcrAssertAck);
     auto& b = bus_;
     b.m_initiator = {p[12], bool(p[13]), bool(p[14]), bool(p[15]), bool(p[16]), bool(p[17]), bool(p[18])};
     b.m_selected = selected ? b.m_targets[selected] : nullptr;

@@ -23,13 +23,13 @@
 // apple2e_state::recalc_active_device` plus the surrounding `phases_w
 // / devsel_w / sel35_w` host callbacks.
 //
-// State inputs (mirrored from MAME `apple2e_state`):
+// State inputs ([D] mirrored from MAME `apple2e_state`, apple2e.cpp:635-741 @ mame0289):
 //   m_devsel    — IWM control bit 5 derived (1 or 2 when active, 0 idle)
 //   m_35sel     — MIG $CE40/$CE60 toggle (3.5" daisy-chain select)
 //   m_intdrive  — MIG $CC80-$CC9F set / $CCC0-$CCDF clear (internal drive select; MAME apple2e.cpp:672-685 @ mame0289)
 //   m_hdsel     — MIG $CE40/$CE60 read-side head select
 //
-// Drive routing table (MAME apple2e.cpp:745-776 @ mame0289; MAME's "internal"/"external" 5.25"
+// Drive routing table ([D] MAME apple2e.cpp:745-776 @ mame0289; its "internal"/"external" 5.25"
 // names are the //c's — on a //c+ floppy[0] is the FIRST EXTERNAL 5.25",
 // slot 6 drive 1, per TIL 03435):
 //
@@ -89,7 +89,7 @@ public:
     void setMigIntDrive(bool intDrive);
     void setMigHdSel(bool hdSel);
 
-    // NOTE deliberately no motor-broadcast helper here: MAME's IWM fires
+    // NOTE deliberately no motor-broadcast helper here: [D] MAME's IWM fires
     // `mon_w` on m_cur_floppy ONLY, and moves the motor with the
     // selection in `set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 mirrors that in
     // IWMDevice::setSony35/notifyMonW. A previous `onIwmMotor` that

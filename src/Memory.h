@@ -160,8 +160,8 @@ public:
     }
     bool isIWMAuthoritative() const   { return iwmAuthoritative; }
 
-    /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG state changes
-    /// ($CCxx/$CExx) can call `recalc_active_device` (MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
+    /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG ($CCxx/$CExx) changes
+    /// can call `recalc_active_device` ([D] MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
     void setSmartPortHub(pom2::SmartPortHub* hub) {
         smartPortHub = hub;
         if (iicProfile_) iicProfile_->setSmartPortHub(hub);
@@ -177,7 +177,7 @@ public:
     pom2::SmartPortBusPort* getExternalSmartPort() const { return externalSmartPort_; }
     /// True on a //c+ whose own firmware is serving the external SmartPort
     /// device: an explicit boot of slot 5 must go through the ROM's reset
-    /// scan ($F223), because its $C500 page entered directly never probes
+    /// scan ([C] apple2cp.rom bank 1 $F223), because its $C500 page entered directly never probes
     /// the port, and the host-served stub is withheld while the port is live.
     bool iicPlusBootsSlot5ByReset() const {
         return iicProfile_ && iicProfile_->isIIcPlus() &&
@@ -192,8 +192,8 @@ public:
     /// ONLY while this is set (EmulationController::bootFromSlot sets it;
     /// every reset/cold-boot clears it). Rationale: the //c ROM's own
     /// autostart + a booted ProDOS expect the REAL //c SmartPort firmware
-    /// at $C500 for device enumeration — substituting the block stub there
-    /// during a normal reboot corrupts a multi-device boot (Disk II + the
+    /// at $C500 for device enumeration ([C] 3420033a.256 $C501-$C507: ID 20/00/03/00)
+    /// — substituting the block stub there on a reboot corrupts a multi-device boot (Disk II + the
     /// on-board SmartPort). Exposing the stub only for an explicit GUI
     /// "Boot" (bootFromSlot) avoids that. See project_iic_smartport_boot.
     void setIicSmartPortArmed(bool on) { iicSmartPortArmed_ = on;
@@ -577,8 +577,8 @@ public:
     uint8_t auxShadowByte() const { return auxShadowByte_; }
 
     // ── Video write log: beam-time RAM for the display ──────────────────
-    // The scanner fetches RAM DURING the scan (Sather, Understanding the
-    // Apple II ch. 3 / IIe ch. 5): a byte written after the beam passed its
+    // The scanner fetches RAM DURING the scan ([B] Sather, Understanding the
+    // Apple IIe pp. 5-10/5-11; CpuClock.h): a byte written after the beam passed its
     // line shows next frame. The display paints a published frame later,
     // from live RAM, so a double-buffered game that flips mid-frame and
     // starts redrawing the page it just hid showed the band above the flip
@@ -642,9 +642,9 @@ public:
     // covering $D000-$FFFF. Returns 1 on success, 0 on failure (last
     // error in `lastError`).
     //
-    // 32 KB dump disambiguation: //e "system + video combined" dumps
-    // carry the firmware in the UPPER 16 KB (file offsets 0x4000-0x7FFF)
-    // with charset data in the lower half. //c / //c+ dumps instead
+    // 32 KB dump disambiguation: //e dumps carry the firmware in the UPPER
+    // 16 KB (file 0x4000-0x7FFF); the lower half is slot ROM pages, then
+    // $D000-$FFFF again ([C] roms/apple2e.rom). //c / //c+ dumps instead
     // carry TWO 16 KB firmware banks side-by-side — bank 0 in the LOWER
     // half (the cold-reset entry), bank 1 in the upper half (alt
     // firmware reached via $C028 ROMBANK). The two layouts are
@@ -1178,13 +1178,13 @@ public:
     /// after its reset delay to see whether Esc is held.
     void resetSoftSwitches(bool warm = false);
 
-    // Warm reset (Ctrl-Reset / F11, and F12's hardReset). Mirrors MAME's split between
-    // `apple2_state::machine_reset` (minimal — only kbd strobe + cnxx
+    // Warm reset (Ctrl-Reset / F11, and F12's hardReset). Mirrors [D] MAME's split (@ mame0289) of
+    // `apple2_state::machine_reset` (apple2.cpp:325-331, minimal — only kbd strobe + cnxx
     // tracker; LC/display/MMU SURVIVE) and `apple2e_state::reset_w`
-    // (full MMU/IOU/LC reset list). On IIe/IIc/IIc+: resetSoftSwitches(warm)
+    // (apple2e.cpp:1404-1476, full MMU/IOU/LC reset list). On IIe/IIc/IIc+: resetSoftSwitches(warm)
     // — TEXT, MIXED, the key latch, the //c ROMBANK and the RamWorks bank
     // survive. On II/II+ only an in-flight paste is dropped (strobe and key
-    // byte survive, Sather Fig. 7.7), and the LC mode and display switches
+    // byte survive, [B] Sather Fig. 7.7), and the LC mode and display switches
     // stay, so software that needs Ctrl-Reset NOT to wipe LC RAM-mode (B-3-1)
     // keeps working (pre-Theme-7 POM2 broke hot-loaded ProDOS setups there).
     void resetSoftSwitchesWarm();
@@ -1205,7 +1205,7 @@ public:
     /// The CPU's aux view: the RamWorks bank it has selected.
     const uint8_t* auxData() const           { return aux.data(); }
     /// The VIDEO's aux view: always RamWorks bank 0, as the scanner fetches
-    /// on the real card (MAME a2eramworks3.cpp get_vram_ptr → m_ram[0]).
+    /// on the real card ([D] MAME a2eramworks3.cpp:80-83 @ mame0289, m_ram[0]).
     /// Bank 0 lives in `aux` while it is selected and in the backing store's
     /// first slot otherwise, so this pointer MOVES on a bank switch —
     /// Apple2Display re-reads it every render() (bug hunt 2026-09-29).
@@ -1223,8 +1223,8 @@ public:
     const uint8_t* internalIORomData() const { return internalIORom.data(); }
 
     /// Applied Engineering RamWorks III — IIe aux-slot RAM expansion up
-    /// to 8 MB (128 × 64 KB banks). Modelled on MAME
-    /// a2eramworks3.cpp, with the manual's bank numbering and absent banks
+    /// to 8 MB (128 × 64 KB banks). Modelled on [D] MAME
+    /// a2eramworks3.cpp:65-115 @ mame0289, with the manual's bank numbering and absent banks
     /// (ramWorksSwapToBank). `banks == 1` = stock IIe
     /// 64 KB aux (no RamWorks). Standard tiers: 1 (stock), 4 (256K),
     /// 8 (512K), 16 (1M), 48 (3M), 128 (8M). Clamped to [1, 128].
@@ -1894,9 +1894,9 @@ private:
     /// latched off the DRAM. ProDOS / firmware code uses this as a poor-
     /// man's RNG and as the implicit return value of LC bank-select
     /// triggers ($C080-$C08F) and IIe paging triggers ($C001-$C00F that
-    /// don't otherwise return state). The address is MAME's
-    /// scanner_address, checked against Sather's printed maps (DEV § Soft
-    /// switches).
+    /// don't otherwise return state). The address is [D] MAME's
+    /// scanner_address (apple2video.cpp:128-198 @ mame0289), checked against
+    /// [B] Sather's printed maps (DEV § Soft switches).
     /// Floating bus at the CURRENT CPU read access cycle: `cycleCounter +
     /// the in-flight instruction's cycle count`. For an LDA/CMP/BIT $C0xx the
     /// data fetch is the instruction's last cycle, so this lands the scanner
@@ -1967,7 +1967,7 @@ private:
     }
 
     /// Write-side twin of iieReadFromAux(): same table with RAMWRT in
-    /// place of RAMRD (UTAIIe 4-22; MAME `apple2e.cpp` auxbank_update).
+    /// place of RAMRD ([B] UTAIIe p. 5-25, page image; [D] MAME apple2e.cpp:1548-1592 @ mame0289).
     /// Shared by memWrite()'s inline fast path and iieMemWrite().
     bool iieWriteToAux(uint16_t addr) const
     {

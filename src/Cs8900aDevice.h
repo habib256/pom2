@@ -18,8 +18,8 @@
 // Ethernet MAC. This is the chip on the a2RetroSystems **Uthernet I**.
 //
 // Port of MAME `src/devices/machine/cs8900a.cpp` (GPL-2.0+, Rhett Aultman,
-// itself a port of Spiro Trikaliotis' VICE CS8900 model). Line citations
-// below are against that file; POM2 is GPL-3.0, which GPL-2.0+ permits.
+// itself a port of Spiro Trikaliotis' VICE CS8900 model). Line citations below
+// are [D], against that file @ mame0289; POM2 is GPL-3.0, which GPL-2.0+ permits.
 //
 // Chip model in one paragraph
 // ---------------------------
@@ -33,7 +33,7 @@
 // RXTXDATA window at $C0n0/1, and a frame to send is written into that
 // same window after arming TxCMD/TxLength.
 //
-// I/O space map (MAME `cs8900a.cpp:50-70 @ mame0289`, datasheet §4.10 p.75):
+// I/O space map ([B] DS271F2 §4.10 Table 18 p. 75; [D] MAME `cs8900a.cpp:50-70 @ mame0289`):
 //
 //   $C0n0/1   RXTXDATA   RW  receive-data pop / transmit-data push
 //   $C0n2/3   RXTXDATA2  RW  32-bit alias of the above
@@ -46,14 +46,14 @@
 //                              word of a 32-bit access ([F] on an 8-bit bus)
 //
 // Transmit is a four-step handshake the model tracks in `txState_`
-// (`cs8900a.cpp:210-215 @ mame0289`): write TxCMD (→ GOT_CMD), write TxLength
+// ([D] `cs8900a.cpp:210-215 @ mame0289`): write TxCMD (→ GOT_CMD), write TxLength
 // (→ GOT_LEN, if 3 <= len <= 1518), read BusST and observe Rdy4TxNOW
 // (→ READ_BUSST), then push `len` bytes through RXTXDATA. The last byte
 // releases the frame to the host backend.
 //
 // Receive is polled: reading the RxEvent status register at PacketPage
 // $0124 pulls the next accepted frame out of the queue into PacketPage
-// $0400 and flips `rxState_` to GOT_FRAME (`cs8900a.cpp:938-980 @ mame0289`). The
+// $0400 and flips `rxState_` to GOT_FRAME ([D] `cs8900a.cpp:938-980 @ mame0289`). The
 // host then reads RxStatus, RxLength and the payload back through
 // RXTXDATA. Reading RxEvent again before the payload is drained can be an
 // "implied skip" when another frame is ready; an empty event leaves the
@@ -62,7 +62,7 @@
 // What POM2 changes vs MAME
 // -------------------------
 //   * MAME is *pushed* frames by `device_network_interface::recv_start_cb`
-//     (`cs8900a.cpp:1483-1512 @ mame0289`). POM2 has no such bus, so `pumpBackend()`
+//     ([D] `cs8900a.cpp:1483-1512 @ mame0289`). POM2 has no such bus, so `pumpBackend()`
 //     pulls from a `NetworkBackend` on the card's cycle hook and applies
 //     the same `shouldAccept()` pre-filter before queueing.
 //   * MAME's `assert()`-heavy accessors are replaced by clamped indexing:
@@ -91,7 +91,7 @@ public:
     static constexpr uint16_t kIoRegisterCount = 0x10;
     /// 4 KB PacketPage (`MAX_PACKETPAGE_ARRAY`).
     static constexpr uint16_t kPacketPageSize = 0x1000;
-    /// Inbound queue backstop (`cs8900a.cpp:39 @ mame0289` MAX_FRAME_QUEUE_ENTRIES).
+    /// Inbound queue backstop ([D] MAME `cs8900a.cpp:39 @ mame0289` MAX_FRAME_QUEUE_ENTRIES).
     static constexpr size_t kMaxFrameQueue = 4096;
     /// ...and the one that actually bounds it. [B] DS271F5 §1.1.2 p.8 /
     /// §4.1.1 p.41: a 4-Kbyte PacketPage that holds the registers and the
@@ -127,7 +127,7 @@ public:
 
     /// Drain the backend into the inbound queue, applying the chip's
     /// address filter first. Stands in for MAME's push-mode
-    /// `recv_start_cb` (`cs8900a.cpp:1483-1512 @ mame0289`).
+    /// `recv_start_cb` ([D] `cs8900a.cpp:1483-1512 @ mame0289`).
     void pumpBackend();
 
     /// The individual address (IA) the guest programmed at PacketPage
@@ -182,23 +182,23 @@ public:
 
 private:
     // PacketPage accessors — clamped equivalents of MAME's GET_PP_*/
-    // SET_PP_* macros (`cs8900a.cpp:99-144 @ mame0289`).
+    // SET_PP_* macros ([D] `cs8900a.cpp:99-144 @ mame0289`).
     uint8_t  ppRead8 (uint16_t addr) const;
     uint16_t ppRead16(uint16_t addr) const;
     void     ppWrite8 (uint16_t addr, uint8_t  v);
     void     ppWrite16(uint16_t addr, uint16_t v);
 
-    // `cs8900a.cpp:249-284 @ mame0289`
+    // [D] MAME `cs8900a.cpp:249-284 @ mame0289`
     void setTxStatus(bool ready, bool error);
     void setReceiver(bool enabled);
     void setTransmitter(bool enabled);
 
-    // `cs8900a.cpp:410-489 @ mame0289` — address filter.
+    // [D] MAME `cs8900a.cpp:410-489 @ mame0289` — address filter.
     bool shouldAccept(const uint8_t* buffer, int length,
                       bool* hashed, int* hashIndex, bool* correctMac,
                       bool* broadcast, bool* multicast) const;
 
-    // `cs8900a.cpp:491-618 @ mame0289` — pop one accepted frame into PacketPage.
+    // [D] MAME `cs8900a.cpp:491-618 @ mame0289` — pop one accepted frame into PacketPage.
     uint16_t receiveFrame();
     /// The chip had nowhere to put an arriving frame: count it in RxMISS and
     /// flag it in BufEvent ([B] DS271F5 §4.4.14 p.61 / §4.4.13 p.60).
@@ -209,7 +209,7 @@ private:
     void     freeCommittedFrame();
     /// The staged transmit frame, padded, without its FCS.
     std::vector<uint8_t> outgoingFrame() const;
-    /// Decode CC_RXCTL into the filter booleans (`cs8900a.cpp:802-814 @ mame0289`).
+    /// Decode CC_RXCTL into the filter booleans ([D] `cs8900a.cpp:802-814 @ mame0289`).
     /// Shared by the register write and by reset(), which used to leave them
     /// carrying the PREVIOUS configuration.
     void     decodeReceiveControl(uint16_t content);
@@ -217,29 +217,29 @@ private:
     /// ([B] DS271F5 §4.4.5 p.53, §5.1 p.78). See the definition.
     void     latchInterruptStatusQueue();
 
-    // `cs8900a.cpp:641-765 @ mame0289` — the RXTXDATA windows.
+    // [D] MAME `cs8900a.cpp:641-765 @ mame0289` — the RXTXDATA windows.
     void    writeTxBuffer(uint8_t value, bool oddAddress);
     uint8_t readRxBuffer(bool oddAddress);
 
-    // `cs8900a.cpp:773-1007 @ mame0289` — register side effects.
+    // [D] MAME `cs8900a.cpp:773-1007 @ mame0289` — register side effects.
     void sideEffectsWritePp(uint16_t ppAddress, bool oddAddress);
     void sideEffectsReadPp (uint16_t ppAddress, bool oddAddress);
     /// LineST as the physical link stands now (LinkOK = a backend that moves frames).
     uint16_t lineStatus() const;
     /// Read-to-clear, applied AFTER the word has been fetched.
     ///
-    /// The event registers clear when they are read (datasheet §4.4), but a
+    /// The event registers clear when read ([B] DS271F2 §4.4.3.3 p. 50, text), but a
     /// 16-bit register is fetched as two 8-bit accesses and `read()` calls
     /// sideEffectsReadPp BEFORE readRegister — clearing there would hand the
     /// driver a zeroed half of the very word it is reading. So the clear runs
     /// on the way out, on the high half.
     void sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress);
 
-    // `cs8900a.cpp:1013-1247 @ mame0289` — register-range decode.
+    // [D] MAME `cs8900a.cpp:1013-1247 @ mame0289` — register-range decode.
     uint16_t readRegister(uint16_t ppAddress) const;
     void     writeRegister(uint16_t ppAddress, uint16_t value);
 
-    // `cs8900a.cpp:1249-1260 @ mame0289`
+    // [D] MAME `cs8900a.cpp:1249-1260 @ mame0289`
     void autoIncrementPpPtr();
 
     std::array<uint8_t, 6>                    mac_{};
@@ -249,7 +249,7 @@ private:
     uint16_t packetPagePtr_ = 0;
 
     // Receive filter — the decoded copy of CC_RXCTL that
-    // `sideEffectsWritePp` maintains (`cs8900a.cpp:802-814 @ mame0289`).
+    // `sideEffectsWritePp` maintains ([D] `cs8900a.cpp:802-814 @ mame0289`).
     uint16_t recvControl_     = 0;
     bool     recvBroadcast_   = false;
     bool     recvMac_         = false;
@@ -271,7 +271,7 @@ private:
     bool    rxEnabled_ = false;
 
     /// Which halves of RxEvent have been read since the last frame pop
-    /// (`cs8900a.cpp:399`, `:942-979 @ mame0289`).
+    /// ([D] MAME `cs8900a.cpp:399`, `:942-979 @ mame0289`).
     int rxEventReadMask_ = 3;
 
     struct QueuedFrame {

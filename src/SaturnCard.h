@@ -15,9 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SaturnCard — Saturn Systems 128K extended language card (later Titan):
-// eight 16 KB language cards on one board, in any slot. Ported from MAME
-// `src/devices/bus/a2bus/ramcard128k.cpp` (R. Belmont, BSD-3-Clause) and
-// izapple2's `cardSaturn.go` (GPL-3.0), after the Saturn 128K manual.
+// eight 16 KB language cards on one board, in any slot. Ported from [D] MAME
+// `src/devices/bus/a2bus/ramcard128k.cpp` @ mame0289 (R. Belmont, BSD-3-Clause) and
+// [D] izapple2's `cardSaturn.go` @ 9d8aafa5 (GPL-3.0), after the Saturn 128K manual.
 //
 //  - **DEVSEL $C0n0-$C0nF**, read or write, A2 picks the meaning:
 //        A2 = 0 ($C0n0-3, $C0n8-B): a language-card switch, the Apple
@@ -26,10 +26,10 @@
 //          a row, and unlike Apple's card a WRITE counts as one ("either
 //          reading or writing to the location", Operations Manual p. 70;
 //          "accessed twice", p. 72); an even access drops the pre-write
-//          latch and write-enable. MAME's ramcard128k sets write-enable on
-//          the first odd access since master ed5d66c1 (2026-10-28); at
-//          mame0289 it too wanted the same offset twice (m_last_offset). Saturn's own RAM test refuses a card that
-//          wants reads only (VCF forum thread 69188).
+//          latch and write-enable. [D] MAME ramcard128k.cpp sets write-enable on
+//          the first odd access since master ed5d66c1 (:94-97, 2026-10-28); at mame0289
+//          (:79-85) it too wanted the same offset twice (m_last_offset). Saturn's own
+//          RAM test refuses a card that wants reads only (VCF forum thread 69188).
 //        A2 = 1: the 16 KB block — $C0n4-7 blocks 0-3, $C0nC-F blocks 4-7.
 //  - **INH**: while it reads RAM the card takes $D000-$FFFF reads from
 //    the ROM and the motherboard language card, while writes are enabled

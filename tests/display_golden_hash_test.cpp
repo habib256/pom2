@@ -28,7 +28,7 @@
 //              fallback text40, text80, lores, lores+mixed, hgr, hgr+mixed,
 //              dhgr, dhgr+mixed, dlgr, dlgr+mixed, text40 flash-phase,
 //              text40 page2, hgr page2, hgr 80STORE+page2 (must equal the
-//              page-1 hash — Sather 5.10), hgr+AN3 (rev-0 bit-7 mask),
+//              page-1 hash — [B] Sather IIe Table 5.1), hgr+AN3 (rev-0 bit-7 mask),
 //              hgr 80COL+mixed (upscale path)} on a //e, plus {text40,
 //              lores, hgr} on a ][+ (the isIIE()==false branches).
 //   + the Chat Mauve card: every scene above is rendered with a FÉLINE
@@ -337,7 +337,7 @@ void sHgrPage2(Memory& m) {
     baseline(m); m.memRead(SET_HIRES); m.memRead(0xC055);
     fillMain(m, 0x2000, 0x4000, 4); fillMain(m, 0x4000, 0x6000, 9);
 }
-// 80STORE + PAGE2: Sather table 5.10 — 80STORE hijacks PAGE2 into an aux
+// 80STORE + PAGE2: [B] Sather IIe pp. 5-7/5-8, Table 5.1 — 80STORE hijacks PAGE2 into an aux
 // bank-select, so the scanner must STAY on page 1 (same fetch as sHgr, but
 // through the videoHgrPage2 gate; page 2 holds decoy data).
 void sHgr80StorePage2(Memory& m) {

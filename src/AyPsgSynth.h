@@ -54,9 +54,9 @@
 //
 // ─── Band-limiting ───────────────────────────────────────────────────
 //
-// MAME renders on the chip's clock/8 grid and hands the result to a
-// decimating resampler (`src/emu/resampler.cpp`). POM2 renders straight
-// to the device rate, so the decimation has to happen inline:
+// [D] MAME renders on the chip's clock/8 grid (`ay8910.cpp:1298 @ mame0289`)
+// and hands the result to a decimating resampler (`src/emu/resampler.cpp`). POM2
+// renders straight to the device rate, so the decimation has to happen inline:
 // `renderChipSample` BOX-INTEGRATES the mixer across the ~2.9 base ticks
 // that one output sample spans, weighting the partial ticks at each end
 // by their true duration.
@@ -118,7 +118,7 @@ namespace ay {
 /// at 15; every entry is (V - 1.147) / 1.433 to 0.0001.
 /// [F] An 8913's DAC. Settled by: measuring one.
 ///
-/// This is not MAME's `build_single_table` output. At revision
+/// [D] This is not MAME's `build_single_table` output. At revision
 /// a2b6ba2d4be7, ay8910.cpp:1577-1580 defaults AY8913 to
 /// AY8910_LEGACY_OUTPUT; the Mockingboard does not override it, so
 /// normalize=1 maps to [-0.125,+0.375] (:820-854). MAME also models
@@ -154,7 +154,7 @@ inline constexpr float kVolumeTable[16] = {
 /// `Ay3_8910.h` so a card header can name them without this one.
 
 /// One PSG's audio-thread synthesis state. Counters are INTEGERS (MAME
-/// parity — `ay8910.cpp:1071-1105 @ mame0289`); `tickPhase` carries the fractional
+/// parity — [D] `ay8910.cpp:1071-1105 @ mame0289`); `tickPhase` carries the fractional
 /// position between clock/8 ticks so the render loop can integrate.
 ///
 /// Owned by the audio thread on the Mockingboard and the Phasor, by the CPU
@@ -189,7 +189,7 @@ struct ChipSynthState {
     uint8_t  noiseOut        = 1;
     uint8_t  noisePrescale   = 0;
 
-    // Envelope state machine — verbatim port of MAME `ay8910.h:243-259 @ mame0289`
+    // Envelope state machine — verbatim port of [D] MAME `ay8910.h:243-260 @ mame0289`
     // (set_shape) + `ay8910.cpp:1113-1149 @ mame0289` (step + ramp end). `envStep`
     // walks 15 → 0; on reaching -1, hold/alternate decide the wrap.
     // `volume = step ^ attack` is the live 4-bit DAC level.
@@ -224,8 +224,8 @@ struct ChipSynthState {
     uint32_t lastSeenEnvWriteCount = 0;
 
     /// Re-seed the generators the way MAME's `ay8910_reset_ym` does after
-    /// a PB2=0 strobe (or a card reset) zeroes the bank. MAME
-    /// `ay8910.cpp ay8910_reset_ym`:
+    /// a PB2=0 strobe (or a card reset) zeroes the bank. [D] MAME
+    /// `ay8910.cpp:1305-1323 @ mame0289 ay8910_reset_ym`:
     ///
     ///     m_rng = 1;  m_noise_out = 0;
     ///     for (int chan = 0; chan < NUM_CHANNELS; chan++)
@@ -265,7 +265,7 @@ struct ChipSynthState {
     }
 };
 
-/// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 @ mame0289 set_shape` but for
+/// R13 (shape) re-initialisation — [D] MAME `ay8910.h:243-260 @ mame0289 set_shape` but for
 /// the period counter (below),
 /// which runs on EVERY R13 store, including a store of the value the
 /// register already holds. `envRetrigger` (set by the audio thread on
@@ -336,7 +336,7 @@ inline void settleRestoredEnvelope(ChipSynthState& cs, const uint8_t* r, Voicing
 }
 
 /// Advance one PSG by exactly ONE clock/8 base tick — the grid MAME's
-/// stream runs on (`ay8910.cpp:1071-1149 @ mame0289`). `kEqualityCompare` is the
+/// stream runs on ([D] `ay8910.cpp:1071-1149 @ mame0289`). `kEqualityCompare` is the
 /// AY-3-8913 voicing (`Voicing` above); the `false` instantiation is the
 /// 8910 path, unchanged instruction for instruction, so the default render
 /// stays byte-identical (pinned `ay8913_voicing`).
@@ -370,7 +370,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         }
         const uint16_t p = static_cast<uint16_t>(pv == 0 ? 1 : pv);
         if (++cs.toneCounter[ch] >= p) {
-            // MAME ay8910.cpp:1073-1084 (a2b6ba2d4be7) subtracts the
+            // [D] MAME ay8910.cpp:1073-1084 (a2b6ba2d4be7) subtracts the
             // period repeatedly. A live period reduction can cross several
             // expiries: keep the remainder and toggle by their parity.
             // Zeroing the count and toggling once lost modulation phase.
@@ -402,7 +402,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
             cs.noiseOut = static_cast<uint8_t>(cs.noiseLfsr & 1);
         }
     }
-    // ── Envelope (MAME `ay8910.cpp:1113-1149 @ mame0289`) ──
+    // ── Envelope ([D] MAME `ay8910.cpp:1113-1149 @ mame0289`) ──
     // MAME wraps the WHOLE counter update in `if (holding == 0)`
     // (`:1117-1119 @ mame0289`), so a held envelope freezes its counter too.
     if (!cs.envHolding) {
@@ -461,7 +461,7 @@ inline void stepTick(ChipSynthState& cs, const uint8_t* r)
 /// where one channel at volume 15 contributes 1.0.
 inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 {
-    // `volume = step ^ attack` (MAME `ay8910.cpp:1148 @ mame0289`).
+    // `volume = step ^ attack` ([D] MAME `ay8910.cpp:1148 @ mame0289`).
     const uint8_t envOut = static_cast<uint8_t>(cs.envStep ^ cs.envAttack);
     // [B] GI 1982 Microelectronics Data Catalog p. 5-21 (page image), Mixer
     // Control-I/O Enable (R7): a zero enables tone in bits 0..2 or noise in
@@ -545,24 +545,24 @@ inline float renderChipSample(ChipSynthState& cs, const uint8_t* r,
 /// MAME's default speaker high-pass, ported verbatim: a 2-pole
 /// (biquad) Butterworth at 20 Hz, one instance per output channel.
 ///
-/// It is on by DEFAULT in MAME — `filter.cpp reset_highpass_active`:
+/// [D] On by DEFAULT in MAME — `filter.cpp:39-77 @ mame0289 reset_highpass_active`:
 /// `m_highpass_active = d ? d->highpass_active() : true;`, and
 /// `reset_fh`: `m_fh = d ? d->fh() : 20;`. `reset_qh` takes
 /// `DEFAULT_Q = 0.7071067f` (`filter.h`) = Butterworth. The companion
 /// LOW-pass defaults OFF (`reset_lowpass_active` falls back to `false`),
 /// so the high-pass is the whole default chain and there is nothing else
-/// to port. Coefficients are `filter.cpp build_highpass`, Zölzer "DAFX"
+/// to port. Coefficients are `filter.cpp:229-250 build_highpass`, Zölzer "DAFX"
 /// Table 2.2:
 ///
 ///     K = tan(pi * fh / sr);  K2 = K*K;  d = K2*Q + K + Q;
 ///     b0 = Q/d;  b1 = -2*Q/d;  b2 = b0;
 ///     a1 = 2*Q*(K2-1)/d;  a2 = (K2*Q - K + Q)/d;
 ///
-/// and the difference equation is `filter.h filter::apply`:
+/// and the difference equation is `filter.h:64-66 filter::apply`:
 /// `b0*x[n] + b1*x[n-1] + b2*x[n-2] - a1*y[n-1] - a2*y[n-2]`.
 ///
 /// ORDER, not just corner, is what makes this the right filter. MAME
-/// runs ONE such filter per speaker CHANNEL (`filter.cpp apply` loops
+/// runs ONE such filter per speaker CHANNEL (`filter.cpp:163-186 apply` loops
 /// `channel` over `m_history[channel]`), and its Mockingboard puts AY1
 /// on channel 0 and AY2 on channel 1 of a single 2-channel speaker
 /// ([D] `a2mockingboard.cpp:159-165` @ a2b6ba2d). POM2's dcL/dcR are the same
@@ -571,7 +571,7 @@ inline float renderChipSample(ChipSynthState& cs, const uint8_t* r,
 /// the mono fold-down (both sides at +0.5) cannot cancel anything.
 struct DcBlocker {
     static constexpr float kCornerHz = 20.0f;
-    /// MAME `filter.h`: `static constexpr float DEFAULT_Q = 0.7071067f;`
+    /// [D] MAME `filter.h:53 @ mame0289`: `static constexpr float DEFAULT_Q = 0.7071067f;`
     static constexpr float kQ = 0.7071067f;
 
     void setRate(uint32_t sr)
@@ -616,7 +616,7 @@ private:
     uint32_t rate_ = 0;
     // `clear()` identity coefficients until setRate runs, so a caller
     // that renders before configuring a rate passes the signal through
-    // instead of zeroing it (MAME `filter.h filter::clear`).
+    // instead of zeroing it ([D] MAME `filter.h:63 @ mame0289 filter::clear`).
     float b0_ = 1.0f, b1_ = 0.0f, b2_ = 0.0f, a1_ = 0.0f, a2_ = 0.0f;
     float x1_ = 0.0f, x2_ = 0.0f, y1_ = 0.0f, y2_ = 0.0f;
 };

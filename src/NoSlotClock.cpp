@@ -88,12 +88,12 @@ int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 
 // The 64th bit of a data transfer: a transfer that wrote anything sets the
 // clock — kept as an offset from host time, as MAME's ds1215 `set_time`.
-// Reserved bits read 0 (data sheet register map): seconds/minutes bit 7,
+// Reserved bits read 0 ([B] p. 5-23; [D] MAME ds1215.cpp:246-252 @ mame0289): sec/min bit 7,
 // hours bit 6 (24-hour mode), date bits 7-6, month bits 7-5. Bit 7 of the
 // hours register is NOT reserved — it is the 12/24-hour mode select, decoded
 // in `hourFromRegister` below.
 //
-// Register map and bit meanings are Dallas's own, from the `DS1216E
+// [B] Register map and bit meanings are Dallas's own, from the `DS1216E
 // SmartWatch ROM 64/256K` data sheet in the `1992 Dallas Semiconductor
 // Product Data Book`, pp. 5-22..5-25 (fetched 2026-11-01 from bitsavers,
 // components/dallasSemiconductor/_dataBooks). The same pages confirm, for
@@ -107,7 +107,7 @@ int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 // 0.01 s / seconds / minutes / hour / day / date / month / year, stepped
 // "starting with bit 0 of register 0 and ending with bit 7 of register 7".
 //
-// NOT modelled, and stated rather than guessed: bits 4 and 5 of the DAY
+// NOT modelled, and stated rather than guessed ([B] p. 5-23): bits 4 and 5 of the DAY
 // register are the RESET-pin enable and the oscillator control ("when set
 // to logic 1, the oscillator is turned off"), and the data sheet says both
 // ship as 1. POM2 reads them back as 0 — which is the state of a running
@@ -119,7 +119,7 @@ int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 // outweighs the fidelity until one is found that needs it.
 
 namespace {
-/// The hours register, per the data sheet's "AM-PM/12-24 MODE" section:
+/// The hours register, [B] DS1216E data sheet p. 5-23, "AM-PM/12-24 MODE":
 /// "Bit 7 ... is the 12- or 24-hour mode select bit. When high, the 12-hour
 /// mode is selected. In the 12-hour mode, bit 5 is the AM/PM bit with logic
 /// high being PM. In the 24-hour mode, bit 5 is the second 10-hour bit
@@ -245,7 +245,7 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
     if (isClockRead) {
         // ── Read cycle (A2 = 1) ──────────────────────────────────────
         if (!readingClock_) {
-            // Datasheet: an A2=1 read while the matcher is still in
+            // [B] DS1216E p. 5-23: an A2=1 read while the matcher is still in
             // pattern-recognition phase RESETS the matcher and re-
             // enables writes. (This is how a misfired sequence
             // recovers without a system reset.)

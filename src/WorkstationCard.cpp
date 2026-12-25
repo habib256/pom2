@@ -109,7 +109,7 @@ void WorkstationCard::startCardCpu()
     cardMem_->setForeignBus(bus_.get());
     cardCpu_ = std::make_unique<M6502>(cardMem_.get());
     cardCpu_->setDiagnostics(false);   // the env traces are the Apple's CPU's
-    // The card is a 65C02 board: its firmware is full of STZ / BRA / TSB.
+    // [C] 341-0358-A: the card is a 65C02 board, its firmware is full of STZ / BRA / TSB.
     cardCpu_->setCpuMode(M6502::CpuMode::CMOS);
     // Plugging a card is powering it: its RAM starts from the power-on
     // stand-in, not from whatever a previous loadRom left there.
@@ -257,7 +257,7 @@ uint8_t WorkstationCard::ioRead(uint16_t addr)
     switch (sel) {
     case 0x5:   // SCC, A1 = A//B and A0 = D//C
         return scc_.readAbDc(static_cast<uint8_t>(addr & 3));
-    case 0x2:   // free-running entropy for the LocalTalk backoff
+    case 0x2:   // [F] an input of unknown source, see the header map
         return entropy_;
     case 0xA:   // five bits wide — the POST checks exactly this
         return static_cast<uint8_t>(latch_[0xA] & 0x1F);
@@ -287,8 +287,8 @@ void WorkstationCard::ioWrite(uint16_t addr, uint8_t value)
         }
         return;
     case 0xC:
-        // ROM bank select. Bit 1 picks the half: the firmware's home value
-        // is 0 and the far-call trampoline at $42D1 writes 2.
+        // ROM bank select. [C] 341-0358-A: bit 1 picks the half, home value 0
+        // ($C031, $C066), 2 for the far-call trampoline ($C06B; ROM copy $D1B4).
         latch_[0xC] = value;
         romBase_ = (value & 0x02) ? 0x0000u : 0x8000u;
         return;
@@ -397,7 +397,7 @@ void WorkstationCard::advanceCycles(int cycles)
             }
         }
 
-        // The firmware halts itself at $C174 when its self-test fails.
+        // [C] 341-0358-A $C14A-$C174: the firmware halts itself at $C174 when its self-test fails.
         // Record that rather than spinning: `postPassed()` is what asks.
         if (cardCpu_->getProgramCounter() == kPostHaltPc) postFailed_ = true;
 
@@ -406,7 +406,7 @@ void WorkstationCard::advanceCycles(int cycles)
         scc_.tick(sccAcc_ / cpuClockHz_);
         sccAcc_ %= cpuClockHz_;
 
-        // Interval timer, and the free-running byte the backoff seeds from.
+        // Interval timer, and the free-running byte $7200 answers with.
         entropy_ = static_cast<uint8_t>(entropy_ + cardSlice);
         timerAcc_ += cardSlice;
         while (timerAcc_ >= kTimerPeriodCycles) {

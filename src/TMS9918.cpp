@@ -6,7 +6,7 @@
 // https://p-l4b.github.io/graphic/
 //
 // Reference: TMS9918A datasheet, nippur72/apple1-videocard-lib. The meisei
-// vdp.c lines cited here are pipagerardo/meisei @ 1f0c777a46be (TMS9918.h).
+// vdp.c lines cited here are [D] pipagerardo/meisei @ 1f0c777a46be (TMS9918.h).
 
 #include "TMS9918.h"
 #include "Tms9918BeamClock.h"
@@ -150,8 +150,8 @@ TMS9918::TMS9918()
 void TMS9918::reset()
 {
     // Power-on VRAM. Two profiles:
-    //   - vramNoiseOnReset == false (default): MSX1 silicon bistable per
-    //     meisei vdp.c:212-217 — $FF on even, $00 on odd. MSX2 settles to
+    //   - vramNoiseOnReset == false (default): [D] meisei vdp.c:212-217, "on my
+    //     MSX1s" — $FF on even, $00 on odd. MSX2 settles to
     //     all-$FF. Preserved as default for backwards compatibility with
     //     existing tests and recorded snapshots.
     //   - vramNoiseOnReset == true: true mt19937 noise, which is what
@@ -570,17 +570,17 @@ uint8_t TMS9918::readData(int inFlightCycles)
 void TMS9918::writeControl(uint8_t value, int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // it would use the old address
-    // SILICON: the control port is an INTERNAL latch. Register writes,
+    // The control port is an INTERNAL latch. Register writes,
     // address setups and the byte flip-flop involve no VRAM cycle, so the
-    // chip accepts them at ANY rate — they are NEVER dropped (openMSX applies
-    // $99 register/address writes immediately too; the TI datasheet has no
-    // inter-access constraint for them). Only the read-address-setup's VRAM
+    // chip accepts them at ANY rate — they are NEVER dropped ([D] openMSX VDP.cc:816-859
+    // @ a0a4f24199 applies them immediately; [B] TI Data Manual § 2.1.5 p. 2-4, text
+    // layer, gives a delay for VRAM transfers only). Only the read-address-setup's VRAM
     // PREFETCH below is slot-scheduled, exactly as openMSX; data-port gating
     // is unchanged (that IS a VRAM access).
     if (!latchIsSecond) {
         // First byte. On the TMS99x8 there is NO latch on the low address
         // byte — it lands in the address counter IMMEDIATELY, before the
-        // second byte arrives (openMSX VDP.cc writeIO port 1: "on MSX1 there
+        // second byte arrives ([D] openMSX VDP.cc:850-856 @ a0a4f24199: "on MSX1 there
         // seems to be no latch used, but VDP address writes are done
         // directly. Thanks to hap for finding this out."). A program that
         // writes a single byte then touches the data port sees the updated
@@ -948,7 +948,7 @@ void TMS9918::renderTextLineRaw(int line, uint32_t* lineBuf,
 
 // --------------------------------------------------------------------------
 // renderTextBarsLineRaw — static "vertical bars" glitch for hybrid mode 5
-// (M1+M2, optionally with M3 ignored). Per meisei vdp.c:480-488 the chip
+// (M1+M2, optionally with M3 ignored). [D] Per meisei vdp.c:475-510 the chip
 // emits a deterministic pattern of 4 px text-color + 2 px backdrop, ×40,
 // fully independent of VRAM contents. Borders match standard text mode
 // (6 left / 10 right). Triggered by Lotus F3 in MSX1-palette mode and by
@@ -1054,7 +1054,7 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
 // --------------------------------------------------------------------------
 // isIllegalModeRegs — hybrid-mode detector, kept from POM1.
 // Returns true when 2 or more of M1/M2/M3 are simultaneously set
-// (reserved combinations the TI manual defines no playfield for). Nothing
+// ([B] TI Data Manual § 2.2.2 p. 2-5, text layer: its mode table has none of them). Nothing
 // in POM2 calls it: renderActiveLine() draws those modes from its own mode
 // dispatch.
 //
@@ -1091,11 +1091,11 @@ bool TMS9918::isCloningActive(const uint8_t* regs, ChipType chip)
 {
     // Toshiba clones (T7937A, T6950) factory-fixed the address routing
     // that produces sprite cloning — they NEVER clone, regardless of
-    // R0/R4 (per meisei vdp.c:592 `!toshiba` guard). Yamaha V9938+
+    // R0/R4 ([D] meisei vdp.c:592 `!toshiba` guard). Yamaha V9938+
     // also fixed the addressing but POM1 doesn't currently model V99x8.
     if (chip == ChipType::T7937A || chip == ChipType::T6950) return false;
 
-    // Meisei vdp.c:571 + 592 conditions combined. Cloning fires when:
+    // [D] Meisei vdp.c:571 + 592 conditions combined. Cloning fires when:
     //   - M1 (R1 bit 4) is NOT set — sprite engine is gated on `~mode&1`
     //     in meisei, so cloning (part of sprite preprocessing) is
     //     inactive in any text-derived mode.
@@ -1203,10 +1203,10 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
     const bool m3 = (latchR0 & 0x02) != 0;
     const uint16_t mask = liveVramMask();
 
-    // meisei vdp.c:419 mode encoding (port verbatim):
+    // [D] meisei vdp.c:419 mode encoding (port verbatim):
     //   bit 0 = M1 (R1 bit 4), bit 1 = M3 (R0 bit 1), bit 2 = M2 (R1 bit 3).
     int mode = (m1 ? 1 : 0) | (m3 ? 2 : 0) | (m2 ? 4 : 0);
-    // Hybrid M3 + (M1 or M2): chip silently clears M3 internally (meisei
+    // Hybrid M3 + (M1 or M2): chip silently clears M3 internally ([D] meisei
     // vdp.c:443-444). M1+M3 → text; M3+M2 → multicolor; all → text+M2 (mode 5).
     // The pattern address keeps the screen third (hybridLineR4).
     std::array<uint8_t, 8> hybridRegs = regs;
@@ -1228,8 +1228,8 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
         default: break;
     }
 
-    // Sprite engine runs ONLY when M1 is clear — text mode (1/5) disables
-    // sprite scanning on silicon (meisei vdp.c:571 `if (~mode&1)`). Cloning
+    // Sprite engine runs ONLY when M1 is clear — text mode (1/5) has no sprites ([B] TI Data
+    // Manual p. 2-16, text layer; [D] meisei vdp.c:571 `if (~mode&1)`). Cloning
     // is part of the sprite engine (spriteRow) and inherits the same gate.
     if (!m1) renderSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask, chipType);
 }
@@ -1346,9 +1346,9 @@ void TMS9918::renderBeamCatchUp(int inFlightCycles)
 void TMS9918::advanceSpriteScanTo(int activeNow)
 {
     if (activeNow <= lastScanlineProcessed) return;
-    // New frame: NOTHING resets on silicon. F (bit 7), 5S (bit 6) and C
-    // (bit 5) are sticky latches cleared ONLY by a status-register read
-    // (TI datasheet; openMSX SpriteChecker::frameStart resets no status
+    // New frame: NOTHING resets. F (bit 7), 5S (bit 6) and C (bit 5) are sticky latches cleared
+    // ONLY by a status-register read or /RESET ([B] TI Data Manual § 2.3.1-3 p. 2-11, text layer;
+    // [D] openMSX SpriteChecker.hh:243-250 @ a0a4f24199: frameStart resets no status
     // bits either). Bits 0..4 keep updating per line while 5S is clear.
     for (int line = lastScanlineProcessed + 1; line < activeNow; ++line) {
         scanSpritesForLine(line, false);
@@ -1843,9 +1843,9 @@ void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
         sprites[spriteCount++] = { y, x, name, earlyClock };
     }
 
-    // One-shot full-frame recompute. NO status bits reset here: F / 5S / C
-    // are sticky-until-read on silicon (TI datasheet; openMSX resets nothing
-    // at frame start either). The 5S latch below gates on F, as the chip does.
+    // One-shot full-frame recompute. NO status bits reset here: F / 5S / C are
+    // sticky until read ([B] TI Data Manual § 2.3.1-3 p. 2-11; [D] openMSX resets nothing
+    // at frame start either, as above). The 5S latch below gates on F, as the chip does.
     bool fiveAlreadyLatched = (statusOut & 0x40) != 0;
     bool collisionAlreadyLatched = (statusOut & 0x20) != 0;
 
@@ -1859,8 +1859,8 @@ void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
             if (sy < spr.y || sy >= spr.y + spriteH) continue;
 
             if (visible == 4) {
-                // F-gated 5S latch — TMS9918A datasheet + openMSX
-                // (`(status & 0xC0) == 0`), same rule as scanSpritesForLine.
+                // F-gated 5S latch — [B] TI Data Manual § 2.3.3 p. 2-11 + [D] openMSX
+                // SpriteChecker.cc:170 @ a0a4f24199 (`(status & 0xC0) == 0`); as scanSpritesForLine
                 if (!fiveAlreadyLatched && (statusOut & 0x80) == 0) {
                     statusOut = (statusOut & 0xE0) | (uint8_t)(i & 0x1F);
                     statusOut |= 0x40;

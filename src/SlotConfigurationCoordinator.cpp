@@ -75,14 +75,14 @@ namespace {
 constexpr std::array<std::string_view, 8> kDefaultCards{
     "",             // slot 0: Language Card is owned by Memory
     "grappler",     // slot 1: Grappler+ parallel printer
-    "mockingboard", // slot 2: Mockingboard A/C — DIX & friends SCAN $C7→$C1
-                    // for the 6522 (boot_unidisk.a `bdet`), so it does not
-                    // need slot 4; hard-coded-MB titles must move it there.
+    "mockingboard", // slot 2: Mockingboard A/C — DIX & friends SCAN $C7→$C1 for the
+                    // 6522 ([C] DIX boot_unidisk.a:126-138 @ b7a6f23, `bdet`), so it
+                    // does not need slot 4; hard-coded-MB titles must move it there.
     "",             // slot 3: IIe 80-column firmware is internal
     "mouseaw",      // slot 4: mouse — Apple's slot for it, and the one
-                    // French mouse software hard-codes: Extasie calls the
-                    // firmware entries at $C4xx by self-modified JSR with
-                    // no scan (DET $75FA/$7639). In slot 2 its mouse is dead.
+                    // French mouse software hard-codes: [C] Extasie disk1.dsk $7636-$763F
+                    // (STX $763E, LDX #$C4, LDY #$40, JSR $C4xx self-modified) calls the
+                    // firmware entries with no scan. In slot 2 its mouse is dead.
     "smartport35",  // slot 5: SmartPort 3.5"
     "diskii",       // slot 6: Disk II
     "chatmauve",    // slot 7: Le Chat Mauve RGB

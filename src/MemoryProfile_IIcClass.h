@@ -89,7 +89,7 @@ private:
     bool     romBank_    = false;   // false = bank 0 (cold-start), true = bank 1
     bool     isPlus_     = false;   // //c+ — gates the MIG windows
 
-    // Apple MIG gate array (//c+). See MAME `apple2e.cpp:617-723` @ mame0289.
+    // Apple MIG gate array (//c+). [D] MAME `apple2e.cpp:617-723` @ mame0289.
     std::array<uint8_t, 0x800> migRam_{};
     uint16_t migPage_     = 0;
     bool     migIntDrive_ = false;

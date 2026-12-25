@@ -102,7 +102,7 @@ void ImageWriter::execCustomCharEscape(uint8_t cmd)
     }
 }
 
-// ── Custom characters (ImageWriter II Technical Reference, ch. 7) ──────
+// ── Custom characters ([B] ImageWriter II Tech. Ref. ch. 7, pp. 94-98) ──
 //
 //   ESC - ESC I KEY1 WIDTH1 DATA1 … KEYn WIDTHn DATAn … CTRL-D
 //

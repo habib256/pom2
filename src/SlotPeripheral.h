@@ -99,7 +99,7 @@ public:
     /// so a card can implement asymmetric semantics (e.g. a 6551's data register: a read takes the
     /// received byte, a write sends one).
     /// A card that decodes no read here drives nothing: the floating bus,
-    /// as MAME's base `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`)
+    /// as [D] MAME's base `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`)
     /// and an empty slot. It used to be a hard $FF (bug hunt 2026-11-01);
     /// a bus with no floating-bus source still answers $FF.
     virtual uint8_t deviceSelectRead (uint8_t /*low4*/)              { return openBus(); }
@@ -151,7 +151,7 @@ public:
     virtual bool peekDisplacedRom(uint16_t /*addr*/, uint8_t& /*out*/) const { return false; }
 
     /// Does this card drive the shared $C800-$CFFF (/IOSTB) window at all?
-    /// MAME `a2bus.h:136` @ mame0289: `virtual bool take_c800() const { return false; }`
+    /// [D] MAME `a2bus.h:136` @ mame0289: `virtual bool take_c800() const { return false; }`
     /// — "override and return true if your card can take over the /IOSTB
     /// space". `apple2e.cpp` read_slot_rom / write_slot_rom claim the window
     /// only when the touched slot's device says yes, so a card with no
@@ -612,8 +612,8 @@ protected:
     void restoreNmiLevel(bool asserted);
 
     /// What this card should return from a decoded address it does NOT
-    /// drive — MAME's `get_open_bus()` tail (@ a2b6ba2d), which several a2bus cards end
-    /// their `read_c0nx` switch on (`a2cffa.cpp`, `a2mockingboard.cpp`, …).
+    /// drive — [D] MAME's `get_open_bus()` tail (@ a2b6ba2d), which several a2bus cards end
+    /// their `read_c0nx` on (`a2cffa.cpp:224`, `a2mockingboard.cpp:48`, …).
     /// `SlotBus::openBus()` forwards to the source `Memory` installed with
     /// `setFloatingBusSource` (hunt #3); a card that is not plugged, or a
     /// bus with no source (several test harnesses), gets $FF — the constant

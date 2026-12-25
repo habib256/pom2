@@ -20,7 +20,7 @@
 //
 // The display paints a frame AFTER the machine ran it, from live RAM. On the
 // real machine the scanner fetches RAM during the scan, 40 bytes per line
-// from cycle 25 of each 65-cycle line (Sather; the floating bus in Memory.cpp
+// from cycle 25 of each 65-cycle line ([B] Sather IIe p. 5-10; the floating bus in Memory.cpp
 // uses the same geometry). So while armed, every CPU write into the video
 // pages is logged {cycle, old byte, new byte}, and the display walks RAM back
 // and forth through the log as it paints its bands top to bottom:

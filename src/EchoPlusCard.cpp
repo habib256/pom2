@@ -154,13 +154,13 @@ uint8_t EchoPlusCard::slotRomRead(uint8_t low8)
     // (CLAUDE.md; `openBus()` answers $FF anyway on a bus with no source,
     // which is what the harnesses see).
     //
-    // OPEN QUESTION (bug hunt #18): the CHIP aliases registers 4-7 onto
-    // FILFREQ (A2 alone — hunt #16, `ssi263_phoneme_map`), and the
+    // [F] OPEN QUESTION (hunt #18): the CHIP aliases registers 4-7 onto
+    // FILFREQ ([B] SSI 263A data sheet p. 4: address HI X X), and the
     // Mockingboard path reaches those aliases because it forwards
     // `low8 & 0x07`. Whether such a card's own decode passes A0-A2
     // through — making $Cs05-$Cs07 three more FILFREQs rather than open bus
     // — is not settled by anything POM2 has: no card schematic, no driver
-    // in the corpus that writes there. Left as it was, deliberately.
+    // in the corpus that writes there. Settled by: a schematic of such a card.
     if (low8 > pom2::Ssi263::REG_FILFREQ) return openBus();
     // The chip drives bit 7 (A/!R) only; the rest is the floating bus, as
     // PhasorCard already merges it (AppleWin SSI263::Read → MemReadFloatingBus).

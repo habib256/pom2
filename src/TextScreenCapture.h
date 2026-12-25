@@ -37,10 +37,10 @@
 //   * rows interleave as `base + $80*(y%8) + $28*(y/8)`, base $400 or $800
 //     (`Apple2Display::textRowAddress`);
 //   * page 2 only when PAGE2 is set and 80STORE is clear
-//     (`videoTextPage2`, Sather § 5-25 table 5.10);
+//     (`videoTextPage2`; [B] Sather, Understanding the Apple IIe p. 5-7, OCR);
 //   * 80 columns iff the machine is a //e-class and 80COL is on, and then
 //     **aux RAM holds the EVEN columns, main RAM the odd ones**, both at
-//     offset `col/2` (AppleWin's scanner convention, as `paintText80`);
+//     offset `col/2` ([D] AppleWin NTSC.cpp:1790-1807 @ d3c98bae, as `paintText80`);
 //   * inverse/flashing attributes are discarded; MouseText becomes `?`.
 // International/custom character ROM glyphs and raster splits are not decoded.
 

@@ -88,8 +88,8 @@ namespace pom2 {
 
 namespace {
 
-/// Error codes in the firmware's numbering, which guest code compares
-/// against directly (network_data.h NDEV_STATUS).
+/// Error codes in the firmware's numbering, which guest code compares against
+/// directly ([C] fujinet-firmware lib/network-protocol/status_error_codes.h:11, :41 @ a42569f).
 // The error bytes are part of the `N:` contract (FujiNetNetwork.h), not of
 // this implementation — a fake N: has to report the same ones.
 constexpr uint8_t kErrSuccess      = kNetErrSuccess;

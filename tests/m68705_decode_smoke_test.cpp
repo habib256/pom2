@@ -476,6 +476,40 @@ long measureTimerPeriod(uint8_t mor)
     return stamps[2] - stamps[1];
 }
 
+// [B] Motorola 1984 MCU data book, MC68705P3, TCR bit b3 (OCR text): PSC clears
+// the prescaler when TOPT = 0; "when TOPT = 1 this bit ... has no effect on the
+// prescaler". A loop writes TCR = $8F (PSC set, TIR kept, TIM clear) far more
+// often than every 128 cycles. Returns the number of timer interrupts taken.
+int timerHitsUnderPscWrites(uint8_t mor)
+{
+    RomImage rom;
+    // $0080  LDA #$8F / STA $09 / CLI ; $0085  STA $09 / BRA $0085
+    rom.emit(0x80, { 0xA6, 0x8F, 0xB7, 0x09, 0x9A, 0xB7, 0x09, 0x20, 0xFC });
+    rom.setReset(0x0080);
+    // ISR: port C write, then TCR = $07 acknowledges (no PSC), RTI.
+    rom.emit(0x0100, { 0xA6, 0x07, 0xB7, 0x02, 0xB7, 0x09, 0x80 });
+    rom.bytes[0x7F8] = 0x01;
+    rom.bytes[0x7F9] = 0x00;
+    rom.put(0x784, mor);
+
+    M68705P3 cpu;
+    assert(cpu.loadRomBytes(rom.bytes.data(), rom.bytes.size()));
+    cpu.reset();
+    int hits = 0;
+    cpu.setPortWriteCallback([&](int port) { if (port == 2) ++hits; });
+    for (long cycles = 0; cycles < 100000;) cycles += cpu.run(1);
+    return hits;
+}
+
+void test_timer_psc_ignored_on_mor_part()
+{
+    const int mor = timerHitsUnderPscWrites(0x47);   // TOPT, divide by 128
+    const int pgm = timerHitsUnderPscWrites(0x00);   // PSC works: held at zero
+    std::printf("  PSC writes: %d timer interrupts with TOPT, %d without\n", mor, pgm);
+    assert(mor >= 2 && mor <= 4);
+    assert(pgm == 0);
+}
+
 void test_timer_mor_divisor()
 {
     // The shipped Apple Mouse MCU dump: MOR = $40 → TOPT set, PS = 0.
@@ -528,6 +562,7 @@ int main()
     test_clr_is_write_only();
     test_mul();
     test_timer_mor_divisor();
+    test_timer_psc_ignored_on_mor_part();
 
     std::printf("OK m68705_decode_smoke\n");
     return 0;

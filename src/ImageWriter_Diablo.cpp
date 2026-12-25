@@ -40,7 +40,7 @@ namespace pom2 {
 // LaserWriter's emulation was a subset of the real 630 anyway, so a
 // conservative subset is closer to the machine than an eager one.
 //
-// The parameter counts are no longer guessed. Diablo's own
+// The parameter counts are no longer guessed. [B] Diablo's own
 // `90440-00A Model 630/630ECS API Interface Manual, Rev A (12/82)` settles
 // every one of them (fetched 2026-11-01 from bitsavers, pdf/diablo/printer/630;
 // § 3.5 is the command summary, p. 3-12/3-13):

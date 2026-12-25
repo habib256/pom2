@@ -259,10 +259,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     pom2::ay::DcBlocker dcR;
 
     // ── Stereo ────────────────────────────────────────────────────────
-    // MAME wires the card to one 2-channel speaker with AY1 on channel 0
+    // [D] MAME wires the card to one 2-channel speaker with AY1 on channel 0
     // and AY2 on channel 1 (`a2mockingboard.cpp:159-165 @ mame0289`), and routes the
     // speech chip to BOTH channels at unity (`:186-189 @ mame0289`) — so speech sits
-    // centred while the two PSGs are hard-panned. AppleWin splits it the
+    // centred while the two PSGs are hard-panned. [D] AppleWin splits it the
     // same way, and says so in terms of the slot window rather than the
     // chips: `MockingboardCardManager.cpp:431-450` @ d3c98bae (388-407 @ 6c579da5), "L = Address.b7=0,
     // R = Address.b7=1" — i.e. VIA1's AY ($Cn00) left, VIA2's ($Cn80)
@@ -560,7 +560,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         }
 
         // Base clock/8 ticks covered by one output sample. Tone, noise and
-        // envelope all run off this single base tick (MAME allocates ONE
+        // envelope all run off this single base tick ([D] MAME allocates ONE
         // stream at `master_clock / 8`, `ay8910.cpp:1298 @ mame0289`), so one figure
         // serves all three.
         //
@@ -646,14 +646,14 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                    pending[nextEvent].cycle <= audioCursor) ++nextEvent;
             const std::size_t evLast = nextEvent;
             // Per chip, NOT summed: chip 0 is the left channel and chip 1
-            // the right one (MAME `a2mockingboard.cpp:161-165 @ mame0289`).
+            // the right one ([D] MAME `a2mockingboard.cpp:161-165 @ mame0289`).
             float chipOut[2] = { 0.0f, 0.0f };
             for (int ci = parent->firstAy(); ci < 2; ++ci) {
                 ChipState& cs = chip[ci];
                 const uint8_t* r = liveRegs[ci];
 
                 // ── Box-integrate the mixer across this output sample ──
-                // MAME renders the PSG on the chip's own clock/8 grid
+                // [D] MAME renders the PSG on the chip's own clock/8 grid
                 // (`ay8910.cpp:1298 @ mame0289`) and hands the result to a decimating
                 // resampler (`src/emu/resampler.cpp`). POM2 renders
                 // straight to the device rate, so the decimation has to
@@ -730,7 +730,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             else if (gainRamp > gainTarget)
                 gainRamp = std::max(gainTarget, gainRamp - gainStep);
             const float g = gainRamp;
-            // Speech is CENTRED — MAME routes the card's speech chip to
+            // Speech is CENTRED — [D] MAME routes the card's speech chip to
             // both channels at unity (`a2mockingboard.cpp:186-189 @ mame0289`), and
             // there is one SSI263 on a Sound II, not one per side.
             const float ssi = speechBuf ? speechBuf[i] : 0.0f;
@@ -1445,9 +1445,9 @@ uint8_t MockingboardCard::slotRomRead(uint8_t low8)
     //   Variant::AC      — bit 7 selects VIA, bits 0..3 select register,
     //                      bits 4..6 are partial-decode mirrors.
     //   Variant::SoundII — READS are identical to AC: "Reads only select
-    //                      the VIA" (MAME `a2mockingboard.cpp:346-349 @ mame0289`;
-    //                      the base `a2bus_ayboard_device::read_cnxx`
-    //                      routes the whole $00-$7F page to VIA1). The
+    //                      the VIA" ([D] MAME `a2mockingboard.cpp:347-349 @ mame0289`;
+    //                      its `read_cnxx`, :293-305, sends $00-$7F to VIA1;
+    //                      AppleWin Mockingboard.cpp:723 @ 6c579da5). The
     //                      SSI263 is write-only on the bus — a driver
     //                      polling VIA1 IFR through a $4x partial-decode
     //                      mirror (LDA $Cs4D) must reach the VIA, not the
@@ -1481,10 +1481,10 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         // right-channel PSG once per phoneme.
         //
         // The write ALSO lands in the VIA (fall through below), on hardware
-        // and in both references: AppleWin "NB. Mockingboard mode: writes to
-        // $Cn4x/SSI263 also get written to 1st 6522", MAME
-        // `a2mockingboard.cpp` "Cn40 will write to both the VIA and the
-        // first SSI-263". The chip's own write() acks A/!R internally for
+        // and in both references: [D] AppleWin Mockingboard.cpp:813 @ 6c579da5
+        // "writes to $Cn4x/SSI263 also get written to 1st 6522 (have confirmed on real
+        // Phasor h/w)", [D] MAME a2mockingboard.cpp:347-349 @ mame0289 "Cn40 will write to
+        // both the VIA and the first SSI-263". The chip's own write() acks A/!R for
         // $00..$02 — the host CPU clears the VIA's IFR.CA1 separately
         // (typical Mockingboard Sound II driver writes the CA1 bit to
         // IFR after each phoneme).
@@ -1615,9 +1615,9 @@ void MockingboardCard::onViaPortBChange(int chip)
     // BDIR/BC1. We reapply on either edge so the order doesn't matter.
     // The AY data bus is the VIA's PA *pins*, not its output latch: a bit
     // whose DDRA says "input" is undriven and the pull-ups take it to 1.
-    // MAME `via6522.cpp output_pa()` hands its PA handler
-    // `(m_out_a & m_ddr_a) | ~m_ddr_a`, and `a2bus_ayboard_device` latches
-    // exactly that byte into `m_porta1` — the value `update_ay1()` then
+    // [D] MAME `6522via.cpp:584-588 @ mame0289 output_pa()` hands its PA handler
+    // `(m_out_a & m_ddr_a) | ~m_ddr_a`, and a2mockingboard.cpp:436-439 latches
+    // exactly that byte into `m_porta1` — the value `via_psg_ctrl()` then
     // gives the chip. `Via6522::readPortA()` composes the same thing, with
     // `portAIn` (0xFF at rest, the AY's own bus value after a READ strobe)
     // standing in for MAME's re-latched `m_porta`. Masking with ddrA alone
@@ -1627,8 +1627,8 @@ void MockingboardCard::onViaPortBChange(int chip)
     // latched.
     const uint8_t pa = via_[chip]->readPortA();
     // Port B is the same story, and for a worse reason: PB2 is /RESET.
-    // MAME hands its PB handler `output_pb()` = `(m_out_b & m_ddr_b) |
-    // ~m_ddr_b` — the pull-ups again. Masking with ddrB alone read every
+    // MAME's `output_pb()` (:613-621) hands its PB handler `(m_out_b & m_ddr_b)
+    // | ~m_ddr_b` — the pull-ups again. Masking with ddrB alone read every
     // undriven pin as 0, so a driver that drives only BC1+BDIR (DDRB = $03)
     // and leaves /RESET to the board's pull-up had the AY wiped on every
     // single strobe: no register store ever landed and the card was silent.
@@ -1660,7 +1660,7 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
         // queued sets `envRetrigger` (applyEvent). This counter is telemetry.
         if ((ay_[chip]->latchedAddr & 0x0F) == 13) ++ayEnvWriteCount_[chip];
     } else if (res == Ay3_8910::ApplyResult::Read) {
-        // MAME `mockingboard.cpp via_psg_ctrl`: on a READ command the AY
+        // [D] MAME a2mockingboard.cpp:391-410 @ mame0289: on a READ command the AY
         // drives the selected register onto the data bus and the card
         // latches it onto VIA port A (MAME's `m_porta` shadow). Latched
         // until the next port-A write, so a driver's presence check
@@ -1860,19 +1860,19 @@ void MockingboardCard::advanceCycles(int cycles)
     // a 0→1 of A/!R = negative edge on CA1, matching PCR.0 == 0 (the
     // default config used by stock Sound II drivers).
     //
-    // AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the
+    // [D] AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the
     // latched SSI enableInts gates CA1, while D7 status is set regardless.
     // IER independently controls whether the VIA's CA1 request reaches
     // the CPU. Polling IFR requires SSI IRQ enabled and VIA IER disabled.
     if (ssi_) {
         const bool arBefore = ssi_->aRequest();
         (void)ssi_->advance(cycles);
-        // …into the SECOND 6522's CA1, not the first. AppleWin, which is
+        // …into the SECOND 6522's CA1, not the first. [D] AppleWin, which is
         // the reference for this chip (MAME's Mockingboard carries a Votrax
         // SC-01 instead and has no SSI263 at all): "SSI263's IRQ (A/!R) is
-        // routed via the 2nd 6522's CA1 input (at $Cn80)", and its code
-        // hands the PRIMARY chip to sub-unit 1 — "2nd 6522 is used for 1st
-        // speech chip". POM2 latched it in VIA1 until 2026-09-12, so a stock
+        // routed via the 2nd 6522's CA1 input (at $Cn80)" (Mockingboard.cpp:464,
+        // :844 @ 6c579da5: the PRIMARY chip goes to sub-unit 1, "2nd 6522 is used for
+        // 1st speech chip"). POM2 latched it in VIA1 until 2026-09-12, so a stock
         // driver that enables IER.CA1 on $Cn8E and services $Cn8D never saw
         // the phoneme-done interrupt and stalled after its first sound.
         if (!arBefore && ssi_->aRequest() && ssi_->irqEnabled())

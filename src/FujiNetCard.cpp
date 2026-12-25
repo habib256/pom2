@@ -423,8 +423,8 @@ void FujiNetCard::handleSmartPortCall()
     // The return address the JSR pushed points at the LAST BYTE OF THE JSR,
     // i.e. one before the command byte.
     //
-    // NOTE for anyone comparing with the AppleWin fork: its `regs.sp` is
-    // already a full $01xx address, so it indexes mem[regs.sp + 1] directly.
+    // NOTE for anyone comparing with [D] FujiNetWIFI/AppleWin @ 67a5056: its `regs.sp` is a
+    // full $01xx address (CPU.cpp:772), so SmartPortOverSlip.cpp:88 indexes mem[regs.sp + 1].
     // POM2's getStackPointer() is the 8-bit register, so the $0100 base and
     // the page-1 wrap are both mandatory here. Getting that wrong corrupts
     // whatever lives at $0001/$0002 instead — silently.
@@ -626,8 +626,8 @@ void FujiNetCard::handleSmartPortCall()
         // besides, so anything past 65535 was misreported as well.
         // The ceiling is kSpMaxPayload (767), the peer's own data buffer: it
         // was 512 until 2026-12-03, below what the peer can legitimately send
-        // (HEAD's directory block mode answers num_pages x 256 bytes,
-        // fujiDevice.cpp:882-966 @ 3e27b25).
+        // (HEAD's directory block mode answers num_pages x 256 bytes, [C]
+        // fujinet-firmware lib/device/fujiDevice/fujiDevice.cpp:882-966 @ 3e27b25).
         if (n > kSpMaxPayload) { finish(kSpIoError); return; }
         if (!writeGuestBlock(payload, r.data.data(), n)) { finish(kSpIoError); return; }
         finish(kSpOk, static_cast<uint8_t>(n & 0xFF),

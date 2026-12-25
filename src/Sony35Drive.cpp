@@ -154,10 +154,10 @@ constexpr int zoneForTrack(int track) {
     return std::min(track / 16, 4);
 }
 
-// MAME `flopimg.cpp:967-977 @ mame0289 gcr6fw_tb` — 64-entry write-side GCR table.
+// [D] MAME `flopimg.cpp:967-977 @ mame0289 gcr6fw_tb` — 64-entry write-side GCR table.
 // Maps 6-bit values to the 8-bit "disk bytes" the IWM writes (always
-// has bit 7 set, no two adjacent zero bits — the recovery constraints
-// the Disk II / IWM data separator needs).
+// has bit 7 set, at most ONE pair of adjacent zero bits: $96 has one —
+// the 6-and-2 rule of DOS 3.3 too, sources in DiskFormatMap.h).
 //
 // This file needs only the WRITE side. The read-side inverse table and the
 // 4-disk-bytes → 3-raw-bytes decode that goes with it live in
@@ -177,7 +177,7 @@ constexpr uint8_t kGcr6fw[0x40] = {
     0xf7, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
 };
 
-// MAME `flopimg.cpp:512-520 @ mame0289 gcr6_encode` — 3 raw bytes → 4 GCR bytes.
+// [D] MAME `flopimg.cpp:512-520 @ mame0289 gcr6_encode` — 3 raw bytes → 4 GCR bytes.
 inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
 {
     uint32_t r =
@@ -190,7 +190,7 @@ inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
     return r;
 }
 
-// MAME `flopimg.cpp:326 @ mame0289 raw_w` — append `n` bit cells (MSB first) from
+// [D] MAME `flopimg.cpp:326 @ mame0289 raw_w` — append `n` bit cells (MSB first) from
 // `value` to the cell stream. For GCR every cell is the same period
 // (the `size` parameter MAME passes is irrelevant on constant-rate
 // zones), so we ignore it and just push 0/1 bits.
@@ -202,7 +202,7 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 }
 
 // Build the bit-cell stream for one (track, head) pair using the
-// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2019-2108
+// Sony 800K GCR layout. Port of [D] MAME `flopimg.cpp:2019-2107
 // build_mac_track_gcr` @ mame0289, except the sector order and the format
 // byte, which come from the image (see the per-sector loop). The output is
 // one bit per cell, total = kCellsPerRev[zone].
@@ -214,13 +214,13 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
     const int zone     = zoneForTrack(track);
     const int sectors  = sectorsForTrack35(track);
     const int cellsRev = kCellsPerRev[zone];
-    // Per MAME line 2034: pregap = cells_per_speed_zone - 6208 × sectors.
+    // [D] MAME flopimg.cpp:2037 @ mame0289: pregap = cells_per_speed_zone - 6208 × sectors.
     const int pregap   = cellsRev - 6208 * sectors;
 
     cells.clear();
     cells.reserve(cellsRev);
 
-    // Prepregap / pregap self-sync (MAME lines 2038-2049). The pattern
+    // Prepregap / pregap self-sync (MAME lines 2041-2051). The pattern
     // 0xff3fcf / 0xf3fcff is the two halves of the standard "10 cells
     // per $FF" self-sync run packed into 24-bit chunks.
     const int prepregap = pregap % 48;
@@ -253,13 +253,13 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
     for (int s = 0; s < sectors; ++s) {
         const int logicalSec = physicalToLogical(s);
 
-        // 8× 48-cell self-sync gap before each sector (MAME 2052-2055).
+        // 8× 48-cell self-sync gap before each sector (MAME 2054-2057).
         for (int i = 0; i < 8; ++i) {
             rawW(cells, 24, 0xff3fcf);
             rawW(cells, 24, 0xf3fcff);
         }
 
-        // Address field (MAME 2057-2066).
+        // Address field (MAME 2059-2066).
         rawW(cells, 24, 0xd5aa96);
         const uint8_t tr  = static_cast<uint8_t>(track);
         const uint8_t sec = static_cast<uint8_t>(logicalSec);
@@ -316,7 +316,7 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         }
         // Running checksum (3 bytes) packed as 4 GCR bytes.
         rawW(cells, 32, gcr6Encode(ca, cb, cc));
-        // Data epilogue + pad (MAME 2102).
+        // Data epilogue + pad (MAME 2103).
         rawW(cells, 32, 0xdeaaffff);
     }
 
@@ -532,7 +532,7 @@ int Sony35Drive::decodeAndCommit(int track, int head) const
 
 void Sony35Drive::writeStart()
 {
-    // MAME `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a), reached
+    // [D] MAME `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a), reached
     // from `iwm_device::write_clock_start` (iwm.cpp:336-344 @ c690a9ed43). Two things
     // happen there and both were missing here: the gate
     // `if(!m_image || m_mon) return;` (floppy.cpp:1263-1264 @ 7870bf4b4a) — no medium or
@@ -602,7 +602,7 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     const int64_t period = static_cast<int64_t>(cachedCyclesPerRev_) *
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
     // The controller's bit period. It is NOT the medium's cell period: the
-    // IWM lays one bit every `2 × half_window_size()` ticks (iwm.cpp:335-347 @ mame0289
+    // IWM lays one bit every `2 × half_window_size()` ticks ([D] MAME iwm.cpp:335-347 @ mame0289
     // → 14/16/28/32) while an outer-zone Sony cell is period/n = 14.17 ticks
     // wide. Rounding each flux stamp onto the cell grid therefore folded two
     // consecutive bits into one cell every ~84 bits — 1.2 % of every byte
@@ -954,7 +954,7 @@ uint8_t Sony35Drive::regSelect() const
 
 void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles, bool enabled)
 {
-    // MAME `mac_floppy_device::seek_phase_w` (floppy.cpp:3317 @ mame0289): latch the new phase bits,
+    // [D] MAME `mac_floppy_device::seek_phase_w` (floppy.cpp:3317 @ mame0289): latch the phases,
     // then if LSTRB transitioned 0→1 fire `strobeWriteRegister` with
     // the current `regSelect()` address. The IWM is free to change
     // CA0/CA1/CA2 while LSTRB is held — MAME only fires the strobe on
@@ -1178,8 +1178,8 @@ bool Sony35Drive::ejectLatch(uint64_t nowCycles) const
 
 bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 {
-    // MAME `mac_floppy_device::wpt_r` — raw line level per register (see
-    // the table at the top of this file). Notable deltas from the old
+    // [D] MAME `mac_floppy_device::wpt_r`, floppy.cpp:3242-3315 @ mame0289 — raw line
+    // level per register (see the table at the top of this file). Notable deltas from the old
     // boot-tuned map: DIRTN polarity is `m_dir` (1 after DirPrev), 0x3 is
     // the eject latch and not MAME's disk change, and a write-protect sense (0x9)
     // exists at all (it used to be missing entirely, so a WP image was

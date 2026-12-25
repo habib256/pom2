@@ -567,7 +567,7 @@ inline double Sc01a::analog_calc()
 	double v = m_pitch >= (9 << 3) ? 0 : s_glottal_wave[m_pitch >> 3];
 
 	// 2. Multiply by the initial amplifier.  It's linear on the die,
-	// even if it's not in the patent.
+	// even if it's not in the patent ([D] MAME votrax.cpp:621-622 @ b6b3f419a7).
 	v = v * m_filt_va / 15.0;
 	shift_hist(v, m_voice_1);
 

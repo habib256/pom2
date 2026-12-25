@@ -124,10 +124,10 @@ SystemProfile profileFromKey(std::string_view key);
 std::string_view profileKey(SystemProfile p);
 
 /// Which half of a 32 KB main-ROM dump is the firmware POM2 must map at
-/// reset — `Memory::loadAppleIIRom(path, pickLower16KFor32K)`. A //c-class
-/// dump is TWO firmware banks with bank 0 (the cold-reset entry) in the
-/// LOWER half; a //e "system + video" dump puts its 16 KB firmware in the
-/// UPPER half. Same file size, opposite slicing, and nothing in the bytes
+/// reset — `Memory::loadAppleIIRom(path, pickLower16KFor32K)`. [C] A //c-class dump
+/// (apple2c-32Kv0.rom, apple2cp.rom) is TWO firmware banks with bank 0, whose reset
+/// vector is $FA62 (bank 1: $C788), in the LOWER half; a //e "system + video" dump puts
+/// its 16 KB firmware in the UPPER half. Same file size, opposite slicing, and nothing in the bytes
 /// says which — so the answer is a property of the PROFILE and belongs here
 /// rather than being re-spelled at each `loadAppleIIRom` call site (bug hunt
 /// #10: Reload ROM used the //e slicing on a //c and rebooted into bank 1).

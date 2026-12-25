@@ -28,7 +28,7 @@
 // printer (sbabcoc's SoftCard2 HARDWARE-REFERENCE.md). What the card sends
 // goes to a spool the host ImageWriter takes, like the Super Serial's tap.
 //
-// Firmware. The card's two 256×4 PROMs (MAME `7710-03h.u5` / `7710-03l.u6`,
+// Firmware. The card's two 256×4 PROMs ([D] MAME ccs7710.cpp:179-180 @ mame0289,
 // high and low nibble of each byte) are in no download POM2 uses; when both
 // sit in roms/ they are loaded and execute — the LLE reference. Without
 // them, or with `ccs7710_firmware` = "pom2", the card serves POM2's own

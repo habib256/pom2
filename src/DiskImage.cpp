@@ -1019,8 +1019,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             // be sniffed like 0, which a 5-and-3 prologue could override).
             if (infoVersion >= 2 && len >= 39) bootFormat = buf[dataOff + 38];
             // INFO version 3 (WOZ2 v2.1+) adds flux_block / largest_flux_track
-            // at offsets +46 / +48. Older versions report 0. MAME
-            // `as_dsk.cpp:341-345` @ mame0289.
+            // at offsets +46 / +48 ([B] WOZ 2.1, INFO chunk). Older versions
+            // report 0. [D] MAME `as_dsk.cpp:341-345` @ mame0289.
             // WOZ2 only: a WOZ1 whose INFO claims version 3 had WOZ2 TRK
             // headers read out of its track bits, and a save wrote into them.
             if (isWoz2 && infoVersion >= 3 && len >= 50) {
@@ -1095,7 +1095,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     if (fluxBlock != 0) {
         const size_t chunkOff = static_cast<size_t>(fluxBlock) * 512;
         // The 8-byte chunk header (4-byte ID "FLUX" + 4-byte size)
-        // precedes the FIDX array. MAME `as_dsk.cpp:382` @ mame0289 reads
+        // precedes the FIDX array. [D] MAME `as_dsk.cpp:382` @ mame0289 reads
         // `img[off_flux*512 + 8 + trkid]` directly without verifying
         // the chunk ID; we add a defensive verification to avoid
         // misreading a non-aligned blob as flux.
@@ -1223,8 +1223,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         bitStreamValid[qt]  = false;
         fluxStreamValid[qt] = false;
         // Record the TRUE revolution period — the tick-delta sum, the
-        // same total MAME accumulates for a flux track (`as_dsk.cpp:
-        // 86-88` @ mame0289). `trackPeriod` must serve this rather than
+        // same total MAME accumulates for a flux track ([D] `as_dsk.cpp:
+        // 87-89` @ mame0289). `trackPeriod` must serve this rather than
         // `cellCount × cyc`: the ceil-rounded synthetic cell count
         // multiplied back out overshoots by up to `cyc-1` LSS cycles,
         // and for optimal_bit_timing ≠ 32 the old 8-cycle hard-coding
@@ -2148,7 +2148,7 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
 // cells are then framed on their own, not mapped onto the old layout —
 // that older re-pack mangled every sector write (see the body).
 //
-// `revolutionStart` mirrors MAME: `floppy_image_device::write_flux`
+// `revolutionStart` mirrors [D] MAME: `floppy_image_device::write_flux`
 // maps start / end / every transition through `find_position(base,
 // when)`, anchored on `m_revolution_start_time` (MAME
 // `imagedev/floppy.cpp` write_flux :1209-1243, find_position
@@ -2274,7 +2274,7 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // sequentially from wherever the head is. `writeFraming[track]` carries
     // the shift accumulator across flushes, because DiskIICard flushes
     // every ~30 transitions and a nibble straddles chunks routinely.
-    // MAME stores flux natively (`imagedev/floppy.cpp` write_flux
+    // [D] MAME stores flux natively (`imagedev/floppy.cpp` write_flux
     // :1209-1243 @ mame0289) and needs no such step; this is POM2's nibble-store
     // equivalent of the same physics.
     auto& buf = tracks[track];
@@ -2480,7 +2480,7 @@ void DiskImage::writeDataField13(uint8_t*& dst, const uint8_t* src)
         *dst++ = kTranslate5[(pval ^ nval) & 0x1F];   // running-XOR through translate5
         pval = nval;
     };
-    // 5-and-3 stream (MAME ap2_dsk.cpp:358-372 @ mame0289): 154 "low" then 256 "high".
+    // 5-and-3 stream ([D] MAME ap2_dsk.cpp:358-372 @ mame0289): 154 "low" then 256 "high".
     wr(static_cast<uint8_t>(src[255] & 7));
     for (int k = 2; k >= 0; --k)
         for (int j = 0; j < 51; ++j)

@@ -95,12 +95,12 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     float chromaK[N + 1];
     for (int a = 0; a <= N; ++a)
         chromaK[a] = chromaSoft[a] + (chromaSharp[a] - chromaSoft[a]) * sharp;
-    // OpenEmulator demod: chroma = composite·(sin φ, cos φ) → U,V; YUV→RGB
-    // matrix below. The subcarrier table is built at the four raw phases
-    // π/2·k; signalPhaseOffset_ enters ONCE, at the index `k = (xi+po)&3`
-    // below — matching MAME's rotl4(absX + offset) (apple2video.cpp DHGR
-    // is_80_column → absX+1) and the AppleWin LUT path
-    // (AppleWinNtsc.cpp renderLine: `lut[(x + phase) & 3]`). Baking the
+    // [D] OpenEmulator demod (OpenGLCanvas.cpp:78-79 @ 8288db41): chroma =
+    // composite·(sin φ, cos φ) → U,V; YUV→RGB matrix below. The subcarrier table is built
+    // at the four raw phases π/2·k; signalPhaseOffset_ enters ONCE, at the index `k = (xi+po)&3`
+    // below — matching [D] MAME's rotl4(absX + offset) (apple2video.cpp:517, :941
+    // @ mame0289: DHGR is_80_column → absX+1) and the AppleWin LUT path
+    // (AppleWinNtsc.cpp renderLine: `lut[(n + phase) & 3]`). Baking the
     // offset into the table AND the index applied it twice (2·po) and
     // rotated every DHGR hue by 90° (N=1 demodulated green, not the MAME
     // dark blue). Probe-verified against the MAME-LUT render for the four

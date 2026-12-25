@@ -28,10 +28,10 @@
 
 namespace pom2::a2disp {
 
-// Sather "Understanding the Apple IIe" §5-25 table 5.10: PAGE2 only steers
-// the video scanner to page 2 when 80STORE is off (text/lo-res) or when
-// 80STORE+HIRES are not both on (HGR). Otherwise PAGE2 is repurposed as a
-// MAIN/AUX memory bank switch — the scanner stays locked to page 1. Sierra
+// [B] Sather "Understanding the Apple IIe" pp. 5-7/5-8, Table 5.1 (OCR text): PAGE2 only
+// steers the video scanner to page 2 when 80STORE is off. With 80STORE on, PAGE2 is a
+// MAIN/AUX memory bank switch instead (p. 5-25; the HGR page only with HIRES on too) —
+// the scanner stays locked to page 1. Sierra
 // AGI/SCI titles in DHGR (Space Quest II, King's Quest, …) toggle PAGE2
 // every byte to interleave aux+main nibbles into HGR page 1; treating that
 // as a video-page flip displays the uninitialised $4000 area as garbage.

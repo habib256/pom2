@@ -120,7 +120,7 @@ public:
     void slotRomWrite(uint8_t low8, uint8_t v) override;
 
     /// Apple II RESET: Z80 reset + card disarmed + first-boot latch
-    /// re-set (MAME reset_from_bus, a2softcard.cpp:80-84 @ mame0289).
+    /// re-set ([D] MAME reset_from_bus, a2softcard.cpp:80-84 @ mame0289).
     void onReset() override;
 
     // ── DMA bus mastery (consumed by EmulationController) ────────────

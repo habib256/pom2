@@ -15,9 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MC6821 — Motorola Peripheral Interface Adapter. Adapted from
-// MAME's `src/devices/machine/6821pia.cpp` (lines 1-1119), stripped of
+// [D] MAME's `src/devices/machine/6821pia.cpp` (1-1119 @ mame0289), stripped of
 // the device_t / devcb framework and condensed to a self-contained class
-// for use by the Apple II Mouse Card (MAME `bus/a2bus/mouse.cpp` instances
+// for use by the Apple II Mouse Card (MAME `a2bus/mouse.cpp:195 @ mame0289` instances
 // a 6821 on the card to bridge between the host 6502 and the on-card
 // MC68705P3 microcontroller).
 //

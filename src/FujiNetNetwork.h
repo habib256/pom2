@@ -39,7 +39,7 @@
 
 namespace pom2 {
 
-/// `N:` command bytes, verbatim from the firmware's fujiCommandID.h.
+/// `N:` command bytes, from [C] fujinet-firmware include/fujiCommandID.h:126-137 @ 3e27b25.
 ///
 /// These are wire vocabulary, not an implementation detail: the CARD decodes
 /// them out of the guest's SmartPort control list and dispatches on them, so
@@ -86,8 +86,8 @@ public:
     virtual bool isOpen() const = 0;
 
     /// The firmware's 4-byte STATUS reply: bytes-waiting (LE 16), connected,
-    /// error. Guest code sizes its buffer from that count, which the firmware
-    /// caps at 512 — implementations must cap it too.
+    /// error. Guest code sizes its buffer from that count, which the firmware caps at
+    /// 512 ([C] lib/device/iwm/network.cpp:516-523 @ a42569f): implementations must cap it too.
     virtual void status(uint8_t out[4]) const = 0;
 
     /// Bytes still buffered, and a read of at most that many.

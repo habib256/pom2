@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SlinkyCard — see SlinkyCard.h. Every register below cites MAME
+// SlinkyCard — see SlinkyCard.h. Every register below cites [D] MAME
 // `src/devices/bus/a2bus/a2memexp.cpp` (@ mame0289; read at master in 2026-10, the cited lines identical).
 
 #include "SlinkyCard.h"
@@ -81,7 +81,7 @@ void SlinkyCard::onPowerCycle()
 }
 
 // The three pointer bytes always mirror THE pointer, with the Apple card's
-// forced high nibble on bits 16-23 (a2memexp.cpp:175-177, 195-197 @ mame0289, …),
+// forced high nibble on bits 16-23 ([D] a2memexp.cpp:175-177, 195-197 @ mame0289, …),
 // from construction and reset on (onReset).
 void SlinkyCard::publishPointer(uint32_t p)
 {
@@ -90,7 +90,7 @@ void SlinkyCard::publishPointer(uint32_t p)
     regs_[2] = static_cast<uint8_t>(((p >> 16) & 0xFF) | kBankHiOr);
 }
 
-// a2memexp.cpp:166-181 @ mame0289 read_c0nx.
+// [D] a2memexp.cpp:166-181 @ mame0289 read_c0nx.
 uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
 {
     if (!regsEnabled_) return openBus();   // nothing drives the bus yet
@@ -166,7 +166,7 @@ bool SlinkyCard::peekSlotRom(uint8_t low8, uint8_t& out) const
     return true;
 }
 
-// a2memexp.cpp:253-260 @ mame0289 read_c800: `m_rom[offset + 0x800]`.
+// [D] a2memexp.cpp:253-260 @ mame0289 read_c800: `m_rom[offset + 0x800]`.
 uint8_t SlinkyCard::expansionRomRead(uint16_t offset)
 {
     uint8_t v = 0xFF;
@@ -181,7 +181,7 @@ bool SlinkyCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
     return true;
 }
 
-// MAME save_item list (a2memexp.cpp:149-152 @ mame0289): regs, ram, wptr, liveptr.
+// [D] MAME save_item list (a2memexp.cpp:149-152 @ mame0289): regs, ram, wptr, liveptr.
 // The `wptr` slot is kept in the blob for format stability; since the latch
 // is gone it carries the pointer itself and is ignored on load.
 // The RAM is written SPARSELY — only the 256-byte pages that differ from

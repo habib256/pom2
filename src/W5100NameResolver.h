@@ -18,7 +18,7 @@
 //
 // The real W5100 has no name resolution; POM2 adds it so a guest can write a
 // hostname into the socket's DNS registers and get an address back
-// (`Uthernet2.cpp:1012-1037`). That is a HOST lookup, and host lookups block:
+// ([D] AppleWin `Uthernet2.cpp:1012-1037` @ d3c98bae). That is a HOST lookup, and those block:
 // the whole design here exists to keep a slow or dead resolver from stalling
 // the CPU thread, which calls this under stateMutex.
 //

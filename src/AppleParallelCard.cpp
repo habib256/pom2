@@ -39,7 +39,7 @@ uint8_t AppleParallelCard::deviceSelectRead(uint8_t low4)
     // prints and /ACKs) as they stand at THIS instruction, never as of the
     // CPU slice's end (MachineTimeDevice.h).
     syncHostPrinter(-1);
-    // a2pic.cpp:210-239 @ mame0289.
+    // [D] MAME a2pic.cpp:210-239 @ mame0289 (which answers $00 elsewhere).
     switch (low4 & 0x07) {
         case 3:
             return static_cast<uint8_t>(0x97 |
@@ -91,13 +91,13 @@ void AppleParallelCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 uint8_t AppleParallelCard::slotRomRead(uint8_t low8)
 {
-    // "Standard (X2)" PROM addressing, a2pic.cpp:286-293 @ mame0289.
+    // [D] MAME a2pic.cpp:286-293 @ mame0289 — "Standard (X2)" PROM addressing.
     uint8_t off = low8;
     if (!(off & 0x40) || ((off & 0x80) && !ackLatch_))
         off = static_cast<uint8_t>(off | 0x40);
     else
         off = static_cast<uint8_t>(off & 0xBF);
-    autostrobeDisable_ = false;                  // a2pic.cpp:294-299 @ mame0289
+    autostrobeDisable_ = false;                  // [D] MAME a2pic.cpp:294-299 @ mame0289
     return promLoaded_ ? prom_[firmwareBase_ | off] : openBus();
 }
 
@@ -115,12 +115,12 @@ bool AppleParallelCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 
 void AppleParallelCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
 {
-    autostrobeDisable_ = false;                  // a2pic.cpp:305-312 @ mame0289
+    autostrobeDisable_ = false;                  // [D] MAME a2pic.cpp:305-312 @ mame0289
 }
 
 void AppleParallelCard::onReset()
 {
-    // a2pic.cpp:369-386 @ mame0289.
+    // [D] MAME a2pic.cpp:369-386 @ mame0289.
     firmwareBase_ = sw6ParallelPrinter_ ? 0x100 : 0x000;
     autostrobeDisable_ = true;
     printer_.dropPending();
@@ -159,9 +159,9 @@ void AppleParallelCard::clearAckLatch()
 
 void AppleParallelCard::updateIrq()
 {
-    // SW1:7 "Interrupt" ships disabled (a2pic.cpp INPUT_PORTS), and POM2 does
-    // not expose it, so the line never rises. Kept so the IRQ state machine
-    // reads like MAME's if the switch is ever wired.
+    // [D] MAME a2pic.cpp:112-114 @ mame0289 — SW1:7 "Interrupt" defaults to
+    // disabled. POM2 does not expose it, so the line never rises. Kept so the
+    // IRQ state machine reads like MAME's if the switch is ever wired.
     assertIrq(false);
 }
 

@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Cs8900aDevice — port of MAME `src/devices/machine/cs8900a.cpp`
+// Cs8900aDevice — port of [D] MAME `src/devices/machine/cs8900a.cpp` @ mame0289
 // (GPL-2.0+; Rhett Aultman, from Spiro Trikaliotis' VICE model). See the
 // header for the chip overview; every function below carries the MAME
 // line range it mirrors.
@@ -29,7 +29,7 @@
 namespace pom2 {
 namespace {
 
-// ── PacketPage register addresses (`cs8900a.cpp:146-201 @ mame0289`) ─────────────
+// ── PacketPage register addresses ([D] MAME `cs8900a.cpp:146-201 @ mame0289`) ────
 // Only the subset the model actually decodes is named here; the reserved
 // ranges are handled by address arithmetic in read/writeRegister.
 enum PpAddr : uint16_t {
@@ -67,7 +67,7 @@ enum PpAddr : uint16_t {
     kPpTxFrameLoc    = 0x0A00,
 };
 
-// I/O-space register bases (`cs8900a.cpp:61-70 @ mame0289`).
+// I/O-space register bases ([D] MAME `cs8900a.cpp:61-70 @ mame0289`).
 enum IoAddr : uint8_t {
     kIoRxTxData   = 0x00,
     kIoRxTxData2  = 0x02,
@@ -103,17 +103,17 @@ constexpr uint16_t kTestCtlFdx       = 0x4000;
 /// Everything above the register-number field, i.e. "is anything pending?".
 constexpr uint16_t kEventBitsMask  = 0xFFC0;
 
-// `cs8900a.cpp:210-220 @ mame0289`
+// [D] MAME `cs8900a.cpp:210-220 @ mame0289`
 enum TxState : uint8_t { kTxIdle = 0, kTxGotCmd = 1, kTxGotLen = 2, kTxReadBusSt = 3 };
 enum RxState : uint8_t { kRxIdle = 0, kRxGotFrame = 1 };
 
-// `cs8900a.cpp:222-226 @ mame0289`
+// [D] MAME `cs8900a.cpp:222-226 @ mame0289`
 constexpr uint16_t kPpPtrAutoIncrFlag = 0x8000;
 constexpr uint16_t kPpPtrFlagMask     = 0xF000;
 constexpr uint16_t kPpPtrAddrMask     = 0x0FFF;
 
-// CS8900A transmit limits include the frame as supplied by the guest. Receive
-// limits in the datasheet include the four-byte FCS, which the backend omits.
+// [B] DS271F2 Table 36 p. 106, § 4.4.6 p. 54 (Runt < 64, Extradata > 1518, < 8 discarded):
+// transmit limits count the frame as the guest supplies it; receive ones count the FCS, not here.
 constexpr int kMaxTxLength = 1518;
 // [B] DS271F5 §4.5.1 p.69 and Table 36 note 9 p.106: TxLength < 3 is not
 // sent; but §4.5.2 p.70 says "must be >3" and Table 36's column reads
@@ -133,7 +133,7 @@ constexpr uint16_t loHiWord(uint8_t lo, uint8_t hi)
 
 /// IEEE 802.3 CRC-32, the stand-in for MAME's
 /// `util::crc32_creator::simple` used by the multicast hash filter
-/// (`cs8900a.cpp:465 @ mame0289`). Reflected, poly 0xEDB88320, init/final 0xFFFFFFFF.
+/// ([D] `cs8900a.cpp:465 @ mame0289`). Reflected, poly 0xEDB88320, init/final 0xFFFFFFFF.
 uint32_t crc32Ieee(const uint8_t* data, size_t len)
 {
     static const auto table = [] {   // built once, whichever thread asks first
@@ -187,13 +187,13 @@ uint64_t getU64(const uint8_t* p)
 Cs8900aDevice::Cs8900aDevice()
     : packetPage_(kPacketPageSize, 0)
 {
-    // `cs8900a.cpp:377-400 @ mame0289` constructor initial values, then a reset.
+    // [D] MAME `cs8900a.cpp:377-400 @ mame0289` constructor initial values, then a reset.
     txBuffer_ = kPpTxFrameLoc;
     rxBuffer_ = kPpRxStatus;
     reset();
 }
 
-// ── PacketPage accessors (`cs8900a.cpp:99-144 @ mame0289`, de-macro'd + clamped) ──
+// ── PacketPage accessors ([D] MAME `cs8900a.cpp:99-144 @ mame0289`, de-macro'd + clamped) ───
 
 uint8_t Cs8900aDevice::ppRead8(uint16_t addr) const
 {
@@ -219,7 +219,7 @@ void Cs8900aDevice::ppWrite16(uint16_t addr, uint16_t v)
     packetPage_[addr + 1] = hiByte(v);
 }
 
-// ── Transceiver state (`cs8900a.cpp:249-284 @ mame0289`) ─────────────────────────
+// ── Transceiver state ([D] MAME `cs8900a.cpp:249-284 @ mame0289`) ────────────────
 
 void Cs8900aDevice::setTxStatus(bool ready, bool error)
 {
@@ -246,7 +246,7 @@ void Cs8900aDevice::setTransmitter(bool enabled)
     setTxStatus(false, false);
 }
 
-// ── Reset (`cs8900a.cpp:286-342 @ mame0289`) ─────────────────────────────────────
+// ── Reset ([D] MAME `cs8900a.cpp:286-342 @ mame0289`) ────────────────────────────
 
 void Cs8900aDevice::reset()
 {
@@ -260,7 +260,7 @@ void Cs8900aDevice::reset()
     ioRegs_.fill(0);
     std::fill(packetPage_.begin(), packetPage_.end(), 0);
     // The PacketPage Pointer is an I/O port, outside packetPage_. A bus or
-    // software reset restores its signature value (datasheet §3.3.3).
+    // software reset restores its signature value ([B] DS271F2 §3.3.3 p. 20: 3000h).
     packetPagePtr_ = 0x3000;
     ioRegs_[kIoPpPtr] = loByte(packetPagePtr_);
     ioRegs_[kIoPpPtr + 1] = hiByte(packetPagePtr_);
@@ -369,7 +369,7 @@ void Cs8900aDevice::decodeReceiveControl(uint16_t content)
     recvControl_     = content;
 }
 
-// ── Address filter (`cs8900a.cpp:410-489 @ mame0289`) ────────────────────────────
+// ── Address filter ([D] MAME `cs8900a.cpp:410-489 @ mame0289`) ───────────────────
 
 bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
                                  bool* hashed, int* hashIndex, bool* correctMac,
@@ -439,7 +439,7 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
     return recvPromiscuous_ || (*correctMac && recvMac_);
 }
 
-// ── Frame reception (`cs8900a.cpp:491-618 @ mame0289`) ───────────────────────────
+// ── Frame reception ([D] MAME `cs8900a.cpp:491-618 @ mame0289`) ──────────────────
 
 uint16_t Cs8900aDevice::receiveFrame()
 {
@@ -501,7 +501,7 @@ uint16_t Cs8900aDevice::receiveFrame()
             ppWrite8(static_cast<uint16_t>(kPpRxFrameLoc + i), buffer[i]);
 
         // Reads start at RxStatus, then RxLength, then the payload
-        // (datasheet §4.10.9 pp.76-77).
+        // ([B] DS271F2 §4.10.9 p. 77, page image).
         rxBuffer_ = kPpRxStatus;
         rxLength_ = static_cast<uint16_t>(len);
         rxCount_  = 0;
@@ -538,7 +538,7 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
     if (!rxEnabled_) return;
 
     // Pre-filter exactly as MAME's recv_start_cb does
-    // (`cs8900a.cpp:1483-1512 @ mame0289`) so rejected traffic never queues.
+    // ([D] `cs8900a.cpp:1483-1512 @ mame0289`) so rejected traffic never queues.
     bool hashed = false, correctMac = false, broadcast = false, multicast = false;
     int  hashIndex = 0;
     if (!shouldAccept(buf, len, &hashed, &hashIndex,
@@ -584,7 +584,7 @@ void Cs8900aDevice::noteMissedFrame()
               static_cast<uint16_t>(ppRead16(kPpSeBufEvent) | kBufEventRxMiss));
 }
 
-// ── TX / RX data windows (`cs8900a.cpp:641-765 @ mame0289`) ──────────────────────
+// ── TX / RX data windows ([D] MAME `cs8900a.cpp:641-765 @ mame0289`) ─────────────
 
 void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
 {
@@ -672,7 +672,7 @@ std::vector<uint8_t> Cs8900aDevice::outgoingFrame() const
     const uint8_t* start = &packetPage_[kPpTxFrameLoc];
     std::vector<uint8_t> frame(start, start + (txLength_ - fcs));
     // Unless TxPadDis is set, the chip pads short host frames to 60 bytes
-    // before appending the CRC (datasheet §4.4.11).
+    // before appending the CRC ([B] DS271F2 §4.4.11 p. 59, page image).
     if ((txCmd & 0x2000) == 0 && txLength_ < 60) frame.resize(60, 0);
     return frame;
 }
@@ -713,7 +713,7 @@ uint8_t Cs8900aDevice::readRxBuffer(bool oddAddress)
     return value;
 }
 
-// ── Register side effects (`cs8900a.cpp:773-1007 @ mame0289`) ────────────────────
+// ── Register side effects ([D] MAME `cs8900a.cpp:773-1007 @ mame0289`) ───────────
 
 void Cs8900aDevice::freeCommittedFrame()
 {
@@ -731,8 +731,8 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
 
     switch (ppAddress) {
     case kPpCcRxCfg:
-        // Skip_1 frees the committed receive frame (datasheet §4.4.6 and
-        // §5.2.5). A frame still waiting in the queue is not committed.
+        // Skip_1 frees the committed receive frame ([B] DS271F2 §4.4.6 p. 54,
+        // §5.2.5 p. 85). A frame still waiting in the queue is not committed.
         if (content & kActOnceBit) {
             freeCommittedFrame();
             ppWrite16(ppAddress, static_cast<uint16_t>(content & ~kActOnceBit));
@@ -890,8 +890,8 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     uint16_t value = 0x0000;
 
     // RxEvent first, whenever a frame is waiting. With one still staged
-    // and half read, this is the datasheet's "implied Skip" (§5.2.5: "the
-    // host reads part of the frame and then reads the RxEvent register,
+    // and half read, this is an "implied Skip" ([B] DS271F2 §5.2.5 p. 85: "The
+    // host reads part of the frame and then reads the RxEvent register (Register 5),
     // either directly or through the ISQ, and learns of another receive
     // frame"): the committed frame is freed and the next one reported.
     // Holding the ISQ back instead hid every queued frame behind one a
@@ -1111,7 +1111,7 @@ void Cs8900aDevice::sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress)
     }
 }
 
-// ── PacketPage register decode (`cs8900a.cpp:1013-1247 @ mame0289`) ──────────────
+// ── PacketPage register decode ([D] MAME `cs8900a.cpp:1013-1247 @ mame0289`) ─────
 
 uint16_t Cs8900aDevice::readRegister(uint16_t ppAddress) const
 {
@@ -1201,7 +1201,7 @@ void Cs8900aDevice::autoIncrementPpPtr()
     packetPagePtr_ = static_cast<uint16_t>((ptr & kPpPtrAddrMask) | flags);
 }
 
-// ── I/O space (`cs8900a.cpp:1262-1481 @ mame0289`) ───────────────────────────────
+// ── I/O space ([D] MAME `cs8900a.cpp:1262-1481 @ mame0289`) ──────────────────────
 
 uint8_t Cs8900aDevice::read(uint8_t ioAddress)
 {

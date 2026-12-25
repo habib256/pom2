@@ -81,7 +81,7 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // clock is 14 318 180 / 912 × 65 = 1 020 484 Hz.
 //
 // CONFIRMED IN PRINT 2026-11-01, where this used to be POM2's own derivation.
-// Jim Sather, `Understanding the Apple II` (Quality Software, 1983), ch. 3:
+// [B] Jim Sather, `Understanding the Apple II` (1983), p. 3-3/3-4 (OCR), p. 3-12, p. 8-28:
 // "The normal 6502 machine cycle lasts 14 PERIODS or about .978
 // microseconds. The long cycle lasts 16 PERIODS or about 1.12 microseconds.
 // There are three frequencies involved here: the primary frequency at which
@@ -122,7 +122,7 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // Cross-check of the alternatives:
 //   * 14.25045/14 = 1 017 889 Hz is the NAIVE divider — it ignores the long
 //     cycle and is 0.22 % fast.
-//   * MAME's `m_pal ? 1016966 : 1021800` (apple2e.cpp:1485 @ mame0289) is
+//   * [D] MAME's `m_pal ? 1016966 : 1021800` (apple2e.cpp:1485 @ mame0289) is
 //     NOT long-cycle-averaged either:
 //     1016966/1021800 == 14250450/14318180, i.e. MAME scales its NTSC figure
 //     by the crystal ratio, and that NTSC figure is itself 0.13 % above the
@@ -272,7 +272,7 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 //
 // What a ruler finds on a correctly adjusted monitor, which is NOT 4:3 and
 // NOT the square-pixel 280:192. Sather derives it for NTSC in
-// `Understanding the Apple II` ch. 8, § ASPECT RATIO IN THE APPLE DISPLAY,
+// [B] `Understanding the Apple II` p. 8-28 (OCR), § ASPECT RATIO IN THE APPLE DISPLAY,
 // and the method is: the broadcast raster is 4:3 over its OWN active
 // fractions, and the Apple fills only part of that raster.
 //

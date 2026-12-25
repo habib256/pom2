@@ -312,6 +312,13 @@ void testReceiveFifoOverrun()
     assert((scc.peekRr(A, 1) & 0x20) != 0 && "the overrun reached RR1");
     assert(scc.rxFifoCount(A) == 0);
     assert((scc.peekRr(A, 0) & 0x01) == 0);
+
+    // [B] Zilog SCC User's Manual 1992 p. 8-3: reading an empty FIFO, "you
+    // read the last character in the buffer". MAME returns 0.
+    assert(scc.dataRead(A) == 0x40 && scc.dataRead(A) == 0x40);
+    assert(scc.rxFifoCount(A) == 0 && !(scc.peekRr(A, 0) & 0x01));
+    scc.receiveByte(A, 0x50);
+    assert(scc.dataRead(A) == 0x50 && scc.dataRead(A) == 0x50);
     std::printf("  ok: 3-deep Rx FIFO; an overrun flags the overwritten character\n");
 }
 
@@ -693,6 +700,18 @@ void testSdlcFraming()
     scc.tick(1);
     assert(!scc.txBusy(A) && "an SDLC byte is 8 bit times exactly");
     scc.controlWrite(A, 0x18);      // abort the probe frame
+    assert(scc.txFrameSize(A) == 0);
+
+    // [B] Zilog SCC User's Manual 1992 p. 4-20: WR4 D0 appends a parity bit to
+    // every character here too, though SDLC does not normally use it.
+    writeReg(scc, A, 4, 0x21);
+    scc.dataWrite(A, 0x00);
+    scc.tick(byteCycles);
+    assert(scc.txBusy(A) && "the parity bit is still on the line");
+    scc.tick(byteCycles / 8);
+    assert(!scc.txBusy(A) && "nine bit times with parity");
+    scc.controlWrite(A, 0x18);
+    writeReg(scc, A, 4, 0x20);
     assert(scc.txFrameSize(A) == 0);
 
     // A driver loads the first byte, then clears the Tx Underrun/EOM latch

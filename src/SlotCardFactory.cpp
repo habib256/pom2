@@ -271,8 +271,8 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
                 break;
             }
         }
-        // S1 printer-type DIP. Default = Apple Dot Matrix / ImageWriter:
-        // POM2's printer IS an ImageWriter II, and MAME's Epson default
+        // S1 printer-type DIP. Default = Apple Dot Matrix / ImageWriter: POM2's printer
+        // IS an ImageWriter II, and the Epson default of [D] MAME grappler.cpp:500 @ mame0289
         // makes the firmware emit Epson escape codes that this printer
         // renders as garbage (same as flipping the switches wrong on a
         // real desk).
@@ -335,10 +335,10 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
     if (request.key == "videoterm") {
         // Videx Videoterm. ROM-gated like the Grappler and the PIC: the
         // firmware and the normal character set ARE the card — without them
-        // PR#3 jumps into $FF and the 80 columns have no glyphs. The 2 KB
-        // clone dump (MAME BIOS 0, 60 Hz CRTC table) is preferred, the 1 KB
-        // Videx v2.4 (BIOS 1, 50 Hz table) is the fallback. The alternate
-        // (inverse) set is optional: its absence is exactly ~normal.
+        // PR#3 jumps into $FF and the 80 columns have no glyphs. The 2 KB clone dump
+        // ([D] MAME a2videoterm.cpp:46-49 @ mame0289: BIOS 0, 60 Hz) is preferred, the
+        // 1 KB Videx v2.4 (BIOS 1, 50 Hz) is the fallback. The alternate (inverse) set is
+        // optional: [C] the dump is ~normal but for its last byte ($7FF: $02, not $FF).
         auto card = std::make_unique<VidexVideotermCard>(request.slot);
         std::string fwPath;
         for (const std::string_view candidate : {

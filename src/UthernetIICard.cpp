@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // UthernetIICard — see the header. Bus glue over W5100Device; reference
-// is AppleWin `source/Uthernet2.cpp:1411-1472` @ d3c98bae (GPL-2.0+).
+// is [D] AppleWin `source/Uthernet2.cpp:1411-1472` @ d3c98bae (GPL-2.0+).
 
 #include "UthernetIICard.h"
 #include "HostIoEpoch.h"
@@ -52,7 +52,7 @@ void UthernetIICard::setBackend(std::unique_ptr<NetworkBackend> backend)
     chip_.setBackend(backend_.get());
 }
 
-// `Uthernet2.cpp:1439-1456` @ d3c98bae — read path.
+// [D] AppleWin `Uthernet2.cpp:1439-1456` @ d3c98bae — read path.
 uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
 {
     // A session just loaded: its UDP / INIT / LISTEN sockets get their host
@@ -72,7 +72,7 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
     return value;
 }
 
-// `Uthernet2.cpp:1421-1437` @ d3c98bae — write path.
+// [D] AppleWin `Uthernet2.cpp:1421-1437` @ d3c98bae — write path.
 void UthernetIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
@@ -105,7 +105,7 @@ void UthernetIICard::onReset()
     // explicit and is the card's own: it wins.
     // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 1.
     //
-    // It matters because manual p. 12 lets a driver rewrite only the LOW
+    // It matters because [B] manual p. 12 lets a driver rewrite only the LOW
     // byte of the address: after a reset it assumes the high byte is $00,
     // and with a stale $04 up there it would write socket-0 registers
     // instead of the common ones.

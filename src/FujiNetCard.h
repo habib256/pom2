@@ -236,7 +236,7 @@ public:
     // POM2 does NOT touch the helper's `fnconfig.ini`. That file holds the
     // user's WiFi credentials, and it does not need touching: the firmware's
     // Apple default for Bus-over-IP is already 127.0.0.1:1985
-    // (`CONFIG_DEFAULT_BOIP_PORT` in lib/config/fnConfig.h), which is exactly
+    // ([C] fujinet-firmware lib/config/fnConfig.h:42, :485-487 @ a42569f), which is exactly
     // what this card listens on. If a user has pointed their FujiNet
     // somewhere else, the panel says the helper started but never connected
     // rather than silently rewriting their configuration.

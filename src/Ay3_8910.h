@@ -284,17 +284,17 @@ struct Ay3_8910
             result = ApplyResult::Wrote;
             break;
         case 0b01:    // READ
-            // MAME `ay8910.cpp` drives the selected register onto the
-            // data bus, and `mockingboard.cpp via_psg_ctrl` latches that
+            // [D] MAME @ mame0289: `ay8910.cpp:1388-1452` drives the selected register onto the
+            // data bus, and `a2mockingboard.cpp:398-400` (via_psg_ctrl) latches that
             // onto VIA port A. POM2 counted the strobe and did nothing
             // else, so a driver that probes the AY by writing then
             // READING a register back (a common presence check, and how
             // some Phasor mode detectors identify the board) always saw
             // the VIA's own stale port-A output instead.
             if (edge) ++readStrobeCount;
-            // Unimplemented register bits read back as 0 — hardware-
-            // confirmed per-register masks from MAME `ay8910.cpp
-            // ay8910_read_ym` ("Tested and confirmed on hardware: AY-3-
+            // Unimplemented register bits read back as 0 — per-register
+            // masks from [D] MAME `ay8910.cpp:1431-1443 @ mame0289`
+            // (ay8910_read_ym, "Tested and confirmed on hardware: AY-3-
             // 8910: inaccessible bits read back as 0"). Returning the raw
             // stored byte defeated the classic write-$FF-read-back probe:
             // a 4-bit register must answer $0F, or AY-vs-YM2149 detectors
