@@ -162,6 +162,8 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         result.format = "ShrinkIt";
         for (auto& r : records) {
             Member m;
+            // [D] NuFX Addendum (A. McFadden, unofficial): names are Mac OS Roman, and
+            // GS/ShrinkIt 1.1 stores a zero-byte file as a name with no data thread.
             m.path = cleanPath(r.path, true);
             if (m.path.empty()) m.path = r.isDisk ? "DISK" : "(no name)";
             m.type = static_cast<uint8_t>(r.fileType);

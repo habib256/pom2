@@ -322,7 +322,8 @@ Other implementations, both grade D:
   VDP line (342 pixel clocks) = 342 × 8/3 = **912 14M ticks** = one Apple
   line (65 CPU cycles including the long cycle; Sather). The lock is exact
   by construction. POM1's `TMS9918` counts a frame as 17067 nominal cycles;
-  locked, it must take the Apple's 17030.
+  the E-Z Color already converts them to the Apple's 17030
+  (`EzColorCard::setStandardClock`), and this card must too.
 - **[B] IRQ** (§ 7.3). The VDP `/INT` goes to the bus IRQ (pin 30), 60 Hz, at
   the end of each frame; the handler restores A from `$45`. This is the
   wiring MAME has.

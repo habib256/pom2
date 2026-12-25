@@ -819,11 +819,12 @@ settled by a logic-analyser trace of /CSW against the VDP's RAS. Those
 17067 cycles are nominal-NTSC ones: the card converts the Apple's CPU cycles
 through a `SlotBusClock` (`setCpuClock`), so a TransWarp, a Zip or a PAL
 machine leaves the VDP on its 59.92 Hz frame and its access-window timing
-(ratio 1, every cycle as is, on a stock NTSC machine and in the SDK). [B] On the
-hardware a VDP line and an Apple line both last 912 periods of 14.31818 MHz
-(Sather, *Understanding the Apple IIe*, Table 3.1 p. 3-5), so a VDP frame is
-17030 CPU cycles: POM2's NTSC clock leaves out the long cycle (`CpuClock.h`) and
-its VDP frame is 37 cycles long.
+at the nominal crystals. [B] On the hardware a VDP line and an NTSC Apple line both
+last 912 periods of 14.31818 MHz (Sather, *Understanding the Apple IIe*, Table
+3.1 p. 3-5), so a VDP frame is 17030 CPU cycles. POM2's NTSC clock leaves out the
+long cycle (`CpuClock.h`), so on NTSC the card adds it back
+(`setStandardClock`, ratio 17067 / 17030; until 2026-12-25 the frame was 37
+cycles long). A PAL clock is an average already and needs nothing.
 
 The card's monitor is its own: the 288 × 216 picture is a `CardVideoSource`
 whose `ownsScreen` is always false — Display ▸ Card Monitor shows it next to
@@ -2145,6 +2146,7 @@ analyser, below). **Per-kind offset**
 | DHIRES / AN3 `$C05E/$C05F`, 80COL off (HGR half-dot mask) | `hpos − 25` | the byte fetched IN the access cycle: [A] logic analyser, below |
 | ALTCHAR `$C00E/$C00F` (since 2026-12-16) | `hpos − 25` | one column left of PAGE2: [A] arekkusu42's VIDSYNC photographed on a //e, below |
 | TEXT `$C050/$C051`, MIXED `$C052/$C053` | `hpos − 23` | one cycle after a PAGE2 flip on the same cycle |
+| AN2 `$C05C/$C05D`, dual-bank character ROM only | `hpos − 24` | PAGE2's, by default: [F] not measured; settled by a photograph or a trace of a mid-line `$C05C/$C05D` |
 
 **ALTCHAR one column left of PAGE2** *(2026-12-16; until then it went with
 TEXT at `hpos − 23`, unmeasured)*. [A] arekkusu42's VIDSYNC (VidModes_260421,
@@ -6560,7 +6562,7 @@ the 1983 manual "Music Cards MC1 & MC16" (124 pp., with the schematic in
 | B | schematic: each OUT → 6.8 µF → 1k to its side, the middle chip through two 1k to both, 750 Ω to ground per side | side chip and middle chip at equal gain per side | L = ½(left + middle), R = ½(right + middle) |
 | F | — | absolute level | one channel at 0 dB = ¼ (MAME's MAX_OUTPUT/4), × ½ per route |
 | B | manual § 7: "Upon power on, the music card will generally produce random tones at high volumes" (and the `159/191/223/255`, `231` loop that silences it) | power-on drone | registers 0 = full volume, MAME's deterministic stand-in |
-| B | TI SN76489 data sheet: no reset pin | Apple RESET leaves the chips playing | `onReset` does nothing; a power cycle re-powers them |
+| B | TI SN76489 data sheet: no reset pin; TI Japan application note p. 12 § 7-1: undefined at power-on | Apple RESET leaves the chips playing | `onReset` does nothing; a power cycle re-powers them |
 
 The chip (`Sn76489.h` registers + write protocol on the CPU thread,
 `Sn76489Synth.h` generators on the audio thread — the AY's split):
@@ -14298,7 +14300,7 @@ A second mutex, `transportMtx_` (`SpOverSlipLink.h`), guards the pointer
 alone, with the order stated where it is declared and at both acquisition
 sites: **`callMtx_` → `transportMtx_`, never the reverse.** `transact()`'s
 write and read share ONE budget (`setWriteDeadlineMs`,
-`SpTcpTransport.cpp:233`), taken *before* `writeAll()` (bug hunt #14,
+`SpTcpTransport.cpp:246`), taken *before* `writeAll()` (bug hunt #14,
 CHANGELOG 2026-09-09) — otherwise a wedged peer holds `stateMutex` for the
 sum of the two. `FujiNetCard`'s `STATUS` has a ceiling like every sibling
 command (`READ_BLOCK` exactly 512, `READ` clamped to the guest's count): a
@@ -15498,6 +15500,11 @@ Apple Dot Matrix (101)**, not to MAME's Epson, and exposes the switch as
 *Card emulates* in the ImageWriter panel's *Printer settings* (persisted
 as `grappler_printer_type`), with a warning when it is set to a dialect
 this printer does not speak.
+
+[B] The Grappler+ manual (scan of an original, p. 1, page image) prints types 0, 1,
+3 and 4 as above and in `GrapplerCard.h`; it calls type 2 "Centronics 739-1",
+where [D] MAME `grappler.cpp:498-512` @ mame0289 has "Star Gemini", and lists no
+type 5-7: the list depends on the revision of the card.
 
 **BUSY/ACK**: see [§ ImageWriter](#imagewriter-ii-printer-host-side) —
 the firmware's per-byte wait loop spins on the ACK bit, so the host

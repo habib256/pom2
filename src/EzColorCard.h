@@ -67,9 +67,17 @@
 // host — so the card converts what the Apple's CPU runs through a
 // SlotBusClock: an accelerator (TransWarp, Zip, FASTChip) does not make the
 // VDP's frames come 3.5-4x as often, a PAL machine does not slow them to
-// 59.51 Hz (59.53 with the 17062-cycle frame of the time; bug hunt 2026-10-31). On a stock NTSC machine the ratio is 1
-// and every cycle passes as is; the SDK's `attachEzColor` hands the card
-// its core's clock (PAL, accelerator) at the plug, as the desktop does.
+// 59.51 Hz (59.53 with the 17062-cycle frame of the time; bug hunt 2026-10-31).
+// The SDK's `attachEzColor` hands the card its core's clock (PAL, accelerator)
+// at the plug, as the desktop does.
+//
+// On an NTSC machine a VDP frame is the Apple's own: 262 lines of 65 cycles, 17030.
+// [B] The VDP's line is 342 clocks of 10.738635 MHz / 2 (TI Data Manual) = 912
+//     periods of 14.31818 MHz, and so is an Apple line, long cycle included
+//     (Sather, Understanding the Apple IIe, Table 3.1 p. 3-5).
+// POM2's NTSC clock leaves the long cycle out (CpuClock.h), so the tables' frame
+// came to 17067 cycles until 2026-12-25. A PAL machine's clock is an average
+// already. [F] Two crystals: the real card drifts by their tolerances, about a cycle a frame.
 //
 // RESET is the chip's pin, not a power cycle: Ctrl-Reset clears the VDP's
 // R0 and R1 only ([B] TI TMS9918A Data Manual § 2.1.7; [D] MAME tms9928a.cpp:
@@ -129,6 +137,8 @@ public:
     void    setCpuClock(double hz) override { clk_.setCpuClock(hz); }
     // Menu pacing fast-forwards this device along with the machine.
     void    setMachineCpuClock(double hz) override { clk_.setCpuClock(hz); }
+    /// The video standard's clock: tells NTSC from PAL (header).
+    void    setStandardClock(double hz) override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// The VDP's registers and latches and a digest of its 16 KB: the 6502

@@ -422,6 +422,8 @@ public:
     // [F] The two crystals are independent, so the real phase between CPU and
     //     beam drifts by their tolerance; this fixes the NOMINAL ratio only.
     //     Settled by: a capture of /INT against PHI0 on a real card.
+    //     An Apple's NTSC frame is 17030 of POM2's cycles, not 17067: the
+    //     E-Z Color converts (EzColorCard::setStandardClock).
     static constexpr int kVdpClocksPerLine = 342;
     static constexpr int kCyclesPerFrame = (kVdpClocksPerLine * 262 * 4) / 21;
     static_assert(kCyclesPerFrame == 17067, "342 x 262 VDP clocks at 4/21 CPU cycle each");
