@@ -1809,6 +1809,9 @@ and 3 for the 560 and 140 modes; the 160 mode follows the patent's geometry,
 not MAME's, since 2026-12-04; the mixed mode the measured rule;
 `video7_parity_smoke`), F/B text (AN3 off, 80COL off, hi = fg — MAME's `m_dhires`) and F/B HGR
 when AN3 is off (MAME `hgr_update`'s `rgb_monitor && m_dhires && !m_80col`).
+Plain HGR (AN3 on) is MAME's rule too since 2026-12-25 (`renderHiResVideo7`,
+[D] `artifact_color_lut[1]` @ mame0289): a film of the card refutes the Féline's
+([plan § 3.1.2](docs/chatmauve_plan.md)).
 
 **The Eve.** Eight switches at the sixteen addresses `$C0B0-$C0BF` (slot 3's
 window — the card plugs into slot 3 and the aux slot at once; `Memory`

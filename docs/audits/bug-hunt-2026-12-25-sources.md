@@ -56,7 +56,7 @@ of the cursor away, because the boot no longer ends at the same instant as on
 
 | Point | Why |
 |---|---|
-| Video-7, plain hi-res | A film of a real card shows POM2's rule is wrong: lone dots touch. MAME's table fits better, but the film cannot prove it dot by dot. [F] A sharp photo of bytes 00-FF |
+| Video-7, plain hi-res | A film of a real card shows POM2's rule was wrong: lone dots touch. MAME's table fits better, but the film cannot prove it dot by dot. Changed later the same day, on the owner's decision: MAME's rule [D] for this card only. Still [F]: a sharp photo of bytes 00-FF |
 | Slinky, carry on an address write | Documented for a clone, inferred for Apple's card. [F] |
 | AY-3-8910 after RESET | The netlist differs from POM2; no real chip was recorded, and the cards carry 8913s |
 | Eve, a read loading CPREG | Inferred from photos, two joints hidden |

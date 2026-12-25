@@ -23,6 +23,7 @@
 //     (160-wide) follows the card's PATENT, not MAME, and is checked here
 //     against a dot-side statement of the rule and one case by hand.
 //   * render_line_color_array()       (:571-583)  — fg/bg colored text
+//   * hgr_update() with an RGB monitor (:869-873) — plain HGR, AN3 on
 //   * an3_w() 2-bit FIFO mode register (:283-296) — exercised via the card
 //
 // The MAME formulas are reimplemented here as the *oracle*; POM2's renderer
@@ -301,6 +302,91 @@ void runFgBgText()
     std::printf("  fg/bg text parity OK (bg/fg fills + 14-dot doubling)\n");
 }
 
+// MAME `artifact_color_lut[1]` @ mame0289, copied here so that the oracle
+// does not read the table under test.
+const uint8_t kMameBiased[128] = {
+    0x00,0x00,0x00,0x00,0x88,0x00,0xcc,0x00,0x11,0x11,0x55,0x11,0x99,0x99,0xdd,0xff,
+    0x22,0x22,0x66,0x66,0xaa,0xaa,0xee,0xee,0x33,0x33,0x33,0x33,0xbb,0xbb,0xff,0xff,
+    0x00,0x00,0x44,0x44,0xcc,0xcc,0xcc,0xcc,0x55,0x55,0x55,0x55,0x99,0x99,0xdd,0xff,
+    0x66,0x22,0x66,0x66,0xee,0xaa,0xee,0xee,0x77,0x77,0x77,0x77,0xff,0xff,0xff,0xff,
+    0x00,0x00,0x00,0x00,0x88,0x88,0x88,0x88,0x11,0x11,0x55,0x11,0x99,0x99,0xdd,0x99,
+    0x00,0x22,0x66,0x66,0xaa,0xaa,0xaa,0xaa,0x33,0x33,0x33,0x33,0xbb,0xbb,0xff,0xff,
+    0x00,0x00,0x44,0x44,0xcc,0xcc,0xcc,0xcc,0x11,0x11,0x55,0x55,0x99,0x99,0xdd,0xdd,
+    0x00,0x22,0x66,0x66,0xee,0xaa,0xee,0xee,0xff,0x33,0xff,0x77,0xff,0xff,0xff,0xff,
+};
+
+// MAME `hgr_update` + `render_line_artifact_color` @ mame0289, from a flat
+// row of dots rather than MAME's sliding word.
+void mameHgrRow(const uint8_t main[40], uint32_t out[560])
+{
+    uint8_t dots[3 + 560 + 3] = {};
+    unsigned last = 0;
+    for (int c = 0; c < 40; ++c) {
+        const unsigned delay = main[c] >> 7;
+        for (unsigned t = 0; t < 14; ++t)
+            dots[3 + c * 14 + t] = static_cast<uint8_t>(
+                t < delay ? last : (main[c] >> ((t - delay) / 2)) & 1u);
+        last = dots[3 + c * 14 + 13];
+    }
+    for (int x = 0; x < 560; ++x) {
+        unsigned w = 0;
+        for (int k = 0; k < 7; ++k) w |= static_cast<unsigned>(dots[x + k]) << k;
+        out[x] = kFeline[(kMameBiased[w] >> ((4 - (x & 3)) & 3)) & 0x0F];
+    }
+}
+
+void runPlainHgr()
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    Apple2Display disp;
+    disp.setAuxMemory(mem.auxData());
+    LeChatMauveCard card(7, LeChatMauveCard::Variant::Video7);
+    disp.setChatMauveCard(&card);
+    disp.setHiResMode(Apple2Display::HiResMode::ChatMauveRGB);
+    mem.memRead(0xC050); mem.memRead(0xC057); mem.memRead(0xC054);
+    mem.memWrite(0xC00C, 0);        // 80COL off
+    mem.memRead(0xC05F);            // AN3 on: plain HGR, not F/B
+
+    static uint8_t rows[192][40];
+    uint32_t seed = 0x71D307u;
+    for (auto& row : rows) for (uint8_t& b : row) b = static_cast<uint8_t>(lcg(seed) >> 17);
+    // By hand: two lone dots, a delayed one, a full row, a black one.
+    std::memset(rows[0], 0, sizeof rows[0]); rows[0][0] = 0x11;             // dots 0 and 4
+    std::memset(rows[1], 0, sizeof rows[1]); rows[1][2] = 0x81;             // dot 14, delayed
+    std::memset(rows[2], 0x7F, sizeof rows[2]);
+    std::memset(rows[3], 0, sizeof rows[3]);
+    for (int y = 0; y < 192; ++y)
+        for (int c = 0; c < 40; ++c) mem.memWrite(static_cast<uint16_t>(hgrAddr(y) + c), rows[y][c]);
+
+    disp.render(mem);
+    assert(disp.width() == 560 && disp.height() == 192);
+    const uint32_t* pix = disp.pixels();
+    for (int y = 0; y < 192; ++y) {
+        uint32_t ref[560];
+        mameHgrRow(rows[y], ref);
+        for (int x = 0; x < 560; ++x)
+            if (pix[y * 560 + x] != ref[x]) {
+                std::printf("MISMATCH HGR row %d x %d: pom2=%08X mame=%08X\n",
+                            y, x, pix[y * 560 + x], ref[x]);
+                assert(false);
+            }
+    }
+    // What the film shows: a lone dot spreads past its own two 560-dots.
+    auto litDots = [&](int y) { int n = 0; for (int x = 0; x < 560; ++x) n += pix[y * 560 + x] != kFeline[0]; return n; };
+    std::printf("  plain HGR: two lone dots light %d 560-dots, a delayed one %d\n", litDots(0), litDots(1));
+    assert(litDots(0) > 4 && litDots(1) > 2);
+    assert(litDots(2) == 560 && pix[2 * 560 + 280] == kFeline[15] && litDots(3) == 0);
+
+    // The Video-7 alone: another card on the same bytes keeps two dots each.
+    LeChatMauveCard feline(7, LeChatMauveCard::Variant::Feline);
+    disp.setChatMauveCard(&feline);
+    disp.render(mem);
+    pix = disp.pixels();
+    assert(litDots(0) == 4 && litDots(1) == 2);
+    std::printf("  plain HGR parity OK (192 scanlines x 560 dots)\n");
+}
+
 }  // namespace
 
 int main()
@@ -310,6 +396,7 @@ int main()
     runDhgrMode(Mode::Chunky160, "Chunky160");
     runDhgrMode(Mode::COL140,    "COL140");
     runFgBgText();
+    runPlainHgr();
     std::printf("Video-7 parity smoke: OK\n");
     return 0;
 }

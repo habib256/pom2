@@ -149,7 +149,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 |---|---|---|
 | Mode latch | patent shift register, 80COL sampled on every `$C05E→$C05F` edge (MAME numbering); power-on per variant — Video-7 **560 mono** ([B] patent), Féline / //c adapter COL140 ([B] Féline manual), Eve and RVB Graph COL140 ([F]); **Ctrl-Reset leaves it alone** ([B] no reset input; [A] nicolho, #633), the ROM's reset `$C05F` clocking it once with 80COL off (since 2026-11-28 when AN3 was low; since 2026-12-22 whatever AN3 was, RESET' driving AN3 low — [B] Sather, *Understanding the Apple IIe* p. 7-3 note 1 and Table 7.1 p. 7-5, page images; until 2026-11-28 POM2 re-armed COL140 as [D] AppleWin does); Féline / //c fold 160 → COL140, the Video-7 keeps all four; **the Eve takes it at HR 000 while ENHRCPREG is off** (§ 6) | `le_chat_mauve_smoke` §§ 1, 16, `chatmauve_dot_rules` § 4, `chatmauve_latch_split` |
 | DHGR mixed | per-byte 560/140 mux over a free-running 4-dot cell latch — colour cell **cut** into a BW byte, last BW dot **repeated** into a colour byte ([A] //c adapter, fenarinarsa, PR #837); == [D] AppleWin `UpdateDHiResCellRGB` @ 98b72658 over 3×32×192 random rows | `chatmauve_dot_rules` § 2, golden `cm/feline/dhgr-mixed-boundary`, `chatmauve_feline_screens` (Extasie's title) |
-| HGR with the card | LCM rule (2-bit cell, 3-bit window, bank = the dot's own byte) == [D] AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c over 64×192 rows; the latch does NOT touch single HGR ([D] AppleWin never consults it there); AN3 off → Féline / //c **mono** ([B] Féline manual p. 38), Video-7 **F/B** ([B] AAL 1986-08), Eve keeps decoding ([F]) | `chatmauve_dot_rules` § 1, smoke § 3 / § 11 |
+| HGR with the card | LCM rule (2-bit cell, 3-bit window, bank = the dot's own byte) == [D] AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c over 64×192 rows; the latch does NOT touch single HGR ([D] AppleWin never consults it there); the Video-7 has its own rule (§ 3.1.2); AN3 off → Féline / //c **mono** ([B] Féline manual p. 38), Video-7 **F/B** ([B] AAL 1986-08), Eve keeps decoding ([F]) | `chatmauve_dot_rules` § 1, smoke § 3 / § 11 |
 | Eve switches | the eight switches at the sixteen addresses `$C0B0-$C0BF`; a write sets one and loads CPREG ([B] manual p. 117); POM2 also decodes reads ([F]); all off at power-on ([B] p. 117); LOCKRES vs Ctrl-Reset ([B] p. 119); slot-3 collision guard over the whole window | smoke § 6 |
 | CPREG auto-write | `Memory::setAuxShadow` — text page under TXT16, HGR page under ENHRCPREG, frozen by LOCKCPREG, only when the CPU's write landed in MAIN; zero cost on the hot path (writable[] diversion, like the write watches, and pinned to coexist with them) | smoke § 7 |
 | Table IX-1 | `& GR 1..10` decoded from Purplesoft's own switch tables: 000 HRAPPLE / 100 SPEC1 / 110 SPEC2 / 001 DASH / 011 HRBW with AN3 on; 000 COL140 / 100 COL280A / 010 COL280B / 110 blank / 111 CP280 / **011 BW560** with AN3 off. The patent latch decides HR 000 on the Eve while ENHRCPREG is off; with ENHRCPREG on, table IX-1 decides ([C] `& GR 6` turns ENHRCPREG on, leaves the latch at 00 and expects COL140 — contested, § 6). **CP280 needs no 80COL** ([B] p. 118: Note 2 only; [C] PURPLESOFT* `$E317-$E32A` forces 80COL on for `& GR` 6/7/8/10 and leaves it at the `& TEXT` setting for 9 — off after `& TEXT 1`; the Eve is the aux memory and has the attribute byte regardless) | smoke § 10, goldens `cm/eve/*`, `purplesoft_eve_probe` |
@@ -299,10 +299,13 @@ Apple II DeskTop's black-and-white DHGR with HIRES off (GH#631); DIGIDREAM
 falling into F/B HGR by accident on an SL7 (AppleWin help,
 `Troubleshooting.html`).
 
-### 3.1.2 The Video-7's plain HGR — POM2 is wrong here
+### 3.1.2 The Video-7's plain HGR — MAME's rule, since 2026-12-25
 
-POM2 draws it with the Féline's rule (§ 3.2), where a lone lit dot is two
-560-dots wide. [A] On a real card it is about four: "Applecolor Monitor 100 |
+POM2 draws it with [D] MAME's rule (`renderHiResVideo7`, `HgrMode::ArtifactRuns`):
+the composite stream, bit 7's half-dot delay included, through
+`artifact_color_lut[1]`, on this variant only. Until then it borrowed the
+Féline's rule (§ 3.2), where a lone lit dot is two 560-dots wide. [A] On a real
+card it is about four: "Applecolor Monitor 100 |
 8BitBites" (youtu.be/4lDRv2MudvI, about 12:00; the owner calls it "the Video 7
 card"), the policemen of *Where in the World is Carmen Sandiego?*. The dots of
 the raised baton touch, as a checkerboard; the Féline's rule leaves gaps.
@@ -313,8 +316,13 @@ three film frames: correlation 0.93 / 0.86 / 0.86 for MAME's table,
 the card frees of transition colours, and HIRES is not one of them.
 
 [F] The exact rule, bit 7 changes above all: MAME's table fits the film, the
-film does not prove it dot by dot. Settled by: a sharp photograph of an
+film does not prove it dot by dot. Nor does it single the table out: on the
+frame at 718-722 s, a colour latched every four dots (the card's own COL140
+cell) or taken from the last four dots fits as well: 0.855 and 0.862, against
+0.859 for MAME's table and 0.837 for the Féline's rule (one frame, same fit).
+Settled by: a sharp photograph of an
 AppleColor Monitor 100 showing `$2000`-page bytes 00-FF, alone and in pairs.
+Pinned against a port of MAME's code: `video7_parity_smoke`.
 
 ### 3.2 The Féline's HGR (also the //c adapter; presumably the Eve's HRAPPLE)
 
@@ -1026,6 +1034,7 @@ Purplesoft need.
 | //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter; or the //c calibration disk's reel (M19) filmed on one (calibration_disk_iic.md) |
 | Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX; for the //c adapter, the //c calibration disk's M17 |
 | Mixed-mode boundary: [A] "cut / repeat" (//c adapter) vs [C] the Reloaded author's "quadruplet" deduction. POM2 implements cut / repeat only (the AppleWin oracle); the Féline is untested [F] | a Féline capture of Extasie's *Elephant* |
+| The Video-7's plain HGR dot by dot, bit 7 changes above all: POM2 follows MAME [D] (§ 3.1.2) [F] | a sharp photo of an AppleColor Monitor 100 with bytes 00-FF, alone and in pairs |
 | ~~The Video-7's DIP-switch text colour and inverse-text rule~~ **Done 2026-11-28** (§ 3.1.1) | — |
 
 ## 7. Sources

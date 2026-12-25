@@ -1189,6 +1189,9 @@ private:
     // manual's rules. Each HGR dot = 2 dots in frame80.
     void renderHiResRvbGraph(Memory& mem, const Memory::DisplayState& state,
                              int firstScanline, int lastScanline);
+    // Video-7 single HGR with AN3 on: MAME's artifact-run rule, 560 dots.
+    void renderHiResVideo7(Memory& mem, const Memory::DisplayState& state,
+                           int firstScanline, int lastScanline);
     // One-colour text: the text rows of a band, white → `colour`, in
     // whichever framebuffer the band was painted into — Eve TXTGREEN (palette
     // code 12) and the RVB Graph's CT. Text is black and white before this

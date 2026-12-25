@@ -16,8 +16,8 @@
 
 // Apple2Display_ChatMauve.cpp — the Le Chat Mauve / Video-7 painters, split
 // out of Apple2Display.cpp (file-size ratchet): the LCM HGR rule and the
-// Eve's SPEC variants, the fg/bg HGR of the Video-7 (F/B) and the Eve
-// (CP280), the Eve's COL280A/B, and the TXTGREEN pass. The DHGR paths
+// Eve's SPEC variants, the Video-7's own HGR rule, the fg/bg HGR of the
+// Video-7 (F/B) and the Eve (CP280), the Eve's COL280A/B, and the TXTGREEN pass. The DHGR paths
 // (COL140 / BW560 / mixed / 160) stay in renderDhgr, which owns the 560-dot
 // stream. Rules and sources: docs/chatmauve_plan.md; the routing that
 // selects these is renderInternalBandImpl in Apple2Display.cpp.
@@ -25,6 +25,7 @@
 #include "Apple2Display.h"
 #include "ChatMauvePalette.h"
 #include "Apple2Display_Internal.h"
+#include "Apple2VideoDecode.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 
@@ -34,11 +35,11 @@
 
 using namespace pom2::a2disp;
 
-// Le Chat Mauve / Video-7 AppleColor RGB — 6-color HGR palette, applied
+// Le Chat Mauve (the Video-7 has renderHiResVideo7) — 6-color HGR palette, applied
 // per-pixel-pair with the byte's MSB selecting the bank. ABGR-in-uint32
 // (R lowest byte) to match `kLoResPalette`.
 //
-// On STANDARD HGR (no DHGR), real Chat Mauve / Video-7 hardware reads the
+// On STANDARD HGR (no DHGR), real Chat Mauve hardware reads the
 // motherboard's digital pre-modulation video signals and decodes them
 // directly into RGB — bypassing the NTSC modulator entirely. [B] The
 // Féline and the Eve take them from the aux slot (they plug into slot 3
@@ -72,8 +73,8 @@ using namespace pom2::a2disp;
 // actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
 // Chat Mauve too — they're never grays on plain HGR.
 //
-// Single HGR under a Le Chat Mauve card — docs/chatmauve_plan.md § 3.2. The
-// Video-7 variant borrows it, wrongly ([A] a film of the card, plan § 3.1.2). [A] fenarinarsa, every bit combination on the //c adapter
+// Single HGR under a Le Chat Mauve card — docs/chatmauve_plan.md § 3.2.
+// [A] fenarinarsa, every bit combination on the //c adapter
 // (AppleWin #764, 2020-02-24) and a Féline (PR #837); [D] pixel for pixel
 // AppleWin `RGBMonitor.cpp` `UpdateHiResRGBCell` @ 7fd7fd7c (pinned by
 // chatmauve_dot_rules against a port of it). [B] The Eve's HRAPPLE: its
@@ -116,6 +117,10 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
     using HgrMode = LeChatMauveCard::HgrMode;
     if (hm == HgrMode::RvbGraph) {
         renderHiResRvbGraph(mem, state, firstScanline, lastScanline);
+        return;
+    }
+    if (hm == HgrMode::ArtifactRuns) {
+        renderHiResVideo7(mem, state, firstScanline, lastScanline);
         return;
     }
     if (hm == HgrMode::Blank) {
@@ -173,6 +178,37 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
             }
             outRow[i * 2 + 0] = rgb;
             outRow[i * 2 + 1] = rgb;
+        }
+    }
+}
+
+// Single HGR under the Video-7, AN3 on (docs/chatmauve_plan.md § 3.1.2).
+//
+// [D] MAME apple2video.cpp:869-873 @ mame0289, `hgr_update` with an RGB
+// monitor: the composite stream, half-dot delay of bit 7 included, through
+// `artifact_color_lut[1]` — every run of equal dots takes one colour, seven
+// dots looked at, so a lone lit HGR dot is about four 560-dots wide. MAME
+// picked that table by eye on a film of the card (its comment names it).
+// [A] The same film rules out the Féline's rule and fits this one better
+// (three frames correlated, plan § 3.1.2).
+// [F] The table dot by dot, and bit 7 changes above all. Settled by: a sharp
+// photo of an AppleColor Monitor 100 showing bytes 00-FF, alone and in pairs.
+void Apple2Display::renderHiResVideo7(Memory& mem, const Memory::DisplayState& state,
+                                      int firstScanline, int lastScanline)
+{
+    const uint32_t* palette = chatMauvePalette();
+    for (int y = firstScanline; y < lastScanline; ++y) {
+        uint16_t words[40];
+        pom2::a2v::buildHgrWordRow(mem.data(), hgrRowAddress(y, videoHgrPage2(state)), words);
+        uint32_t* out = frame80.data() + static_cast<size_t>(y) * kWidth80;
+        // Bit 3 of the window is the dot drawn: three before it, three after.
+        uint32_t w = static_cast<uint32_t>(words[0]) << 3;
+        for (int col = 0; col < 40; ++col) {
+            if (col + 1 < 40) w |= static_cast<uint32_t>(words[col + 1]) << 17;
+            for (int b = 0; b < 14; ++b, w >>= 1) {
+                const unsigned x = static_cast<unsigned>(col * 14 + b);
+                out[x] = palette[pom2::a2v::rotl4b(pom2::a2v::kArtifactColorLut[1][w & 0x7Fu], x)];
+            }
         }
     }
 }

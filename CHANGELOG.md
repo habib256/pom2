@@ -10,6 +10,15 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-25 — Video-7: plain hi-res follows MAME's rule
+
+- **The Video-7 RGB card draws plain hi-res with MAME's rule**, no longer the
+  Féline's: a lone dot is about twice as wide, as on a film of a real card, and
+  runs of dots take one colour. Its other modes, and the four other RGB cards, do
+  not change. [D] MAME `hgr_update` @ mame0289; the film fits it better but does
+  not prove it dot by dot ([plan § 3.1.2](docs/chatmauve_plan.md),
+  `video7_parity_smoke`).
+
 **v1.3.4 marker** — 2026-12-25. Release notes: [v1.3.4](docs/releases/v1.3.4.md). Libretro core released with it: [libretro-v1.3.4](docs/releases/libretro-v1.3.4.md).
 
 ## 2026-12-25 — A sixth round: primary sources from the net

@@ -160,7 +160,10 @@ The card taps the pre-modulation digital stream at the slot connector:
   280 px resolution** (bit runs → sharp white). The earlier variant
   forced everything into pair blocks (1 color / 4 dots = 140 effective px
   → soft image, blurry text/outlines). Native 560-dot output via
-  `renderHiResChatMauve80` (each pixel doubled into 2 dots).
+  `renderHiResChatMauve80` (each pixel doubled into 2 dots). The Video-7 does
+  not follow this rule: `renderHiResVideo7` ports MAME's `hgr_update` for an RGB
+  monitor ([D], `artifact_color_lut[1]`, half-dot delay kept), which a film of
+  the card supports ([plan § 3.1.2](chatmauve_plan.md)).
 - **DHGR**: 4 sub-modes driven by the AN3 FIFO (soft-switches
   `$C00C/$C00D` data + `$C05E/$C05F` clock):
   - `BW560` — strict mono 560×192.
@@ -188,11 +191,11 @@ The card taps the pre-modulation digital stream at the slot connector:
 | Indices 5 ≠ 10 | POM2 keeps the two distinct grays of the RGB cards, computed from the resistors of the Féline and the RVB Graph ([A] board photos, [B] FR 2 509 560 Fig. 5). MAME collapses both to `0xFF808080`. Intentional choice (the Chat Mauve signature). |
 | Dragon Wars bit-7 toggle | `LeChatMauveCard::setInvertBit7()` (read back via `invertBit7()`) — inverts the DHGR Mixed mode's bit-7 selector for Dragon Wars, which sets it the opposite way. AppleWin has the same switch (`-rgb-card-invert-bit7`, its issue #633); MAME does not. |
 | Native 560 output | `renderHiResChatMauve80` writes directly into `frame80`, rather than upscaling a 280×2 `frame`. Framebuffer fidelity gain (sharp screenshot), visually identical to the screen. |
-| Per-pixel HGR decode | POM2 follows AppleWin `UpdateHiResRGBCell` (010/101 pattern → color, otherwise full-resolution B/W), not the pair-based decode: restores the sharpness of the real RGB card on text and sprites. |
+| Per-pixel HGR decode (not on the Video-7) | POM2 follows AppleWin `UpdateHiResRGBCell` (010/101 pattern → color, otherwise full-resolution B/W), not the pair-based decode: restores the sharpness of the real RGB card on text and sprites. |
 
 **Tests**: `le_chat_mauve_smoke` (FIFO clocking, COL140 vs BW560,
 distinct palette indices 5 and 10, NTSC fallback without the card),
-`video7_parity_smoke` (the 560 and 140 modes + fg/bg vs a MAME oracle; the 160 mode vs its patent),
+`video7_parity_smoke` (the 560 and 140 modes, plain HGR + fg/bg vs a MAME oracle; the 160 mode vs its patent),
 `dhgr_render_smoke` (two grays).
 
 ![ChatMauveRGB](img/total_replay_04_ChatMauveRGB.png)

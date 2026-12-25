@@ -542,8 +542,9 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // Apple Assembly Line 1986-08: «F/B mode is active any time the 80 column
         // switch is off and annunciator 3 is off». [D] MAME `hgr_update` @
         // e1479b7a: rgb_monitor && m_dhires && !m_80col, the same.
-        // LcmColor is the Féline's rule: wrong for this card (plan § 3.1.2).
-        return an3On ? HgrMode::LcmColor : HgrMode::FgBg;
+        // AN3 on, plain HGR: [D] MAME `hgr_update` @ mame0289, not the
+        // Féline's rule, which [A] a film of the card refutes (plan § 3.1.2).
+        return an3On ? HgrMode::ArtifactRuns : HgrMode::FgBg;
 
     case Variant::RvbGraph:
         // Its own decoder whatever the switches: monochrome is not a mode

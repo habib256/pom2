@@ -177,6 +177,7 @@ public:
     enum class HgrMode : uint8_t {
         LcmColor,   // 2-bit cell colour, 3-bit window (010/101 coloured)
         Mono,       // 280 dots black and white
+        ArtifactRuns, // Video-7: [D] MAME's biased artifact table, half-dot delay kept
         FgBg,       // Video-7 F/B: colours from aux at the same address (hi = fg)
         Cp280,      // Eve CP280: AN3 off, 80COL OFF, HR1+HR2+HR3 — fg/bg from aux (hi = bg)
         RvbGraph,   // RVB Graph: C0-C3 / B0-B3 by dot position, S options (rvbGraph())

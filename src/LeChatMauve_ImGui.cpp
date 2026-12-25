@@ -329,12 +329,12 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
 
     ImGui::Separator();
     ImGui::TextDisabled("Notes:");
-    ImGui::TextDisabled(" - HGR: LCM rule (2-bit cell, 3-bit window), no fringing");
+    ImGui::TextDisabled(" - HGR: LCM rule (2-bit cell, 3-bit window), no fringing; not on the Video-7");
     ImGui::TextDisabled(" - Lo-res: 16 colors with 2 distinct grays");
     ImGui::TextDisabled(" - DHGR: latch -> COL140 / BW560 / Mixed (160 = Video-7 only)");
     ImGui::TextDisabled(" - Feline / //c: AN3 off = HGR mono; no color text");
     ImGui::TextDisabled(" - Eve: table IX-1 (HR1-3), TXT16 hi=bg, CPREG -> aux");
-    ImGui::TextDisabled(" - Video-7: F/B text + F/B HGR (hi=fg), 160 chunky");
+    ImGui::TextDisabled(" - Video-7: HGR in colour runs, F/B text + F/B HGR (hi=fg), 160 chunky");
     ImGui::TextDisabled(" - RVB Graph: text colour, C0-C3/B0-B3 HGR, dotted, 4-colour");
     ImGui::TextDisabled(" - Active when Display is set to RGB card - Le Chat Mauve");
 
