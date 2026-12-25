@@ -520,6 +520,22 @@ static bool messagesAndUnits()
         EXPECT("the error outlived its reset", !(read(5) & 0x14) && phase() == 0);
     }
 
+    // [B] X3.131-1986 § 5.1.3.3, p. 33: more than two ID bits select nobody.
+    for (const int ids : {0x40, 0xc0, 0xe0, 0xff}) {
+        write(3, 0); write(0, ids); write(1, 5);
+        EXPECT("a selection by its number of IDs", bool(read(4) & 0x40) == (ids < 0xe0));
+        write(1, 0x80); write(1, 0); (void)read(7);     // bus reset
+    }
+    EXPECT("UNIT ATTENTION", command({0, 0, 0, 0, 0, 0}) == 2);
+    // [B] The card's schematics (AppleScsiCard.cpp): D0-D6 of $C0nE are pulled
+    // up, and the decoder of $C0nA and $C0nB does not look at R/W.
+    EXPECT("$C0nE with no request", read(14) == 0x7f);
+    write(10, 0x10); card->expansionRomWrite(0, 0x5a); write(10, 0x70); card->expansionRomWrite(0, 0xa5); write(10, 0x10);
+    EXPECT("RAM bank 1", card->expansionRomRead(0) == 0x5a);
+    EXPECT("a read of $C0nA clocks the latch", read(10) == 0xff && card->expansionRomRead(0) == 0xa5);
+    write(10, 0); write(3, 5);
+    EXPECT("a read of $C0nB resets the 5380", read(3) == 5 && read(11) == 0xff && read(3) == 0);
+
     // [B] NCR SP-1051 § 10.5.2 p. 25 and § 11.4 p. 28 (page images): in an
     // initiator send ACK stays asserted, and DRQ up, after the last byte until
     // DACK cycles again or DMA MODE is reset; the phase cannot change before.
@@ -527,7 +543,7 @@ static bool messagesAndUnits()
         EXPECT("a send's selection", select(false));
         for (const uint8_t b : {0x2f, 2, 0, 0, 0, 3, 0, 0, 2, 0}) put(b);
         write(3, 0); write(1, 1); (void)read(7); write(2, 2); write(5, 0);
-        for (const uint8_t b : same) { EXPECT("DRQ in a send", read(14) & 0x80); write(8, b); }
+        for (const uint8_t b : same) { EXPECT("DRQ in a send", read(14) == 0xff); write(8, b); }
         EXPECT("ACK and DRQ held after the last byte", (read(5) & 0x59) == 0x49);
         EXPECT("the phase changed under ACK", !(read(4) & 0x2c) && (read(4) & 0x40));
         std::vector<uint8_t> held;                      // a record keeps the held ACK

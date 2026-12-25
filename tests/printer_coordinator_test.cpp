@@ -30,6 +30,7 @@
 #include <cassert>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 int main()
 {
@@ -125,6 +126,7 @@ int main()
     }
     batch = printers.drainImageWriter(controller);
     assert(batch.bytes.size() == 1 && batch.bytes[0] == 'H');
+    assert(!batch.eighthBit && "the stand-in ROM does not clear bit 7");
 
     assert(printers.setGrapplerPrinterType(controller, 4));
     auto busy = printers.setGrapplerBusy(controller, true);
@@ -153,8 +155,12 @@ int main()
         auto& bus = state.memory().slotBus();
         (void)bus.unplug(1);
         (void)bus.unplug(2);
-        bus.plug(4, std::make_unique<GrapplerClassicCard>(4));
+        auto classic = std::make_unique<GrapplerClassicCard>(4);
+        classic->loadRom(std::vector<std::uint8_t>(GrapplerClassicCard::kRomBytes, 0x60));
+        bus.plug(4, std::move(classic));
     }
+    // A Grappler with its ROM hands bit 7 to the printer (an Epson's italics).
+    assert(printers.drainImageWriter(controller).eighthBit);
     auto centronics = [&]() {
         auto state = controller.lockState();
         return state.memory().slotBus().peripheral(4)->centronicsPrinter()->busy();

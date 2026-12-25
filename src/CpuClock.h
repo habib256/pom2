@@ -70,6 +70,13 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 //   NTSC: 14.31818 MHz / 14 = 1 022 727 Hz, 262 lines, 60 Hz
 //   PAL : 1 015 625 Hz (= 15 625 Hz line rate × 65), 312 lines, 50 Hz
 //
+// [B] The PAL frame, from Apple's own French manual ("Apple //e Manuel de
+// référence", Apple 1982, page images; retronik.silicium.org, Info/Apple_II):
+// p. 158 "Le comptage des lignes verticales est de 312 au lieu du standard
+// 312.5"; p. 154 (text layer) the display addresses repeat "50 fois par
+// seconde"; p. 145 the master oscillator is 14.25045 MHz. (p. 157 still says
+// the counter resets at 262: left from the American text.)
+//
 // PAL clock provenance — DO NOT "fix" this toward MAME, it is already the
 // more accurate number (corrected 2026-07-30; the previous note here had
 // the reasoning backwards):
@@ -149,7 +156,11 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 //                 1 022 727 POM2 and everyone else use, which is a second
 //                 reason not to treat that block as an oracle.
 //   1 017 889 Hz  The crystal divided by 14 (14.250 450 MHz / 14), i.e. the
-//                 NTSC board's divider applied to the PAL part.
+//                 NTSC board's divider applied to the PAL part. [B] Apple's
+//                 French //e manual p. 145 (page image) prints this kind of
+//                 figure for phi0, 1.017989 MHz (a digit off: its own Q3,
+//                 2.03578 MHz, halves to 1.01789): the rate of 64 cycles of
+//                 65, Sather's "primary", not the cycles per second.
 //   ~1 015 300 Hz MEASURED on a real PAL //e — "1.0153 MHz on a good 12
 //                 digit counter using a 100 ms gating time"
 //                 [A] afrb2, applefritter "PAL IIe cassette interface"

@@ -38,12 +38,18 @@
 //  - **Power-up**: [B] Saturn Operations Manual p. 71, note * (page image):
 //    the card comes up in the $C0N2 state (4K bank A, ROM read, write
 //    protect) "and Bank 1 is selected" — POM2's bank2_ = true, block 0.
-//    **Reset**: [F] the manual is silent and no schematic is known; POM2
-//    applies the power-up state, as [D] MAME reset_from_bus
-//    (ramcard128k.cpp:64-71 @ mame0289) does, save the $D000 bank: MAME
-//    leaves bank B (`m_dxxx_bank = 0`; bank A is 0x1000, :123), which the
-//    next switch access sets before the card reads or writes anything. The
-//    128 KB survive.
+//    **Reset** changes nothing: a card reading RAM still reads RAM, so the
+//    6502 takes its reset vector there. [A] Photos of a 1982 board, both
+//    sides (mirrors.apple2.org.za, Interface Cards/Memory/Saturn systems
+//    Saturn 128K RAM): slot pin 31 (RES') ends at one hole of the jumper P2,
+//    which is open; two more boards (Rev B, and Titan's) show P2 open too.
+//    [B] Saturn's 32K board had a switch for it (its manual pp. 59-60, page
+//    images): "down", RESET gives the ROM back; "up", a card reading RAM
+//    "will remain so". An owner's //e agrees (comp.sys.apple2, 3 June 2012,
+//    "Saturn 128k Problems"): read LED lit, Ctrl-Reset dead, power cycle
+//    needed, on a board its owner thought faulty. POM2 has no setting for a fitted P2. [D] MAME
+//    reset_from_bus (ramcard128k.cpp:64-71 @ mame0289) applies the power-up
+//    state, POM2's rule until 2026-12-25.
 
 #ifndef POM2_SATURN_CARD_H
 #define POM2_SATURN_CARD_H

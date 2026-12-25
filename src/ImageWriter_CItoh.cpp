@@ -25,12 +25,12 @@
 //   (rows x line spacing, over one inch) and the lines skipped after the BOF
 //   line; no command goes to a channel. VT ($37A4) feeds 2/144 inch, and US n
 //   with bit 4 clear ($3778) 2^(n-1)/144 for n = 1-6.
-// The Apple DMP's guide names VT and says nothing of the unit: on it GS stays
-// unknown and VT a carriage return. [F] Settled by: a real DMP.
-// [F] The line the head is on is taken as its distance from the top of form
-// over the current spacing, and a form keeps the length it was loaded with; the
-// real unit counts lines, so a change of spacing mid-form moves both. Settled
-// by: ESC B then FF on a real printer.
+//   [B] Apple Dot Matrix Printer User's Manual Part I (1983) pp. 59, 61, 82
+//   (page images), 56-58 (text): the ImageWriter's unit, without GS 0; at most
+//   66 or 72 lines (SW1-4), "extra commands will be ignored".
+// A form is counted in lines: setLineSpacing below. The NEC keeps its top of
+// form "even if the programmable line spacing has been changed" ([B] PC-8023A-C
+// manual for Apple users § 2.19 p. 34, text).
 
 #include "ImageWriter.h"
 
@@ -47,12 +47,60 @@ constexpr uint8_t kTof = 0x01, kBof = 0x03;
 /// The heads whose manual (or ROM) documents the format unit.
 bool ImageWriter::hasVfu() const
 {
-    return model_ == IwModel::ImageWriterII || model_ == IwModel::ImageWriterI || isProwriter();
+    return model_ == IwModel::ImageWriterII || model_ == IwModel::ImageWriterI ||
+           model_ == IwModel::AppleDMP || isProwriter();
+}
+
+/// ESC A / B / T, `inches` > 0 or 0 (T00). A head that counts its form in lines
+/// keeps the line it is on, and the form's inches follow the spacing:
+///   [B] ImageWriter manual Part I p. 48 (page image): the pitch "will change
+///   the number of inches of paper fed by each press of the FORM FEED button";
+///   p. 63: "the whole format expands or contracts accordingly". DMP manual
+///   pp. 45, 61 (page images): the same. 8510A manual (Nov 1982) p. 41 (page
+///   image): "The actual length depends on the selected LF pitch", 66 lines.
+void ImageWriter::setLineSpacing(double inches)
+{
+    lineSpacing_ = std::copysign(inches, lineSpacing_);
+    if (inches <= 0.0 || (model_ != IwModel::ImageWriterI && model_ != IwModel::AppleDMP &&
+                          model_ != IwModel::Prowriter8510A)) return;
+    const double k = inches / formLineIn_;
+    formLineIn_ = inches;
+    formTopAbs_ += curY_ * (1.0 - k);                  // the head does not move
+    curY_ *= k;
+    lineStart_.formTop += lineStart_.curY * (1.0 - k);  // for a CTRL-X
+    lineStart_.curY *= k;
+    for (double* v : { &pageHeightIn_, &vfuDefaultIn_, &vfuFormIn_, &vfuSkipIn_ }) *v *= k;
+    updateSwitch();                                    // the margins
 }
 
 bool ImageWriter::isProwriter() const
 {
     return model_ == IwModel::Prowriter8510A || model_ == IwModel::NecPc8023A;
+}
+
+/// The power-on switches where they differ from the ImageWriter II's.
+void ImageWriter::olderHeadSwitches()
+{
+    if (modelProfile().lineage != IwLineage::CItoh || model_ == IwModel::ImageWriterII) return;
+    // A-6 closed. [B] ImageWriter manual Part I p. 56 (page image): "Normally
+    // the printer does feed a line of paper when the buffer is full". [B]
+    // Grappler+ manual App. E p. 21 (page image): SW-1 "6 closed, 7 closed, 8
+    // open" for the DMP, the NEC 8023 and the 8510A.
+    switcha_ |= 0x20;
+    // SW1-5 open as shipped: DC1 / DC3 heard. [B] NEC PC-8023A-C manual p. 34,
+    // 8510A manual (Nov 1982) p. 17 (page images).
+    if (isProwriter()) switcha_ &= static_cast<uint8_t>(~0x10);
+    // SW2-1 as shipped: a slashed zero. [B] NEC manual p. 35 (page image).
+    if (model_ == IwModel::NecPc8023A) switchb_ |= 0x01;
+}
+
+/// A-1..A-3, the language. [B] Code 2 (open, closed, open) is a second American
+/// set on the ImageWriter I (manual Part I p. 44, text) and the DMP (pp. 40-41,
+/// page images); it is Danish on the ImageWriter II.
+int ImageWriter::charsetIndex() const
+{
+    const int n = switcha_ & 0x07;
+    return n == 2 && (model_ == IwModel::ImageWriterI || model_ == IwModel::AppleDMP) ? 0 : n;
 }
 
 void ImageWriter::vfuDefault()
@@ -109,6 +157,8 @@ bool ImageWriter::vfuByte(uint8_t ch)
         const uint8_t channels = vfuKey_ & 0x3F;
         const bool    first    = vfuLoad_.empty();
         const size_t  most     = two ? 97 : 96;        // [C] $384D; [B] p. 64
+        const bool    dmp      = model_ == IwModel::AppleDMP;
+        const size_t  dmpMost  = vfuDefaultIn_ > 11.5 * 6.0 * formLineIn_ ? 72 : 66;
         const bool bof = channels == kBof &&
                          std::find(vfuLoad_.begin(), vfuLoad_.end(), kBof) == vfuLoad_.end();
         vfuPhase_ = 1;
@@ -120,6 +170,8 @@ bool ImageWriter::vfuByte(uint8_t ch)
             const double form = static_cast<double>(vfuLoad_.size()) * std::fabs(lineSpacing_);
             if (form <= (two ? 1.0 + 1e-9 : 1e-9)) vfuCancel();
             else                                   vfuPhase_ = 3;
+        } else if (dmp && vfuLoad_.size() >= dmpMost) {
+            // The DMP ignores the extra lines (p. 61).
         } else if (vfuLoad_.size() >= most) {
             vfuCancel();
         } else {
@@ -173,7 +225,7 @@ void ImageWriter::vfuFeed(int channel)
     } else {
         target = row + 1;
         while (target < rows && !stops(target)) ++target;
-        if (target >= rows && model_ == IwModel::ImageWriterI)
+        if (target >= rows && !isProwriter())          // ImageWriter I p. 65, DMP p. 61
             for (int r = row + 1; r < rows; ++r)
                 if (cell(r) == kBof) { target = r; break; }
         if (target >= rows) {

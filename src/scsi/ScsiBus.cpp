@@ -196,12 +196,25 @@ void ScsiBus::Release()
 //  TrySelect
 //
 //  SEL with BSY released: a selectable target whose ID bit is on the data
-//  lines asserts BSY.
+//  lines asserts BSY. [B] X3.131-1986 § 5.1.3.3, p. 33: "if more than two SCSI
+//  ID bits are on the DATA BUS, the target shall not respond to selection". One
+//  alone is allowed (§ 5.1.3.4, the single initiator option).
 //
 
 void ScsiBus::TrySelect()
 {
     uint8_t  data = GetData();
+    int      ids  = 0;
+
+    for (int bits = data; bits != 0; bits &= bits - 1)
+    {
+        ids++;
+    }
+
+    if (ids > 2)
+    {
+        return;
+    }
 
     for (int id = 0; id < kMaxIds; id++)
     {

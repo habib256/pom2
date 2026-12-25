@@ -82,6 +82,10 @@ void testBrokenCatalogLink()
     auto volume = blankVolume();
     sec(volume, 17, 15)[0x0B] = 18;
     std::fill_n(sec(volume, 17, 15) + 0x0E, 30, 0xC1);
+    // Every other entry deleted: an unused one would end the catalog before
+    // the link.
+    for (int s = 15; s >= 1; --s)
+        for (int i = s == 15 ? 1 : 0; i < 7; ++i) sec(volume, 17, s)[0x0B + 35 * i] = 0xFF;
     auto* last = sec(volume, 17, 1);
     last[0x01] = 17;
     last[0x02] = 15;
@@ -90,6 +94,36 @@ void testBrokenCatalogLink()
     CHECK(disk.open(std::move(volume), SectorOrder::Dos, err));
     CHECK(disk.list().size() == 1);
     CHECK(disk.list(&err).empty() && err.find("cyclic DOS 3.3 catalog") != std::string::npos);
+}
+
+// [C] DOS 3.3 $ADD4 and $B1EE: a track byte of $00 ends the catalog, in this
+// sector and the next ones; one with bit 7 set is a deleted file.
+void testCatalogEndMark()
+{
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    for (const char* n : { "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT" })
+        CHECK(disk.writeFile(n, FileType::Binary, std::vector<uint8_t>(10, uint8_t(n[0])), 0x2000, error));
+    CHECK(disk.list().size() == 8);
+    auto img = disk.image();
+    sec(img, 17, 15)[0x0B + 35] = 0x92;       // TWO: bit 7 set, not $FF
+    sec(img, 17, 15)[0x0B + 70] = 0;          // THREE: the end mark
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(disk.list().size() == 1 && disk.list()[0].name == "ONE");
+    CHECK(disk.list(&error).size() == 1 && error.empty());
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("ONE", raw, error));
+    for (const char* n : { "TWO", "FOUR", "EIGHT" }) CHECK(!disk.readFile(n, raw, error));
+    CHECK(!disk.removeFile("FOUR", error));
+    CHECK(disk.image() == img);               // reading never touches the image
+    // A new file takes the deleted entry, the next one the end mark: the
+    // files behind it are back, whole, as under DOS.
+    CHECK(disk.writeFile("NINE", FileType::Binary, std::vector<uint8_t>(10, 9), 0x2000, error));
+    CHECK(disk.list().size() == 2);
+    CHECK(disk.writeFile("TEN", FileType::Binary, std::vector<uint8_t>(10, 10), 0x2000, error));
+    CHECK(disk.list().size() == 8);
+    CHECK(disk.readFile("EIGHT", raw, error) && raw[4] == 'E');
 }
 
 void testDamagedFileAllocation()
@@ -586,6 +620,7 @@ void testTaggedHgrFile()
 int main()
 {
     testBrokenCatalogLink();
+    testCatalogEndMark();
     testDamagedFileAllocation();
     testBitmapOutOfStep();
     testCaseOfNames();

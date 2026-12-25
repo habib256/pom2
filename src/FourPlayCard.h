@@ -29,9 +29,11 @@
 // is the honest reason to want it here, and the reason it is a small card
 // rather than a big one.
 //
-// THE WHOLE DEVICE, from [D] MAME `4play.cpp:96-140 @ mame0289`: `read_c0nx` returns
-// player 1-4 for offsets 0-3 and the floating bus for everything else (MAME: `0xFF`). There is no
-// write side, no ROM, no state — MAME's `device_start()` is empty. What
+// THE WHOLE DEVICE, from [B] Lukazi's schematic "Apple II 4play Joystick Card
+// RevB" (page image, same post): a 74LS138 decodes R/W, A0 and A1 under
+// /DEVSEL and phase 0, and enables one of four pairs of 74LS240 halves. A2 and
+// A3 do not reach the card, so $C0n4-$C0nF repeat players 1-4. There is no
+// write side, no ROM, no state. What
 // POM2 adds is the only thing it must: a place for the host's gamepads to
 // deposit their state, which is why the four bytes are atomics.
 //

@@ -455,9 +455,9 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "Complete: there is no analogue path on the card to model.",
       "FourPlayCard.h/.cpp" },
     { "snesmax", "Input & clocks", "SNES MAX (two SNES gamepads)", AbsLevel::L1,
-      "MAME snesmax: latch, the seven-clock pulse and the two serial "
-      "shifters, as the pads' own protocol; $C0n0 drives bits 7-6 only, the "
-      "rest is the floating bus (AppleWin, by the card's designer)",
+      "The card's schematic: a write latches or clocks the pads' two serial "
+      "shifters at once; a read drives bits 7-6 at all sixteen offsets, the "
+      "rest is the floating bus",
       "Complete: nothing below the shift registers is guest-visible.",
       "SnesMaxCard.h/.cpp" },
     { "clock", "Input & clocks", "ProDOS clock card (ThunderClock+)",

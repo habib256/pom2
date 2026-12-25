@@ -1140,6 +1140,7 @@ set(POM2_FRONTEND_HEADERS
     src/VidHD_ImGui.h
     src/KeyChord.h
     src/keyboard/KeyRouting.h
+    src/keyboard/NationalKeys.h
     src/kiosk/KioskNavigation.h
     src/commandpalette/CardShortcutCommands.h
     src/commandpalette/QuickSlotCommands.h
@@ -1651,6 +1652,7 @@ set(POM2_RUNTIME_HEADERS
     src/MediaMount.h
     src/FujiNetCardFactory.h
     src/FujiNetNetDevice.h
+    src/ImageWriterDmpForeign.h
     src/ImageWriterRom.h
     src/ImageWriterDip.h
     src/ImageWriterSerialLink.h

@@ -124,6 +124,9 @@ uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
 // p. 7 (page image), the pointer "must be loaded in the following order: low
 // byte, middle byte, high byte", and [B] Apple IIc Technical Note #5 (1988,
 // text), that card "is functionally identical to the card for the IIe".
+// [E] A forum post (applefritter, "Apple II memory expansion card technical
+// reference manual", 23 Jan 2023) gives the carry for Apple's card and says
+// Apple's manuals mention it, naming none; it may repeat the RamFactor text.
 // [D] GR8RAM.v @ 7e8b5ad (a clone) carries. Settled by, on a real card:
 // $C0n0 = $80, $C0n1 = 0, $C0n2 = 0, $C0n0 = 0, then $C0n1 reads 1 or 0.
 void SlinkyCard::deviceSelectWrite(uint8_t low4, uint8_t v)

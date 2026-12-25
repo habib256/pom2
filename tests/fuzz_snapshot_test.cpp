@@ -233,7 +233,7 @@ void testTranswarpSlowCyclesClamp()
         pom2::TranswarpCard c(4);
         c.loadSnapshotState(bad.data(), bad.size());
         const int got = c.slowCyclesRemaining();
-        assert(got >= 0 && got <= 4096 &&
+        assert(got >= 0 && got <= 515000 &&   // half a second at 1 MHz
                "TransWarp slowCycles_ restored outside the range a real "
                "slowdown window can produce");
     }

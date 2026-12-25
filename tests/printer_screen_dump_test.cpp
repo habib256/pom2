@@ -805,7 +805,7 @@ void testCItohCousins()
         iw.setSpeed(ImageWriter::Speed::Instant);
         const int before = iw.lineSpacing144();
         iw.printBytes(zero, sizeof zero);
-        if (m == IwModel::ImageWriterI || m == IwModel::ImageWriterII) {
+        if (m != IwModel::Prowriter8510A && m != IwModel::NecPc8023A) {   // DMP: manual p. 45
             assert(iw.lineSpacing144() == before);
             continue;
         }
@@ -814,8 +814,7 @@ void testCItohCousins()
         const uint8_t advance[] = {0x1F, '1'};
         iw.printBytes(advance, sizeof advance);
         assert(iw.status().headY == y);
-        const bool apple = m == IwModel::AppleDMP;
-        const auto head = apple ? pom2::DumpHead::ImageWriter : pom2::DumpHead::Prowriter;
+        const auto head = pom2::DumpHead::Prowriter;
         ScreenDumpOptions opt;
         opt.formFeed = opt.autoInvert = false;
         opt.restoreSpacing144 = iw.lineSpacing144();
@@ -825,9 +824,8 @@ void testCItohCousins()
             fb.front() = fb.back() = kWhite;
             std::vector<uint8_t> out;
             pom2::buildScreenDumpImageWriter(fb.data(), w, 8, w, opt, out, head);
-            const auto pitch = apple ? (w <= 576 ? 'n' : w <= 768 ? 'E' : w <= 1152 ? 'p' : 'P')
-                                     : (w <= 640 ? 'N' : w <= 768 ? 'E' : w <= 1088 ? 'Q' : 'P');
-            assert(out[1] == pitch && out[3] == (apple ? 'G' : 'S'));
+            const auto pitch = w <= 640 ? 'N' : w <= 768 ? 'E' : w <= 1088 ? 'Q' : 'P';
+            assert(out[1] == pitch && out[3] == 'S');
             assert(out[8] == 1 && out[7 + w] == 128);
             const double start = iw.status().headY;
             iw.printBytes(out.data(), out.size());

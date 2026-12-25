@@ -20,7 +20,8 @@
 // to get wrong in four bytes: the exact bit assignment (MAME
 // `4play.cpp:41-48`, everything active HIGH *except* bit 5, which is the one
 // active-LOW line and therefore reads back set), and what an offset outside
-// 0-3 answers ($FF, `4play.cpp:136`). Then the same through a real slot bus,
+// 0-3 answers (the same four players: the card's schematic decodes A0 and A1
+// only). Then the same through a real slot bus,
 // because a card that is right on its own and wrong on the bus is still
 // wrong.
 
@@ -88,12 +89,19 @@ void testFourIndependentPlayers()
     std::printf("  ok: four independent players, and releaseAll clears them\n");
 }
 
-void testUnmappedOffsets()
+void testHighOffsetsRepeatThePlayers()
 {
+    // [B] Lukazi's RevB schematic: IC5 (74LS138) takes R/W, A0, A1; A2 and A3
+    // are not connected.
     FourPlayCard card(4);
-    for (int off = 4; off < 16; ++off)
-        assert(card.deviceSelectRead(static_cast<uint8_t>(off)) == 0xFF);
-    std::printf("  ok: offsets 4-15 read $FF (MAME 4play.cpp:136)\n");
+    FourPlayCard::Player up, down, left, right;
+    up.up = down.down = left.left = right.right = true;
+    card.setPlayer(0, up);   card.setPlayer(1, down);
+    card.setPlayer(2, left); card.setPlayer(3, right);
+    const uint8_t want[4] = {0x21, 0x22, 0x24, 0x28};
+    for (int off = 0; off < 16; ++off)
+        assert(card.deviceSelectRead(static_cast<uint8_t>(off)) == want[off & 3]);
+    std::printf("  ok: offsets 4-15 repeat the four players\n");
 }
 
 void testThroughTheSlotBus()
@@ -112,9 +120,7 @@ void testThroughTheSlotBus()
     live->setPlayer(2, p);
     assert(mem.memRead(0xC0C2) == 0x68);     // RIGHT | BUTTON2 | unused
     assert(mem.memRead(0xC0C0) == 0x20);
-    // $C0n4-$C0nF are undriven: the floating bus (AppleWin FourPlay.cpp, by
-    // the card's designer), not MAME's $FF.
-    assert(mem.memRead(0xC0CF) == mem.peekFloatingBus());
+    assert(mem.memRead(0xC0CE) == 0x68);     // A2 and A3 are not decoded
 
     // A reset leaves the sticks alone: they are host input, not emulated
     // state, so nothing about the machine restarting moves somebody's thumb.
@@ -127,7 +133,7 @@ int main()
 {
     testBitLayout();
     testFourIndependentPlayers();
-    testUnmappedOffsets();
+    testHighOffsetsRepeatThePlayers();
     testThroughTheSlotBus();
     std::printf("OK fourplay_card\n");
     return 0;

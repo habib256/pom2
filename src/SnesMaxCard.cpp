@@ -27,25 +27,18 @@ void SnesMaxCard::clock()
 void SnesMaxCard::deviceSelectWrite(uint8_t offset, uint8_t)
 {
     if (offset & 1) clock();
-    else latchRemaining_ = 7;
+    else latch();
 }
 void SnesMaxCard::advanceCycles(int cycles)
 {
-    if (cycles <= 0 || !latchRemaining_) return;
-    latchRemaining_ -= static_cast<double>(cycles) * busHz_ / cpuHz_;
-    if (latchRemaining_ > 0.0) return;
+    if (cycles > 0 && latchRemaining_ > 0.0) latch();   // an older record's
+}
+void SnesMaxCard::latch()
+{
     latchRemaining_ = 0;
     for (int player = 0; player < 2; ++player)
         shift_[player] = buttons_[player].load(std::memory_order_relaxed) | 0xFFFF0000u;
     clock();
-}
-void SnesMaxCard::setCpuClock(double hz)
-{
-    if (std::isfinite(hz) && hz > 0.0) cpuHz_ = hz;
-}
-void SnesMaxCard::setStandardClock(double hz)
-{
-    if (std::isfinite(hz) && hz > 0.0) busHz_ = hz;
 }
 void SnesMaxCard::onPowerCycle()
 {

@@ -532,7 +532,7 @@ private:
     double   stockHz_ = 0.0;
 
     void onPhases(uint8_t phases);
-    void resetDriveProcessors();
+    void resetDriveProcessors(bool powerCycle);
     void onDevsel(uint8_t devsel);
     void retargetIwm();
     /// Point the enabled mechanism's head at the IWM's SEL line.

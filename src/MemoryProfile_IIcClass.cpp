@@ -286,10 +286,24 @@ uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
 {
     // Port of [D] MAME `apple2e.cpp:617-660 apple2e_state::mig_r` @ mame0289
     // (the RAM index additionally masked to the array).
+    // [B] IIc TechRef 2nd ed. Tables 11-15 p. 328 and 11-24 p. 346 (page
+    // images): a 2 KB RAM whose A0-A4 are the system's and whose A5-A10 come
+    // from the MIG, so 64 pages of 32 bytes. The step and the reset of the
+    // page are not in the manual: [D], and [C] below.
     // [C] IIc Plus alternate ROM $EE68 reads $CEA0 once, then $CE20 62 times.
     // Side-effects on read are part of the MIG contract — the firmware
     // walks the MIG RAM page cursor and flips 3.5" head select through
     // them.
+    // [F] $CCC0 on a READ: the ROM does `LDA $CCC0` for a unit other than 1
+    // ([C] $E9D4, $EEC4), where unit 1 gets `STA $CC80`: it expects a read to
+    // release the internal drive as a write does. POM2 and MAME act on the
+    // write only. The MIG does get R/W ([B] Fig. 11-58 sheet 5 p. 416, page
+    // image, pin 9), and $CE40 / $CE60 do one thing read and another written,
+    // so it could go either way; M.G.'s MIG notes (2018-08-01) infer
+    // "write only" from the ROM too, with no test of the read.
+    // The dispatcher ($E411) and $E6A9 call $E4F2 first, which
+    // writes $CCC0, so nothing was seen to depend on the read. Settled by:
+    // STA $CC80, LDA $CCC0 in bank 1 on a real //c+, then the INTEN* pin (16).
     // The composed index is masked (not just the page cursor) so migRam_
     // can never be indexed past its end however migPage_ was set.
     if (migOffset >= 0x200 && migOffset < 0x220) {

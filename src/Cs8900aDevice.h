@@ -294,8 +294,8 @@ private:
     /// it reports is the delta since that read; the lifetime total above is
     /// POM2's own bookkeeping and must not move with it.
     uint64_t rxMissReported_ = 0;
-    /// The ISQ latch popped a frame the guest has not read RxEvent for yet.
-    /// See latchInterruptStatusQueue(). That frame is already in the
+    /// A RxStatus read staged a frame the guest has not read RxEvent for yet
+    /// (sideEffectsReadPp; the ISQ no longer sets it). That frame is already in the
     /// PacketPage (rxState_ GOT_FRAME, RxStatus, RxEvent), so the flag is
     /// chip state: in the rewind blob since version 3 and in the witness.
     bool     isqStagedFrame_ = false;

@@ -15,7 +15,7 @@
 namespace pom2 {
 
 namespace {
-constexpr uint8_t kSwitchACharsetMask = 0x07;   // as ImageWriter.cpp
+constexpr uint8_t kSwitchACharsetMask = 0x07;   // A-1..A-3, ImageWriter::charsetIndex
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -145,6 +145,22 @@ void ImageWriter::setupEpsonBitImage(uint8_t mode, uint32_t columns)
     bitGraph_.swallow         = false;
 }
 
+// Codes 160-254 are 32-126 in italics on the Graftrax-Plus, FX-80 and RX-80.
+// [B] FX Series vol. 1, the code table: "160 to 254 Italic character set"; vol.
+// 2 p. 309: "If you get Italic characters when you RUN this, you are using an
+// 8-bit system"; RX-80 manual ch. 3 and MX Graftrax-Plus ch. 7 the same (text).
+// It takes a card that sends the eighth bit (setEighthDataBit), or ESC >.
+// [F] ESC > on parameters and graphics bytes, left as they came. Settled by:
+// ESC > ESC K 1 0 1 on an FX-80: one dot or two.
+bool ImageWriter::epsonItalicCode(uint8_t raw) const
+{
+    if (!modelHasEscP(kEscPItalics)) return false;
+    const bool high = epsonHighBit_ == EpsonHighBit::On ||
+                      (epsonHighBit_ == EpsonHighBit::AsSent && eighthDataBit_ && (raw & 0x80));
+    const uint8_t c = raw & 0x7F;
+    return high && c >= 0x20 && c < 0x7F;
+}
+
 bool ImageWriter::processEpsonChar(uint8_t ch)
 {
     // "The previous byte was a CR we line-fed for" — only an LF landing
@@ -218,6 +234,14 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         case 0x4F: if (!modelHasEscP(kEscPSkipPerf)) break;            // ESC O
                    topMargin_ = 0.0; bottomMargin_ = pageHeightIn_;
                    return true;
+
+        // The eighth bit: on, off, as sent. [B] FX Series vol. 2 pp. 285, 310
+        // (text): "On the MX III and the FX"; not on the RX.
+        case 0x3E: case 0x3D: case 0x23:
+            if (model_ == IwModel::EpsonFX80 || model_ == IwModel::EpsonMX80Graftrax)
+                epsonHighBit_ = ch == 0x3E ? EpsonHighBit::On
+                              : ch == 0x3D ? EpsonHighBit::Off : EpsonHighBit::AsSent;
+            return true;
 
         // One parameter.
         case 0x21:   // ESC ! n  master select

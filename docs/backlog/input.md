@@ -61,7 +61,24 @@ so incoming links still resolve.
 key matrix × Shift/Ctrl/Caps → ASCII. POM2 maps host characters to ASCII by
 hand (`Keyboard.cpp`, `KeyChord.h`). Both ROMs are in RetroBIOS's
 `apple2ee.zip` / `apple2e.zip`, at the pinned commit. POM2 already holds the
-French one (`342-0326-a.f12`).
+French one (`342-0326-a.f12`), but only its first half was read off that part.
+
+**What the French file is worth** (2026-12-25).
+
+- First half, AZERTY: 53 of the 56 rows of Apple's printed table agree ([B]
+  *Apple //e Manuel de référence*, Apple 1982, Table 2-3 pp. 15-16, page
+  images). The other three, ROM against manual: Ctrl+`)` `$1B` / `$29`,
+  Ctrl+`-` `$1F` / `$2D`, Ctrl+Shift+`ç` `$1C` / `$39`. The French //c's table
+  sides with the ROM on the first and the last (*Apple IIc Technical
+  Reference*, 2nd ed., Table E-3 p. 484, page image). Caps Lock shifts every
+  key and Shift undoes it: the ROM, and [B] the same book p. 478 (text layer).
+- Second half, QWERTY: not from this part. [D] MAME `apple2e.cpp` @ mame0289
+  marks the file `BAD_DUMP`, "merged French half … with QWERTY 341-0150-a".
+  [E] A French book on the enhanced //e says the opposite: "La répartition des
+  touches reste AZERTY dans ce deuxième jeu" (*Clefs pour l'Apple IIc et IIe
+  65C02*, Bréaud-Pouliquen, PSI 1986, p. 163, page image). [F] Do not use that
+  half as a reference for the enhanced French //e. Settled by: a full dump of
+  a 342-0326-A, or the switch flipped on such a machine and the A key typed.
 
 **Acceptance criterion:** a test that decodes the ROM table and checks
 POM2's map against it for every Shift/Ctrl combination of the US keyboard.

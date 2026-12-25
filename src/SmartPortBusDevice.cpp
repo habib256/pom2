@@ -684,6 +684,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
     }
 }
 
+/// [C] The shortest CONTROL $00 list whose answer the host hears (below).
+constexpr std::size_t kUniDiskHeardListBytes = 22;
+
 void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
 {
     pendingWrite_ = false;
@@ -709,9 +712,19 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         // newline ($02, character devices), no interrupts ($03): [C] UniDisk ROM $ECEB receives the
         // list, then $ECCB answers $21; and $ECC5-$ECCD for the codes from $08 up. Codes $05-$07
         // access the intelligent drive processor.
-        // [F] What a Liron gets from code 0 on a real UniDisk: the ROM jumps
-        // to $E7D9 without receiving the list packet the host sends anyway.
-        // $00 is POM2's choice. Settled by: that call on the iron, A printed.
+        // Code 0: [B] Apple IIc Technical Reference, 2nd ed., p. 228 (page
+        // image): "The UniDisk 3.5 disk drive does not respond to the Reset
+        // call." (Apple's earlier Protocol Converter chapter and the 1987 manual
+        // give the call an empty list; the later edition corrects them.)
+        // [C] Why: its ROM runs $E7D9 without receiving the list ($ECF1) and
+        // answers over the packet the host is still sending. So the host waits
+        // for the reply for ever, with no timeout and no error code: Liron ROM
+        // $C987, //c ROMs $CA02 (3420033A and the 32K v0), //c Plus the same
+        // loop. Both ROMs run together on a modelled cable hang for lists of 0
+        // to 21 bytes and return $00 from 22, on the Liron and on both //c ROMs.
+        // Ctrl-Reset frees the host; the drive takes the next call.
+        // [F] The hang was not seen on the iron, nor for codes from $08 up,
+        // which take the same path ($ECC5) and keep $21 here.
         if (!u) { buildReply(kErrBadUnit, nullptr, 0, false); return; }
         const uint8_t code = static_cast<uint8_t>(pendingBlock_ & 0xFF);
         // An EXECUTE may change the disk through the drive IWM.
@@ -722,7 +735,20 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         if (code == 0x04) {
             if (u->isUnidisk35() && u->hasMedia()) u->requestEject();
         } else if (code == 0x00) {
-            if (uniDisk) u->driveReset();
+            if (uniDisk) {
+                u->driveReset();
+                if (body.size() < kUniDiskHeardListBytes) {
+                    // Armed and EMPTY: the register reads $00 until REQ falls.
+                    // [B] IWM spec rev 19 page 3 (image): "no falling transition
+                    // within a bit cell window is considered to be a zero", so
+                    // an idle line never sets D7, which $C987 waits for.
+                    reply_.clear();
+                    replyPos_     = 0;
+                    replyArmed_   = true;
+                    replyExposed_ = false;
+                    return;
+                }
+            }
         } else {
             const uint8_t status = (uniDisk && code >= 5 && code <= 7)
                 ? u->driveControl(code, body.size(), rx_, pendingUnit_) : kErrBadCtl;
@@ -755,8 +781,9 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
     if (uniDisk && u->writeProtected())    { buildReply(kErrWriteProt, nullptr, 0, false); return; }
     if (pendingBlock_ >= u->blockCount())  { buildReply(kErrBadBlock, nullptr, 0, false); return; }
     if (u->writeProtected())               { buildReply(kErrWriteProt, nullptr, 0, false); return; }
-    // A packet too short for the block is $27: [F], POM2's choice (the
-    // drive's receiver was not followed there). Settled by running the ROM.
+    // A packet too short for the block is $27, POM2's choice. [C] The UniDisk
+    // does not look at the length ($E89F-$E8AE, $ED01): it writes the block,
+    // and the missing bytes are what its buffer held.
     const std::size_t head = tagged ? kUniDiskTagBytes : 0;
     if (body.size() < head + kBlockBytes)  { buildReply(kErrIo, nullptr, 0, false); return; }
     if (!u->writeBlock(pendingBlock_, body.data() + head)) {

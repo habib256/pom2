@@ -145,8 +145,12 @@
 //     Chip". [F] The 4 MHz Zip 4000 itself was not measured.
 // [C] The //c Plus ROM writes $C05D once, `STZ $C05D` at $FE71 (bank 1, its
 //     reset path $FE54-$FE76): $00 = 4.0000 MHz, so the //c Plus still runs
-//     at 4 MHz after reset. [F] Whether its CGGA honours the other values
-//     the way a Zip Chip does: the ROM writes no other. Same decode here.
+//     at 4 MHz after reset. [A by report] Its CGGA has the other speeds: M.
+//     Caret's commented listing of that ROM (gist.github.com/mgcaret/
+//     022bd0bb3ee71f28429972523556416e, 2017) says "the ZIP chip 2.0 software
+//     has no problems detecting and configuring the IIc Plus accelerator" and
+//     lists the "clock scaler" as "present in the hardware but unused". [F]
+//     The speed of each value there, not published. Same decode here.
 //
 // ─── Speed and slow-downs ───────────────────────────────────────────────
 //

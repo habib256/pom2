@@ -1,5 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "SnesMaxCard.h"
+#include "M6502.h"
+#include "Memory.h"
 #include "SlotBus.h"
 #include "SlotCardFactory.h"
 #include "SlotConfigurationCoordinator.h"
@@ -31,9 +33,15 @@ int main()
     const uint16_t p1 = SnesMaxCard::Y | SnesMaxCard::Select | SnesMaxCard::Left | SnesMaxCard::X;
     card.setButtons(0, p0); card.setButtons(1, p1);
     card.deviceSelectWrite(0, 0);
-    card.advanceCycles(6);
-    assert(card.deviceSelectRead(3) == 0xFF);
-    const auto pendingLatch = capture(card);
+    // [B] The card's schematic: LATCH is the write's own /DEVSEL, so the first
+    // button is on the bus at the next cycle (here: none was needed).
+    assert(card.deviceSelectRead(0) == 0x7F);
+    // A 1.3.3 record taken inside the old seven-tick pulse: 1.0 tick left.
+    auto pendingLatch = capture(card);
+    pendingLatch[4] = 0xFF;
+    pendingLatch[11] = 0xF0; pendingLatch[12] = 0x3F;   // IEEE binary64 1.0
+    card.loadSnapshotState(pendingLatch.data(), pendingLatch.size());
+    assert(capture(card) == pendingLatch);
     SnesMaxCard twin(4);
     twin.setButtons(0, p0); twin.setButtons(1, p1);
     twin.loadSnapshotState(pendingLatch.data(), pendingLatch.size());
@@ -42,12 +50,10 @@ int main()
     for (int bit = 0; bit < 16; ++bit) {
         const uint8_t expected = static_cast<uint8_t>(0x3F |
             ((p0 & (1u << bit)) ? 0 : 0x80) | ((p1 & (1u << bit)) ? 0 : 0x40));
-        // Only $C0n0 is driven, and only its bits 7-6; the rest is the
-        // floating bus — $FF on a standalone card (AppleWin SNESMAX.cpp, by
-        // the card's designer). Reads never clock.
-        assert(card.deviceSelectRead(0) == expected);
-        for (int mirror = 1; mirror < 16; ++mirror)
-            assert(card.deviceSelectRead(mirror) == 0xFF);
+        // [B] The schematic: bits 7-6 at all sixteen offsets, the rest is the
+        // floating bus — $FF on a standalone card. Reads never clock.
+        for (int mirror = 0; mirror < 16; ++mirror)
+            assert(card.deviceSelectRead(mirror) == expected);
         // A changed live pad cannot change the latched serial word.
         card.setButtons(0, 0); card.setButtons(1, 0);
         const auto saved = capture(card);
@@ -58,7 +64,7 @@ int main()
     }
     assert(card.deviceSelectRead(0) == 0x3F); // trailing serial bits are high before inversion
     card.setButtons(0, SnesMaxCard::Up | SnesMaxCard::Down | SnesMaxCard::Left | SnesMaxCard::Right);
-    card.deviceSelectWrite(14, 0); card.advanceCycles(7);
+    card.deviceSelectWrite(14, 0);
     for (int bit = 0; bit < 8; ++bit) {
         const bool pressed = bit == 4 || bit == 6;
         assert(bool(card.deviceSelectRead(0) & 0x80) != pressed);
@@ -82,40 +88,36 @@ int main()
     card.onPowerCycle();
     assert(card.deviceSelectRead(0) == 0xFF);
 
-    // Accelerator clocks do not accelerate the slot's latch generator.
-    card.setCpuClock(4000000.0); card.setStandardClock(1000000.0);
-    card.setButtons(0, SnesMaxCard::B);
-    card.deviceSelectWrite(0, 0);
-    card.advanceCycles(1);
-    const auto fractional = capture(card);
-    SnesMaxCard acceleratedTwin(4);
-    acceleratedTwin.setCpuClock(4000000.0); acceleratedTwin.setStandardClock(1000000.0);
-    acceleratedTwin.setButtons(0, SnesMaxCard::B);
-    acceleratedTwin.loadSnapshotState(fractional.data(), fractional.size());
-    card.advanceCycles(26); acceleratedTwin.advanceCycles(26);
-    assert(card.deviceSelectRead(0) == 0xFF);
-    card.advanceCycles(1); acceleratedTwin.advanceCycles(1);
-    assert(card.deviceSelectRead(0) == 0x7F);
-    assert(capture(card) == capture(acceleratedTwin));
-
-    // Changing menu pacing on the same card must leave the seven phase-0
-    // ticks alone, while a hardware accelerator still divides CPU cycles.
-    for (double stock : {1022727.0, 1015625.0})
-        for (int accelerator : {1, 4}) {
-            SnesMaxCard paced(4);
-            paced.setStandardClock(stock);
-            for (double pacing : {1.0, 2.0, 4.0, 1.0, 0.5}) {
-                paced.onPowerCycle();
-                paced.setCpuClock(stock * accelerator * pacing);
-                paced.setMachineCpuClock(stock * accelerator);
-                paced.setButtons(0, SnesMaxCard::B);
-                paced.deviceSelectWrite(0, 0);
-                paced.advanceCycles(7 * accelerator - 1);
-                assert(paced.deviceSelectRead(0) == 0xFF);
-                paced.advanceCycles(1);
-                assert(paced.deviceSelectRead(0) == 0x7F);
+    // The designer's own routine, from his Mario Bros conversion notes: the
+    // first button is read 6 cycles after the latch. Run twice, so a stale
+    // bit from the first pass (A, the ninth button) would show.
+    {
+        auto memory = std::make_unique<Memory>();
+        Memory& mem = *memory;
+        M6502 cpu(&mem);
+        auto pad = std::make_unique<SnesMaxCard>(4);
+        auto* pads = pad.get();
+        mem.slotBus().plug(4, std::move(pad));
+        const uint8_t code[] = {
+            0x8D, 0xC0, 0xC0,          // STA $C0C0   latch
+            0xA0, 0x08,                // LDY #$08
+            0xAD, 0xC0, 0xC0,          // LDA $C0C0
+            0x2A, 0x2E, 0xEB, 0x12,    // ROL / ROL $12EB   controller 1
+            0x2A, 0x2E, 0xFB, 0x12,    // ROL / ROL $12FB   controller 2
+            0x8D, 0xC1, 0xC0,          // STA $C0C1   clock
+            0x88, 0xD0, 0xEF };        // DEY / BNE LDA
+        for (size_t n = 0; n < sizeof code; ++n) mem.writeRamUnchecked(uint16_t(0x34A + n), code[n]);
+        pads->setButtons(0, SnesMaxCard::B | SnesMaxCard::Right);
+        pads->setButtons(1, SnesMaxCard::Left);
+        for (int pass = 0; pass < 2; ++pass) {
+            cpu.setProgramCounter(0x34A);
+            for (int steps = 0; cpu.getProgramCounter() != 0x360; ++steps) {
+                assert(steps < 200);
+                cpu.step();
             }
+            assert(mem.memRead(0x12EB) == 0x7E && mem.memRead(0x12FB) == 0xFD);
         }
+    }
 
     // The exact slot bus dispatch, including mirrors and paced latch.
     SlotBus bus;
@@ -123,7 +125,6 @@ int main()
     device->setButtons(0, SnesMaxCard::B);
     bus.plug(4, std::move(device));
     bus.deviceSelectWrite(0xC0C0, 0);
-    bus.advanceCycles(7);
     assert(bus.deviceSelectRead(0xC0C0) == 0x7F);
-    assert(bus.deviceSelectRead(0xC0CF) == 0xFF);   // undriven: open bus here
+    assert(bus.deviceSelectRead(0xC0CF) == 0x7F);   // A1-A3 are not decoded
 }

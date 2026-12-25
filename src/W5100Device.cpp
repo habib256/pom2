@@ -735,11 +735,12 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
     case kW5100SnCrConnect: connectSocket(i); break;
     case kW5100SnCrClose:   closeSocket(i);  break;
     case kW5100SnCrDiscon:
-        // [B] W5100 data sheet v1.2.8 § 4.2 Sn_CR p. 27 (page image): DISCON
-        // "only used in TCP mode"; [D] AppleWin Uthernet2.cpp:1077-1102
-        // @ d3c98bae closes on it too. [F] what the chip does with DISCON on
-        // UDP/IPRAW/MACRAW. Settled by: DISCON on a SOCK_UDP socket of a real
-        // Uthernet II, then read Sn_SR.
+        // [B] W5100 data sheet v1.2.8 § 4.2 Sn_CR p. 27 (page image): DISCON "only used in TCP
+        // mode"; [D] AppleWin Uthernet2.cpp:1077-1102 @ d3c98bae closes in every state. [F] UDP/IPRAW/
+        // MACRAW. Settled by: DISCON on a card's SOCK_UDP socket, then Sn_SR. With no connection it is ignored, only CLOSE frees the socket:
+        // [C] Spectranet ROM, on a real W5100 (fixes 6a4f06b9 SOCK_INIT, 320a1e5d SOCK_LISTEN);
+        // [C] ioLibrary socket.c:606 @ 86f8d55b; [A] W5500, forum.wiznet.io/t/1356 (INIT).
+        if (const auto s = sockets_[i].status; s == kW5100SnSrInit || s == kW5100SnSrListen) break;
         if (sockets_[i].closeAfterTx) break;   // said twice: the first still drains ([F] the chip's answer)
         // Graceful: the FIN follows the data the guest was already told was
         // sent (SEND_OK). CLOSE does not wait: [B] v1.2.8 p. 28 (text), no
@@ -1318,9 +1319,9 @@ void W5100Device::sendData(size_t i)
 
     // [C] ioLibrary socket.c @ 86f8d55b: sendto() waits for SEND_OK before it returns (:1062),
     // TCP send() before its NEXT SEND (:655-673). [B] data sheet v1.2.8 § 4.2 p. 29: set "if
-    // send operation is completed". [F] whether TCP waits for the peer's ACK first; here it is
-    // now, a host-side tail in pendingTx counting as sent. Settled by: SEND to a peer that
-    // withholds its ACK, polling Sn_IR on a real card.
+    // send operation is completed". Not the peer's ACK: [A] W5500, cable cut, forum.wiznet.io/t/4651
+    // (SEND_OK rose for about 14 SENDs; Sn_TX_FSR follows the ACK). [F] the W5100 itself: the same
+    // test on a card. Here SEND_OK is immediate, a host-side tail in pendingTx counting as sent.
     if (accepted && sockets_[i].status != kW5100SnSrClosed)
         raiseSocketIrq(i, kW5100SnIrSendOk);
 }
@@ -1812,8 +1813,8 @@ void W5100Device::autoIncrement()
     ++dataAddress_;
     // Wraps within each 8 KB buffer ([B] Uthernet II manual p. 12: $5FFF -> $4000,
     // $7FFF -> $6000; p. 13: $FFFF -> $E000; [C] ip65 apps/w5100.c relies on it).
-    // [F] $DFFF -> $C000 is inferred from those: the manual does not name it.
-    // Settled by: reading the pointer back there.
+    // [F] $DFFF -> $C000 is inferred: the manual names $FFFF, and says $8000 up
+    // reads as $0000 up, so $DFFF is $5FFF's copy. Settled by: reading it back.
     const uint16_t low = static_cast<uint16_t>(dataAddress_ & (kW5100MemSize - 1));
     if (low == kW5100RxBase || low == 0)
         dataAddress_ = static_cast<uint16_t>(dataAddress_ - 0x2000);

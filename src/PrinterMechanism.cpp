@@ -113,6 +113,7 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
             if (postScript) {
                 postScript_.insert(postScript_.end(), batch.bytes.begin(), batch.bytes.end());
             } else {
+                printer_.setEighthDataBit(batch.eighthBit);
                 printer_.queueBytes(batch.bytes.data(), batch.bytes.size());
                 if (printer_.tracing())
                     printer_.traceEvent("card delivered %zu byte%s (queue now %zu)",

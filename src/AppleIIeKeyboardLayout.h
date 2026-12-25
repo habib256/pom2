@@ -29,8 +29,10 @@
 //
 // The photo is a EUROPEAN (French) //e keyboard: every alphanumeric cap
 // carries two legends, French on top and US below ("A Q" is French A / US Q).
-// POM2 maps the US legend, which is what the emulated ROM's keyboard decoder
-// expects. Two consequences worth knowing before reading the table:
+// [B] Apple //e Manuel de référence (Apple 1982) Fig. 2-1 p. 12 (page image)
+// draws this keyboard. A switch under it chooses the set; POM2 maps the US
+// legend, the switch's American position ([B] same manual, Table 2-4
+// pp. 16-17). Two consequences worth knowing before reading the table:
 //   * the extra ISO key at the left of row 4 (legends "> |" / "< \\") is the
 //     US backslash key;
 //   * the horizontal arrow caps are left then right. The right-arrow legend

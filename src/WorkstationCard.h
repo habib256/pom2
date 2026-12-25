@@ -52,7 +52,7 @@
 //   $7800-$7900  Eight-bit read/write latches; the POST checks the readback.
 //   $7A00        The card page the Apple II sees at $Cn00, five bits (`#$1F`,
 //                $F131-$F139). [C] $02 at rest; the RAM test copies pages 0-2 to
-//                $0300-$05FF and writes 5 meanwhile (file $872C-$8770, $890C).
+//                $0300-$05FF and writes 5 meanwhile (file $072C-$0770, $090C).
 //   $7B00        Latch, plus the interval timer: **bit 6 reads as the timer
 //                interrupt flag** and writing bit 0 = 1 acknowledges it
 //                (`$EDBD: BIT $7B00 / BVC` … `LDA #$01 / TRB / TSB`).

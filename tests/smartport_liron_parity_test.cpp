@@ -274,7 +274,6 @@ int main()
         { "FORMAT unit 0",               0x03, {1, 0}, 0 },
         { "CONTROL unit 0 code 0",       0x04, {3, 0, clo, chi, 0x00}, 0 },
         { "CONTROL unit 0 code 1",       0x04, {3, 0, clo, chi, 0x01}, 0 },
-        { "CONTROL unit 1 code 0",       0x04, {3, 1, clo, chi, 0x00}, 0 },
         { "CONTROL unit 1 code 1 (DCB)", 0x04, {3, 1, clo, chi, 0x01}, 0 },
         { "INIT unit 1",                 0x05, {1, 1}, 0 },
         { "INIT unit 2",                 0x05, {1, 2}, 0 },
@@ -319,6 +318,11 @@ int main()
     auto processorProbe = std::make_unique<pom2::UniDiskProcessor>(blank);
     const bool driveFirmware = processorProbe->start();
     for (const Call& c : calls) {
+        // The list is empty for every call: a READ's 512 bytes land on it.
+        for (Machine* m : { &hle, &real }) {
+            m->mem.memWrite(kCtl, 0);
+            m->mem.memWrite(kCtl + 1, 0);
+        }
         // Supply the address and full little-endian length. Other parity
         // calls reuse this guest RAM as their block I/O buffer.
         if (driveFirmware && std::string(c.what) == "CONTROL unit 1 code 7") {
@@ -366,6 +370,34 @@ int main()
                 ++g_failures;
             }
         } else if (!same) {
+            ++g_failures;
+        }
+    }
+    // CONTROL $00 (Reset). [B] Apple IIc Technical Reference, 2nd ed., p. 228
+    // (page image): "The UniDisk 3.5 disk drive does not respond to the Reset
+    // call." [C] The Liron ROM waits for the answer at $C987-$C98A for ever; the
+    // two real ROMs on a modelled cable: a list of 22 bytes is answered $00, and
+    // the drive takes the next call. The HLE card is no UniDisk ROM: $00.
+    {
+        const Call reset{ "CONTROL unit 1 code 0", 0x04, {3, 1, clo, chi, 0x00}, 0 };
+        const Call status{ "STATUS unit 1 code 0", 0x00, {3, 1, lo, hi, 0x00}, 4 };
+        const auto list = [&](Machine& m, uint8_t n) {
+            m.mem.memWrite(kCtl, n);
+            for (int i = 1; i < 2 + n; ++i) m.mem.memWrite(uint16_t(kCtl + i), 0);
+        };
+        list(hle, 0);
+        const Result h = spCall(hle, reset);
+        list(real, 21);
+        const Result silent = spCall(real, reset);
+        const uint16_t pc = real.cpu.getProgramCounter();
+        const Result after = spCall(real, status);
+        list(real, 22);
+        const Result heard = spCall(real, reset);
+        std::printf("%-28s  firmware %s at $%04X, then STATUS %s, 22 bytes %s  hle %s\n", reset.what,
+                    hex(silent).c_str(), pc, hex(after).c_str(), hex(heard).c_str(), hex(h).c_str());
+        if (!h.returned || h.carry || h.a != 0 || silent.returned || pc < 0xC987 || pc > 0xC98A ||
+            !after.returned || after.carry || !heard.returned || heard.carry || heard.a != 0) {
+            std::printf("FAIL: CONTROL $00 on a UniDisk 3.5\n");
             ++g_failures;
         }
     }
@@ -628,10 +660,22 @@ int main()
             if (!control(2, 6, {0, 3}) || !control(2, 7, {0xa5, 0x73, 0x60}) ||
                 !control(2, 6, {0x73, 0}) || !control(2, 7, {0x11})) return 1;
             const int patched = hook();
-            const bool reset = control(2, 0, {});
+            const bool answered = control(2, 0, {});   // no answer: see above
             const int restored = hook();
-            if (patched != 0x11 || !reset || restored != 0x06) {
+            if (patched != 0x11 || answered || restored != 0x06) {
                 std::printf("FAIL: CONTROL $00: $73 was %02X, is %02X\n", patched, restored);
+                ++g_failures;
+            }
+        }
+        // INIT resets the bus, so the drives' processors ([B] IIc Technical
+        // Reference 2nd ed. p. 230). [C] Their RAM stays: the routine at $0300
+        // is still there, and returns $73 of the hook table.
+        {
+            const auto init = spCall(m, {"INIT", 5, {1, 0}, 0});
+            control(2, 5, {0, 0, 0, 0x20, 0, 3});
+            const auto kept = spCall(m, {"UniDiskStat", 0, {3, 2, lo, hi, 5}, 8}).bytes[3];
+            if (!init.returned || init.carry || kept != 0x06) {
+                std::printf("FAIL: a routine downloaded before INIT is gone (A=%02X)\n", kept);
                 ++g_failures;
             }
         }

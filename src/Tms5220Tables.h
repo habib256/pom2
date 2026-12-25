@@ -21,8 +21,11 @@ struct tms5100_coeffs
 };
 // Pitch and K1-K10: [B] TI TMS5220 VSP Data Manual (preliminary, June 1981),
 // last page, "TMS 5220 CODING TABLE" (page image): the 64 pitch codes are
-// equal, the 168 K values within 1/512. Energy (printed there in another
-// unit), chirp and interpolation shifts: [D] MAME, as above.
+// equal, the 168 K values within 1/512. Energy: [B] US patent 4,335,277 Table IV
+// column E (0, 1, 2, 3, 4, 6, 8, $0B ... $72, 0): the 16 codes are equal; TI's
+// manual prints an RMS scale instead. Interpolation shifts: [B] same patent,
+// Table I (page image), N = 8 8 8 4 4 2 2, then 1. Chirp: [D] MAME, as above,
+// which says it is read off the die; the patent's Table III is an older one.
 static const struct tms5100_coeffs tms5220_coeff =
 {
  128,

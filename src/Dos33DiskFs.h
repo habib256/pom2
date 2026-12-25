@@ -26,7 +26,8 @@
 //                 from +$0B: T/S list track/sector, type (bit 7 locked),
 //                 30-byte name (high bit set, space padded), sector count.
 //                 Track $FF = deleted (the old track moves to the name's
-//                 last byte); track 0 = never used.
+//                 last byte); track 0 = never used, and the END of the
+//                 catalog: DOS reads no further, nor does this class.
 //   T/S list      a chain (+$01/+$02) of 122 data-sector pairs from +$0C;
 //                 a 0/0 pair is a hole (random-access text files).
 //
@@ -84,7 +85,8 @@ public:
     int freeSectors() const;
 
     std::vector<FileInfo> list() const;
-    /// With an error output, refuse an incomplete catalog. Legacy callers
+    /// With an error output, refuse an incomplete catalog (a broken link DOS
+    /// would reach, not one behind the end mark). Legacy callers
     /// can still list intact entries before a broken link.
     std::vector<FileInfo> list(std::string* error) const;
 

@@ -498,7 +498,25 @@ int main()
         };
         u1.unidisk = true;
         assert(control(3, 0x04) == 0x00 && u1.ejects == 1 && "EJECT takes the 3.5\" out");
-        assert(control(3, 0x00) == 0x00 && u1.ejects == 1 && "device reset ejects nothing");
+        // [B] IIc Technical Reference, 2nd ed., p. 228: a UniDisk "does not
+        // respond to the Reset call"; [C] both ROMs run together: a list of 22
+        // bytes is answered. [B] IWM spec rev 19 page 3: an idle line reads as
+        // zeros, never $FF.
+        transact(d, frame(3, 0x00, {0x04, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00}), false);
+        assert(transact(d, frame(3, 0x02, {0x00, 0x00}), false).empty() && "Reset gets no answer");
+        d.reqChanged(true);
+        assert(d.readDataRegister() == 0xFF && "the next exchange starts clean");
+        d.reqChanged(false);
+        transact(d, frame(3, 0x00, {0x04, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00}), false);
+        d.reqChanged(true);
+        for (uint8_t b : frame(3, 0x02, {0x00, 0x00})) d.hostWrote(b);
+        d.reqChanged(false);
+        d.reqChanged(true);
+        assert(d.readDataRegister() == 0x00 && "the host waits for a byte that never comes");
+        d.reqChanged(false);
+        transact(d, frame(3, 0x00, {0x04, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00}), false);
+        assert(replyStatus(transact(d, frame(3, 0x02, std::vector<uint8_t>(22, 0)))) == 0x00);
+        assert(u1.ejects == 1 && "device reset ejects nothing");
         u1.media = false;
         assert(control(3, 0x04) == 0x00 && u1.ejects == 1 && "an empty drive has nothing to eject");
         u1.media = true;

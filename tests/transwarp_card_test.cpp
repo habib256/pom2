@@ -163,9 +163,10 @@ void testSlotSlowdownWindows()
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
     assert(tw->slowCyclesRemaining() > 0);
 
-    // ~20 µs, and it expires on its own as cycles are consumed.
+    // [B] AAL 6:6 "about 1/2 second"; [A]+[B] 150 kohm x 10 uF on a 74LS123,
+    // 0.42 to 0.50 s. It expires on its own as cycles are consumed.
     const int window = tw->slowCyclesRemaining();
-    assert(window >= 18 && window <= 22);
+    assert(window >= 420000 && window <= 515000);
     mem.advanceCycles(window - 1);
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
     mem.advanceCycles(1);
@@ -180,15 +181,24 @@ void testSlotSlowdownWindows()
     tw->setSlotAccelerated(5, false);
     (void)mem.memRead(0xC0D0);
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
-    mem.advanceCycles(1000);
+    mem.advanceCycles(window);
+    assert(near(tw->cpuSpeedMultiplier(), 3.5));
 
     // The slot ROM window slows down too — that is where RWTS runs.
     (void)mem.memRead(0xC600);
     assert(near(tw->cpuSpeedMultiplier(), 1.0) && "slot 6 ROM is stock speed");
-    mem.advanceCycles(1000);
+
+    // A 74LS123 is retriggerable: the window runs from the last access, and a
+    // paddle read inside it does not cut it short.
+    mem.advanceCycles(window - 1000);
+    (void)mem.memRead(0xC0EC);
+    assert(tw->slowCyclesRemaining() == window);
+    (void)mem.memRead(0xC070);
+    assert(tw->slowCyclesRemaining() == window);
+    mem.advanceCycles(window);
     (void)mem.memRead(0xC400);
     assert(near(tw->cpuSpeedMultiplier(), 3.5) && "slot 4 ROM is accelerated");
-    std::printf("  ok: per-slot 20 us windows, on both $C0nX and $CnXX\n");
+    std::printf("  ok: per-slot half-second windows, on both $C0nX and $CnXX\n");
 }
 
 void testJoystickWindowIsAWholePread()
@@ -203,8 +213,7 @@ void testJoystickWindowIsAWholePread()
     assert(window > 2800 && window < 3000);
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
 
-    // It is more than two orders of magnitude longer than a slot window,
-    // which is the point: a paddle read cannot be allowed to finish early.
+    // A paddle read cannot be allowed to finish early.
     mem.advanceCycles(30);
     assert(tw->slowCyclesRemaining() > 2700);
 

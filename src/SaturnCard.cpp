@@ -38,26 +38,23 @@ void SaturnCard::onUnplug()
     if (mem_ && mem_->lcInhibitor() == this) mem_->setLcInhibitor(nullptr);
 }
 
-void SaturnCard::onReset()
+// [A] The slot's RESET line stops at the open jumper P2 (SaturnCard.h).
+void SaturnCard::onReset() {}
+
+// [B] Saturn Operations Manual p. 74 (memory type: dynamic) and p. 50 ("The
+// data will remain on the pseudo-disk as long as power is applied … still
+// present even after a re-boot"), page images: RESET keeps the RAM, a
+// power-off loses it. [F] The fill a fresh DRAM shows: zeros here. The
+// switches take the power-up state ([B] p. 71, SaturnCard.h).
+void SaturnCard::onPowerCycle()
 {
+    std::fill(ram_.begin(), ram_.end(), 0);
     readRam_ = false;
     writeEnable_ = false;
     prewrite_ = false;
     bank2_ = true;
     block_ = 0;
     publish();
-}
-
-// [B] Saturn Operations Manual p. 74 (memory type: dynamic) and p. 50 ("The
-// data will remain on the pseudo-disk as long as power is applied … still
-// present even after a re-boot"), page images: RESET keeps the RAM, a
-// power-off loses it. [F] The fill a fresh DRAM shows: zeros here. The
-// default onPowerCycle() = onReset() kept the eight blocks across the power
-// switch.
-void SaturnCard::onPowerCycle()
-{
-    std::fill(ram_.begin(), ram_.end(), 0);
-    onReset();
 }
 
 void SaturnCard::access(uint8_t low4, bool isWrite)
@@ -76,8 +73,8 @@ void SaturnCard::access(uint8_t low4, bool isWrite)
     // own RAMTEST128K switches the card by storing twice to the odd address
     // (STA ($11),Y x2 at $2AD8). Both MAME readings contradict the manual:
     // mame0289 wants the SAME offset twice, master takes one access.
-    // [F] A block select between the two accesses, two different odd
-    // addresses, and RESET: no schematic of the card was found.
+    // [F] A block select between the two accesses and two different odd
+    // addresses: no schematic of the card was found.
     (void)isWrite;
     if (low4 & 1) {
         if (!prewrite_) prewrite_ = true;

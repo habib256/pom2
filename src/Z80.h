@@ -65,7 +65,15 @@
 //    [D] redcode/Z80 sources/Z80.c @ 0f1244c3: a DD/FD prefix and an interrupt
 //    entry leave Q = 0, as here. [A by report] Not every Zilog part follows Q:
 //    date code 8039 does, 8811 copies A, 8634 is unstable (hoglet67/Z80Decoder
-//    wiki, "Unstable CCF SCF Behaviour"). [F] A given SoftCard's Z80-A.
+//    wiki, "Unstable CCF SCF Behaviour"). [A] The SoftCard photographed on
+//    mirrors.apple2.org.za (Z80 Cards/Microsoft SoftCard, "v1 - Front")
+//    carries a Zilog Z8400A PS of 8304. [F] Which of the three that date
+//    does; settled by z80test's "ccf" on a card.
+//  - Not modelled, and out of reach of POM2's cards, none of which wires both
+//    lines: [D] (Z80 netlist simulation, A. Weissflog, "A new cycle-stepped
+//    Z80 emulator", 2021-12-17) a RETN / RETI that changes IFF1 holds INT off
+//    for one more instruction; [D] redcode/Z80 wiki, "Interrupts": a second
+//    NMI is not taken during the response to the first.
 
 #ifndef POM2_Z80_H
 #define POM2_Z80_H
@@ -148,8 +156,10 @@ public:
         /// hasn't been fetched yet (0 = none, 1 = IX, 2 = IY). Each
         /// prefix is its own 4-T M1 cycle — but INT/NMI are NOT accepted
         /// between a prefix and its opcode, so step() skips the interrupt
-        /// check while this is set. [B] Young § 5.5 (p. 22): a long run of
-        /// DDs or FDs accepts no interrupt, tested with INT ("I imagine
+        /// check while this is set. [A by report] Z80 INT Skip v4.1 (P.
+        /// Helcmanovsky): 0 interrupts taken in a second of DDs or FDs, 50 of
+        /// NOPs, on a Zilog Z8400APS (photo, redcode/Z80 wiki); v5.0 run on
+        /// this core agrees. [B] Young § 5.5 (p. 22) found the same ("I imagine
         /// the same holds for NMI"). For NMI: [D] transistor-level
         /// simulation of visual6502's Z80 netlist (A. Weissflog, "Getting
         /// into way too much detail with the Z80 netlist simulation",
@@ -252,8 +262,8 @@ private:
     /// report) the Z80 Block Flags Test v5.0 (P. Helcmanovsky; passes on
     /// Zilog Z8400/Z84C00, Mostek MK3880, NEC D70008, SGS; redcode/Z80 wiki)
     /// — repeating in/ot block ops take X/Y from PC.13/PC.11 and re-derive
-    /// H, P/V. That its expected values are MAME's is inferred: not yet run
-    /// under this core.
+    /// H, P/V. The test itself (z80bltst.tap @ 340f6d35) run on this core on
+    /// 2026-12-25: its 60 F values and its 390 H-against-B records all match.
     void blockIoInterruptedFlags(uint8_t ioByte);
 
     // ── bus helpers ──────────────────────────────────────────────────

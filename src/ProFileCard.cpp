@@ -16,25 +16,43 @@ bool ProFileCard::mount(const std::string& path, size_t blocks)
 
 void ProFileCard::onReset()
 {
+    linesOn_ = false;
+    latch_ = 0;
+    resetDrive();
+}
+
+void ProFileCard::resetDrive()
+{
     phase_ = Idle;
     state_ = Command;
     presenting_ = false;
-    cursor_ = length_ = lines_ = latch_ = 0;
+    cursor_ = length_ = 0;
 }
 
+// The card's 9334, an addressable latch: address bits 3, 1 and 0 of the slot
+// page pick one of its outputs, bit 2 is the level it takes. $0/$4 is CMD,
+// $1/$5 CRW, $2/$6 the interrupt, $3/$7 the data direction, $C/$8 the drive's
+// reset. A write to $C0n3 turns the latch on, a read turns it off.
+// [B] Apple, "Apple II ProFile driver PROM code", listing of 16 Feb 1984
+// (bitsavers AII_Profile_Boot_Prom_198402.pdf): the names, and the comments
+// "turn on 9334" and "turn off card's 9334" ($CD44, $CEA4-$CEAA). [C] All
+// three dumps (same directory) turn it off before they run code of the slot
+// page, whose fetches would move the lines, and leave it off when they return.
+// [C] It is off after RESET too: a boot fetches $Cn00-$Cn0F first, which would
+// raise CMD. [F] Whether address bits 4-7 matter while it is on: the PROM only
+// uses $00-$0C. Settled by: the card's schematic.
 void ProFileCard::selectLine(uint8_t offset)
 {
-    if (offset >= 8) return;
-    const uint8_t mask = 1u << (offset >> 1);
-    const auto previous = lines_;
-    if (offset & 1) lines_ |= mask;
-    else lines_ &= ~mask;
-    if (!disk_.isLoaded()) return;
-    if (offset == 4 && (previous & 12) == 12) {
+    if (!linesOn_ || offset >= 16) return;
+    const unsigned line = (offset & 3u) | ((offset >> 1) & 4u);
+    const bool high = offset & 4;
+    if (line == kReset && high) { resetDrive(); return; }
+    if (line != kCommandLine || !disk_.isLoaded()) return;
+    if (high && !presenting_) {
         if (phase_ == Sending) { state_ = Command; phase_ = Idle; }
         if (phase_ == Receiving && cursor_ >= 512) { state_ = Written; phase_ = Idle; }
         presenting_ = true;
-    } else if (offset == 0 && presenting_) {
+    } else if (!high && presenting_) {
         presenting_ = false;
         if (latch_ == 0x55) { acknowledge(); return; }
         // A reply other than $55. Two sources, which agree on the state:
@@ -169,6 +187,7 @@ uint8_t ProFileCard::deviceSelectRead(uint8_t reg)
         const bool ready = !readyDelay_ || (clock && *clock >= poweredAt_ && *clock - poweredAt_ >= readyDelay_);
         return (presenting_ && ready ? 0 : 0x80) | (disk_.isLoaded() ? 0 : 1);
     }
+    if (reg == 3) linesOn_ = false;
     if (reg != 1) return openBus();
     if (presenting_) return state_;
     if (phase_ != Sending || cursor_ >= length_) return 0;
@@ -179,6 +198,7 @@ uint8_t ProFileCard::deviceSelectRead(uint8_t reg)
 
 void ProFileCard::deviceSelectWrite(uint8_t reg, uint8_t value)
 {
+    if (reg == 3) linesOn_ = true;
     if (reg != 0) return;
     latch_ = value;
     if (presenting_) return;

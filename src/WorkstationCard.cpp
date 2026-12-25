@@ -462,7 +462,7 @@ bool WorkstationCard::signaturePublished() const
 //   - $C0n0 = $50 shows card $4000: the host's $C96B/$C96C queue and $C974
 //     (file $C935-$C9B5) are the card's $416B/$416C, $4174 ($D08C, $D0CD).
 //   - $C0n0 = 0 shows page 0: the diagnostics' host code, put at card $0300,
-//     runs at $CB00 and stores to $CAE5, the card's $02E5 (file $8170, $819C).
+//     runs at $CB00 and stores to $CAE5, the card's $02E5 (file $0172, $01AB).
 //   - $71, written on entry, is $C400. $C0n1 only ever gets $71: $CC00 fixed.
 // [F] Bit 6 (set in $50, $40, $71, clear in $10): no effect on the page.
 uint16_t WorkstationCard::windowAddress(uint16_t offset) const

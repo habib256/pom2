@@ -41,8 +41,8 @@ constexpr uint32_t kSnapMagic   = 0x50525754u;   // 'TWRP' little-endian
 constexpr uint16_t kSnapVersion = 2;
 
 /// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
-/// windows are given in real time (MAME's timer; [F] the board's mechanism
-/// is unknown), so they are converted here rather than written as cycle
+/// windows are given in real time (a one-shot on the board, see
+/// kSlotSlowMicros), so they are converted here rather than written as cycle
 /// constants. The
 /// clock is the machine's STANDARD one (setStandardClock): 1 015 625 Hz on a
 /// PAL machine, where the NTSC constant made every window 0.7 % too long.
@@ -131,11 +131,11 @@ void TranswarpCard::hitSlot(int slot)
 void TranswarpCard::hitJoystick()
 {
     // MAME `hit_slot_joy`: no per-slot gate — a paddle read is a paddle
-    // read. The window covers a whole PREAD sweep, which is why it is two
-    // orders of magnitude longer than a slot access.
+    // read. The window covers a whole PREAD sweep. It never cuts a slot
+    // window short: that one runs its full length from the last slot access.
     if (!accelerationEnabled()) return;
     const bool opening = slowCycles_ == 0;
-    slowCycles_ = microsToCycles(kJoySlowMicros, standardHz_);
+    slowCycles_ = std::max(slowCycles_, microsToCycles(kJoySlowMicros, standardHz_));
     if (opening && memory_) memory_->requestSliceEnd();   // 1 MHz from this instruction
 }
 
@@ -415,8 +415,8 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // The bound is the longest window on either standard: a record is loaded
     // before or after the card is told its machine's clock depending on the
     // path, and an NTSC window must not be cut on the way.
-    const int longest = std::max(microsToCycles(kJoySlowMicros, standardHz_),
-                                 microsToCycles(kJoySlowMicros, POM2_CPU_CLOCK_HZ));
+    const int longest = std::max(microsToCycles(kSlotSlowMicros, standardHz_),
+                                 microsToCycles(kSlotSlowMicros, POM2_CPU_CLOCK_HZ));
     if (slowCycles_ > longest) slowCycles_ = longest;
     // WHAT THE WRITER RECORDED, not a value derived from `readA2Rom_`.
     bool wantShadow = !readA2Rom_ && hasRom();

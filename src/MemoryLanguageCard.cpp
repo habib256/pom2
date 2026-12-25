@@ -127,9 +127,14 @@ void Memory::languageCardWrite(uint16_t addr, uint8_t value)
     //     all motherboard memory for that cycle, high RAM included.
     // [D] GW4208 PAL @ e3ee4298 and GW4208B rev 1.2 (Saturn-compatible): the
     //     same R/W-qualified INH.
-    // [F] The original Saturn 128K: no schematic found. Settled by: a //e,
-    //     its own LC write-enabled, Saturn $C0n0, STA $D000, Saturn off,
-    //     read the //e LC.
+    // [A] The Saturn 128K board, traced on the photos SaturnCard.h names and
+    //     a flat scan of a same-layout clone (applelogic.org): a 74LS51 ORs
+    //     (read enable AND pin 1) with (write enable AND inverted R/W'), so
+    //     a write counts only while writes are on. Its output gates the
+    //     74LS260 that decodes $D000-$FFFF; INH' = a 74LS266 inverter.
+    // [F] Two joins sit under chips and are inferred: pin 1 = R/W', and the
+    //     LS260 to the inverter. Settled by a continuity test, or: a //e, its
+    //     own LC write-enabled, Saturn $C0n0, STA $D000, Saturn off, read it.
     // [D] MAME apple2e.cpp a2bus_inh_w @ mame0289 gives the card BOTH
     //     directions under INH_READ ("TODO: this assumes /INH only on ROM"),
     //     and AppleWin @ d3c98bae "only stores to the last accessed RAM

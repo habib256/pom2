@@ -36,7 +36,9 @@ private:
     // A reply other than $55 drops the drive back to $01 (selectLine).
     enum State : uint8_t { Command = 1, Read = 2, Write = 3, WriteVerify = 4, WriteSpare = 5, Written = 6 };
     enum Phase { Idle, CommandBytes, Receiving, Sending };
+    static constexpr unsigned kCommandLine = 0, kReset = 4;   // 9334 outputs
     void selectLine(uint8_t offset);
+    void resetDrive();
     void command();
     void acknowledge();
     std::array<uint8_t, 2048> rom_;
@@ -45,7 +47,8 @@ private:
     size_t cursor_ = 0, length_ = 0;
     uint32_t block_ = 0;
     uint64_t poweredAt_ = 0, readyDelay_ = 0;
-    uint8_t lines_ = 0, latch_ = 0;
+    uint8_t latch_ = 0;
+    bool linesOn_ = false;       // the 9334, by $C0n3 (selectLine)
     Phase phase_ = Idle;
     State state_ = Command;
     bool presenting_ = false, verifyWrite_ = false;

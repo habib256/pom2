@@ -34,6 +34,7 @@
 
 #include "TestTempPath.h"
 #include "CharRomCatalog.h"
+#include "keyboard/NationalKeys.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -403,6 +404,48 @@ int main()
         } else {
             std::printf("char_rom_catalog: skip ReActive glyph check\n");
         }
+    }
+
+    // ── National keyboards ───────────────────────────────────────────────
+    // [B] Apple IIc Technical Reference, 2nd ed., Table E-9 p. 494, E-2 to E-5
+    // pp. 483-488; Apple //e Manuel de référence (1982), Table 2-3 pp. 15-16.
+    {
+        using namespace pom2::nationalkeys;
+        const auto iie = SystemProfile::AppleIIePAL;
+        expect(setFor(CharRomLocale::AppleIIeFrench8k_FR, iie) == Set::French &&
+               setFor(CharRomLocale::AppleIIeFrench, SystemProfile::AppleIIcPAL) == Set::French &&
+               setFor(CharRomLocale::AppleIIeFrenchCanadian, iie) == Set::Canadian &&
+               setFor(CharRomLocale::AppleIIeGerman, iie) == Set::German &&
+               setFor(CharRomLocale::AppleIIeUK_Enhanced, iie) == Set::British,
+               "the character set names the keyboard");
+        expect(setFor(CharRomLocale::AppleIIeFrench8k_US, iie) == Set::None &&
+               setFor(CharRomLocale::ProfileDefault, iie) == Set::None &&
+               setFor(CharRomLocale::AppleIIeUS_Enhanced, iie) == Set::None &&
+               setFor(CharRomLocale::AppleIIeFrench, SystemProfile::AppleIIPlus) == Set::None,
+               "an American set, or a ][+, has no national key");
+        const struct { Set s; uint32_t c; int code; } kE9[] = {
+            {Set::French, 0xA3, 0x23}, {Set::French, 0xE0, 0x40}, {Set::French, 0xB0, 0x5B},
+            {Set::French, 0xE7, 0x5C}, {Set::French, 0xA7, 0x5D}, {Set::French, 0xE9, 0x7B},
+            {Set::French, 0xF9, 0x7C}, {Set::French, 0xE8, 0x7D}, {Set::French, 0xA8, 0x7E},
+            {Set::German, 0xA7, 0x40}, {Set::German, 0xC4, 0x5B}, {Set::German, 0xD6, 0x5C},
+            {Set::German, 0xDC, 0x5D}, {Set::German, 0xE4, 0x7B}, {Set::German, 0xF6, 0x7C},
+            {Set::German, 0xFC, 0x7D}, {Set::German, 0xDF, 0x7E}, {Set::British, 0xA3, 0x23},
+            {Set::German, 0xA3, -1},   {Set::German, 0xE9, -1},   {Set::British, 0xE9, -1},
+            {Set::French, 0xC9, -1},   {Set::French, 0xDF, -1} };
+        for (const auto& k : kE9) {
+            expect(code(k.s, k.c) == k.code, "Table E-9, character " + std::to_string(k.c));
+            if (k.s == Set::French) expect(code(Set::Canadian, k.c) == k.code, "Table E-4, the same codes");
+            expect(typed(Set::None, k.c).empty(), "nothing with an American set");
+        }
+        expect(typed(Set::French, 0xE9) == "\x7B" && typed(Set::French, 0xEA) == "^e" &&
+               typed(Set::Canadian, 0xEF) == "~i" && typed(Set::German, 0xEA) == "^e",
+               "no dead key: a composed letter is its two strokes");
+        expect(typed(Set::German, 0xEB).empty() && typed(Set::German, 0xE4) == "\x7B" &&
+               typed(Set::British, 0xEA).empty() && typed(Set::French, 0x20AC).empty(),
+               "no stroke for a character the keyboard cannot make");
+        const std::string text = "\xC3\xA9t\xC3\xA9 \xC2\xA3 \xC3\xAA\r";      // été £ ê
+        expect(pasteText(Set::French, text) == "\x7Bt\x7B # \xC3\xAA\r" &&
+               pasteText(Set::None, text) == text, "a paste keeps the national characters");
     }
 
     if (failures == 0) std::printf("char_rom_catalog: OK\n");

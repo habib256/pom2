@@ -808,6 +808,29 @@ void testRouting()
     check(guestCode(Delete, nullptr, 0, 0, ctx, false, false, 0) == -1 &&
           guestCode(Delete, nullptr, 0, 0, ctx, true, false, 0) == 127,
           "forward Delete belongs to the //e and //c");
+    // [B] Apple IIc Technical Reference, 2nd ed., Tables E-3 (pp. 484-485),
+    // E-4 (p. 486), E-5 (pp. 487-488): alone, Control, Shift, both. The host
+    // sends no character with Ctrl or an Apple key held.
+    {
+        using pom2::nationalkeys::Set;
+        const auto chord = [&](Set s, const char* cap, int m, bool apple, char learnt = 0) {
+            return guestCode(kKey2, cap, 0, m, ctx, true, apple, learnt, s);
+        };
+        const char *eAcute = "\xC3\xA9", *aGrave = "\xC3\xA0", *cCedil = "\xC3\xA7", *oUml = "\xC3\xB6";
+        check(chord(Set::French, eAcute, 0, true) == 0x7B &&
+              chord(Set::French, eAcute, kModShift, true) == 0x32 &&
+              chord(Set::French, eAcute, kModControl, false) == 0x7B &&
+              chord(Set::French, aGrave, kModControl, false) == 0x00 &&
+              chord(Set::French, cCedil, kModControl, false) == 0x1C &&
+              chord(Set::French, cCedil, ctrlShift, false) == 0x1C, "French caps with Ctrl and Apple keys");
+        check(chord(Set::Canadian, aGrave, kModControl, false) == 0x7F &&
+              chord(Set::German, oUml, kModControl, false) == 0x1C &&
+              chord(Set::German, oUml, kModShift, true) == 0x5C, "Canadian and German caps");
+        check(chord(Set::French, eAcute, kModShift, true, '9') == '9',
+              "the layout's own shifted character still wins");
+        check(chord(Set::None, eAcute, 0, true) == '2' && chord(Set::British, eAcute, 0, true) == '2' &&
+              chord(Set::French, eAcute, 0, false) == -1, "an American set changes nothing");
+    }
     check(!characterKey(Insert) && !characterKey(F1) && characterKey(World1) &&
           characterKey(PadEnter), "only matrix keys raise AKD");
     ctx.kiosk = true;
