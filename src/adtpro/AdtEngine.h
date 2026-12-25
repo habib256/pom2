@@ -139,9 +139,9 @@ public:
     /// A transport that KNOWS where a transmission of the Apple ends — the
     /// audio modem: the tone stopped (AdtAudioCodec.h) — says so. What the
     /// parser holds of an unfinished request is dropped at once instead of
-    /// after kStaleEnvelopeSeconds, and an unfinished data packet of a
-    /// transfer in hand is answered NAK, as a bad CRC is: on that line the
-    /// client waits for an answer with no timeout. Memory only.
+    /// after kStaleEnvelopeSeconds, and a disk being received ends if its
+    /// packet was cut or damaged: the cassette client cannot send it again
+    /// (refuseDataLocked). Memory only.
     void endOfPacket();
 
     /// Queue the Speediboot loader: the Apple must be at BASIC's ] prompt
@@ -173,10 +173,13 @@ public:
     bool vsDriveReadOnly(std::size_t drive) const;
 
     /// The longest a half-received envelope waits for its next byte before
-    /// the parser starts over. [F] ADTPro's server waits 5 s for an
-    /// envelope byte (`waitForData(5)`); 2 s is POM2's, for a client that
-    /// restarted mid-packet to be heard at once.
-    static constexpr double kStaleEnvelopeSeconds = 2.0;
+    /// the parser starts over. It must be shorter than the client's own wait
+    /// for an answer, or the packet it sends again is read as the end of the
+    /// cut one. [C] SSCGET, adtpro.raw 2.1.0 $2B8A-$2BAD: 65536 turns of 31
+    /// cycles, 1.99 s NTSC, 2.00 s PAL. [D] ADTPro's server waits 1 s for a
+    /// payload or data byte (`waitForData(1)`), 5 s for an envelope one.
+    /// This was 2 s until 2026-12-25.
+    static constexpr double kStaleEnvelopeSeconds = 1.0;
     /// A transfer the client stopped answering is abandoned after this.
     /// [D] ADTPro's server: 15 s an attempt (`pullEnvelopeWide`), 3 attempts
     /// and their pauses (`receivePacketWide`, `sendPacketWide` @ 3580637b).
@@ -224,6 +227,7 @@ private:
     void cancelLocked(const std::string& why);
     void sendLocked(std::vector<uint8_t> bytes, double pauseAfter = 0.0, bool loader = false);
     void sendByteLocked(uint8_t b) { sendLocked({b}); }
+    void refuseDataLocked();
     void sendGetPacketLocked();
     void sendDirPacketLocked();
     std::string nameFromPayloadLocked(const std::vector<uint8_t>& payload, std::size_t trailing) const;
@@ -280,6 +284,7 @@ private:
     unsigned                fortyCount_ = 0;
     unsigned                bao_ = 1;          // get: blocks per packet the client asked for
     int                     retries_ = 0;
+    bool dataRefused_ = false;         // the last data packet was not taken (refuseDataLocked)
     std::string             target_;           // put/nibble: the file to write
     bool                    dosOrder_ = false; // put: a 140 KB disk, saved as .dsk
     bool                    numbered_ = false; // batch: the name carries a number

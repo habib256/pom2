@@ -134,7 +134,8 @@ p. 3-18), so a glyph keeps its own width.
 
 **Backspace overstrike falls out for free.** The 630 had no bold wheel: a driver
 printed the character, backed up one HMI and printed it again. The page model
-ORs ink, so the overstrike simply emerges.
+ORs ink, so accents and slashes emerge; a character struck twice in place comes
+out no bolder, which is what the LaserWriter does too (its Reference, p. 71).
 
 **Conservative on the grammar, and since 2026-11-01 no longer guessing.**
 Everything the parser does not decode falls through to "unknown ESC, dropped
@@ -159,8 +160,10 @@ and it settles every count:
 | `ESC X` | § 3.24.11 — cancels the WP modes, **but not** proportional space or settling time | ✅ **landed 2026-11-01** |
 | `ESC CR P` / `ESC SUB I` | § 3.9.4, § 3.23.1 — remote reset / initialize, *"the same conditions that exist at power-up"* | ✅ **landed 2026-11-01** (POM2's stream is the queue, so both take `resetPrinter()`) |
 | `ESC SUB R` / `1` / `3` / `SO` | § 3.23 — error reset, status bytes 1 and 3, memory test | ❌ consumed: POM2 has no error conditions to reset, no memory to test, and this head has no return path for a status byte |
-| `ESC W`, `ESC %` / `ESC N` | § 3.24.5, § 3.24.6 — shadow print (a second strike 1/120" over), carriage settling time to 20 ms | ❌ no shadow bit and no settling time in POM2's page model; dropped, and said so |
-| `ESC 3` / `ESC 4`, `ESC G`, `ESC V`, `ESC ,` | § 3.5, § 3.25 — HyPlot, API-2 only | ❌ the LaserWriter had no such hardware |
+| `ESC W` | § 3.24.5 — shadow print, a second strike 1/120" over; the LaserWriter has it (*LaserWriter Reference*, 1988, p. 67) | ✅ |
+| `ESC %` / `ESC N` | § 3.24.6 — carriage settling time to 20 ms | ❌ no settling time in POM2's page model; dropped |
+| `ESC =` / `ESC M` | centre, justify: in the LaserWriter's Table 3-5 too | ❌ dropped: they need the whole line before it prints |
+| `ESC 3` / `ESC 4`, `ESC G`, `ESC V`, `ESC ,` | § 3.5, § 3.25 — HyPlot, API-2 only | ❌ "HY-Plot" is on the LaserWriter's unsupported list (its Reference, p. 71). Its `ESC .` is "normal printing mode", no parameter |
 
 So the source comment that named `ESC FF` and `ESC L` as "left out because the
 counts are uncertain" is gone: the counts are documented, and the code decoded
@@ -307,8 +310,8 @@ to be a `SlotPeripheral` with a ROM in it.
 | `$0000-$6FFF` | RAM | The reset routine sizes it by writing `$40 $41 $42 $43` to `$0000/$2000/$4000/$6000` and reading them back — the classic aliasing probe for an 8/16/32 KB fit. |
 | `$7000-$7FFF` | I/O, decoded in 256-byte selects | Every absolute reference in the whole dump that falls in this page lands on `$7x00`: `$7000`, `$7500-$7503`, `$7800`, `$7900`, `$7A00`, `$7B00`, `$7C00`. |
 | `$7500-$7503` | **Zilog 8530 SCC**, wired A1 = A//B, A0 = D//C | `LDA #$03 / STA $7502 / NOP / NOP / LDA $7502` at `$EE13` is a poll of RR3, which exists in channel A only; `$10` then `$30` to `$7500` are the WR0 Reset External/Status and Error Reset commands. Nothing else in an 8-bit design looks like that. |
-| `$7A00` | a **five-bit** latch | The POST writes `$FF` into it with a `DEC $7A00` and then compares against `#$1F` (`$F131-$F139`). The other selects read back all eight bits. |
-| `$7000` | status / progress code | Written with `$03`, `$0B`, `$0F`, `$07`, `$04` at each phase boundary, and `$04` immediately before the halt loop. |
+| `$7A00` | a **five-bit** latch | The POST writes `$FF` into it with a `DEC $7A00` and then compares against `#$1F` (`$F131-$F139`). It is the card page behind the host's `$Cn00`: 2, and 5 while the RAM test uses pages 0-2 (file `$872C-$8770`). |
+| `$7000` | U15 (SRAM A13, ROM A15, two LEDs): status / progress code | Written with `$03`, `$0B`, `$0F`, `$07`, `$04` at each phase boundary, and `$04` immediately before the halt loop. |
 | `$7C00` | ROM bank select | Bit 1 selects the half: clear maps file offset `$8000`, set maps offset `$0000`. The far-call trampoline at `$42D1` switches it while executing from RAM. |
 | `$8000-$FFFF` | ROM, 32 KB window | Two 32 KB images share it, selected by `$7C00`. The firmware never writes above `$8000` — checked over 2.5 M instructions. |
 
@@ -332,8 +335,8 @@ the RAM-resident far-call trampoline at `$42D1` supplies the firmware evidence.
 This is the part the earlier note got backwards. File `0xC3DA-0xC4BC` is the
 slot `$Cn00` page — the card copies it into its RAM page `$0200` at boot
 (`$C0DA`) and the host's `$Cn00` is a window on that page — and
-`0xC400-0xCBFF` is its `$C800` expansion ROM (the page's `JMP $CC00` enters
-file `0xC800`). Listed below at file offsets:
+`0xC800-0xCBFF` is its `$CC00-$CFFF` expansion ROM (the page's `JMP $CC00`);
+`$C800-$CBFF` is a window `$C0n0` pages over the card's memory. Listed below at file offsets:
 
 ```
 C400: A0 04     LDY #$04        ; entry 1
@@ -440,9 +443,9 @@ precisely so this evidence did not have to wait for step 2 below.
    card patches the host's own code in the `$Cn00` page (the `JMP` operands
    at `$CnBB`/`$CnBC`, the block-move operands, `SEC` over `CLC` to release
    a spin), with data through `$CnEA` and `$02A9` as the handshake.
-   `WorkstationCard.h` § THE HANDSHAKE has the map; the `$C0nX` strobes stay
-   unmodelled on purpose (`WorkstationCard.h`, the `$C0n0-$C0nF Strobes`
-   entry). AppleShare IIe
+   `WorkstationCard.h` § THE HANDSHAKE has the map; `$C0n0` pages the
+   `$C800-$CBFF` window (2026-12-25), the other `$C0nX` stay unmodelled
+   (`WorkstationCard.h`, the `$C0n0-$C0nF` entry). AppleShare IIe
    Workstation's ATINIT passes the card's diagnostics and reaches its menu;
    `workstation_card_smoke` services a driver call the way ATINIT makes one.
    Original notes, kept for the history: This is what remains between the

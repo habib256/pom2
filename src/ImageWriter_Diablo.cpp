@@ -58,10 +58,11 @@ namespace pom2 {
 // both are decoded, the way the manual writes them.
 //
 // Still not decoded, and why: ESC 3 / ESC 4 (HyPlot graphics, API-2 only) —
-// the LaserWriter had no such hardware. ESC W (shadow print, § 3.24.5: a second
-// strike 1/120" over) and ESC % / ESC N (carriage settling time, § 3.24.6) —
-// POM2's page model has no shadow bit and no settling time to spend, and
-// inventing one would print something the machine does not. Dropped too:
+// [B] Apple LaserWriter Reference (1988) p. 71 (page image) lists "HY-Plot",
+// print suppression and the extended character set as unsupported. ESC % /
+// ESC N (carriage settling time, § 3.24.6): no time to spend. Its Table 3-5,
+// p. 67 (page image), is what the emulation takes: ESC = and ESC M are in it
+// and are missing here; ESC P / Q, ESC / < > and ESC Y / Z are not in it. Dropped too:
 // ESC 5 / 6 / `/` / < / > (print direction), ESC 7 (print suppression, which
 // prints spaces up to the next CR), ESC A / B (ribbon colour), ESC Y / Z (the
 // two extra wheel characters), ESC = / M (centring, justification).
@@ -142,8 +143,13 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // ── Styles ─────────────────────────────────────────────────────
         case 'E': style_ |=  kStyleUnderline;                return true;
         case 'R': style_ &= ~kStyleUnderline;                return true;
-        case 'O': style_ |=  kStyleBold;                     return true;
-        case '&': style_ &= ~kStyleBold;                     return true;
+        case 'O': style_ |=  kStyleBold; diabloShadow_ = false; return true;
+        case '&': style_ &= ~kStyleBold; diabloShadow_ = false; return true;
+        // Shadow print: [B] LaserWriter Reference p. 67 (page image), "Set
+        // shadow printing on (offset overstrike)"; 90440-00A § 3.24.5: struck
+        // twice 1/120" apart, HMI unchanged, ended by CR, ESC & or ESC X; it
+        // and bold "are mutually exclusive" (the last one asked for wins here).
+        case 'W': style_ &= ~kStyleBold; diabloShadow_ = true;  return true;
         // Proportional spacing on / off. The unit matters as much as the
         // style bit: a proportional glyph advances by its OWN escapement
         // (glyphAdvance), and that escapement is quoted in the dot unit the
@@ -178,10 +184,10 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // (§ 3.24.11): Auto Underscore, Bold Overprint, Shadow Print, Program
         // Mode, Offset Selection, Auto Justify and Auto Center go; increased
         // carriage settling time and proportional space stay. Of those, POM2
-        // models underline and bold, so those two are what it clears — and
+        // models underline, bold and shadow, so those are what it clears — and
         // note it does NOT touch kStyleProp, which is the whole point of the
         // section's last sentence.
-        case 'X': style_ &= ~(kStyleUnderline | kStyleBold); return true;
+        case 'X': style_ &= ~(kStyleUnderline | kStyleBold); diabloShadow_ = false; return true;
 
         // ── Fractional and reverse motion ──────────────────────────────
         case 'U':                                        // half line feed
@@ -213,9 +219,11 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // One byte, consumed, not modelled (630 SPI / ECS): it used to print.
         // DC1 offset selection (§ 3.24.2), SYN, SO print-wheel download /
         // program mode (§ 3.24.8), EM feeder control (§ 3.26, API-2 only),
-        // CAN print-speed timing (§ 3.28), and `.` the HyPlot plot character.
+        // CAN print-speed timing (§ 3.28). Not `.`: the 630's HyPlot plot
+        // character takes a byte, but the LaserWriter's ESC . is "Set normal
+        // printing mode", alone ([B] LaserWriter Reference p. 67, page image).
         case 0x11: case 0x16: case 0x0E: case 0x19:
-        case 0x18: case '.':
+        case 0x18:
             diabloNeed_ = 1;
             return true;
 
@@ -231,8 +239,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
     case 0x1B: escSeen_ = true;                              return true;
     case 0x08:                                               // BS
         // The 630 had no bold wheel: a driver printed the character, backed
-        // up one HMI and printed it again. That lands here, and the page
-        // model ORs ink, so the overstrike emerges for free.
+        // up one HMI and printed it again. On the LaserWriter those "do not
+        // appear as bold" ([B] its Reference p. 71, page image); nor here, the
+        // same dots land on the same ink.
         curX_ = std::max(leftMargin_, curX_ - cell);
         return true;
     case 0x09: {                                             // HT
@@ -246,12 +255,12 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
     }
     case 0x0D:                                               // CR
         curX_ = leftMargin_;
-        // § 3.24.4: bold overprint ends at CR (as does shadow print, which
-        // POM2 does not model). Auto Underscore does NOT — § 3.24.3 has CR
+        // § 3.24.4: bold overprint ends at CR, as does shadow print
+        // (§ 3.24.5). Auto Underscore does NOT — § 3.24.3 has CR
         // draw the underscore and return the carriage, and says the mode is
         // "cancelled by either sequence ESC R or ESC X", so kStyleUnderline
         // deliberately survives this line.
-        style_ &= ~kStyleBold;
+        style_ &= ~kStyleBold; diabloShadow_ = false;
         if (!autoFeedActive()) return true;
         lineFeed();
         crJustFed_ = true;

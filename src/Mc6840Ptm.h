@@ -52,8 +52,8 @@
 //   * the outputs O1-O3 — nothing a Passport program can read depends on
 //     them ([F] where the card routes them is unknown; settled by its
 //     schematic);
-//   * gate edges — the card's gates are taken as held low ([F], same
-//     settlement). So continuous and single-shot modes count, and the two
+//   * gate edges — the gates are held low. [A] photos: /G2 and /G3 are on
+//     VSS on Yamaha's board, /G1 and /G2 on Passport's ([F] its /G3). So continuous and single-shot modes count, and the two
 //     measurement modes (CRX3 = 1), which only count after a gate fall,
 //     stay still and never time out;
 //   * the three-E-cycle synchronisation of an external clock. MAME feeds

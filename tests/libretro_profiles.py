@@ -293,7 +293,7 @@ def check_formats(module, system, root, disk):
         require("LOAD" not in text, f"the core typed LOAD with {name}: {text!r}")
     # The Passport MIDI card (pom2_midi): a note-on through its ACIA in slot
     # 2 reaches the frontend's MIDI interface, after the first byte timed in
-    # microseconds (a byte is 320 us at 31 250 baud).
+    # microseconds (a byte is 320 bus ticks, 313 us).
     note = bytes([0xA9, 0x03, 0x8D, 0xA8, 0xC0,   # LDA #$03 / STA $C0A8  master reset
                   0xA9, 0x15, 0x8D, 0xA8, 0xC0,   # LDA #$15 / STA $C0A8  8N1, /16
                   0xA2, 0x00,                     # LDX #0

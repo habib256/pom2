@@ -290,22 +290,22 @@ void testCtlPowerDownAndRestart()
     chip.write(Ssi263::REG_DURPHON, 0xC1);
     assert(chip.phonemeRemainingCycles() > 0);
 
-    // CTL L→H (set bit 7): power-down silences + zeroes the remaining
-    // timer + clears any pending request.
+    // CTL L→H (set bit 7): power-down silences + clears any pending
+    // request; the duration counter runs on.
     (void)chip.advance(chip.phonemeRemainingCycles() + 10);
     assert(chip.aRequest());
     const bool cleared = chip.write(Ssi263::REG_CTTRAMP, 0x80 | 0x0F);
     assert(cleared);
     assert(chip.powerDown());
     assert(!chip.aRequest());
-    assert(chip.phonemeRemainingCycles() == 0);
+    assert(chip.phonemeRemainingCycles() > 0);
 
-    // advance() during power-down is a no-op.
+    // advance() during power-down raises nothing.
     const bool edge = chip.advance(100000);
     assert(!edge);
 
-    // CTL H→L (clear bit 7): re-load the previously latched phoneme +
-    // start a fresh countdown. Doesn't bump phonemeWriteCount_ (no new
+    // CTL H→L (clear bit 7): the latched phoneme speaks again, on the
+    // running countdown. Doesn't bump phonemeWriteCount_ (no new
     // DURPHON write).
     const uint32_t before = chip.phonemeWriteCount();
     chip.write(Ssi263::REG_CTTRAMP, 0x0F);
@@ -313,7 +313,7 @@ void testCtlPowerDownAndRestart()
     assert(chip.phonemeRemainingCycles() > 0);
     assert(chip.phonemeWriteCount() == before);
 
-    std::printf("  ok: CTL L→H restarts loaded phoneme; H→L silences + clears\n");
+    std::printf("  ok: CTL H→L speaks the loaded phoneme; L→H silences + clears\n");
 }
 
 // Decode the audio playback cursor out of the (stable, little-endian)
@@ -798,6 +798,36 @@ void testAnchorsCarryTheDeadline()
     std::puts("  ok: the rate anchors carry the pending deadline");
 }
 
+// [A] Real Phasor, tomcw's GH1302 (AppleWin issue #1302): CTL pulsed 1->0 with
+// no other write, D7 comes a period after the LAST D7, not after the pulse.
+void testCtlPulseKeepsTheCounter()
+{
+    Ssi263 chip;
+    chip.reset(true);
+    chip.write(Ssi263::REG_DURPHON, 0x00);
+    chip.write(Ssi263::REG_CTTRAMP, 0x00);
+    const int period = chip.phonemeRemainingCycles();
+    chip.advance(chip.phonemeRemainingCycles());
+    assert(chip.aRequest());
+    chip.advance(300);                              // the program's own code
+    chip.write(Ssi263::REG_CTTRAMP, 0x80);
+    assert(!chip.aRequest());
+    chip.advance(200);                              // counted in power-down
+    chip.write(Ssi263::REG_CTTRAMP, 0x00);
+    assert(chip.phonemeRemainingCycles() == period - 500);
+    chip.advance(period - 501);
+    assert(!chip.aRequest());
+    chip.advance(1);
+    assert(chip.aRequest());
+    // A boundary crossed in power-down raises nothing, then or at power-up.
+    chip.write(Ssi263::REG_CTTRAMP, 0x80);
+    chip.advance(period + 40);
+    assert(!chip.aRequest());
+    chip.write(Ssi263::REG_CTTRAMP, 0x00);
+    assert(!chip.aRequest() && chip.phonemeRemainingCycles() == period - 40);
+    std::printf("  ok: a CTL pulse leaves the duration counter alone\n");
+}
+
 int main()
 {
     std::printf("Ssi263 chip smoke test\n");
@@ -810,6 +840,7 @@ int main()
     testPhonemePlaysAndIrqs();
     testAckClearsRequest();
     testCtlPowerDownAndRestart();
+    testCtlPulseKeepsTheCounter();
     testCtlRestartRewindsPlaybackCursor();
     testIrqDisabledMode();
     testAudioRenderNonSilent();

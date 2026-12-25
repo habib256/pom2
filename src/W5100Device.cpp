@@ -1810,10 +1810,10 @@ void W5100Device::autoIncrement()
 {
     if (!(modeRegister_ & kW5100MrAi)) return;
     ++dataAddress_;
-    // The indirect window wraps within each 8 KB buffer rather than running
-    // into the next region ([B] Uthernet II manual p. 12: $5FFF -> $4000, $7FFF
-    // -> $6000; p. 13: $FFFF -> $E000). [F] $DFFF -> $C000 is inferred from those:
-    // the manual does not name it. Settled by: reading the pointer back there.
+    // Wraps within each 8 KB buffer ([B] Uthernet II manual p. 12: $5FFF -> $4000,
+    // $7FFF -> $6000; p. 13: $FFFF -> $E000; [C] ip65 apps/w5100.c relies on it).
+    // [F] $DFFF -> $C000 is inferred from those: the manual does not name it.
+    // Settled by: reading the pointer back there.
     const uint16_t low = static_cast<uint16_t>(dataAddress_ & (kW5100MemSize - 1));
     if (low == kW5100RxBase || low == 0)
         dataAddress_ = static_cast<uint16_t>(dataAddress_ - 0x2000);

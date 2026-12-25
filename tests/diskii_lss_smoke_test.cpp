@@ -715,7 +715,7 @@ std::string makeBlankTrackNib(const char* name, uint8_t fill) {
 // never fired, the sequencer shifted in nothing but zeros, bit 7 of the data
 // register never came up, and the universal wait-for-a-nibble loop spun
 // forever — with the machine and the UI frozen. Identical in shape to the
-// empty-drive hang (Ultima V $D407) that `advanceNoise` was written for; this
+// empty-drive hang (Ultima V $D407); this
 // is the same wire one step further in, with media actually present. MAME
 // gets here from the other end: `cache_weakness_setup` (floppy.cpp:1176 @ 7870bf4b4a)
 // marks a cell buffer of one entry or less weak and serves noise.
@@ -753,8 +753,32 @@ bool testBlankTrackDoesNotHang() {
     for (uint8_t b : got) {
         if (!(b & 0x80)) { std::printf("FAIL: collected byte without bit 7\n"); return false; }
     }
+    // [B] WOZ 2.1 reference: about 30 % ones, one draw a 4 us cell. The
+    // sequencer frames them, so the register is seen shifting (bit 7 clear),
+    // and a nibble takes 8 cells plus its leading zeros, some 41 us. A
+    // finished byte every 32 us, bit 7 never clear, is not a read channel.
+    int pulses = 0;
+    for (int64_t t = 0; (t = DiskImage::blankTrackPulse(t)) < 800'000; ++t) ++pulses;
+    int low = 0, nibbles = 0;
+    bool was = true;
+    constexpr int kSamples = 100'000;                      // 4 cycles apart
+    for (int i = 0; i < kSamples; ++i) {
+        card.advanceCycles(4);
+        const bool ready = (card.deviceSelectRead(0xC) & 0x80) != 0;
+        low += !ready;
+        nibbles += ready && !was;
+        was = ready;
+    }
+    const double cyclesPerNibble = nibbles ? 4.0 * kSamples / nibbles : 0;
+    if (pulses < 29'000 || pulses > 31'000 || low < kSamples / 4 ||
+        cyclesPerNibble < 38 || cyclesPerNibble > 46) {
+        std::printf("FAIL: blank track noise: %d pulses in 100000 cells, bit 7 "
+                    "clear in %d of %d reads, %.1f cycles a nibble\n",
+                    pulses, low, kSamples, cyclesPerNibble);
+        return false;
+    }
     std::printf("[ OK ] blank track on a loaded disk still raises byte-ready "
-                "(%zu bytes)\n", got.size());
+                "(%zu bytes, %.1f cycles a nibble)\n", got.size(), cyclesPerNibble);
     return true;
 }
 

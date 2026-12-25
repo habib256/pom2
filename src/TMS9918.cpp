@@ -243,8 +243,8 @@ uint16_t TMS9918::vramMaskForRegs(const uint8_t*, bool) { return 0x3FFF; }
 // VRAM is kept in the current mode's order and a toggle moves its 64-byte
 // blocks; 4K address a sits in 16K cell P(a) = (a&$203F)|(a&$1000)>>6|
 // (a&$0FC0)<<1. To 16K new[P(a)] = old[a]; to 4K new[a] = old[P(a)]. Until
-// 2026-12-22 POM2 moved them the other way. [F] Not checked on an E-Z Color;
-// settled by a write / flip / read on the iron.
+// 2026-12-22 POM2 moved them the other way. [A] second-hand: C. MacDonald's table, tested on
+// a TMS9929A with eight 16Kx1 DRAMs, as on the E-Z Color (S. Young, TMS9918A notes 0.4.2 § 2.1).
 void TMS9918::remapVramForR1Bit7(bool to4k)
 {
     std::array<uint8_t, kVramSize> moved;
@@ -284,8 +284,8 @@ uint16_t TMS9918::liveVramMask() const
 //
 // Detection inputs (see TMS9918.h::TransmissionZone for the full table):
 //   • display-enable = R1 bit 6      -> Blanked when 0, regardless of line.
-//   • vertical retrace = from kActiveDisplayCycles, the threshold that sets F,
-//     to kSpritePickCycles: the last line fetches line 0's sprites (TMS9918.h),
+//   • vertical retrace = from kActiveDisplayCycles ([F] free before F, a line later? TI
+//     says after) to kSpritePickCycles: the last line fetches line 0's sprites (TMS9918.h),
 //     so with sprites (all modes but Text) it has the active lines' window.
 //   • while visible: M1 (R1 bit 4) = Text, else M2 (R1 bit 3) = Multicolor,
 //     else Graphics I/II. (Same priority openMSX uses; mode bits decoded off
@@ -522,7 +522,7 @@ void TMS9918::executeCpuVramAccess()
 void TMS9918::writeData(uint8_t value, int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // before the shared buffer changes
-    latchIsSecond = false;  // [F] TI § 2.1.2 (OCR): only a status read resets it. Settled by: control byte, data access, control byte on a 9918A
+    latchIsSecond = false;  // [F] TI § 2.1.2 (OCR): only a status read resets it; [D] openMSX VDP.cc:814, :1303 @ a0a4f24199: this too. Settled by: control byte, data access, control byte on a 9918A
     readAheadBuffer = value;                  // cpuVramData = write (shared buffer)
 
     if (!siliconStrictMode) {                 // tolerant: latch immediately
@@ -665,15 +665,15 @@ void TMS9918::advanceCycles(int cycles)
     const int prevCounter = frameCycleCounter;
     frameCycleCounter += cycles;
 
-    // F flag (bit 7) and the per-frame sprite-engine status scan fire at
-    // the START of VBlank — the moment the beam crosses from line 191 into
-    // line 192 (real silicon: flag goes high during vertical retrace, see
-    // [B] TMS9918A data manual § 2.3.1 p. 2-11). The 6502 idiom for VBlank-synced VRAM
+    // F flag (bit 7) and the per-frame sprite-engine status scan fire one
+    // line into VBlank — as the beam enters line 193, not line 192
+    // (sources: kFrameFlagCycles, TMS9918.h).
+    // The 6502 idiom for VBlank-synced VRAM
     // bursts depends on this:
     //
     //     @wait_vbl: BIT $CC01      ; clear stale F + N := bit 7
     //                BPL @wait_vbl  ; spin until fresh F set
-    //     ; ... ~4495c of free 2c-gate VRAM bandwidth before active display ...
+    //     ; ... ~4429c of free 2c-gate VRAM bandwidth before active display ...
     //
     // Per-scanline sprite scan (Bug N°5/N°6/N°10) AND per-scanline progressive
     // rendering: walk every active scanline the simulated raster has just
@@ -699,17 +699,17 @@ void TMS9918::advanceCycles(int cycles)
         renderUpToBeam(activeNow, 0);
     }
 
-    // Count VBlank entries (boundaries at kActiveDisplayCycles + n*kCyclesPerFrame)
+    // Count frame flags (boundaries at kFrameFlagCycles + n*kCyclesPerFrame)
     // at or below an absolute counter value: the count before and after this
     // slice detects an entry even when one oversized advanceCycles() spans a
     // whole frame (an edge test dropped F when prevCounter was already past it).
     auto vblankEntriesUpTo = [](int x) -> int {
-        return x < kActiveDisplayCycles ? 0
-             : (x - kActiveDisplayCycles) / kCyclesPerFrame + 1;
+        return x < kFrameFlagCycles ? 0
+             : (x - kFrameFlagCycles) / kCyclesPerFrame + 1;
     };
     const int entries = vblankEntriesUpTo(frameCycleCounter) - vblankEntriesUpTo(prevCounter);
     if (entries > 0) {
-        // F flag rises at VBlank entry. Per-scanline scan above has already
+        // F flag rises (kFrameFlagCycles). Per-scanline scan above has already
         // updated bits 5/6/0..4 progressively; if display was blanked the
         // whole active period (no scanSpritesForLine work happened),
         // scanSpritesForStatus runs as a fallback — silicon does walk the
@@ -1652,8 +1652,8 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 // scanSpritesForLine — per-scanline sprite scan, in two passes. `picking`: 5S and the number,
 // as the beam ends the line BEFORE the one displayed; else: collision, as it ends that line.
 // [B] US 4,243,984 (text): each row "preprocesses" the sprites "to be displayed on the following
-// row"; [D] openMSX fillSprites1 @ a0a4f24199, one line up. [F] That 5S rises with the fetch is
-// inferred, no chip timed; line 192 (TI § 2.3.3 p. 2-11, "lines 0 to 192", alone) is not scanned.
+// row"; [A] second-hand, on a V9958 (openMSX 65ad9c7f): 5S rises as that sprite's Y is read. [F] When
+// in the line on a 9918A: POM2 takes its end. Line 192 (TI § 2.3.3, "lines 0 to 192") is not scanned.
 //   bit 5 ($20) — sprite-sprite collision (ANY two opaque pattern bits
 //                 overlap), in [0, 256) only (below). Color 0 included: [B] TI § 2.3.2
 //                 p. 2-11 (page image), "Transparent colored sprites ... are also considered"; [A]

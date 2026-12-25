@@ -192,7 +192,7 @@ void testTooFastStreams()
         at0(v, true);
         for (int i = 0; i < 1100; ++i) { v.writeData(write ? 0xEE : uint8_t(i)); v.advanceCycles(20); }
         set(v, 1, 0xC0);                                  // display on
-        v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kActiveDisplayCycles - v.cyclesSinceFrameFlag()
+        v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kFrameFlagCycles - v.cyclesSinceFrameFlag()
                         + 2500 + phase);                  // about line 38
         at0(v, write);
         std::vector<uint8_t> got;
@@ -448,14 +448,13 @@ int main()
         CHECK(v.vramData()[0x0800] == 0x5C && "to 4K: new[a] = old[P(a)]");
     }
     {   // A status read sees an F that rose earlier in the same instruction
-        // ([B] TI Data Manual § 2.3.1 p. 2-11: F is set at the end of the last
-        // active line, not at the instruction's end), and the read's clear
+        // (at its own cycle, kFrameFlagCycles, not at the instruction's end), and the read's clear
         // holds: the end of the instruction does not raise it again.
         EzColorCard c;
         TMS9918& v = c.vdp();
         v.setSiliconStrictMode(false);
         (void)v.readControl();
-        const int f = TMS9918::kActiveDisplayCycles;   // the F instant
+        const int f = TMS9918::kFrameFlagCycles;       // the F instant
         v.advanceCycles(f - 2);
         CHECK(!(v.statusRegister() & 0x80) && v.cyclesSinceFrameFlag() == -2);
         v.syncFrameFlagToBeam(1);                      // the access 1 cycle in: before F
@@ -466,6 +465,16 @@ int main()
         CHECK(!(v.statusRegister() & 0x80) && "the read cleared it, not raised again");
         v.advanceCycles(TMS9918::kCyclesPerFrame);
         CHECK((v.statusRegister() & 0x80) && "the next frame's F rises as usual");
+    }
+    {   // F comes at the start of line 193, one line after the picture (hap,
+        // dvik and Overflow on real MSX1s: kFrameFlagCycles), and 69 lines
+        // before line 0 (120 on their PAL chips).
+        TMS9918 v;
+        v.setSiliconStrictMode(false);
+        const int perFrame = TMS9918::kCyclesPerFrame, lines = TMS9918::kTotalScanlines;
+        int f = 0;
+        while (!(v.statusRegister() & 0x80)) { v.advanceCycles(1); ++f; }
+        CHECK(f * lines / perFrame == 193 && (f - 1) * lines / perFrame == 192 && "F: as line 193 starts");
     }
     {   // Bug N°8 sprite cloning, as [D] meisei vdp.c:584-670 (pipagerardo
         // 1f0c777a46be): M3, R3 = $FF, R4 = $00, sprite 8 at Y = 10. Rows are
@@ -523,9 +532,9 @@ int main()
             }
             v.editorPokeVram(uint16_t(0x1B00 + 4 * count), 0xD0);
             vReg(v, 1, 0xC0);
-            v.advanceCycles(TMS9918::kActiveDisplayCycles + 10);
+            v.advanceCycles(TMS9918::kFrameFlagCycles + 10);
             (void)v.readControl();                          // F, 5S, C clear
-            v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kActiveDisplayCycles - 11);
+            v.advanceCycles(TMS9918::kCyclesPerFrame - TMS9918::kFrameFlagCycles - 11);
             CHECK((v.statusRegister() & 0xE0) == 0);
             for (int c = 0; c < TMS9918::kActiveDisplayCycles; ++c) {   // c: cycle of the new frame
                 v.advanceCycles(1);
@@ -605,7 +614,7 @@ int main()
         for (int i = 0; i < 32; ++i) v.writeData(0x16);
         reg(7, 0x04);
         while (v.cyclesSinceFrameFlag() != 0) v.advanceCycles(1);
-        for (int i = 0; i < 17067 - 12507 + 100 * 65 + 36; ++i) v.advanceCycles(1);
+        for (int i = 0; i < 17067 - TMS9918::kFrameFlagCycles + 100 * 65 + 36; ++i) v.advanceCycles(1);
         if (unblank) reg(1, 0xC0); else reg(7, 0x08);
         for (int i = 0; i < 65 * 3; ++i) v.advanceCycles(1);
         const auto at = [&](int line, int x) {
@@ -639,7 +648,7 @@ int main()
             }
             return -1L;
         };
-        const long k = TMS9918::kActiveDisplayCycles;
+        const long k = TMS9918::kFrameFlagCycles;
         CHECK(firstF(1022727.0) == k && "NTSC, no accelerator: unchanged");
         const long acc = firstF(4.0 * 1022727.0);
         CHECK(acc >= 4 * k - 4 && acc <= 4 * k + 4 && "a 4x CPU: the frame takes 4x the cycles");

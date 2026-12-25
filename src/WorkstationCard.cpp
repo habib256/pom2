@@ -160,11 +160,17 @@ void WorkstationCard::onReset()
     //     reading each latch through the firmware right after a Ctrl-Reset
     //     on a real card.
     latch_.fill(0);
+    // [F] $7A00 at reset: 2 here, the firmware's own value. [C] It writes the
+    //     boot bytes a scanning host reads ($C0C4-$C0D3) before it sets $7A00.
+    latch_[0xA] = static_cast<uint8_t>(kSharedPage >> 8);
+    // [F] $C0n0 at reset. [C] The page writes $71 before each JMP $CC00.
+    latch_[kHostWindowLatch] = 0x71;
     // [A] markadev trace @ c36f316b: ~{LRESET} → U15 74HCT175 /MR. Q1 = 0
     //     forces MA15 high (Q1 → 2N3906 pull-up), the upper half of the
     //     27512 — the half whose vector table the card boots from.
-    //     ([C] $7C00 = U15 is an inference: the firmware writes it and only
-    //     bit 1 moves the ROM half, which is Q1.)
+    //     U15 is $7000, not $7C00: its D0-D3 are SRAM A13, ROM A15 and two
+    //     LEDs, and [C] the firmware ORs LED bits into $7000 ($EFD6) over a
+    //     base of 3, or 2 with 8 KB SRAMs ($C061-$C0B3). $7C00 is the ASIC's.
     romBase_    = 0x8000;
     timerAcc_   = 0;
     cpuDebt_    = 0;
@@ -423,19 +429,19 @@ void WorkstationCard::advanceCycles(int cycles)
 //  The Apple II side
 // ─────────────────────────────────────────────────────────────────────────
 
-// $Cn00-$CnFF is a window onto the card's RAM page $0200 — read AND write.
+// $Cn00-$CnFF is a window onto card RAM, page $7A00 ($0200) — read AND write.
 // The driver depends on the write half: its own $Cn00 code sets $FB/$FC to
 // $Cn00 and then stores through it (`$C80C: STA ($FB),Y`).
 uint8_t WorkstationCard::slotRomRead(uint8_t low8)
 {
     if (!romLoaded_) return 0xFF;
-    return ram_[kSharedPage + low8];
+    return ram_[hostPage() + low8];
 }
 
 void WorkstationCard::slotRomWrite(uint8_t low8, uint8_t v)
 {
     if (!romLoaded_) return;
-    ram_[kSharedPage + low8] = v;
+    ram_[hostPage() + low8] = v;
 }
 
 // "ATLK" at $CnF9-$CnFC. This is the card's identity on the Apple II bus:
@@ -449,27 +455,54 @@ bool WorkstationCard::signaturePublished() const
     return true;
 }
 
+// The host's 1 KB window. [C] 341-0358-A, both CPUs' code:
+//   - $D511 (card) turns a card address into the host's: $C800 + the low ten
+//     bits, and puts address >> 10 in $4176; the host copies that byte to
+//     $C0n0 ($CFA1, then $Cn8D) before the block move through $C8xx-$CBxx.
+//   - $C0n0 = $50 shows card $4000: the host's $C96B/$C96C queue and $C974
+//     (file $C935-$C9B5) are the card's $416B/$416C, $4174 ($D08C, $D0CD).
+//   - $C0n0 = 0 shows page 0: the diagnostics' host code, put at card $0300,
+//     runs at $CB00 and stores to $CAE5, the card's $02E5 (file $8170, $819C).
+//   - $71, written on entry, is $C400. $C0n1 only ever gets $71: $CC00 fixed.
+// [F] Bit 6 (set in $50, $40, $71, clear in $10): no effect on the page.
+uint16_t WorkstationCard::windowAddress(uint16_t offset) const
+{
+    return static_cast<uint16_t>(((latch_[kHostWindowLatch] & 0x3F) << 10) | (offset & 0x03FF));
+}
+
 uint8_t WorkstationCard::expansionRomRead(uint16_t offset)
 {
-    if (!romLoaded_) return 0xFF;
-    return rom_[kExpansionRomOffset + (offset & 0x07FF)];
+    uint8_t v = 0xFF;
+    peekExpansionRom(offset, v);
+    return v;
+}
+
+void WorkstationCard::expansionRomWrite(uint16_t offset, uint8_t v)
+{
+    if (!romLoaded_ || (offset & 0x0400)) return;
+    const uint16_t addr = windowAddress(offset);
+    if (addr < kRamBytes) ram_[addr] = v;
 }
 
 bool WorkstationCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 {
     if (!romLoaded_) return false;
-    out = ram_[kSharedPage + low8];
+    out = ram_[hostPage() + low8];
     return true;
 }
 
 bool WorkstationCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
 {
     if (!romLoaded_) return false;
-    out = rom_[kExpansionRomOffset + (offset & 0x07FF)];
+    if (offset & 0x0400) { out = rom_[kExpansionRomOffset + (offset & 0x07FF)]; return true; }
+    const uint16_t addr = windowAddress(offset);
+    if (addr < kRamBytes)     out = ram_[addr];
+    else if (addr >= 0x8000)  out = rom_[addr];   // the upper half: address = file offset
+    else                      out = 0xFF;         // [F] the card's I/O, seen by the host
     return true;
 }
 
-// $C0n0-$C0nF. The semantics are the one part of this card that the dump
+// $C0n0-$C0nF. $C0n0 is the window page (windowAddress). The rest the dump
 // does NOT settle — see the header. Recording them is what a future session
 // needs; inventing a response would be worse than $FF.
 uint8_t WorkstationCard::deviceSelectRead(uint8_t low4)
@@ -483,6 +516,7 @@ void WorkstationCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (strobes_.size() < 4096)
         strobes_.push_back({ low4, v, true });
+    if (low4 == 0x0) latch_[kHostWindowLatch] = v;
 }
 
 // ─────────────────────────────────────────────────────────────────────────

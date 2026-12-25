@@ -12599,6 +12599,7 @@ endif()
 add_executable(test_iic_ioudis_dhgr
     iic_ioudis_dhgr_test.cpp
     ${POM2_TEST_CORE_SOURCES}
+    ${CMAKE_SOURCE_DIR}/src/IIcMouse.cpp
 )
 target_include_directories(test_iic_ioudis_dhgr PRIVATE ${CMAKE_SOURCE_DIR}/src)
 if(APPLE)

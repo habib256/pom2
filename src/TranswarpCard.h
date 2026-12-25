@@ -62,8 +62,9 @@
 // Fig. 1 (page image) says "3.6 MHz" and "1.7 MHz". [B] AAL 6:6 says the
 // clock ratio is exactly 3.5, but a DRAM refresh stall on every 16th 1 MHz
 // cycle caps the effective rate at 53/16 = 3.3125 (it measured ~3.3). POM2
-// keeps 3.5 and no refresh stall. [F] Whether the card takes 7M from the bus
-// or has its own crystal; settled by the board or a schematic.
+// keeps 3.5 and no refresh stall. [A] The card takes its clock from the bus:
+// the component side of a v1.4 board (photo, M6502::ncrDispatch) has no
+// crystal and no oscillator. That it is 7M is MAME's reading, and the ratio's.
 //
 // ─── Software interface ─────────────────────────────────────────────────
 //
@@ -217,6 +218,7 @@ public:
     /// self-test (+$5CE, key 0 or 9 at the logo) reads $C0E0 once and wants
     /// three whole fields (~50 ms) still at 1 MHz, else SLOT TIMEOUT ERR, which
     /// is what it prints here. [F] The exact length: no manual gives it;
+    /// the photo shows one 74LS123 (dual one-shot), its R and C not legible;
     /// settled by timing a loop after one $C0E0 access on a real card. Kept at
     /// MAME's value until that change is decided (TODO.md, TransWarp).
     static constexpr int kSlotSlowMicros = 20;

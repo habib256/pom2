@@ -191,8 +191,8 @@ void GrapplerCard::setPrinterConnected(bool connected)
 
 void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // [D] MAME base `write_c0nx` (grappler.cpp:547-575 @ mame0289) + Grappler+ overlay
-    // (grappler.cpp:711-744 @ mame0289):
+    // [B] Grappler+ manual p. 23 (schematic, page image; U3C, U4C, U1A-U1C),
+    // [D] MAME grappler.cpp:547-575, 711-744 @ mame0289:
     //   !(offset & 3)  → latch data + strobe (offsets $0/$4/$8/$C)
     //   A0 set         → select the high 2 KB ROM bank at $C800
     //   A1 set         → disable the ACK IRQ (and release a pending one)
@@ -249,9 +249,9 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 uint8_t GrapplerCard::slotRomRead(uint8_t low8)
 {
     if (romLoaded_) {
-        // [D] MAME `read_cnxx` (grappler.cpp:578-583 @ mame0289) side effects: any $CnXX
-        // read resets the ROM bank to 0, and while the ACK latch is CLEAR,
-        // address bit 6 is
+        // [B] Grappler+ manual p. 23 (schematic, page image; U2D, U3B, U1D, U7D),
+        // [D] MAME grappler.cpp:578-583 @ mame0289: any $CnXX read resets the
+        // ROM bank to 0, and while the ACK latch is CLEAR, address bit 6 is
         // forced low for $Cn80-$CnFF fetches — the firmware senses ACK
         // through ROM reads (`m_rom[(!ack && BIT(offset,7)) ? offset&0xBF
         // : offset]`). With the instant-ACK printer the latch is almost
@@ -295,22 +295,22 @@ void GrapplerCard::onReset()
 
 void GrapplerCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
 {
-    // [D] MAME `a2bus_grapplerplus_device_base::write_cnxx`
-    // (grappler.cpp:586-591 @ mame0289): a write into the $CnXX ROM window is a bus
-    // conflict on real hardware, but the address decode still clocks the
-    // bank flip-flop back to the low 2 KB, same as a read.
+    // [B] Grappler+ manual p. 23 (schematic, page image): /IO SEL alone resets
+    // the bank latch U2D, no R/W in the decode, so a write to the $CnXX window
+    // (a bus conflict: the EPROM drives too) drops to the low 2 KB as a read
+    // does. [D] MAME `write_cnxx` (grappler.cpp:586-591 @ mame0289): the same.
     romBankHigh_ = false;
 }
 
 void GrapplerCard::updateIrq()
 {
-    // [D] MAME models the IRQ as a flip-flop moved on each edge —
-    // `ack_latch_set` raises it when enabled (grappler.cpp:811-819 @ mame0289),
-    // `ack_latch_cleared` (a data write) lowers it (grappler.cpp:822-831 @ mame0289),
-    // A1/A2 writes lower/raise it (grappler.cpp:715-743 @ mame0289), reset lowers it
-    // (grappler.cpp:777-787 @ mame0289). The invariant those transitions maintain is
-    // `m_irq == (ack_latch && !irq_disable)`, so POM2 derives the level
-    // directly; the observable status bit 7 and slot line are identical.
+    // [B] Grappler+ manual p. 23 (schematic, page image): the IRQ is no
+    // flip-flop but a gate, U3D = ACK latch (U2C) AND NOT the disable latch
+    // (U2A, set by A1 or /RST, reset by A2), wired to Q1 (/IRQ) and to
+    // status bit 7. POM2 derives the same level.
+    // [D] MAME moves an `m_irq` on each edge (grappler.cpp:715-743, 777-787,
+    // 811-831 @ mame0289); its value is always `ack_latch && !irq_disable`,
+    // so bit 7 and the slot line are identical.
     // A byte still sitting in a full printer buffer hasn't been acked, so
     // it can't raise the interrupt either (`ackEffective`).
     const bool want = ackEffective() && !irqDisable_;

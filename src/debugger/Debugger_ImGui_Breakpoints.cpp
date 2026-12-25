@@ -393,7 +393,7 @@ bool Debugger_ImGui::operandAddress(const Snapshot& snap, uint16_t addr, int len
     const uint8_t b1 = snap.memory[(addr + 1) & 0xFFFF], b2 = snap.memory[(addr + 2) & 0xFFFF];
     if (len == 3) {
         // BBR / BBS: zero page + relative. The zero-page byte is the operand.
-        if ((op & 0x0F) == 0x0F && snap.isa == Cpu6502Set::Superset65C02) { out = b1; return true; }
+        if ((op & 0x0F) == 0x0F && hasBitOps(snap.isa)) { out = b1; return true; }
         out = static_cast<uint16_t>(b1 | (b2 << 8));
         return true;
     }

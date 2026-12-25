@@ -282,7 +282,7 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 //   Apple NTSC   560 of 912 dot periods    = 61.4 % wide  ("remember the
 //                                                           long cycle")
 //                192 of 262 lines          = 73.3 % high
-//                (.614 HD)/(.733 VD) = .888 x 1.46 = 1.225
+//                (.614 HD)/(.733 VD) = .838 x 1.46 = 1.225
 //
 // — "This means the display window is 1.225 times as wide as it is high."
 // Its pixels are therefore about 0.84 as wide as they are tall, so `Crt43`

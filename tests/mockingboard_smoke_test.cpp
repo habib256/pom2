@@ -908,9 +908,36 @@ void testSoundIOneAy()
     assert(again==back);
 }
 
+// [B] SC-01 data sheet p. 4: I1/I2 set the pitch at once. ORB written with no
+// CB2 strobe must change the voice, and only its pitch bits may.
+void testSoundIInflectionNeedsNoStrobe()
+{
+    const char* env = std::getenv("POM2_TEST_SC01A");
+    const std::string rom = env ? env : pom2::findResource("roms/sc01a.bin");
+    if (rom.empty()) { std::printf("  SC-01A inflection: skipped, no roms/sc01a.bin\n"); return; }
+    auto speak = [&](int orb) {
+        MockingboardCard mb(4,MockingboardCard::Variant::SoundI);
+        assert(mb.loadSc01a(rom));
+        mb.slotRomWrite(2,255);
+        mb.slotRomWrite(12,0xb0);
+        mb.slotRomWrite(0,0x24);               // AH, inflection 0
+        mb.advanceCycles(2000);
+        mb.slotRomWrite(12,0x00);              // CB2 is an input: no strobe
+        if (orb >= 0) mb.slotRomWrite(0,uint8_t(orb));
+        mb.advanceCycles(100000);
+        std::vector<float> out(4096);
+        mb.audioSource()->fillAudioBuffer(out.data(),int(out.size()));
+        return out;
+    };
+    const auto still = speak(-1);
+    assert(speak(0x03) == still);              // P0-P5 wait for a strobe
+    assert(speak(0xE4) != still);              // I1/I2 do not
+}
+
 int main()
 {
     testSoundI();
+    testSoundIInflectionNeedsNoStrobe();
     testSoundIOwnClock();
     testSc01aDurationTable();
     testSoundIReset();

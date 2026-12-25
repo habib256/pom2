@@ -128,6 +128,9 @@ private:
     bool romLayoutError_ = false;
 
     uint8_t portC_ = 0;                  // the bit set/reset latch (page = bit 0)
+    static constexpr uint8_t kResetControl = 0x9B;
+    static constexpr uint8_t kFirmwareControl = 0xFA;   // the mode word every DAN ][ firmware writes
+    uint8_t control_ = kResetControl;    // the last mode word, read back at $C0n3
     bool    inCommand_ = false;          // $AC seen
     std::vector<uint8_t> cmd_;           // the six bytes after it
     int     writeUnit_ = -1;             // a write in flight: its bay (kDiscardWrite: dropped)

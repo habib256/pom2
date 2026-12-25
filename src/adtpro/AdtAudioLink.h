@@ -19,8 +19,8 @@
 //     (`pushBigBuffer`), read by the Monitor (AdtAudioBootstrap.h);
 //   * no Speediboot: that is the serial loader.
 // What it does not: ADTPro pauses 7 s after a bad CRC so that the client's
-// transmission ends before the NAK (`pauseIncorrectCRC`); here a
-// transmission is known to have ended (the tone stopped), the NAK follows it.
+// transmission ends before the NAK (`pauseIncorrectCRC`); here no NAK is
+// sent, the client cannot act on it (AdtEngine.cpp, refuseDataLocked).
 //
 // The sound card is behind AdtAudioPort so that everything here runs from
 // sample buffers in a test (`adt_audio`); AdtHostAudioPort is the real one

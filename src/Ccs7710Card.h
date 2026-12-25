@@ -48,11 +48,11 @@
 // two would read 1, and a high /CTS inhibits TDRE (MC6850) — not modelled:
 // POM2's card always has its far end (the spool) and keeps both low, even
 // with the cable unplugged at a session restore (SessionCardsCpu.cpp).
-// [F] Unsettled, for the scan does not show it: whether the threshold pins
-// (1, 2, 3, 14 = 3T, 2T, 1T, 4T) go to VCC1 (pin 15), "normal", where an open
-// input holds the last level, or are left open, "fail-safe" ([B] TI Line Driver
-// and Line Receiver Data Book 1981 p. 171, page image). Settled by: those pins
-// on a real card or a clean scan, or a status read with the cable pulled. The line
+// [B] CCS Model 7710A manual (asimov `CCS ASI-7710 Manual_alt.pdf`, page
+// images): p. 4-2 "Failsafe Input Circuits (Shorts and Opens)"; p. 3-14 "For
+// the 7710 to send data, the RTS line, pin 4, must be high", else "Install a
+// handshake line ... or a jumper". Fail-safe is the 75154 with its threshold
+// pins open; the schematic p. 4-3 does not draw those pins. The line
 // is infinitely fast: TDRE is always set outside master reset (clear in it). Bytes from the host wait in a
 // queue and arrive one at a time.
 

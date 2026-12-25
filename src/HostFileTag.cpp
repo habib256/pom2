@@ -163,8 +163,10 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
 //
 // S $08, R $10, new-A $20 and new-B $40 take ProDOS types $F2, $FE (REL),
 // $F3 and $F4. [D] CiderPress II DiskArc/FS/DOS_FileEntry.cs TypeToProDOS @
-// 3134148d maps them the same way (text). No Apple document found for these
-// four; a `get` of such a file round-trips through a `put`.
+// 3134148d maps them the same way (text). [C] Apple's own DOS 3.3 FST (GS/OS
+// 6.0.1, `file_type_map`, A. McFadden's disassembly, 6502disassembly.com)
+// gives REL $FE too, but $00 (NON) for the other three: $F2-$F4 are kept, not
+// Apple's, so that a `get` of such a file round-trips through a `put`.
 std::uint8_t prodosTypeFromDos33(std::uint8_t dosType)
 {
     switch (dosType) {

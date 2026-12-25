@@ -235,6 +235,22 @@ int main()
         check("CMOS indexed JMP", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
                                       {0x0302,3},{0x3400,4},{0x3401,5}});
         if (cpu.getProgramCounter() != 0x5678) ++failures;
+        // [B] The same on the NCR part: Sather, Understanding the Apple IIe,
+        // Table 4.3 rows 32 and 29, p. 4-27. JMP (abs) is [A] on the captures.
+        for (const bool ncr : {true, false}) {
+            cpu.setNcr65C02(ncr);
+            mem.memWrite(0x0300, 0x7C);
+            mem.memWrite(0x0301, 0xFF);
+            check("CMOS indexed JMP, both parts", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
+                                                       {0x0302,3},{0x3400,4},{0x3401,5}});
+            mem.memWrite(0x0300, 0x6C);
+            mem.memWrite(0x0301, 0x00);
+            mem.memWrite(0x0302, 0x34);
+            check("CMOS indirect JMP", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
+                                           {0x0302,3},{0x3400,4},{0x3401,5}});
+            if (cpu.getProgramCounter() != 0x5678) ++failures;
+            mem.memWrite(0x0302, 0x33);
+        }
 
         // Sorbus CPU detection, 65C02 and 65SC02 bus captures.
         mem.memWrite(0x0300, 0x5C);

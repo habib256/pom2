@@ -38,17 +38,21 @@
 //                them back — the classic aliasing probe.
 //   $0200-$02FF  ...of which this page is ALSO what the Apple II sees at
 //                $Cn00 (see below).
-//   $7000        Status / progress code. The POST writes $03, $0B, $0F, $07
-//                at its phase boundaries and $04 just before halting.
+//   $7000        U15, the 74HCT175 ([A] trace, [C] below): bit 0 lets MA13 reach
+//                the SRAMs, bit 1 lets the ASIC drive ROM A15, bits 2-3 light the
+//                red and green LEDs. The POST writes $03, $0B, $0F, $07; $04 halted.
 //   $7200        An input. `$DBCC: LDY $7200` keeps it and what changed ($59/$5A);
 //                neither caller ($DAC8, $F3D0) uses the result. The `$2A` run before
-//                it is text ("*"), not `ROL`s. [F] What drives it: trace the board.
+//                it is text ("*"), not `ROL`s. [A] markadev trace @ c36f316b: only
+//                ASIC U11, or the host's data bus through U17, can answer it.
+//                [F] Which, and with what: read it on a real card.
 //   $7500-$7503  Zilog 8530 SCC, wired A1 = A//B and A0 = D//C (MAME's
 //                `ab_dc` ordering). `$EE14: LDA #$03 / STA $7502 /
 //                LDA $7502` polls RR3, which exists in channel A only.
 //   $7800-$7900  Eight-bit read/write latches; the POST checks the readback.
-//   $7A00        A **five**-bit latch: the POST writes $FF with a `DEC` and
-//                then compares against `#$1F` ($F131-$F139).
+//   $7A00        The card page the Apple II sees at $Cn00, five bits (`#$1F`,
+//                $F131-$F139). [C] $02 at rest; the RAM test copies pages 0-2 to
+//                $0300-$05FF and writes 5 meanwhile (file $872C-$8770, $890C).
 //   $7B00        Latch, plus the interval timer: **bit 6 reads as the timer
 //                interrupt flag** and writing bit 0 = 1 acknowledges it
 //                (`$EDBD: BIT $7B00 / BVC` … `LDA #$01 / TRB / TSB`).
@@ -88,21 +92,21 @@
 //                $C3DA-$C4BC into RAM $0200-$02E2). The correspondence is
 //                checkable: the driver reads `$Cn9A` and the card's own
 //                code uses `$029A`.
-//   $C800-$CFFF  Expansion ROM, served from the dump at file $C400 (so the
-//                page's `JMP $CC00` enters file $C800). The
+//   $C800-$CBFF  [C] A 1 KB window on the card's memory, read and write. The
+//                host picks the page: $C0n0 = card address >> 10 (`windowAddress`).
+//   $CC00-$CFFF  ROM from file $C800 (the page's `JMP $CC00`). The
 //                $Cn00 page enters it with `JMP $CC00` after the usual
 //                `STA $07F8` / `LDX $CFFF` dance.
-//   $C0n0-$C0nF  Strobes between the two CPUs. Reads answer $FF and writes
-//                are recorded by `hostStrobeLog()` — and **a driver call
-//                completes anyway**, so whatever they do, this path does not
-//                need it. The host writes $71 to `$C080,X`/`$C081,X` from
-//                the page and hands a byte to `$C080,X` at `$CnB7` (X from
-//                `$CnEB`, the byte from `$CnEA`); the card firmware reads no
-//                register that could receive any of it and has no interrupt
-//                path for it (`$EE07` counts anything that is neither SCC
-//                nor timer as spurious). Left unmodelled deliberately: there
-//                is nothing left to explain with them, and inventing a
-//                behaviour would be worse than $FF.
+//   $C0n0-$C0nF  Write registers in ASIC U11; every access is recorded by
+//                `hostStrobeLog()`, reads answer $FF ([F]). $C0n0: the window
+//                page above; the host hands it $71 on entry, $50 to reach the
+//                card's variables, $40 on the way out, and the byte the card
+//                left at `$CnEA` before a block move (`$CnB7`). $C0n1: only
+//                ever $71, so $CC00 stays where it is. $C0nF: the card's ROM
+//                bank (`$029A`, 0 on this board), once with bit 4 set and
+//                then clear ($CE6F-$CE76). [F] What bit 4 does, and bit 6 of
+//                $C0n0; settled by: a logic analyser on U11 during a driver
+//                call. Until 2026-12-25 none of them had an effect here.
 //
 // THE HANDSHAKE, as far as it is decoded. Read this before touching
 // `deviceSelectWrite`; it is the difference between finishing the card and
@@ -160,8 +164,9 @@
 //     which made it look righter still. It was not: the real fault was the
 //     `$C800-$CFFF` window being based $400 too high, so the host's
 //     `JMP $CC00` landed on a block-copy loop instead of the driver
-//     prologue. With the base corrected the whole transaction completes
-//     **with no strobe modelling at all**. The lesson: a change that moves a
+//     prologue. With the base corrected the call returned **with no strobe
+//     modelling at all** — and with error $88, unread until 2026-12-25: the
+//     block had never crossed ($C0n0). The lesson: a change that moves a
 //     stuck system one step is not evidence that it is correct.
 //
 // WHAT THIS COSTS. The card runs a second 6502 at Q3, twice the Apple II's
@@ -252,16 +257,15 @@ public:
     static constexpr std::size_t kRamBytes = 0x7000;
     /// Where the Apple II's $Cn00 window lands in that RAM.
     static constexpr uint16_t kSharedPage = 0x0200;
-    /// Offsets in the dump of the two host-visible slices.
-    /// Where the host's `$C800-$CFFF` expansion ROM lives in the dump.
+    /// Where the host's `$C800` would fall in the dump; only its upper half,
+    /// `$CC00-$CFFF`, is always there (the lower one is paged, `windowAddress`).
     /// Determined by experiment, not by reading: with the card plugged and a
     /// `JSR $Cn14 / .BYTE $42 / .WORD block` call driven at it, **0xC400 is
     /// the only base at which the transaction completes** — the host returns
     /// past its inline parameters, `$CnDB` receives the command byte and
     /// both semaphores come back to rest. Nine candidates were swept
     /// (0xC000, 0xC200, 0xC3DA, 0xC400, 0xC4BD, 0xC4DA, 0xC600, 0xC800,
-    /// 0xCC00); the other eight deadlock. Note it overlaps the tail of the
-    /// `$Cn00` page image at 0xC3DA-0xC4BC, which is fine: the host enters
+    /// 0xCC00); the other eight deadlock. The host enters
     /// this window at `$CC00` (file 0xC800), where the prologue
     /// `CLD / PHP / SEI / LDA #$50 / STA $C080,X` lives.
     static constexpr std::size_t kExpansionRomOffset = 0xC400;
@@ -317,6 +321,7 @@ public:
     uint8_t slotRomRead (uint8_t low8) override;
     void    slotRomWrite(uint8_t low8, uint8_t v) override;
     uint8_t expansionRomRead (uint16_t offset) override;
+    void    expansionRomWrite(uint16_t offset, uint8_t v) override;
     /// Side-effect-free views for the debugger and the stepper (both reads
     /// are pure): without them $Cn00 and $C800 disassembled as $00.
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
@@ -397,7 +402,7 @@ public:
     /// The host `$C0nX` accesses seen so far, oldest first, as
     /// `(register, value, isWrite)`. Empty until the guest touches them, and
     /// capped so a polling guest cannot grow it without bound. This exists
-    /// because the strobe semantics are NOT established; it is the evidence a
+    /// because only $C0n0 is established ($C0nF's bit 4 is not); it is the evidence a
     /// future session needs, not a feature. Written by the CPU worker, so a
     /// UI reader takes `stateMutex` like any other emulated state.
     struct HostStrobe { uint8_t reg; uint8_t value; bool write; };
@@ -420,6 +425,13 @@ private:
     void    ioWrite(uint16_t addr, uint8_t value);
     void    updateIrqLine();
     void    startCardCpu();
+    /// Card RAM behind the host's `$Cn00` page ($7A00 picks the page).
+    uint16_t hostPage() const { return static_cast<uint16_t>((latch_[0xA] & 0x1F) << 8); }
+    /// Card address behind the host's `$C800 + offset`, from $C0n0's page.
+    uint16_t windowAddress(uint16_t offset) const;
+    /// $C0n0 is kept in the latch slot of $7500 (the SCC, which stores none):
+    /// the blob's format is frozen and has no room of its own for it.
+    static constexpr std::size_t kHostWindowLatch = 0x5;
 
     int slot_;
     bool romLoaded_ = false;

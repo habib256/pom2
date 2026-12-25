@@ -69,6 +69,8 @@ void testProtocol()
           && c.slotRomRead(0x05) == 0x03 && c.slotRomRead(0x07) == 0x3C);
     CHECK(c.slotRomRead(0xFC) == 0 && c.slotRomRead(0xFD) == 0 && c.slotRomRead(0xFE) == 0xB7);
     CHECK(c.deviceSelectRead(2) == 0x80 && "/OBF high, nothing waiting");
+    // [B] FN2969 rev. 11 p. 4: the control word reads back, $9B after RESET.
+    CHECK(c.deviceSelectRead(3) == 0x9B);
     // The sync probe answers $27.
     send(c, { 0xAC, 0xFF });
     CHECK(c.deviceSelectRead(2) == 0xA0);
@@ -103,9 +105,23 @@ void testProtocol()
     // D6 and INTE2 on D4, the flags the PC6 and PC4 bit set/reset words set.
     c.deviceSelectWrite(3, 0x0D);              // set INTE1 (PC6)
     c.deviceSelectWrite(3, 0x09);              // set INTE2 (PC4)
-    CHECK(c.deviceSelectRead(2) == 0xD0);
+    // INTRA (D3) = INTE1 AND PC7 OR INTE2 AND PC5 (p. 12, figs. 12 and 13).
+    CHECK(c.deviceSelectRead(2) == 0xD8);
     c.deviceSelectWrite(3, 0x0C);              // reset INTE1
     CHECK(c.deviceSelectRead(2) == 0x90);
+    send(c, {0xAC, 0xFF});                     // a reply byte: IBF, so INTRA
+    CHECK(c.deviceSelectRead(2) == 0xB8);
+    CHECK(c.deviceSelectRead(0) == 0x27 && c.deviceSelectRead(2) == 0x90);
+    CHECK(c.deviceSelectRead(3) == 0xFA);      // a bit word is not a mode word
+    {
+        std::vector<uint8_t> rec;
+        c.appendSnapshotState(rec);
+        CHECK(rec[5] == 0);      // an older POM2 reads any other value as "in a command"
+        Dan2Card r(7);
+        CHECK(r.restoreRuntime(rec.data(), rec.size()) && r.deviceSelectRead(3) == 0xFA);
+        r.onReset();
+        CHECK(r.deviceSelectRead(3) == 0x9B);
+    }
     c.deviceSelectWrite(3, 0xFA);              // a mode set clears them
     CHECK(c.deviceSelectRead(2) == 0x80);
 

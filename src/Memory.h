@@ -1748,10 +1748,10 @@ private:
     bool testMode = false;
 
     // Language Card latch state. These initialisers are the object's; a
-    // power-on (resetSoftSwitches) puts ROM read, WRITE-ENABLED, bank 2 —
-    // MAME's ramcard16k and AppleWin agree on read/write, and differ only on
-    // the bank (MAME 1, AppleWin 2; no primary source found). Write-enable
-    // follows the prewrite rule: an odd $C08x switch read twice in a row.
+    // power-on (resetSoftSwitches) puts ROM read, WRITE-ENABLED, bank 2:
+    // [B] MMU schematic, Synertek 3134 "ADAM REDO" (page image): BANK2, RDROM,
+    // WREN and FSTACC' are the Q' outputs of four cells on one reset line.
+    // ([D] AppleWin the same; MAME's ramcard16k says bank 1.)
     bool lcReadRam      = false;
     bool lcWriteEnable  = false;
     bool lcBank2Active  = true;

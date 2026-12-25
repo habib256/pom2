@@ -161,6 +161,7 @@ void testVideoSwitchAndPageLatch()
     {   // $CFFF, any card's firmware release, is no video write.
         const auto blob = blobOf(c);
         c.expansionRomWrite(0x7FF, 0xD3);
+        c.expansionRomWrite(0x7E0, 0xD3);            // the release starts at $CFE0
         CHECK(!c.ownsScreen(true, false) && blobOf(c) == blob);
     }
     CHECK(c.windowBase() == 3 * 512);                // ... and not the latch

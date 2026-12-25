@@ -923,7 +923,8 @@ uint8_t PhasorCard::slotRomRead(uint8_t low8)
     if (viaSel & 0x1) out |= via_[0]->read(low8 & 0x0F);
     if (viaSel & 0x2) out |= via_[1]->read(low8 & 0x0F);
     if (!viaSel) out = openBus();
-    // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:698-711. Read selects require
+    // [A] A real Phasor: tomcw's $Cs map, AppleWin issue #175, and mb-audit
+    // T263_9 (A at A6, B at A5). [D] AppleWin 6c579da5bd94 Mockingboard.cpp:698-711: reads need
     // A7=A4=0. At $60 both select: follow reference secondary precedence.
     if (mode_ == PH_Phasor && !(low8 & 0x90) && (low8 & 0x60)) {
         if (low8 & 0x40) out = (out & 0x7F) | ssi_[0].read(low8 & 7);
@@ -947,7 +948,8 @@ void PhasorCard::slotRomWrite(uint8_t low8, uint8_t v)
         if (events & 0x03) onViaPortBChange(chip);
     }
     // Write selects are A6/A5 alone, including aliases sharing a VIA.
-    // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:800-819.
+    // [A] A real Phasor, AppleWin issue #175 (tomcw): B at b5=1, A at b6=1,
+    // both at $Cs60. [D] AppleWin 6c579da5bd94 Mockingboard.cpp:800-819.
     if (mode_ == PH_Mockingboard || mode_ == PH_Phasor) {
         for (int i = 0; i < 2; ++i) {
             if (!(low8 & (i == 0 ? 0x40 : 0x20))) continue;
@@ -1004,6 +1006,7 @@ void PhasorCard::applyModeSwitch(uint8_t offset)
     m |= (offset & 0x7);              // OR in low 3 bits
     mode_ = static_cast<Mode>(m);
     // Re-publish a pending request when changing its interrupt route.
+    // [A] A real Phasor: AppleWin issue #175 and mb-audit T263_8 (tomcw).
     // [D] AppleWin SSI263.cpp SetCardMode — 6c579da5bd94:852-869, unchanged at
     // 3f2fe6612d:740-758 (re-read 2026-11-29).
     if (mode_ != oldMode && mode_ == PH_Mockingboard)

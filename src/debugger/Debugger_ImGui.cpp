@@ -1083,6 +1083,7 @@ void Debugger_ImGui::drawRegisters(const Snapshot& snap)
     drawFlags(snap.p, flagChanges_);
     token(kDimColour, "%s",
           snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
+          snap.isa == Cpu6502Set::Rockwell65C02 ? "65C02 (Rockwell)" :
           snap.isa == Cpu6502Set::Superset65C02 ? "65C02 (Rockwell/WDC)" : "6502 (NMOS)");
     endRow();
 
@@ -1185,6 +1186,7 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
             "draws, yellow in blanking. \"more\" shows these rows above the listing.",
             snap.p,
             snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
+            snap.isa == Cpu6502Set::Rockwell65C02 ? "65C02 (Rockwell)" :
             snap.isa == Cpu6502Set::Superset65C02 ? "65C02 (Rockwell/WDC)" : "6502 (NMOS)",
             v.textMode ? "TEXT" : "GRAPHICS", v.hiRes ? "HIRES" : "LORES", v.page2 ? "PAGE2" : "PAGE1",
             v.mixedMode ? " MIXED" : "", v.eightyCol ? " 80COL" : "", v.dhgr ? " DHGR" : "",

@@ -535,10 +535,10 @@ public:
     //
     // `bitPeriodTicks` is the controller's OWN bit period (IWM
     // `2 × half_window_size()`, [D] MAME iwm.cpp:335-347 @ mame0289: 14 / 16 / 28 / 32 ticks).
-    // It is not the medium's cell period (14.17 ticks on the outer zone) and
+    // It is not the medium's cell period (14.62 ticks on the outer zone) and
     // must not be confused with it: quantising each flux stamp onto the
     // encoder's cell grid collided two consecutive bits into one cell every
-    // ~84 bits and deleted 1.2 % of everything ever written. Bits are laid
+    // ~23 bits and deleted 4 % of everything ever written. Bits are laid
     // into CONSECUTIVE cells instead, which is what a real head does.
     /// Latch the write destination. Called from `IWMDevice::writeClockStart`,
     /// mirroring MAME `iwm_device::write_clock_start` → `m_floppy->

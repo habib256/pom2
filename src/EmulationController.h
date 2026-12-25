@@ -515,9 +515,10 @@ public:
     /// report "booted <image>" to the user MUST honour it — the drop / CLI /
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
-    /// The slot the last bootFromSlot() launched, 0 since a cold boot: how the
+    /// The slot the last bootFromSlot() launched, 0 since a cold boot or a session: how the
     /// user started the machine, to restart it the same way.
     int lastBootSlot() const { return lastBootSlot_.load(); }
+    void recordBootSlotForTest(int slot) { lastBootSlot_.store(slot); }
     /// Run the machine after a boot the caller made itself (coldBoot): the
     /// start bootFromSlot gives its own, which a MachineHold or a rebuild in
     /// progress defers. A bare setMode(Running) ignores holds by design.
@@ -718,6 +719,7 @@ public:
     void noteSessionLoadPath(bool inPlace)
     {
         lastSessionLoad_.store(inPlace ? SessionLoadPath::InPlace : SessionLoadPath::Rebuilt);
+        lastBootSlot_.store(0);   // the session's program was started elsewhere
     }
     SessionLoadPath lastSessionLoadPath() const { return lastSessionLoad_.load(); }
     /// The worker's next tick budget, cut to end on a video-frame boundary

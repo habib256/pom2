@@ -183,7 +183,7 @@ void Ssi263::rescaleForRate(int oldRate)
     // POM2 computed the whole period at the DURPHON write and kept it: a
     // driver that writes DURPHON then RATEINF (the order the A/R handler
     // naturally takes) got the OLD rate for the whole phoneme.
-    if (powerDown() || phonemeRemainingCycles_ <= 0) return;
+    if (phonemeRemainingCycles_ <= 0) return;
     const int dur = playbackDuration(durPhon_, mode_);
     const int64_t slotOld = int64_t{256} * (16 - oldRate) * (4 - dur);
     const int64_t slotNew = int64_t{256} * (16 - rate()) * (4 - dur);
@@ -283,11 +283,13 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
             phonemeRemainingCycles_ > 0 && (val & PHONEME_MASK) != currentPhoneme() &&
             playbackDuration(val, mode_) == playbackDuration(durPhon_, mode_);
         durPhon_ = val;
+        // [F] A DURPHON in power-down starts the period there: only the
+        // untouched-register case is measured (CTL H->L below).
+        if (!keepDeadline) {
+            phonemeRemainingCycles_ = computePhonemeDurationCycles();
+            anchorUniform_ = true;
+        }
         if (!powerDown()) {
-            if (!keepDeadline) {
-                phonemeRemainingCycles_ = computePhonemeDurationCycles();
-                anchorUniform_ = true;
-            }
             ++phonemeWriteCount_;
             // Reset audio playback cursor to the start of the newly
             // latched phoneme. Without this, a new phoneme would
@@ -316,9 +318,14 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         const uint8_t prevCtl = cttrAmp_ & CONTROL_MASK;
         cttrAmp_ = val;
         const uint8_t newCtl  = cttrAmp_ & CONTROL_MASK;
-        // CTL H→L (1→0): exit power-down, restart the loaded phoneme
-        // (if any) — [D] AppleWin SSI263.cpp:200-209 @ 6c579da5. The data
-        // sheet gives only the mode latch, next:
+        // CTL H→L (1→0): exit power-down. The duration counter is NOT
+        // restarted: it runs on through power-down.
+        // [A] Real Phasor, tomcw's GH1302 program (AppleWin issue #1302): CTL
+        // pulsed 1→0 with no other write, time to D7 = $28194 first, then
+        // $3FDED / $3FDD7, never a full $40000. Its replay here gives those
+        // two values to the cycle (chip IRQ on, as the photo's fourth byte
+        // says); a restart gives $4003C each time.
+        // [D] AppleWin SSI263.cpp:200-209 @ 6c579da5 restarts.
         if (prevCtl != 0 && newCtl == 0) {
             // [B] data sheet, Selectable Operation Modes: DR1/DR0 set the mode
             // "when the Control bit (CTL) is changed from a logic one to a
@@ -328,10 +335,15 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
             // Mode 00 disables IRQ while retaining the previous function.
             const auto requested = static_cast<SsiMode>(
                 (durPhon_ & DURATION_MODE_MASK) >> DURATION_MODE_SHIFT);
+            const int oldDur = playbackDuration(durPhon_, mode_);
             irqEnabled_ = requested != MODE_IRQ_DISABLED;
             if (irqEnabled_) mode_ = requested;
-            phonemeRemainingCycles_ = computePhonemeDurationCycles();
-            anchorUniform_ = true;
+            // [F] A new period only with no phase yet (first power-up) or
+            // when frame mode comes or goes and changes its length.
+            if (phonemeRemainingCycles_ <= 0 || playbackDuration(durPhon_, mode_) != oldDur) {
+                phonemeRemainingCycles_ = computePhonemeDurationCycles();
+                anchorUniform_ = true;
+            }
             // Power-up doesn't itself bump phonemeWriteCount_ — only
             // an explicit DURPHON write does.
             //
@@ -339,7 +351,7 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
             // Play() now restarts the response counters) — the CTL H→L branch runs
             // `Play(m_durationPhoneme & PHONEME_MASK)`, which rewinds
             // the PCM playback cursor to the start of the LATCHED
-            // phoneme (not just the IRQ countdown above). Without this
+            // phoneme. Without this
             // the audio side resumed mid-sample at whatever cursor the
             // pre-power-down phoneme left behind.
             //
@@ -355,8 +367,7 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         // data sheet: Power Down "Disables A/R output").
         if (prevCtl == 0 && newCtl != 0) {
             if (aRequest_) aRequestCleared = true;
-            aRequest_ = false;
-            phonemeRemainingCycles_ = 0;
+            aRequest_ = false;               // the counter runs on, above
         }
         break;
     }
@@ -379,7 +390,6 @@ bool Ssi263::advance(int cycles)
 {
     if (cycles <= 0) return false;
     if (phonemeRemainingCycles_ <= 0) return false;
-    if (powerDown()) return false;
     const int64_t remaining = static_cast<int64_t>(phonemeRemainingCycles_) - cycles;
     if (remaining > 0) {
         phonemeRemainingCycles_ = static_cast<int>(remaining);
@@ -392,6 +402,7 @@ bool Ssi263::advance(int cycles)
     const int period = std::max(1, computePhonemeDurationCycles());
     phonemeRemainingCycles_ = period - static_cast<int>((-remaining) % period);
     anchorUniform_ = true;             // a new period: sixteen slots at today's rate
+    if (powerDown()) return false;     // counted, but A/!R is held off
     // Phoneme just finished. [D] AppleWin SSI263.cpp:836-838 @ 6c579da5: the
     // request (D7) is raised on phoneme completion regardless of the DR1:0
     // mode bits (only power-down — already handled above — suppresses it).

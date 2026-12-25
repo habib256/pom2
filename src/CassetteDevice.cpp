@@ -869,8 +869,10 @@ uint8_t CassetteDevice::readTapeInput()
 {
     // During REW, freeze the tape input — REW flips inputLevel as it walks
     // playbackIndex backward, the read sees that frozen state.
-    // Polarity: a POSITIVE input reads bit 7 = 0; a low or unconnected one
-    // reads 1. [B] Sather, Understanding the Apple II (1983) p. 7-11 (page
+    // Polarity: a POSITIVE input reads bit 7 = 0, a negative one 1. With no
+    // signal the comparator keeps its last state (0 V is between its two
+    // thresholds). [F] Its state at power-on, 1 here; settled by: $C060 read
+    // on a cold machine with nothing in the jack. [B] Sather, Understanding the Apple II (1983) p. 7-11 (page
     // image): pin 2 above +.15 V drives the 741's pin 6 to -4.3 V, so H14-4
     // (D7) reads ~0 V; [B] Gayler p. 96 (OCR): "the signal is inverted by
     // K13"; [D] MAME apple2.cpp:419 / apple2e.cpp:2134 @ mame0289

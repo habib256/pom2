@@ -50,7 +50,7 @@
 //
 //   * The optional memory: socket Z7 takes a 2 KB 2716 REPROM or 6116 RAM,
 //     mapped at $C800-$CEFF and selected by any $Cnxx access, deselected by
-//     $CFxx (Annexe 5); "la carte Porte Parole est normalement livrée sans
+//     $CFxx; $Cn00-$CnFF reads its last page (Annexe 5, p. 67); "la carte Porte Parole est normalement livrée sans
 //     mémoire associée". No software that fills it is known, so the card
 //     answers $Cnxx and $C800 with the floating bus, as a card without it.
 //   * The audio path: an on-board LF amplifier drives J1 (an external

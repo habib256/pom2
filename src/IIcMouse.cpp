@@ -79,8 +79,8 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
     // XINT-YINT / VBLINT latches. [B] Preliminary TRM, Dec. 1983, p. 9-7
     // (page image): $C058 "(off)", $C059 "(on)"; [D] MAME, the same.
     // Against: [B] IIc Technical Reference (1986) pp. 189-190 (page images),
-    // "(1 = mask on)", $C058 being "Disable (mask)". [F] The production
-    // IOU: a read of both on a real //c.
+    // "(1 = mask on)", $C058 being "Disable (mask)". [A] (by report) a real //c, SWITCHES
+    // and PDLTEST photos: $C040-$C043 read 0 with all off, $C041 1 after $C05B.
     case 0x40: bit = enabled_; break;
     case 0x42: bit = xEdge_; break;
     case 0x43: bit = yEdge_; break;

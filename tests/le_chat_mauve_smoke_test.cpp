@@ -1242,6 +1242,26 @@ int main()
         writeHgrByte(mem, 0, 0, 0x09);
         display.render(mem);
         assert(dot(1) == kBlack && dot(2) == kBlack);
+
+        // Where bit 7 changes between two bytes (Fig. 2, chip 8: the bank is
+        // latched on a dot edge). The 0 between two lit dots: the left dot's
+        // column, its OWN byte's bank. Dot 6 lit | dot 7 dark, dot 8 lit.
+        const uint32_t kBlue = 0xFFB19800u, kOrange = 0xFF4E67FFu;
+        writeHgrByte(mem, 0, 0, 0x40);
+        writeHgrByte(mem, 0, 1, 0x82);
+        display.render(mem);
+        assert(dot(6) == kViolet && dot(8) == kBlue);
+        assert(dot(7) == kBlue && "the gap is in the second byte: bank 1, even phase");
+        // S = 2: a run has no edge inside, so it keeps its first dot's bank.
+        mem.memWrite(0xC0F2, 0x00);
+        writeHgrByte(mem, 0, 0, 0x60);                // dots 5, 6
+        writeHgrByte(mem, 0, 1, 0x83);                // dots 7, 8
+        display.render(mem);
+        assert(dot(5) == kGreen && dot(6) == kViolet);
+        assert(dot(7) == kGreen && dot(8) == kViolet && "not orange, blue");
+        writeHgrByte(mem, 0, 0, 0x00);                // the run now starts at dot 7
+        display.render(mem);
+        assert(dot(7) == kOrange && dot(8) == kBlue);
     }
 
     // ─── 14. ColorNTSC fallback when card not plugged ─────────────────────

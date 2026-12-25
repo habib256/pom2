@@ -36,7 +36,7 @@ $C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead;
 $C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
 $C061-$C063  Push-buttons (negative when pressed; $C063 floats high with
              no third button fitted)
-$C064-$C067  Paddle inputs (negative while RC discharging)
+$C064-$C067  Paddle inputs (negative while the timer runs)
 $C070        Paddle reset latch (mirrored $C070-$C07F)
 $C071/3/5/7  RamWorks III aux-bank select (write `data & 0x7F`)
 $C078-$C07D  //c mirrors of $C07E/F, //c-class only: a write SETs IOUDIS

@@ -976,6 +976,7 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         const bool waiting = r.u8() != 0;
         const int remaining = int(std::min(r.u32(), 293186u));
         sc_->restore(input, remaining, waiting, r.has(4) ? r.u32() : 0);
+        sc_->inflection(via_[0]->readPortB());
     }
 
     // `lastSyncCycle_` is an absolute emuCycles stamp that is deliberately
@@ -1535,6 +1536,7 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
     if (sc_ && !chip) {
         const int reg = low8 & 15, mode = via_[0]->pcr >> 5;
         if (reg == 0) via_[0]->ifr &= ~0x10;
+        if (reg == 0 || reg == 2) sc_->inflection(via_[0]->readPortB());   // no strobe needed
         if ((reg == 0 && (mode == 4 || mode == 5)) ||
             (reg == 12 && mode == 6 && oldMode != 6)) {
             if (!sc_->remaining && !(via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
@@ -1867,12 +1869,11 @@ void MockingboardCard::advanceCycles(int cycles)
     if (ssi_) {
         const bool arBefore = ssi_->aRequest();
         (void)ssi_->advance(cycles);
-        // …into the SECOND 6522's CA1, not the first. [D] AppleWin, which is
-        // the reference for this chip (MAME's Mockingboard carries a Votrax
-        // SC-01 instead and has no SSI263 at all): "SSI263's IRQ (A/!R) is
-        // routed via the 2nd 6522's CA1 input (at $Cn80)" (Mockingboard.cpp:464,
-        // :844 @ 6c579da5: the PRIMARY chip goes to sub-unit 1, "2nd 6522 is used for
-        // 1st speech chip"). POM2 latched it in VIA1 until 2026-09-12, so a stock
+        // …into the SECOND 6522's CA1, not the first. [B] T. Arnold's clone
+        // schematic v1.0 (page image): the SSI 263 with CS0 = A6 has its A/!R
+        // (pin 4) on CA1 of the 6522 whose CS1 is A7. [D] AppleWin
+        // Mockingboard.cpp:464, :844 @ 6c579da5: the same ("at $Cn80").
+        // POM2 latched it in VIA1 until 2026-09-12, so a stock
         // driver that enables IER.CA1 on $Cn8E and services $Cn8D never saw
         // the phoneme-done interrupt and stalled after its first sound.
         if (!arBefore && ssi_->aRequest() && ssi_->irqEnabled())

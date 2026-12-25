@@ -18,6 +18,7 @@
 //         CFFA 2.0             $CFEF, $CFFF      no             its CPLD source
 //         Videoterm            $CE00-$CFFF       no             schematic V8010
 //         ThunderClock Plus    $CC00-$CFFF       yes            traced board
+//         UltraTerm            $CFE0-$CFFF       no [F]         manual App. S, § Y.2
 //
 // The overrides carry the citations (SlotPeripheral.h has the table). This
 // test pins the table, runs two of the cards through the bus, and — when the
@@ -32,6 +33,7 @@
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SuperSerialCard.h"
+#include "VidexUltratermCard.h"
 #include "VidexVideotermCard.h"
 
 #include <cstdint>
@@ -118,6 +120,9 @@ int main()
                  [](uint16_t o) { return o == 0x7FF || o == 0x7EF; }, false);
     expectDecode(videoterm, "Videoterm",
                  [](uint16_t o) { return o >= 0x600; }, false);
+    VidexUltratermCard  ultraterm(3);
+    expectDecode(ultraterm, "UltraTerm",
+                 [](uint16_t o) { return o >= 0x7E0; }, false);
     ClockCard           clock(4);
     expectDecode(clock, "ThunderClock Plus",
                  [](uint16_t o) { return o >= 0x400; }, true);

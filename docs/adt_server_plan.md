@@ -310,7 +310,13 @@ same way.
   the DC filter (30 Hz), the playback volume (0.8), the turnaround before
   listening again (0.15 s), the output stall that ends the link (2 s), the
   second-client hold on UDP (5 s), the virtual
-  host's address (10.0.2.65), the NAK on a transmission cut short.
+  host's address (10.0.2.65).
+- **No NAK to the serial and cassette clients** (2026-12-25). [C] The shipped
+  2.1.0 clients do not set their page count again before they resend: they
+  send all 64 KB of the Apple's memory, and the cassette one overwrites
+  itself. A damaged packet of a Send gets no answer: the serial client sends
+  it again after 2 s; the cassette copy ends, and the window says so. The
+  Ethernet client resends properly and is told.
 - **The packet leader's margin.** The client waits out the ROM's HEADR
   (A=2, X=$22, carry from a free-running count) before it looks for the
   sync bit: 0.18 s or 0.35 s, longer for a client whose buffer sits higher.

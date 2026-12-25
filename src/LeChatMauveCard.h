@@ -29,7 +29,8 @@
 //   Feline      Le Chat Mauve Féline (//e slot 3 + aux slot at once, [B]
 //               Féline manual p. 8). Mode latch, COL140 / BW560 / mixed DHGR,
 //               LCM HGR colour, HGR mono when AN3 is off ([B] p. 38). No
-//               registers, no colour text. 160 → COL140 fallback.
+//               registers ([A] board photos: slot 3 carries +12 V only), no
+//               colour text. 160 → COL140 fallback.
 //   IIcAdapter  Apple's "Adaptateur IIc" on the //c DB-15. [A] (by
 //               report) fenarinarsa, AppleWin #764, 2020-02-24: the HGR
 //               rendering "was tested against my IIc adapter". [E] Same author
@@ -37,8 +38,8 @@
 //               manual found. Same behaviour today; the adapter's inferred-80COL
 //               quirk (plan § P5) is where the two will part.
 //   Eve         Le Chat Mauve Eve (//e slot 3 + aux slot). Everything the
-//               Féline does EXCEPT mixed DHGR (→ COL140; [B] Manuel Arlequin,
-//               as quoted by Extasie Chat Mauve Reloaded), plus [B] eight
+//               Féline does EXCEPT mixed DHGR (→ COL140; [B] Manuel Arlequin
+//               p. 224, page image), plus [B] eight
 //               switches at the sixteen addresses $C0B0-$C0BF and the CPREG
 //               colour register the card writes into aux memory behind the
 //               CPU (Eve manual ch. IX, pp. 117-119), table IX-1's graphics
@@ -88,6 +89,10 @@
 //     $C00C,$C00C → 00 BW560      $C00D,$C00D → 11 COL140 (power-on, not Video-7)
 //     $C00C,$C00D → 01 Mixed      $C00D,$C00C → 10 Chunky160
 //
+// [B] The maker's routine for the Féline, the Eve and the //c (Manuel Arlequin
+// pp. 225-226) clocks 0,0 / 0,1 / 1,1 so, in vertical blanking. [F] Neither the
+// Féline nor the adapter has an 80COL line (plan § 1): how they get it is unknown.
+//
 // No precondition on TEXT/MIXED/HIRES — [B] the Video-7 patent states none;
 // [A] fenarinarsa, //c adapter (AppleWin #764, #850): MIXED on still clocks,
 // and the latch shifts the current ~80COL on each edge (mostly — some runs
@@ -118,8 +123,8 @@
 // is a Memory write hook (`Memory::setAuxShadow`) the card programs
 // whenever its switches or CPREG move. That is how Purplesoft's `PRINT` in
 // colour and HPLOT in CP280 get their colours without the program ever
-// touching aux ([C] though every Purplesoft `& GR` ends with LOCKCPREG on,
-// `STA $C0BD` at $E04D, so the CP280 path is unverified past that point).
+// touching aux. [C] Purplesoft holds LOCKCPREG on inside a command only
+// ($9B09); its exit ($9B3A, `STA $C0BC,X`) turns it off unless INK/PAPER = 16.
 
 #ifndef POM2_LE_CHAT_MAUVE_CARD_H
 #define POM2_LE_CHAT_MAUVE_CARD_H

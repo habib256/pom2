@@ -45,6 +45,10 @@
 //     June 1982, engineering release), sheet 4 (page image): the same wiring
 //     and values for R47-R61, R68 and R69, the "V BAL" pot on the pin-7 net
 //     and "U BAL" on the pin-6 net. The clear net is printed "GR" there.
+// [B] Third drawing, a slot-7 card by another maker (Biwave "PAL Encoder
+//     Card", traced by P. Schaefer, 2000; applefritter node 32771, page
+//     image): the same LS164 / LS175 / TCA650 chain and resistor matrix, its
+//     taps one dot newer on a ][ slot, where the video comes one 14M later.
 // [B] Philips, Integrated Circuits Part 2, Bipolar ICs for video equipment
 //     (1980), TCA650: pin 13 is the "(R-Y) chrominance output" and the "PAL
 //     switch ... reverses the phase of the (R-Y) component"; pin 15 the
@@ -92,12 +96,12 @@ struct Yuv {
 /// The 4-dot window the LS175 latches, as POM2 numbers it everywhere: bit i
 /// is a lit dot at colour-reference phase i — the lo-res palette index
 /// (Apple2Display::kLoResPalette) and the OpenEmulator demod's phase k.
-/// [B] Fig. 8.6's wiring gives the order of the four latch bits in time;
-/// [A] which of the four alignments against the dot stream: the only one
-/// the photographs admit (D0..D3 = phases 3..0). Sather's text (p. 8-32,
-/// read through Fig. 8.6) puts violet half a CLRREF cycle away, so [B] does
-/// not settle it (DEV § PAL colour encoder). Settled by: SEROUT' and CLRREF
-/// on a scope at UC14 / UA15.
+/// [B] The order of the four latch bits and their alignment against the dot
+/// stream (D0..D3 = phases 3..0): Fig. 8.6's wiring; Sather p. 8-32 and
+/// Fig. 8.13 (violet lit one 14M before and one after the CLRREF rise);
+/// 050-0054-A sheet 3 (S109, 74166 and LS164 all on the 14M edge). The LS175
+/// takes the LS164 as it stood before that edge's shift. [A] The photographs
+/// admit this one of the four alignments only. DEV § PAL colour encoder.
 Yuv encodeNibble(unsigned nibble);
 
 /// The same colour as POM2's framebuffer pixel (ABGR, R the lowest byte,
@@ -112,10 +116,12 @@ const std::array<std::uint32_t, 16>& palette();
 /// the dot stream: with Un = (p1 - p3) / 2 and Vn = (p0 - p2) / 2 (what the
 /// OE demod's FIR gives for a steady pattern), the PAL colour is
 ///     U = uu * Un + uv * Vn,    V = vu * Un + vv * Vn.
-/// Exact because the circuit is linear in the latched bits. [F] The LS175
-/// holds a word for a whole CLRREF cycle; a sliding FIR instead of that
-/// sample-and-hold differs only on the 4 dots around a colour edge, where
-/// the monitor's chroma bandwidth blurs both alike.
+/// Exact while the circuit is linear in the latched bits (kVOverU's note).
+/// [B] The LS175 holds a word for a whole CLRREF cycle, and the luminance
+/// tap (LS164 Q7) shows the word's own four dots meanwhile: phases 1, 2, 3,
+/// 0 in time. [F] A sliding FIR stands for that sample-and-hold; it differs
+/// only on the 4 dots around a colour edge, where the monitor's chroma
+/// bandwidth blurs both.
 struct ChromaMatrix {
     float uu = 1.0f, uv = 0.0f;
     float vu = 0.0f, vv = 1.0f;
@@ -126,6 +132,10 @@ const ChromaMatrix& chromaMatrix();
 /// [B] Sather, Understanding the Apple IIe, p. 8-17: "an American
 ///     motherboard with a 14.25 MHz oscillator, ... and a built-in
 ///     Eurocolor card".
+/// [E] A collector's table of the 50 Hz //e's (Asimov, "Platinum Apple IIe -
+///     USA & international versions compared", rev. 2022-12-27): from late
+///     1986 the platinum board sold in PAL countries is "International
+///     NTSC", without this encoder. POM2's PAL //e is the 1983-86 board.
 /// [B] Sather, Understanding the Apple II (1983), p. 1-5 and p. 8-14: the
 ///     ][ / ][+ "Eurapple" jumpers give 50 Hz scanning "but not color signal
 ///     compatibility"; "a 'Eurocolor' card in slot seven is necessary for
@@ -149,6 +159,8 @@ const ChromaMatrix& chromaMatrix();
 ///     183445; applefritter node 33920; the photo's caption): monochrome on
 ///     a PAL-only monitor, a 3.56 MHz burst, PAL colour from Apple's A2M4023
 ///     adapter — no document or measurement for those three.
+/// [A] Photographs of an A2M4023 (label readable) on a //c and of a colour
+///     game picture (nightfallcrew.com, 2010-04-02): the adapter gives colour.
 /// Those machines keep the NTSC colour rules with PAL line timing
 /// (Apple2Display_Burst.cpp): the colours of a monitor that decodes that
 /// 3.56 MHz signal. Whether POM2's composite modes should show a PAL-only
@@ -165,8 +177,12 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 /// [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V
 ///     p-p at pin 9, (R-Y) 1.1 V p-p from 0.28 V at pin 11 — conversion
 ///     gains 6.68 and 3.93. Here the (B-Y) half carries V: V/U = 1.70.
-/// [F] for this board (the carrier levels at pins 9 and 11 are taken
-///     equal; the 90-degree network's gain is not known). Not fitted: the
+/// [F] for this board. Those gains are into two separate loads, and the
+///     board ties pins 10 and 12: the unknown ratio of the two (2.4-4.2 kOhm
+///     each, [B]) allows 1.0 to 3.0. The carriers: pin 13 over pin 15 is
+///     2.8 / 3.1 at mid-range ([B]; Sather: "equal amplitude"); the
+///     90-degree network gives 0.73 into 1 kOhm, 1.07 into 1.5 (computed;
+///     pin 9 is "> 1 kOhm"). Not fitted: the
 ///     photographs' hue residuals are smallest near it (rms 9 degrees at
 ///     1.70; 1.5 and 1.9 give 9.6 and 9.4).
 ///     2.0 was tried on 2026-12-04, because the rms over all twelve bars
@@ -178,6 +194,11 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 ///     bezel-reflection reading of 2026-12-04 (130 / 296 / 228 / 21) pulls
 ///     the same way. The gain was all on the inverted violets, the weakest
 ///     bars.
+/// [F] The linear modulator itself: [B] the sheet's circuit diagram has no
+///     emitter resistors on the pair pins 6 and 7 drive and says of its SECAM
+///     inputs "Limiting starts at" 0.18 V p-p; the colour words swing the
+///     pins by +/-60-130 mV (computed), so it should limit. The photographs'
+///     chroma ratio says it does not (DEV § PAL colour encoder).
 inline constexpr float kVOverU = 1.70f;
 /// Swing of an LS175 output into these loads. Scales saturation only.
 /// [B] TI SN54LS174/175, SN74LS174/175 data sheet SDLS068A (rev. Oct 2001)

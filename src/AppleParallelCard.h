@@ -25,21 +25,22 @@
 // has to recognise by other bytes (docs/printer-detection.md). The Epson APL
 // and the Fourth Dimension card carry byte-identical firmware.
 //
-// [D] MAME a2pic.cpp:210-281 @ mame0289 — registers ($C0n0-$C0n7, A3 ignored):
+// [B] Apple PIC manual (1982) p. 23 Table A-6 and p. 36 schematic (page images);
+// [D] MAME a2pic.cpp:210-281 @ mame0289 agrees — registers ($C0n0-$C0n7, A3 ignored):
 //   read  n3  status: $97 | PE<<5 | SELECT<<6 | /FAULT<<3
 //   read  n4  ACK latch<<7 | open bus & $7E | /ACK input
 //   n6        enable the ACK interrupt (read or write)
 //   n7        reset mode: autostrobe off, IRQ off, ACK latch set
 //   write n0  latch data, strobe (if autostrobe is on)
 //   write n2  strobe again with the latched data
-// Any $CnXX access turns autostrobe on (a2pic.cpp:294-299 @ mame0289). PROM addressing
-// is MAME's default "Standard (X2)" jumper, which swaps A6 so that $Cn00 lands
+// Any $CnXX access turns autostrobe on (same schematic). PROM addressing
+// is the X2 jumper (the memory map of Table A-5, p. 22), which swaps A6 so that $Cn00 lands
 // on the entry code and $CnC0-$CnFF follow the ACK latch (a2pic.cpp:286-293 @ mame0289).
 //
 // The printer on the cable is a `CentronicsPrinter`: instant when ready,
 // holding the byte (no ACK) while off line, out of paper or absent.
 // Not modelled: the strobe-length timer and the strobe/ACK polarity switches
-// (MAME defaults: 1 µs, negative), the 500 ns strobe at n5 (MAME logs it as
+// (the manual's usual setting, p. 3: 1 µs, negative), the 500 ns strobe at n5 (MAME logs it as
 // unimplemented too), and the X3/X5 jumpers (data output on, 8-bit).
 
 #ifndef POM2_APPLE_PARALLEL_CARD_H
@@ -69,8 +70,8 @@ public:
     bool promLoaded() const { return promLoaded_; }
     const std::array<uint8_t, kPromBytes>& prom() const { return prom_; }   // a session embeds it
 
-    /// [D] MAME a2pic.cpp:109-111, 374 @ mame0289 — SW1:6: true = "Parallel
-    /// Printer" firmware (PROM $100-$1FF, MAME's default), false = "Centronics"
+    /// [B] Apple PIC manual p. 4 Table 1-2 (page image) — SW6 OFF, true: "Parallel
+    /// Printer" firmware (PROM $100-$1FF, the usual setting), ON, false: "Centronics"
     /// ($000-$0FF). Takes effect on reset.
     void setParallelPrinterFirmware(bool on) { sw6ParallelPrinter_ = on; }
     bool parallelPrinterFirmware() const { return sw6ParallelPrinter_; }

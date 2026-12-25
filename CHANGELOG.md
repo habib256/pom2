@@ -12,6 +12,34 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-25 — A sixth round: primary sources from the net
+
+Twenty passes looking for data sheets, schematics, photos and measurements of
+real hardware. Report:
+[docs/audits/bug-hunt-2026-12-25-sources.md](docs/audits/bug-hunt-2026-12-25-sources.md).
+
+- **Workstation Card**: an AppleTalk call now carries its parameters and its
+  result. The host's window on the card's memory is paged; it was fixed.
+- **Disks**: 3.5" tracks have Apple's own cell time and sector length; a blank
+  5.25" track gives noise, so DOS reports it one second later.
+- **CFFA**: the device control register is connected, and a soft reset holds the
+  drive busy.
+- **E-Z Color**: the frame interrupt comes one line later, as measured on the
+  same chip.
+- **TransWarp**: its processor is a Rockwell 65C02, bit instructions included.
+- **Sound and speech**: a shortened AY-3-8910 tone, the duration of an SSI 263
+  phoneme after a CTL pulse, the live pitch of the SC-01, the MIDI card's clock.
+- **Printers**: line spacing above 127 on the FX-80, graphics length and scripts
+  on the MX-80 and RX-80, shadow print on the LaserWriter.
+- **RVB Graph**: the colours where bit 7 changes between two bytes.
+- **ADTPro**: a damaged packet no longer makes the serial or cassette client
+  send too much. The serial client sends it again; the cassette copy stops with a
+  message.
+- **DAN ][, UltraTerm**: the control word reads back; the ROM window is released
+  by `$CFE0-$CFFF`.
+- **Restart when a disk is rebuilt**: after a session is loaded, the slot booted
+  before it is forgotten.
+
 ## 2026-12-25 — Ungraded claims: the ones that name a source, and four chips corrected
 
 1127 comments that named a source without a grade were checked against it: 711

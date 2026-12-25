@@ -16,8 +16,8 @@
 
 // Mc6850Acia — Motorola MC6850 ACIA with a TIMED transmitter: a character
 // takes its frame's bit times to leave, and the Transmit Data Register only
-// empties when the shift register takes it. The Passport MIDI card's 31 250
-// baud line (PassportMidiCard) is the reason: a MIDI program paces itself on
+// empties when the shift register takes it. The Passport MIDI card's MIDI
+// line (PassportMidiCard) is the reason: a MIDI program paces itself on
 // TDRE, and a line that is "infinitely fast" (Ccs7710Card's model, right for
 // a terminal) hands it a byte every poll.
 //
@@ -50,7 +50,7 @@
 // wait here and OVRN is set only past that. Settled by: pacing MIDI IN.
 //
 // CTS and DCD are taken as wired active (low), as on the Passport card
-// ([F] no schematic; MAME leaves both inputs at their defaults).
+// ([F] no schematic; Yamaha's board ties pins 23 and 24 together, [A] photo).
 //
 // Time is the owner's: `tick` takes bus ticks, `setTiming` says how many bus
 // ticks one transmit clock cycle lasts. Characters that finish leaving are

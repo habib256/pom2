@@ -382,7 +382,7 @@ void IWMDevice::flushWrite(uint64_t when)
             // one bit every SW_WINDOW_MIDDLE → SW_WINDOW_END → MIDDLE round
             // trip, i.e. `2 × half_window_size()` ticks ([D] MAME iwm.cpp:508-533
             // against :335-347 @ mame0289 — 14, 16, 28 or 32). Without it the drive
-            // quantised each stamp onto the medium's 14.17-tick cell grid and
+            // quantised each stamp onto the medium's 14.62-tick cell grid and
             // dropped every ~84th bit on the floor.
             sony_->writeFlux(static_cast<int64_t>(fluxWriteStart_),
                              static_cast<int64_t>(when),
@@ -649,7 +649,7 @@ void IWMDevice::dataW(uint8_t data)
 // (`POM2_IWM_TICKS_PER_CPU_CYCLE`, CpuClock.h). The constants below are
 // therefore MAME's own, unscaled: dividing them by ≈ 7 used to collapse
 // 14/16 to 2 and 7/8 to 1, which made two of the four window settings
-// indistinguishable and left no edge placeable inside a 14.17-tick Sony
+// indistinguishable and left no edge placeable inside a 14.62-tick Sony
 // cell. `window_size` row 0x18 is 16, not 18 (iwm.cpp:349-361 @ mame0289),
 // and row 0x10 is the spec's 32, not MAME's 36 (see windowSize).
 

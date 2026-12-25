@@ -177,7 +177,7 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
     // [B] CFFA Manual 2.11, Listing 1 and Table 9: CS_MASK suppresses
     // drive selects only on reads. [C] ROM C02 $CB68..$CB83 brackets
     // the block write loop with LDA $C081,X and LDA $C082,X.
-    if (maskAtaReads_ && low4 >= 8) {
+    if (maskAtaReads_ && (low4 >= 8 || low4 == 6)) {
         // R_ATA still clocks U1 on a masked data read. [F] Neither
         // undriven ATA byte is known. Sample the bus for both.
         const uint8_t v = openBus();
@@ -190,6 +190,8 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
         case 0x1: case 0x2: case 0x3: case 0x4:
             deviceSelectWrite(low4, 0); // these switches ignore R/W and data
             return openBus();
+        case 0x6: // ATAAltStatus, on the drive's CS1 (see deviceSelectWrite)
+            return static_cast<uint8_t>(ata_.cs1_r(6) & 0xFF);
         case 0x8: { // ATA data register: 16-bit read, low byte to bus, high latched
             const uint16_t d = ata_.cs0_r(0);
             lastReadData_ = d;
@@ -215,6 +217,15 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         case 0x2: maskAtaReads_ = false; break;
         case 0x3: writeProtect_ = false; break;
         case 0x4: writeProtect_ = true;  break;
+        // ATADevCtrl: SRST and nIEN. [B] CFFA Manual 2.11, Table 9 p. 38 and
+        // Listing 1 p. 31: "/CS1 = ... (LA3 # !(LA1 & LA2)) # (CS_MASK & /RW)",
+        // so $C0n6 reads the alternate status and the mask covers it too.
+        // [C] Both firmwares write $06 then $02 here before their first scan
+        // (cffa20ee02 $CC31/$CC3B, C02 $CC10/$CC1A). $C0n7 also asserts CS1,
+        // at an address ATA-2 (Table 7 note 1) leaves unanswered: it floats.
+        // [D] MAME a2cffa.cpp @ mame0289 wires CS0 only; so did POM2 until
+        // 2026-12-25, and that soft reset went nowhere.
+        case 0x6: ata_.cs1_w(6, v); break;
         case 0x8: // ATA data register: combine latched high byte, write 16-bit
             lastWriteData_ = static_cast<uint16_t>((lastWriteData_ & 0xFF00) | v);
             ata_.cs0_w(0, lastWriteData_);

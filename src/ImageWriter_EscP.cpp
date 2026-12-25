@@ -106,6 +106,11 @@ uint16_t ImageWriter::effectiveStyle() const
 {
     unsigned s = style_;
     if (modelProfile().lineage != IwLineage::EscP) return style_;
+    constexpr unsigned kScripts = kStyleSuperscript | kStyleSubscript;
+    // [B] Epson MX Printer Manual with Graftrax-Plus (1982) App. T p. T-1
+    // (text layer): no script in Enlarged or Emphasized; it comes back after.
+    if (model_ == IwModel::EpsonMX80Graftrax && (s & (kStyleDoubleWidth | kStyleBold)))
+        s &= ~kScripts;
     if (cpi_ == 12.0)
         s &= ~unsigned(kStyleProp | kStyleBold | kStyleCondensed);
     else if (s & kStyleProp)
@@ -113,6 +118,9 @@ uint16_t ImageWriter::effectiveStyle() const
                                          kStyleSuperscript | kStyleSubscript);
     else if (s & kStyleBold)
         s &= ~unsigned(kStyleCondensed);
+    // [B] FX Series vol. 2 p. 278 (text layer): "Either type of Script is
+    // printed in Double-Strike"; RX manual § E and p. 3-23 (OCR): the same.
+    if (s & kScripts) s |= kStyleDoubleStrike;
     return static_cast<uint16_t>(s);
 }
 
@@ -179,7 +187,11 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         case 0x47: if (mxLacks(model_, ch)) break;
                    style_ |=  kStyleDoubleStrike;      return true;  // ESC G
         case 0x48: if (mxLacks(model_, ch)) break;
-                   style_ &= ~kStyleDoubleStrike;      return true;  // ESC H
+                   style_ &= ~kStyleDoubleStrike;                    // ESC H
+                   // [B] MX manual p. 6-8, FX vol. 2 p. 292: on the MX it ends the scripts too.
+                   if (model_ == IwModel::EpsonMX80Graftrax)
+                       style_ &= ~(kStyleSuperscript | kStyleSubscript);
+                   return true;
         // Italics and the scripts arrived with Graftrax; on a bare MX-80
         // these fall through to `default`, i.e. dropped with their ESC.
         case 0x34: if (!modelHasEscP(kEscPItalics)) break;             // ESC 4
@@ -483,9 +495,12 @@ void ImageWriter::execEpsonEscape()
         break;
     case 0x41:                                     // ESC A n  n/72 in
         // [B] MX-80 Type II manual p. 60 (page image): n is 1 to 85 and
-        // "transferred in the form of a 7-bit binary number".
-        lineSpacing_ = static_cast<double>(std::min<int>(
-            model_ == IwModel::EpsonMX80 ? p0 & 0x7F : p0, 85)) / 72.0;
+        // "transferred in the form of a 7-bit binary number". [B] FX Series
+        // vol. 1 (1984) p. 97 (page image): the FX too, "At 128 the sequence
+        // starts again, with 128 giving the same result as 0"; its example
+        // sends n + 128. The MX Graftrax-Plus and RX manuals give 1-85 only:
+        // [F] above 127 they are taken as their neighbours.
+        lineSpacing_ = static_cast<double>(std::min<int>(p0 & 0x7F, 85)) / 72.0;
         break;
     case 0x4A:                                     // ESC J n  immediate feed
         curY_ += static_cast<double>(p0) / 216.0;
@@ -559,6 +574,13 @@ void ImageWriter::execEpsonEscape()
     }
     case 0x53:                                     // ESC S n  super/subscript
         style_ &= ~(kStyleSuperscript | kStyleSubscript);
+        // [B] MX manual pp. 3-3 and 6-6 (text layer): 0 is superscript, "All
+        // other values" subscript, and ESC T leaves Double-Strike on. The RX
+        // (p. 3-22) and FX take 0 / 48 and 1 / 49.
+        if (model_ == IwModel::EpsonMX80Graftrax) {
+            style_ |= (p0 ? kStyleSubscript : kStyleSuperscript) | kStyleDoubleStrike;
+            break;
+        }
         style_ |= (p0 & 0x01) ? kStyleSubscript : kStyleSuperscript;
         break;
     case 0x57:                                     // ESC W n  expanded
@@ -581,8 +603,16 @@ void ImageWriter::execEpsonEscape()
     // the density comes from; the count is TWO BINARY BYTES, low first —
     // not the four ASCII digits the C. Itoh family uses.
     case 0x4B: case 0x4C: case 0x59: case 0x5A: {
+        // [B] MX manual p. 12-2 (text layer): n2 above 7 is "interpreted MODULO
+        // 8"; FX vol. 2 p. 292: so does the RX, the FX does not. An Apple II
+        // that sends n2 with bit 7 set gets its picture. MX p. 6-9: graphics
+        // cancel a script, Double-Strike stays.
+        const bool mx = model_ == IwModel::EpsonMX80Graftrax;
+        const uint8_t n2 = mx || model_ == IwModel::EpsonRX80
+                         ? epsonParams_[1] & 0x07 : epsonParams_[1];
+        if (mx) style_ &= ~(kStyleSuperscript | kStyleSubscript);
         const uint32_t cols = static_cast<uint32_t>(epsonParams_[0]) |
-                              (static_cast<uint32_t>(epsonParams_[1]) << 8);
+                              (static_cast<uint32_t>(n2) << 8);
         setupEpsonBitImage(epsonGfxMode_[epsonGfxLetter(escCmd_)], cols);
         break;
     }

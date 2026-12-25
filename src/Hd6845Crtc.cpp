@@ -166,6 +166,8 @@ bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
     const int start = cursorStart();
     const int maxRas = rasterCount() - 1;   // mc6845.cpp:581 @ dc524e15, adjust included
     if (start > maxRas || start > cursorEnd()) return false;
+    // [B] Hitachi HLN062 p. 188 (page image), HD6845S against HD6845R: in interlace sync &
+    // video "Cursor is displayed in both EVEN field and ODD field", every raster start..end.
     if (ra < start || ra > cursorEnd()) return false;
     cursorX = column;      // mc6845.cpp:857 @ dc524e15
     return true;

@@ -224,7 +224,7 @@ public:
         return (regs[1] & 0x20) && (statusReg & 0x80);
     }
     /// Cycles since the frame flag's instant in this frame; negative before it.
-    int cyclesSinceFrameFlag() const { return frameCycleCounter - kActiveDisplayCycles; }
+    int cyclesSinceFrameFlag() const { return frameCycleCounter - kFrameFlagCycles; }
     void setIrqStrapped(bool on) { irqStrapped = on; }
     bool isIrqStrapped() const   { return irqStrapped; }
 
@@ -393,8 +393,7 @@ public:
     // The same for F (POM2, bug hunt 2026-12-22): a status read whose cycle
     // lies at or past the frame flag's instant sees F, though advanceCycles
     // raises it only after the instruction — which then does not raise it
-    // again. [B] TI Data Manual § 2.3.1 p. 2-11 (text layer): F "is set to 1 at
-    // the end of the raster scan of the last line of the active display".
+    // again. The instant, and its sources: kFrameFlagCycles.
     void syncFrameFlagToBeam(int inFlightCycles);
 
     // Public timing constants (per openMSX VDP.hh / VDP.cc TMS9918A NTSC).
@@ -441,11 +440,22 @@ public:
     // VBlank: the expression floors where the line boundary ceils, so the two
     // differ by one. Pinned by tms9918_per_scanline.
     static constexpr int kActiveDisplayCycles = (kCyclesPerFrame * kScreenHeight) / kTotalScanlines;
+    // F and /INT: the start of line 193, one line AFTER the picture. [A] second-hand: hap, Canon V-20
+    // (TMS9929), "triggered at the start of line 193 ... instead of at the start of 192 like on my
+    // MSX2"; dvik, the same on a VG8020, Dutch, Swedish and US CX5M, "about 200 T-States later" (228 a
+    // line), msx.org "MSX1 vblank int 1 line later than expected", 2009-01-03/04. [A] second-hand:
+    // Overflow's IO demo (2015, test-inc.z80 test_t5s, run on seven MSX1): 5S for line 0 comes 120.0
+    // lines after F on a PAL MSX1, not 121. [B] TI Data Manual § 2.1.5 p. 2-4: 4300 us free after the
+    // interrupt = 4331 from here to kSpritePickCycles, 4395 from line 192; § 2.3.3 p. 2-11: 5S on "lines
+    // 0 to 192" while F = 0. § 2.3.1 has "the end of the raster scan of the last line of the active
+    // display", read as line 191 until 2026-12-25. [D] meisei msx.c:168-173 @ 1f0c777a46be, the same.
+    // [F] The cycle, within about 7; no E-Z Color timed. Settled by: /INT against the video on a scope.
+    static constexpr int kFrameFlagCycles = (kCyclesPerFrame * (kScreenHeight + 1) + kTotalScanlines - 1) / kTotalScanlines;
     // The first cycle of line 261, where the free window ends when there are sprites. INFERRED,
     // not measured, from two [B] that agree: US 4,243,984 claim 2 (text) has the chip fetch the sprites of row Y + 1
     // during row Y for 1 <= Y + 1 <= N, so line 0's during the line before it; TI Data Manual
     // § 2.1.5 p. 2-4 (page image) promises no wait for only 4.3 ms after the interrupt, 67.5
-    // lines of the 70. [F] How many CPU slots that line has: the active lines' are used, the only
+    // lines of the 69. [F] How many CPU slots that line has: the active lines' are used, the only
     // other case of TI's Table 2-2; without pattern fetches the chip may grant more.
     // Settled by: a burst 4 cycles apart on line 261 of a real card.
     static constexpr int kSpritePickCycles = (kCyclesPerFrame * (kTotalScanlines - 1) + kTotalScanlines - 1) / kTotalScanlines;
@@ -767,8 +777,8 @@ inline uint8_t TMS9918::hybridLineR4(uint8_t r4, int line, ChipType chip)
 
 inline void TMS9918::syncFrameFlagToBeam(int inFlightCycles)
 {
-    if (frameFlagHostile || frameFlagEarly || frameCycleCounter >= kActiveDisplayCycles) return;
-    if (frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0) < kActiveDisplayCycles) return;
+    if (frameFlagHostile || frameFlagEarly || frameCycleCounter >= kFrameFlagCycles) return;
+    if (frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0) < kFrameFlagCycles) return;
     statusReg |= 0x80;   // the crossing advanceCycles counts (vblankEntriesUpTo)
     frameFlagEarly = true;
 }

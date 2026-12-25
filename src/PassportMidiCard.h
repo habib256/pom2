@@ -25,18 +25,18 @@
 //   $C0nE/$C0nF  drum sync SET/CLEAR. POM2 does not emulate the drum
 //                output and returns zero on reads across $C0nA-$C0nF.
 // [D] MAME a2midi.cpp @ mame0289 (f34f0250) models the clocks as follows:
-//   the ACIA clocked at 31 250 × 16 = 500 kHz (÷16 -> MIDI's 31 250 baud);
+//   the ACIA at 31 250 × 16 = 500 kHz (not followed: kBusTicksPerAciaClock);
 //   the PTM on the bus 1 MHz, internal or "external" — MAME wires all three
 //   C inputs to the same 1 MHz;
 //   RESET reaches the PTM, not the ACIA ("ACIA has no reset input").
-// Two divergences from that source, on purpose:
+// Two more divergences from that source, on purpose:
 //   * the /IRQ is the OR of both chips. a2midi.cpp's ptm_irq_w stores the
 //     PTM's line into m_acia_irq — a copy of acia_irq_w — so in MAME a
 //     timer interrupt can be dropped by the ACIA's next transition and the
 //     ACIA's held one forgotten. Both chips' IRQ pins are open-drain onto
 //     the one slot line ([B] each data sheet).
-//   * the ACIA's transmitter takes real time (Mc6850Acia.h): 320 µs per
-//     8N1 byte at 31 250 baud, 352 µs at the 8N2 Passport's own programs
+//   * the ACIA's transmitter takes real time (Mc6850Acia.h): 320 bus
+//     ticks per 8N1 byte (313 µs), 352 at the 8N2 Passport's own programs
 //     set ([B] Passport MIDI User's Manual, text layer: printed p. 17,
 //     listing line 3240 POKE AC,17; Tables #5-#6 pp. 31-32: $11 = ÷16,
 //     8 data + 2 stop), during which TDRE stays low for the next one.
@@ -83,13 +83,13 @@ public:
     double busClockFraction() const override { return busClock_.fraction(); }
     void setBusClockFraction(double f) override { busClock_.setFraction(f); }
     /// [B] Passport MH-02 demo line 3240 sets control $11 (divide by 16,
-    /// Table 5) and leaves the 6840 alone. [F] The clock itself: 500 kHz is
-    /// MIDI's 31,250 baud x 16, as [D] MAME; the manual gives no figure. The
-    /// board photo (MIDI INTERFACE-A-001, Apple II Documentation Project)
-    /// shows no crystal, so the clock comes from the slot, which cannot give
-    /// 500 kHz by a whole division: phase 0 / 2 would be 511 kHz, 2.3 % fast.
+    /// Table 5) and leaves the 6840 alone. [A] The clock's source: phase 0,
+    /// slot pin 40. Photos of Yamaha's version of the board (MIC-A-001, both
+    /// sides, Apple II Documentation Project) show no crystal and no contact
+    /// on another clock (pins 35-38). [F] Phase 0 / 2, 511 kHz NTSC, 508 PAL:
+    /// inferred, the only whole division near 500 kHz ([D] MAME's figure).
     /// Settled by: the trace to pins 3 and 4 (RxC, TxC) of the 6850.
-    static constexpr double kAciaClockHz = 31250.0 * 16.0;
+    static constexpr double kBusTicksPerAciaClock = 2.0;
     /// Bytes kept for the host before the oldest are dropped (a frozen UI).
     static constexpr std::size_t kMaxPending = 65536;
 
@@ -128,7 +128,7 @@ public:
     void    onPowerCycle() override;
     void    setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
     // The machine's own clock wins over the menu's pacing, which comes first
-    // (SlotPeripheral.h): at x2 the 6840 and the 31 250-baud line ran at half
+    // (SlotPeripheral.h): at x2 the 6840 and the MIDI line ran at half
     // the machine's rate, as MockingboardCard's VIAs would without the same
     // override.
     void    setMachineCpuClock(double hz) override { busClock_.setCpuClock(hz); }
@@ -152,7 +152,6 @@ private:
     Mc6840Ptm  ptm_;
     Mc6850Acia acia_;
     SlotBusClock busClock_;
-    double   busHz_ = 1022727.0;
     uint64_t cycles_ = 0;      ///< advanced through advanceCycles
     uint64_t synced_ = 0;      ///< the chips have been run up to this cycle
     uint64_t busTicks_ = 0;    ///< bus ticks run through, never restored (like cycles_)

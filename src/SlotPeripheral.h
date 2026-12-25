@@ -176,6 +176,7 @@ public:
     ///         Liron                        $CFFE-$CFFF    (A1-A10)
     ///         CFFA 2.0                     $CFEF, $CFFF   (A4 not wired)
     ///         Videoterm                    $CE00-$CFFF    (A9-A10, schematic V8010)
+    ///         UltraTerm                    $CFE0-$CFFF    (A5-A10, its manual, App. S)
     ///     [A by report] The SSC, Grappler, Grappler+, Liron and Videoterm
     ///     rows were run on a ][+ (@retro-mike, MAME PR #15619, 2026-06-30,
     ///     screen photo). Each override cites its own source. A card not listed keeps the
@@ -183,9 +184,11 @@ public:
     virtual bool releasesC800At(uint16_t offset) const { return offset == 0x7FF; }
 
     /// The byte read BY the access that releases the window. Default: the
-    /// card's own ([D] MAME `c800_r` @ mame0289). Overridden only where it was
-    /// measured: [A by report] one ][+ (@retro-mike, same photo), SSC and
-    /// Grappler+ $FF, Grappler and Liron floating bus.
+    /// card's own ([D] MAME `c800_r` @ mame0289). Overridden only where it is
+    /// known: [A by report] one ][+ (@retro-mike, same photo), SSC and
+    /// Grappler+ $FF, Grappler and Liron floating bus; [B] CFFA 2.0, floating
+    /// (its CPLD source). A Buffered Grappler+ in a //e gave its ROM bytes
+    /// ([A by report] MAME PR #16814, CLRROM_ee_hw photo): not modelled.
     virtual uint8_t releasingRead(uint16_t offset) { return expansionRomRead(offset); }
 
     /// Does RESET clear this card's $C800 enable latch? By default, no.

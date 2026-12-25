@@ -44,6 +44,10 @@ int16_t m_excitation_data;
     int32_t matrix_multiply(int32_t a, int32_t b) const;
     int32_t lattice_filter();
     static void printbits(long, int) {}
+    // [B] TI TMS5220 manual § 6.4 p. 7: after a stop code, "On the next frame
+    // boundary, speech has ended and the Talk Status is cleared". [F] A FIFO
+    // that runs dry clears it "immediately" (§ 5.4 p. 5); here too it waits for
+    // the boundary, as [D] MAME @ mame0289. Settled by: /INT timed on a chip.
     bool talk_status() const { return s_.m_SPEN || s_.m_TALKD; }
     bool old_frame_silence_flag() const { return s_.m_OLDE; }
     bool old_frame_unvoiced_flag() const { return s_.m_OLDP; }

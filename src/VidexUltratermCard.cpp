@@ -114,8 +114,8 @@ uint8_t VidexUltratermCard::expansionRomRead(uint16_t offset)
 
 void VidexUltratermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    // $CFFF is the firmware's release, not a video write (header).
-    if (offset < 0x400 || offset == 0x7FF) return;
+    // $CFE0-$CFFF is the window's release, not a video write (header).
+    if (offset < 0x400 || releasesC800At(offset)) return;
     vram_[windowIndex(offset)] = v;
     videoSwitch_ = true;           // [B] schematic, U24 /PRE (header)
 }

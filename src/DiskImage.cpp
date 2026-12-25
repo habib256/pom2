@@ -2003,6 +2003,16 @@ inline uint64_t weakHash(int64_t revolution, int64_t zone, int64_t interval)
 
 }  // namespace
 
+// [B] WOZ 2.1 reference, "Freaking Out Like a MC3470": the random buffer of
+//     the weak bits "should also be used for empty tracks", 30 % ones.
+int64_t DiskImage::blankTrackPulse(int64_t fromLssCycle)
+{
+    constexpr int64_t kHalf = kWeakCellLss / 2;
+    int64_t cell = fromLssCycle <= kHalf ? 0 : (fromLssCycle - kHalf + kWeakCellLss - 1) / kWeakCellLss;
+    while ((weakHash(cell, -1, 0) >> 32) >= kWeakOnes) ++cell;
+    return cell * kWeakCellLss + kHalf;
+}
+
 int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revolutionStart,
                                      int64_t& rev, int64_t& index, int64_t& angle) const
 {   // getNextTransition (DiskImageWozFlux.cpp) adds a WOZ track's speed drift.
@@ -2092,8 +2102,7 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
     // revolutions on a one-event track) left the sequencer shifting zeros,
     // so `lssData` bit 7 never came up and `LDA $C08C,X / BPL -3` starved
     // over a long unformatted stretch that DOES have flux either side of it
-    // (the kFluxNever / `advanceNoise` rescue only covers a track with NO
-    // flux at all).
+    // (`blankTrackPulse` only covers a track with NO flux at all).
     if (nextPos - prevPos >= kWeakGapLss) {
         const int64_t base      = origin + fullRevs * period;
         const int64_t weakStart = base + prevPos + kWeakFirstLss;

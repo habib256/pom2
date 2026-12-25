@@ -22,7 +22,7 @@
 //   * MC6850 ([B] data sheet): the double-buffered transmitter — TDRE back
 //     at once, the next character one frame later — and the word formats;
 //   * the card on a real bus under a real 6502 (decode, the OR'd IRQ that
-//     MAME's a2midi drops, three bytes 320 µs apart);
+//     MAME's a2midi drops, three bytes 320 ticks apart);
 //   * the MIDI 1.0 stream rules (running status, real-time inside a
 //     message, SysEx) and the Standard MIDI File bytes, exact.
 
@@ -269,11 +269,11 @@ void testCardOnABus()
     card->drainMidiOut(sent);
     assert(sent.size() == 3);
     assert(sent[0].byte == 0x90 && sent[1].byte == 0x3C && sent[2].byte == 0x64);
-    // 10 bits at 31 250 baud = 320 µs = 327.3 cycles at 1.0227 MHz: the
+    // 10 bits of 16 ACIA clocks at phase 0 / 2 = 320 bus ticks: the
     // second and third bytes follow one frame apart (the card stamps each
     // at the instruction that sees it end, so within one instruction).
     const auto gap1 = sent[1].cycle - sent[0].cycle, gap2 = sent[2].cycle - sent[1].cycle;
-    assert(gap1 >= 320 && gap1 <= 335 && gap2 >= 320 && gap2 <= 335);
+    assert(gap1 >= 313 && gap1 <= 327 && gap2 >= 313 && gap2 <= 327);
 
     // The IRQ is the OR of both chips (a2midi's ptm_irq_w loses it).
     card->deviceSelectWrite(8, 0x35);             // ACIA: transmit interrupt on
@@ -297,7 +297,7 @@ void testCardOnABus()
     assert(card->acia().control() == 0x15);
     // Unused registers read 0.
     assert(card->deviceSelectRead(0xA) == 0 && card->deviceSelectRead(0xF) == 0);
-    std::printf("  ok: card on a bus: a 6502 sends a Note On 320 µs a byte, OR'd IRQ, reset\n");
+    std::printf("  ok: card on a bus: a 6502 sends a Note On 320 bus ticks a byte, OR'd IRQ, reset\n");
 }
 
 void testAssembler()
@@ -755,22 +755,22 @@ std::size_t stepCard(pom2::PassportMidiCard& c, uint8_t& next, std::vector<pom2:
 
 // 2026-11-30. The record held the time left on the character in 1/16 bus
 // tick, truncated: a character whose end fell less than 1/16 tick past a
-// whole tick ended one tick EARLY after a load — at MIDI's ÷16 8N1 on an NTSC
-// bus (327.27264 ticks a frame) from the 334th back-to-back byte; on PAL at
-// ÷1 8N2 (22.34375) from the third. Every cycle of the target characters is
+// whole tick ended one tick EARLY after a load — at 500 kHz, the ACIA clock
+// until 2026-12-25 (testFractionalRecord). At phase 0 / 2 every frame is a
+// whole number of ticks and both forms are exact. Every cycle of the target characters is
 // captured, restored into a fresh card and run on against the original:
 // TDRE, the IRQ bit and each byte handed to the host must fall on the same
 // cycle. The record without the exact times (an older build's) must still
-// load, write itself back unchanged, and show the tick it loses.
+// load and write itself back unchanged.
 void testMidCharacterRecord()
 {
-    struct Line { const char* name; double bus, accel; uint8_t control; int targets[2]; bool oldLoses; };
+    struct Line { const char* name; double bus, accel; uint8_t control; int targets[2]; };
     const Line lines[] = {
-        { "NTSC ÷16 8N1",       1022727.0, 1.0, 0x35, { 1, 334 }, true  },
-        { "NTSC ÷16 8N1, 3.5x", 1022727.0, 3.5, 0x35, { 1, 334 }, true  },
-        { "PAL ÷16 8N1",        1015625.0, 1.0, 0x35, { 1, 2 },   false },
-        { "PAL ÷1 8N2",         1015625.0, 1.0, 0x30, { 1, 3 },   true  },
-        { "PAL ÷1 8N2, 3.91x",  1015625.0, 4000000.0 / 1015625.0, 0x30, { 1, 3 }, true  },
+        { "NTSC ÷16 8N1",       1022727.0, 1.0, 0x35, { 1, 334 } },
+        { "NTSC ÷16 8N1, 3.5x", 1022727.0, 3.5, 0x35, { 1, 334 } },
+        { "PAL ÷16 8N1",        1015625.0, 1.0, 0x35, { 1, 2 } },
+        { "PAL ÷1 8N2",         1015625.0, 1.0, 0x30, { 1, 3 } },
+        { "PAL ÷1 8N2, 3.91x",  1015625.0, 4000000.0 / 1015625.0, 0x30, { 1, 3 } },
     };
     constexpr std::size_t kAcia = 4 + 4 + Mc6840Ptm::kStateBytes;   // PMD1, then the PTM's record
     for (const Line& line : lines) {
@@ -835,14 +835,10 @@ void testMidCharacterRecord()
                 }
             }
         }
-        // The first character of a burst starts on a whole tick and never
-        // loses one; the target is picked where the old form does (not on
-        // PAL at ÷16, whose 325-tick frame keeps every end on a half tick).
-        assert(oldEarly[0] == 0);
-        if (line.oldLoses) assert(oldEarly[1] > 0);
+        assert(oldEarly[0] == 0 && oldEarly[1] == 0);
         std::printf("  ok: 6850 record mid-character, %s: %zu captures restore to the cycle"
-                    " (the old form ends early from %d of them)\n",
-                    line.name, captures.size(), oldEarly[1]);
+                    "\n",
+                    line.name, captures.size());
     }
     // The menu's pacing (x2: setCpuClock twice the machine's clock, which
     // follows) leaves a character as many CPU cycles long as at x1.
@@ -866,9 +862,38 @@ void testMidCharacterRecord()
             }
             gaps[paced] = at - first;
         }
-        assert(gaps[0] == gaps[1] && gaps[0] >= 325 && gaps[0] <= 328);
+        assert(gaps[0] == gaps[1] && gaps[0] == 320);
     }
-    std::printf("  ok: the speed menu's pacing leaves the 31 250-baud line on machine time\n");
+    std::printf("  ok: the speed menu's pacing leaves the MIDI line on machine time\n");
+}
+
+// A record taken where a character ends less than 1/16 tick past a whole tick
+// (a 500 kHz ACIA clock on an NTSC bus): the exact times keep the end.
+void testFractionalRecord()
+{
+    Mc6850Acia a;
+    a.setTiming(1022727.0 / 500000.0);       // 327.27264 ticks a frame
+    a.powerOn();
+    a.writeControl(0x15);
+    std::vector<Mc6850Acia::Sent> out;
+    while (out.size() < 333) {
+        if (a.status() & 0x02) a.writeData(0x40);
+        a.tick(1.0, out);
+    }
+    std::vector<uint8_t> blob;
+    a.appendState(blob);
+    Mc6850Acia b;
+    b.setTiming(1022727.0 / 500000.0);
+    assert(b.loadState(blob.data(), blob.size()));
+    std::vector<Mc6850Acia::Sent> restored;
+    out.clear();
+    while (out.empty()) {
+        a.tick(1.0, out);
+        b.tick(1.0, restored);
+        assert(restored.size() == out.size() && a.status() == b.status());
+    }
+    assert(out[0].at == restored[0].at);
+    std::printf("  ok: 6850 record exact on a fractional frame\n");
 }
 
 // 2026-12-01. Every byte was timed by its CPU-cycle stamp at ONE clock (the
@@ -878,7 +903,7 @@ void testMidCharacterRecord()
 // TransWarp's windows, a FASTChip — a CPU cycle is worth 1/4 of a bus tick
 // on one side and a whole one on the other, and no clock converts the
 // stream. Back-to-back characters through four such changes: one frame
-// (320 µs, 327.27 bus ticks) apart on the bus-tick stamps every time, while
+// (320 bus ticks) apart on the bus-tick stamps every time, while
 // the CPU-cycle gaps are four times longer at 4x.
 void testBusTickStampsAcrossSpeedChanges()
 {
@@ -893,7 +918,7 @@ void testBusTickStampsAcrossSpeedChanges()
         const double mul = (phase % 2) ? 1.0 : 4.0;
         card.setCpuClock(bus * mul);
         card.setMachineCpuClock(bus * mul);
-        const int cycles = int(3.5 * 327.27 * mul);
+        const int cycles = int(3.5 * 320.0 * mul);
         for (int i = 0; i < cycles; ++i) {
             stepCard(card, next, scratch);
             all.insert(all.end(), scratch.begin(), scratch.end());
@@ -903,10 +928,10 @@ void testBusTickStampsAcrossSpeedChanges()
     uint64_t longestCpuGap = 0;
     for (std::size_t i = 1; i < all.size(); ++i) {
         const uint64_t g = all[i].busTick - all[i - 1].busTick;
-        assert(g >= 326 && g <= 329);
+        assert(g >= 319 && g <= 321);
         longestCpuGap = std::max(longestCpuGap, all[i].cycle - all[i - 1].cycle);
     }
-    assert(longestCpuGap > 1200);            // ~1309 CPU cycles a character at 4x
+    assert(longestCpuGap > 1200);            // ~1280 CPU cycles a character at 4x
     assert(card.busHz() == bus);
     std::printf("  ok: bytes stamped on the bus clock, one frame apart across 4x <-> 1x changes\n");
 }
@@ -945,6 +970,7 @@ int main()
     testAciaTiming();
     testCardOnABus();
     testMidCharacterRecord();
+    testFractionalRecord();
     testBusTickStampsAcrossSpeedChanges();
     testPacedFanOutKeepsTheCarry();
     testAssembler();

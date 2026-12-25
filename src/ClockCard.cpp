@@ -692,7 +692,7 @@ void ClockCard::buildRom()
     // finds the card by the bytes at even offsets 0/2/4/6, copies its own
     // clock driver into the global page, and that driver CALLS THE CARD:
     // `LDA #$A3 / JSR $Cn0B / JSR $Cn08`, then parses $200 ([B] Apple II
-    // Technical Note ProDOS #1, "Clock card": the card "deposits an ASCII
+    // Technical Note ProDOS #1, on clock cards: the card "deposits an ASCII
     // string in the GETLN input buffer in the form 07,04,14,22,46,57" —
     // month, day of week, date, hour, minute, second). The bytes were read
     // out of the ProDOS kernel on packaging/disks/CHROMABREAK.po. Until

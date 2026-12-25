@@ -571,21 +571,45 @@ void AdtEngine::endOfPacket()
 {
     std::lock_guard<std::mutex> lk(mtx_);
     // While a job runs the bytes wait in `inbox_`, unparsed: nothing to cut.
-    if (!open_ || stop_ || waiting_ || parse_ == Parse::Idle) return;
-    const bool data = parse_ == Parse::DataBlock || parse_ == Parse::DataPages ||
-                      parse_ == Parse::DataCrc;
-    if (parse_ == Parse::VsDrive && vsOpen_) vs_.resetPacket();
-    resetParseLocked();
-    ++status_.dropped;
-    // [F] POM2's: ADTPro's server reads a short data packet until its 15 s
-    // timeout. Settled by: nothing to measure — a recovery policy. [C] the
-    // client sets no cap of its own: SENDBLKS serproto.asm:423-444 @ v_2_1_0
-    // resends on any non-ACK reply (`cmp #CHR_ACK / bne :-`) and stops only
-    // on a GETC timeout, so the server's limit is the only one.
-    if (data && (ctx_ == Context::Put || ctx_ == Context::Nibble)) {
-        sendByteLocked(kNak);
-        if (++retries_ > kMaxRetries) cancelLocked("too many errors receiving " + ctxName_);
+    if (!open_ || stop_ || waiting_) return;
+    const bool receiving = ctx_ == Context::Put || ctx_ == Context::Nibble;
+    if (parse_ != Parse::Idle) {
+        const bool data = parse_ == Parse::DataBlock || parse_ == Parse::DataPages ||
+                          parse_ == Parse::DataCrc;
+        if (parse_ == Parse::VsDrive && vsOpen_) vs_.resetPacket();
+        resetParseLocked();
+        ++status_.dropped;
+        if (data && receiving) dataRefused_ = true;
     }
+    // [C] audproto.asm GETC / aud_receive @ v_2_1_0: the cassette client then
+    // waits for ever, and only its Escape key ends it. Said to the user.
+    if (receiving && dataRefused_) {
+        dataRefused_ = false;
+        status_.notice = "A packet of " + ctxName_ + " arrived damaged, and ADTPro's cassette client "
+                         "cannot send it again. Press Escape on the Apple II and start the copy again.";
+        ++status_.notices;
+        if (log_) log_(status_.notice);
+        cancelLocked("a damaged packet");
+    }
+}
+
+/// A data packet of a disk being received that cannot be taken. Only the
+/// Ethernet client may be told so. [C] SENDBLKS in the 2.1.0 clients: the
+/// Ethernet one (ethproto.asm:575-600) works its page count out again before
+/// each try. The serial one (serproto.asm:423-444, adtpro.raw $1F69-$1F87) and
+/// the cassette one (audproto.asm, adtproaud.raw $204C) loop on a NAK without
+/// it: SENDWIDE left the count at 0, so they send an envelope of length 0 and
+/// 256 pages, all of memory, $C000-$CFFF read on the way (screen switches,
+/// every card, the Disk II's motor, drive 2 and write switches). The cassette
+/// one builds that in memory and overwrites itself. Run on a 6502 from the
+/// shipped files, 2026-12-25. Silence is what the serial client recovers from:
+/// after its 2 s it sends the packet again, whole (sr.asm SRBAD -> SRCALL).
+/// [D] ADTPro's own server sends the NAK to all three; a deliberate difference.
+void AdtEngine::refuseDataLocked()
+{
+    if (config_.datagrams) sendByteLocked(kNak);
+    dataRefused_ = true;
+    if (++retries_ > kMaxRetries) cancelLocked("too many errors receiving " + ctxName_);
 }
 
 void AdtEngine::sendLocked(std::vector<uint8_t> bytes, double pauseAfter, bool loader)
@@ -1346,8 +1370,8 @@ bool AdtEngine::saveReceived(std::string& target, const std::vector<uint8_t>& di
 // The client goes on only once it has read an ACK for its packet, then the
 // track's own answer: ACK, or ENQ for "read it again" ([C] nibble.asm:101-168
 // @ ADTPro 3580637b). If that first ACK does not reach it, it sends the packet
-// again — over serial because the next byte it reads is not an ACK
-// (serproto.asm:423-444), over Ethernet after a timeout, three times at most
+// again — over serial with an empty envelope if it read another byte
+// (refuseDataLocked), over Ethernet whole, after a timeout, three times at most
 // (ethproto.asm:575-600) — while this server already expects the next track.
 // [D] ADTPro's own server ACKs any packet with another number than the one it
 // expects, and counts this one's bytes into the next track
@@ -1384,17 +1408,18 @@ void AdtEngine::dataPacketLocked()
 {
     const uint16_t got = static_cast<uint16_t>(crcBytes_[0] | (crcBytes_[1] << 8));
     const bool good = got == crc16(dataBytes_.data(), dataBytes_.size());
+    dataRefused_ = false;
     const uint32_t blocks = static_cast<uint32_t>(dataBytes_.size() / kBlock);
     if (ctx_ == Context::Put) {
         // [D] `receivePacketWide`: the next packet is stored and ACKed; one
         // already stored is ACKed again (the client missed the ACK); a bad
-        // one is NAKed, 3 times at most. [B] protocolwide.apt:154-197 @
+        // one is refused (refuseDataLocked). [B] protocolwide.apt:154-197 @
         // v_2_1_0 (ACK/NAK; :190-191, a duplicate is acknowledged "so the
         // client sends the next one"); [C] PUTACKBLK serproto.asm:265-291.
         // The 3 is the server's alone (D).
         // Whole blocks only: the envelope accepts any whole number of PAGES,
         // and an odd page count stored here would shift every later block by
-        // 256 bytes and lengthen the file — NAKed instead (bug hunt 2026-12-17).
+        // 256 bytes and lengthen the file — refused (bug hunt 2026-12-17).
         if (good && dataBlock_ == next_ && blocks > 0 && blocks <= blocks_ - next_ &&
             dataBytes_.size() % kBlock == 0) {
             image_.insert(image_.end(), dataBytes_.begin(), dataBytes_.end());
@@ -1433,8 +1458,7 @@ void AdtEngine::dataPacketLocked()
         } else if (good && dataBlock_ < next_) {
             sendByteLocked(kAck);
         } else {
-            sendByteLocked(kNak);
-            if (++retries_ > kMaxRetries) cancelLocked("too many errors receiving " + ctxName_);
+            refuseDataLocked();
         }
         return;
     }
@@ -1454,8 +1478,7 @@ void AdtEngine::dataPacketLocked()
             sendByteLocked(kAck);
             return;
         } else {
-            sendByteLocked(kNak);
-            if (++retries_ > kMaxRetries) cancelLocked("too many errors receiving " + ctxName_);
+            refuseDataLocked();
             return;
         }
         if (trackBytes_.size() < adt::kNibbleCaptureBytes) return;

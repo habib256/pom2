@@ -253,10 +253,10 @@ const std::vector<AbsEntry>& abstractionCatalog()
     { "passportmidi", "Audio", "Passport MIDI (MC6840 + MC6850)", AbsLevel::L1,
       "Both chips from their Motorola data sheets: the 6840's three timers "
       "(16-bit and dual 8-bit, ÷8 prescaler, the RS-RT flag rule) and the "
-      "6850's double-buffered transmitter, timed at 31 250 baud; MAME "
+      "6850's double-buffered transmitter, timed at phase 0 / 32; MAME "
       "a2midi's $C0nX map, with its IRQ copy-paste bug not carried over",
-      "The sound is the host's: a MIDI port or a .mid. Gates and timer "
-      "outputs are not wired (no schematic), so the two measurement modes "
+      "The sound is the host's: a MIDI port or a .mid. The gates are "
+      "grounded and the outputs not wired, so the two measurement modes "
       "stay still; no MIDI IN yet.",
       "PassportMidiCard.h/.cpp, Mc6840Ptm.*, Mc6850Acia.*, MidiOutputCoordinator.*" },
     { "floppysnd", "Audio", "Floppy mechanical sounds", AbsLevel::H2,

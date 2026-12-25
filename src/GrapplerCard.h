@@ -123,7 +123,7 @@ public:
     }
 
     /// $CnXX writes are a bus conflict on the real card but still reset
-    /// the ROM bank ([D] MAME `write_cnxx`, grappler.cpp:586-591 @ mame0289).
+    /// the ROM bank ([B] manual p. 23, schematic: /IO SEL resets U2D, no R/W).
     void    slotRomWrite    (uint8_t low8, uint8_t v) override;
     uint8_t expansionRomRead(uint16_t offset) override;
     /// Only a card that can actually SERVE the shared /IOSTB window may

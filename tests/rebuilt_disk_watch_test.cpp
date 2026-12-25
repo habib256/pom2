@@ -8,6 +8,8 @@
 #include "LironCard.h"
 #include "Memory.h"
 #include "ProDOSHardDiskCard.h"
+#include "SessionFiles.h"
+#include "SystemProfile.h"
 #include "Settings.h"
 #include "SlotBus.h"
 #include "StorageCoordinator.h"
@@ -304,9 +306,31 @@ static void machine()
     }
 }
 
+// A session brings a program started somewhere else: the slot booted before
+// the load is not how that one was started.
+static void sessionForgetsTheBootSlot()
+{
+    EmulationController c(AudioDevice::OutputMode::Offline);
+    c.setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
+    c.memory().slotBus().plug(6, std::make_unique<DiskIICard>(6));
+    const auto bundle = pom2test::tempPath("rebuilt-watch.pom2session");
+    std::string error;
+    const bool saved = pom2::saveSessionFile(c, bundle, error);
+    if (!saved) std::puts(error.c_str());
+    assert(saved);
+    // The boot itself needs the card's PROM; only its record matters here.
+    c.recordBootSlotForTest(6);
+    assert(c.lastBootSlot() == 6);
+    const bool loaded = pom2::loadSessionFile(c, bundle, error);
+    if (!loaded) std::puts(error.c_str());
+    assert(loaded && c.lastBootSlot() == 0);
+    fs::remove(bundle);
+}
+
 int main()
 {
     policy();
     machine();
+    sessionForgetsTheBootSlot();
     std::puts("rebuilt_disk_watch: OK");
 }

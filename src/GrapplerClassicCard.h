@@ -24,7 +24,8 @@
 // bytes read $04/$48/$Cn/$AA (docs/printer-detection.md). $C800-$CFFF is the
 // whole ROM ([D] MAME grappler.cpp:123-126 @ mame0289); the card claims the window.
 //
-// [D] MAME grappler.cpp:279-318, 391-434 @ mame0289 — registers ($C0n0-$C0nF):
+// [B] Grappler Interface manual p. 17 (schematic, page image); [D] MAME
+// grappler.cpp:279-318, 391-434 @ mame0289 agrees — registers ($C0n0-$C0nF):
 //   read  A0 set   status: open bus & $F0 | BUSY<<3 | PE<<2 | SELECT<<1 |
 //                  ACK latch — and the latch here is 1 while a byte waits
 //                  for its /ACK, 0 once acknowledged (grappler.cpp:391-434 @ mame0289)

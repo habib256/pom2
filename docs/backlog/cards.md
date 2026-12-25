@@ -95,10 +95,10 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
      card one step further, which made it look right, and it was not. A
      change that unsticks a stuck system is not evidence that it is correct.
 
-     Still open, and now cheap to look at: `$C0nX` reads answer `$FF` and
-     writes are ignored, and the transaction completes anyway — so whatever
-     the strobes are for, this path does not need them. `hostStrobeLog()`
-     records them for whoever wants to find out.
+     Until 2026-12-25 the call returned but carried nothing (error `$88`):
+     `$C0n0` pages a 1 KB window on the card's memory at `$C800-$CBFF`, and
+     POM2 ignored it. GetInfo now answers. Still open: bit 6 of `$C0n0` and
+     bit 4 of `$C0nF`; `hostStrobeLog()` records them.
 
      ✅ **Verified end to end**: `disks_3.5/AppleShare IIe Workstation.po`
      boots in POM2, its ATINIT passes the card's power-up diagnostics and

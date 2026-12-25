@@ -56,6 +56,7 @@ inline InstructionResult previewInstruction(Memory& memory, const InstructionInp
     cpu.setDiagnostics(false);
     cpu.setCpuMode(s.isa == Cpu6502Set::Nmos6502 ? M6502::CpuMode::NMOS : M6502::CpuMode::CMOS);
     cpu.setNcr65C02(s.isa == Cpu6502Set::Ncr65C02);
+    cpu.setCmosSubstitute(s.isa == Cpu6502Set::Rockwell65C02);
     cpu.setProgramCounter(s.pc);
     cpu.setAccumulator(s.a);
     cpu.setXRegister(s.x);

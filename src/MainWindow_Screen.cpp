@@ -420,7 +420,7 @@ void MainWindow::drawScreenImage()
     // displays 53.6 µs of a 63.6 µs line (84.3 %) and 242.5 of 262.5 lines
     // (92.4 %), so a 4:3 raster means HD/VD = 1.46; the Apple displays "560
     // out of 912 14M periods" (61.4 %) and 192 of 262 lines (73.3 %), giving
-    //     (.614 HD)/(.733 VD) = .888 × 1.46 = 1.225
+    //     (.614 HD)/(.733 VD) = .838 × 1.46 = 1.225
     // — "the display window is 1.225 times as wide as it is high". So the lit
     // rectangle on a correctly adjusted monitor is NARROWER than 4:3, and its
     // pixels are about 0.84 as wide as they are tall. `Crt43` over-stretches

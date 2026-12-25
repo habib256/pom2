@@ -300,7 +300,7 @@ void TranswarpCard::onUnplug()
 void TranswarpCard::applyCpuSubstitute()
 {
     // Whoever holds the bus runs the program. Until $C074=3 that is the
-    // card's own W65C02 ([D] MAME `transwarp.cpp:172` @ mame0289), and the AE
+    // card's own 65C02, a Rockwell R65C02P4 ([A] M6502::ncrDispatch), and the AE
     // firmware is 65C02 code: on a ][+ or an unenhanced //e the Apple's NMOS
     // table ran its `STZ $C072` ([C] ROM v1.4 +$146: 9C) as a 3-byte NOP, the shadow
     // never dropped and the boot hung in 1 MHz mode. The ROM is not the reason —

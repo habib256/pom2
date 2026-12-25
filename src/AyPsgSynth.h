@@ -370,13 +370,16 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         }
         const uint16_t p = static_cast<uint16_t>(pv == 0 ? 1 : pv);
         if (++cs.toneCounter[ch] >= p) {
-            // [D] MAME ay8910.cpp:1073-1084 (a2b6ba2d4be7) subtracts the
-            // period repeatedly. A live period reduction can cross several
-            // expiries: keep the remainder and toggle by their parity.
-            // Zeroing the count and toggling once lost modulation phase.
-            const uint16_t expiries = cs.toneCounter[ch] / p;
-            cs.toneCounter[ch] %= p;
-            cs.toneOut[ch] ^= static_cast<uint8_t>(expiries & 1);
+            // [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:975-1010;
+            // simulated 2026-12-25): a match clears the count and toggles
+            // ONCE, a period lowered below the count included. [A] A Sunsoft
+            // 5B (YM2149F family, not an AY) does it: rainwarrior's phase_5b,
+            // forums.nesdev.org p=236734, 2019-03-29. [D] ayumi @
+            // 07c08b48 ayumi.c:47-55 the same. [D] MAME ay8910.cpp:1077-1083
+            // @ mame0289 keeps the remainder and toggles by the parity of the
+            // quotient, as POM2 did until then: not followed.
+            cs.toneCounter[ch] = 0;
+            cs.toneOut[ch] ^= 1;
         }
     }
     // ── Noise (MAME `ay8910.cpp:1086-1105 @ mame0289`) ──

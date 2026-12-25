@@ -37,8 +37,8 @@ uint8_t Memory::languageCardSwitchAccess(uint16_t addr, bool isWrite)
     // enable writes. [C] apple2e.rom repeats LDA $C08B at file offset $4649.
     // Write-enable is STICKY. [B] Sather, Understanding the Apple IIe pp. 5-23/5-24
     // (page images): "write access to an odd address in the $C08X range controls
-    // HRAMRD without affecting the state of HRAMWRT'"; Table 5.5. [D] MAME
-    // apple2e.cpp:1688-1754 `lc_update` @ mame0289, the same:
+    // HRAMRD without affecting the state of HRAMWRT'"; Table 5.5. [B] the MMU
+    // schematic (Memory.h, lcReadRam), gates 303-306, the same:
     //   - any EVEN access ($C08{0,2,4,6,8,A,C,E}) clears prewrite AND
     //     write-enable;
     //   - any WRITE clears prewrite only — write-enable is left UNCHANGED

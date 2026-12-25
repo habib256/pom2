@@ -634,8 +634,8 @@ void surface35()
                 const auto arc = dv::sectorArc35(track, s.sector, 1600, 4);
                 const auto start = static_cast<std::size_t>(arc.start * static_cast<float>(cells.size()) + 0.5f);
                 CHECK(s.track == track && s.head == head && s.end > s.data && s.data > s.address);
-                CHECK(std::llabs(static_cast<long long>(s.address) - static_cast<long long>(start + 384)) <= 16);
-                CHECK(std::llabs(static_cast<long long>(s.end) - static_cast<long long>(start + 6208)) <= 24);
+                CHECK(std::llabs(static_cast<long long>(s.address) - static_cast<long long>(start + 248)) <= 16);
+                CHECK(std::llabs(static_cast<long long>(s.end) - static_cast<long long>(start + 6096)) <= 24);
             }
             // Turned: the same sectors, moved — one of them across cell 0.
             std::vector<uint8_t> turned = cells;

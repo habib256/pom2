@@ -1062,6 +1062,7 @@ private:
     // and SO / ESC SO (one line, cancelled by CR, LF, FF or DC4 — ESC/P
     // reference). They shared kStyleDoubleWidth alone, so `SO "TITLE" CR LF`
     // printed the whole document expanded and DC4 cancelled an ESC W 1.
+    bool diabloShadow_  = false;   // ESC W on the Diablo head
     bool epsonWide_     = false;
     bool epsonLineWide_ = false;
     void endEpsonLineWide()   // CR / LF / FF / DC4; ESC W 1 is untouched

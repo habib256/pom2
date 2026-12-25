@@ -497,7 +497,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     diabloTabs_.clear(); diabloVTabs_.clear();
     // Reference sets STYLE_BOLD here to fatten a thin TrueType face; on a
     // dot-matrix cell that smears every glyph — see ImageWriter.h.
-    style_        = 0; epsonWide_ = epsonLineWide_ = false; epsonGfxMode_ = { 0, 1, 2, 3 };
+    style_        = 0; diabloShadow_ = false; epsonWide_ = epsonLineWide_ = false; epsonGfxMode_ = { 0, 1, 2, 3 };
     extraIntraSpace_ = 0.0;
     hmi_          = -1.0;
     // US charset, A-5 and A-7 closed (Table A-5 defaults; see the constants).
@@ -1028,6 +1028,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
     const CustomGlyph* custom = customGlyphFor(ch);
     if (custom) renderCustomGlyph(*custom);
     else renderGlyph(ch);
+    if (diabloShadow_) { curX_ += 1.0 / 120.0; renderGlyph(ch); curX_ = lineStart; }   // ESC W
     if (glyphTap_) {
         // The sheet it lands on (counted from power-on) and Y on that sheet:
         // the one above when a reverse feed took the head back onto it.

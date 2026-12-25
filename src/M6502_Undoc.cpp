@@ -330,8 +330,8 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // "KimKlone: Op-Code Mapping" (part not named): "2 op-codes for LDD Absolute (DC FC)"; Clark/
 // Laughton, 6502.org "65C02 Opcodes" §9 note i, the same. [B] NCR65C02, 1985 NCR
 // data book p. 427, and WDC Table 7-1: 3 bytes, 4 cycles. [D] SingleStepTests/65x02
-// @ 2f6980a2 wdc65c02/v1 fc.json re-reads the high operand. [F] The address on
-// Apple's NCR part needs a bus trace with X nonzero.
+// @ 2f6980a2 wdc65c02/v1 fc.json re-reads the high operand. [B] NCR and Rockwell
+// alike: Sather, Understanding the Apple IIe, Table 4.4 p. 4-28 (page image), ABS.
 void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC on CMOS)
 {
     const uint16_t ea = vectorRead(programCounter);
@@ -364,7 +364,8 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
     // four times (addresses inferred from the data: no address lines). The high
     // operand and X play no part. [A] 8 cycles on a W65C02S6TQG-14 (S. Cadot,
     // SingleStepTests/65x02 issue #12, 2024-12-15). [B] NCR65C02, 1985 NCR data
-    // book p. 427: 3 bytes, 8 cycles. [F] The addresses on the NCR part.
+    // book p. 427: 3 bytes, 8 cycles. [B] These addresses on the NCR part too:
+    // Sather, Understanding the Apple IIe, Table 4.3 row 37 p. 4-27 (page image).
     const uint16_t operand = vectorRead(programCounter);
     programCounter += 2;
     (void)memory->memRead(0xFF00 | (operand & 0xFF));

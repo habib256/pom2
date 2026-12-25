@@ -12,7 +12,7 @@ contract and later speech work, see [DEV](../DEV.md#mockingboard),
 
 | Trigger | Before | After / reference |
 |---|---|---|
-| Reduce a tone period below the elapsed counter | Counter discarded; output toggled once | Preserve remainder and transition parity; `sound/ay8910.cpp:1073-1084 @ mame0289` |
+| Reduce a tone period below the elapsed counter | Counter discarded; output toggled once | Preserve remainder and transition parity; `sound/ay8910.cpp:1073-1084 @ mame0289` — **REVERTED 2026-12-25**: on the 8910 die a match clears the count and toggles once ([B], `AyPsgSynth.h`). The old code was right |
 | Write the same ORB byte again with AY WRITE held | No dispatch, losing a repeated envelope trigger | Dispatch each store with enabled outputs; `machine/6522via.cpp:843-849 @ mame0289`, `bus/a2bus/a2mockingboard.cpp:391-410 @ mame0289` — **REVERTED 2026-11-01**: a same-value store moves no pin, so the AY cannot see it (R6522 pin logic; AppleWin GH#320 on a real Mockingboard). MAME's dispatch is a port-callback artefact: AMONT FAUX, `docs/audits/parite-queue-audio-2026-11-01.md` |
 | Access AY data immediately after reset, without latching an address | Register 0 accepted writes and answered reads | Deselected: writes ignored, reads $FF; `sound/ay8910.cpp:1305-1308,1356-1393 @ mame0289` |
 
@@ -29,7 +29,7 @@ MAME's tone loop and envelope state machine. Tone modulation covers every
 old period 2..4095, eight new periods (including 0, 1 and $FFF), three
 channel phases and eight subsequent ticks. Envelope checks cover all 16
 shapes at periods 0, 1, 2, 17 and $FFFF, plus same-value shape retriggers
-that preserve the running period counter. Tone, reset and bus cases each
+(which restart the period counter since 2026-12-14, as on the die). Tone, reset and bus cases each
 failed against the original implementation; the envelope comparison already
 passed before the changes.
 

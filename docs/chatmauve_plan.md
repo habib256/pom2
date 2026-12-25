@@ -93,10 +93,18 @@ Two hardware facts that matter for a model:
   once** ([B] Féline manual p. 8 and the Eve manual's installation chapter:
   «se brancher à la fois sur le connecteur 3 et le connecteur auxiliaire» —
   the European //e's in-line pair), which is why the Eve's registers are
-  slot 3's `$C0B0-$C0BF`. From the aux slot they see the motherboard's
-  `80VID'`, `AN3`, `GR`, `SEGB`, `VID7M`, the video data bus `VID0-VID7`,
-  `SEROUT`, `14M`, `LDPS'` ([B] Apple IIe Technical Reference Manual, Table
-  7-21, pp. 198-200 — there is no TEXT line: text is GR low).
+  slot 3's `$C0B0-$C0BF`. The aux slot offers `80VID'`, `AN3`, `GR`,
+  `SEGB`, `VID7M`, the video data bus `VID0-VID7`, `SEROUT`, `14M`, `LDPS'`
+  ([B] Apple IIe Technical Reference Manual, Table 7-21, pp. 198-200 —
+  there is no TEXT line: text is GR low). **The Féline does not take them
+  all** ([A] its board photos, § 7; pins numbered from [B] Sather,
+  *Understanding the Apple IIe* Fig. 7.8 p. 7-27): it has contacts for
+  `AN3` (50), `GR` (58), `SEGB` (54), `VID7` (15), `SEROUT'` (28), `14M`
+  (32), `LDPS'` (34) and `FRCTXT'` (55), and **none for `80VID'` (25) or
+  `VID7M` (2)**. Its slot 3 edge has one finger, the Péritel's +12 V: no
+  address, no data, so no registers. How it gets 80COL is [F], as on the
+  //c adapter; `LDPS'` doubles with it. Settled by: tracing the LCM-1
+  chip's 20 pins on a board.
 - **The //c adapter hangs off the DB-15**: TEXT, GR, SEGB, 14M, LDPS\*,
   SEROUT\* (the dots), VIDD7 (the latched byte's bit 7 — not VID7M), SYNC\*,
   WNDW\*, PRAS\*, CREF — and **no AN3, no 80COL** ([B] Apple IIc Technical
@@ -208,6 +216,14 @@ manual) and «TEXT off, MIXED off, HIRES on» (AppleColor manual)
 preconditions are [D] AppleWin's report of those manuals, read as
 programming advice.
 
+[B] The maker's own routine for the Féline, the Eve and the //c (*Manuel
+Arlequin* pp. 224-226, listing SDISPLAY, page images) waits for the start of
+vertical blanking on `$C019`, then does twice: `STA $C05E`; `$C00D` or
+`$C00C` («choix d'une valeur pour 80COL»); `STA $C05F` («enregistrement de
+/80COL»). Bits 0,0 give 560 mono, 1,1 give 140 colour, 0 then 1 give mixed.
+That is POM2's latch, edge and table. No mode is named for 1 then 0; the
+return to text leaves the latch there.
+
 **"80COL must have been written since the last edge" was never measured.**
 [D] It was AppleWin's heuristic for Renegade (tomcw, commit 2463aae545,
 2019-04-06, GH#633), restated in PR #837 (2020-09-24) with only the PoP
@@ -242,7 +258,8 @@ On the //c the `$C05E/$C05F` pair is reached through IOUDIS (`$C07E`).
 `STA ADCOLon`; swapping the two fixed it on his adapter. Neither the patent
 nor the withdrawn "80COL written" rule explains that; "the adapter's
 inferred 80COL" is his guess [F], and "not of the Féline" is [F] too —
-only an Eve was tested against it.
+only an Eve was tested against it, and the Féline has no 80COL contact
+either (§ 1).
 
 ### 3.1.1 The Video-7 SL7 (and Apple's AppleColor card)
 
@@ -266,7 +283,10 @@ e1479b7a the same. The manual's App. A p. 41 gives F2 F1 = 00 140, 01 160,
 10 mix, 11 560 (POM2's latch is the bit-inverse); its § 7.6.4 (p. 40)
 repeats the 560 sequence for the mix mode — an error in the manual, which
 App. A, Apple's AppleColor manual ch. 6 (80COL off, edge, 80COL on, edge)
-and the patent all contradict: do not follow § 7.6.4. [B] Bob S-C, *Apple Assembly Line* 1986-08: «F/B mode is active
+and the patent all contradict: do not follow § 7.6.4. Nor its § 7.4 (p. 36), which gives the high
+nibble of double lo-res to the even rows: [C] Video-7's own MERES driver
+("Video-7 Apple II RGB Demo", 1984) puts the low nibble there, as Apple does.
+[A] David C. Johnson, an owner, *Apple Assembly Line* 1986-08: «F/B mode is active
 any time the 80 column switch is off and annunciator 3 is off». [C]
 Apple's AppleColor demo disk shows F/B HGR (#851); [D] AppleWin has treated
 the AppleColor card as an alias of the SL7 since 1e43b331f3. POM2 models
@@ -278,6 +298,23 @@ white, in 40 and 80 columns outside F/B (`le_chat_mauve_smoke` § 15). Compatibi
 Apple II DeskTop's black-and-white DHGR with HIRES off (GH#631); DIGIDREAM
 falling into F/B HGR by accident on an SL7 (AppleWin help,
 `Troubleshooting.html`).
+
+### 3.1.2 The Video-7's plain HGR — POM2 is wrong here
+
+POM2 draws it with the Féline's rule (§ 3.2), where a lone lit dot is two
+560-dots wide. [A] On a real card it is about four: "Applecolor Monitor 100 |
+8BitBites" (youtu.be/4lDRv2MudvI, about 12:00; the owner calls it "the Video 7
+card"), the policemen of *Where in the World is Carmen Sandiego?*. The dots of
+the raised baton touch, as a checkerboard; the Féline's rule leaves gaps.
+[D] MAME `hgr_update` @ mame0289 (`artifact_color_lut[1]`, chosen from the
+same film) draws them touching. The same bytes drawn both ways and matched to
+three film frames: correlation 0.93 / 0.86 / 0.86 for MAME's table,
+0.88 / 0.82 / 0.82 for the Féline's. [B] Video-7's manual p. 1 lists the modes
+the card frees of transition colours, and HIRES is not one of them.
+
+[F] The exact rule, bit 7 changes above all: MAME's table fits the film, the
+film does not prove it dot by dot. Settled by: a sharp photograph of an
+AppleColor Monitor 100 showing `$2000`-page bytes 00-FF, alone and in pairs.
 
 ### 3.2 The Féline's HGR (also the //c adapter; presumably the Eve's HRAPPLE)
 
@@ -311,12 +348,11 @@ the latch reaching HGR, or AN3 left off).
 
 ### 3.3 The Féline's mixed DHGR — the mode Extasie was written for
 
-[B] *Manuel Arlequin*, as quoted by *Extasie Chat Mauve Reloaded*
-(boutillon.free.fr): *"Mode mixte : uniquement Féline IIe et //c avec
-interface Péritel/RVB. La carte Eve n'est pas compatible avec ce mode. Le
+[B] *Manuel Arlequin* p. 227 (page image): *"Le
 bit 7 de chaque octet est utilisé dans l'affichage mixé. Si ce bit est à 0,
 l'octet est destiné à être affiché en monochrome, sinon l'octet est destiné
-à être affiché en couleur"*; a line is «20 cellules de 4 octets» (28 dots,
+à être affiché en couleur"*; p. 224: the mixed mode is «impossible sur carte
+"ève"»; a line is «20 cellules de 4 octets» (28 dots,
 7 colour points per cell). [C] The Reloaded page's author, from Extasie's
 behaviour («quelques tests avec Extasie») — **not the manual**: «le bit 7
 de l'octet dans lequel se trouve le bit 0 du quadruplet détermine la
@@ -394,9 +430,11 @@ text and HPLOT in CP280 get their colours without the program touching aux
 — and it is a `Memory` write hook, not a video rule. Purplesoft's
 `&COLOR=` / `&BACK=` and the Pascal unit drive it; the manual's BASIC-only
 recipe is `POKE -16199,16*F+C` (TXT16 on with CPREG = F<<4 | C) then
-`HOME`. [C] Note that every Purplesoft `& GR` ends with `STA $C0BD`
-(LOCKCPREG on, `$E04D`), so the HPLOT-in-CP280 path through CPREG is
-unverified past that point.
+`HOME`. [C] Purplesoft (rev B) turns LOCKCPREG on when a `&` command starts
+(`$9B09`) and at `$E04D`, but every command leaves through `$9B34-$9B3A`,
+`STA $C0BC,X` with CPREG in A: LOCKCPREG is off again, unless `& COLOR=` or
+`& BACK=` is 16 (`$E28F-$E297`). So HPLOT in CP280 does go through CPREG: run
+in POM2, `& BACK= 3`, `& COLOR= 12`, `& GR 9`, HPLOT leaves `$3C` in aux.
 
 **Table IX-1 — choosing a graphics mode** ([B] the scanned page 118; the
 manual prints "COL280A" on both 4-colour rows, the second is COL280B by
@@ -425,8 +463,10 @@ so 1 HRAPPLEII = 000, 2 HRSPEC1 = 100, 3 **HRSPEC2 = 110**, 4 HRDASH = 001,
 of the first reading was our misread of it, not the scan's. [C] The
 `& TEXT n` code at `$E1F5-$E210` (`LDX $E222,Y`→`$C0B8,X` TXT16;
 `LDX $E228,Y`→`$C000,X` TXTGREEN; `LDX $E22E,Y`→`$C00C,X` 80COL; Y = n
-counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
-5 and 6 — TXT16 and TXTGREEN as read.
+counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6. The 80COL written
+there (on for 2, 4, 5, 6) is not the final state: `$9B71` then enters the
+80-column firmware and prints `$11` (40 columns) for 2 and 4, `$12` for 5 and
+6. So 2 and 4 end with 80COL off ([B] manual p. 52: 40 columns, block cursor).
 
 | AN3 | HR1 | HR2 | HR3 | Mode | Note |
 |---|---|---|---|---|---|
@@ -688,11 +728,18 @@ where they agree it is [B]:
   black. **A run keeps its first dot's colour** (chip 6 freezes for the run)
   and the freeze lasts one sample past it, so the run's last dot shows B.
 - **The continuous-line fill** (S1 = A0 off): a single 0 just before a lit
-  dot repeats the LEFT neighbour's sample, phase included — the C colour at
-  its position, even after a run (11011 → B B C B B). Two 0s or more stay
+  dot repeats the LEFT neighbour's sample, column phase included — the C
+  colour of its column, even after a run (11011 → B B C B B). Two 0s or more stay
   black; the 0 after the last lit dot is never filled.
 - **S2 = A1** ("four colours"): no run is ever detected, B is never read —
-  every dot takes its own Cn (1111 → C0 C1 C0 C1).
+  every dot takes its column's Cn (1111 → C0 C1 C0 C1).
+- **Bit 7 between two bytes** *(2026-12-25)*: chip 8 latches the bank (ST) on
+  a dot edge only and nothing else holds it. So a run keeps its first dot's
+  bank to its end, S2 included, and a filled 0 takes the bank of its OWN byte
+  with the left dot's column. POM2 used each dot's own bank in an S2 run and
+  the left dot's bank in the fill. The manual does not treat the case. A
+  cycle model of Figs. 2 and 4 gives the same colour as POM2's rule on every
+  dot of 32,000 random 8-byte lines, S = 0-3.
 - **Hard-wired colours** with U = 0 (74LS158, Fig. 4): isolated dots 3
   violet / 12 green / 6 blue / 9 orange by position, runs CT — the patent's
   «couleurs prédéfinies à l'allumage».
@@ -719,13 +766,17 @@ where they agree it is [B]:
   blanking tied on, slow switching +12 V. The production board adds three
   1 kΩ trimmers.
 
-**Still [F]**: a dot stretched to 3 ticks, or a 1-tick gap, at a bit-7 byte
-boundary (where the 7 MHz sample falls); the 74LS258A's B-input order (the
-drawing's letters vs its pin numbers — the pin numbers fit the manual);
-"620 Ω" vs 680 Ω (settled 2026-12-04: 620 — the same glyph is the middle
-digit of "820", and no 880 Ω part exists); the absence of R/W (missing from the drawing and the
-signal list, both readers agree; a continuity check on finger 18 settles
-it); S1-S3 re-latched only on video edges (POM2 applies them per frame);
+**Settled 2026-12-25.** [A] The board photos (front and back, 3264 × 2448):
+finger 18 (R/W) has no trace, nor have 8-17 (A6-A15) — the card gets I/O
+SELECT and A0-A5 on fingers 1-7 and no R/W, so reads do write and the page
+does mirror. The resistor bands read, in Fig. 5's order reversed, 470, 470,
+620, 820, 560, 1k5, 620, 1k, 100: 620 and not 680 (blue, red, brown). [B] The
+7 MHz sample falls once on every dot, a 3-tick or a 1-tick one at a bit-7
+boundary too: with the other phase the patent's own table (Fig. 4) would give
+blue and orange for bit 7 = 0, against the manual p. 10.
+
+**Still [F]**: the 74LS258A's B-input order (the
+drawing's letters vs its pin numbers — the pin numbers fit the manual); S1-S3 re-latched only on video edges (POM2 applies them per frame);
 the colour registers' power-on contents («indéterminé», p. 9 — POM2 starts
 with the usual colours); the slot (manual: 7 only; POM2 follows the slot);
 and DHGR on a //e (the manual is a ][ / ][+ one — POM2 shows COL140 /
@@ -879,13 +930,13 @@ own POKEs.
 **P5 — //c adapter quirk (½-1 d, optional). Not started** (the
 `IIcAdapter` variant still behaves as the Féline, `LeChatMauveCard.h:33-36`).
 Model 80COL as inferred from
-the VID7M/LDPS cadence rather than read from the switch, behind a toggle,
+the LDPS cadence rather than read from the switch, behind a toggle,
 so the PoP regression reproduces as on the real box. Off by default.
 
 *What the adapter can see, measured (2026-11-08).* [A] Logic-analyser traces
 of a real PAL //e rev B (S. Champailler, Accurapple logic_ana and
-video_scanner captures @ 69f45f3) give the cadence of the two signals the
-DB-15 carries, mode by mode — a //e, not a //c, so the //c IOU is assumed
+video_scanner captures @ 69f45f3) give the cadence of LDPS, which the
+DB-15 carries, and of VID7M, which it does not (§ 1), mode by mode — a //e, not a //c, so the //c IOU is assumed
 to behave alike ([F] until a //c capture):
 
 | Display | LDPS per byte | VID7M |
@@ -893,12 +944,15 @@ to behave alike ([F] until a //c capture):
 | 80-column text, or double hi-res (80COL on, AN3 off) | two: an aux load in PHASE 0 (+1.73 us after a mid-line `STA $C00D`), the main one in PHASE 1 | 14 MHz dots |
 | HGR 40 columns, AN3 on | one; a byte with bit 7 set is loaded one 14M period late (LDPS periods 105 then 91 samples at 100 MHz instead of 98) | 7 MHz, one pulse stretched at that load |
 | HGR 40 columns, AN3 off (80COL off) | one, never late, whatever bit 7 says (`test_p_line88`) | 7 MHz, regular |
-| any mode, horizontal or vertical blanking | none | — |
+| horizontal blanking | the same: `palhal.csv` runs 1.5 ms, 23 lines, with no gap over 1.12 us between two loads | — |
+| vertical blanking | the same, by the HAL's equations, which have no WNDW' term ([B] Sather, *Understanding the Apple IIe* Table 3.4 p. 3-22, page image) | — |
 
 *The hypothesis this supports* ([F], not modelled): the adapter cannot see
-AN3 at all with 80COL off unless the picture holds bytes with bit 7 set,
-and sees nothing during blanking. Its latch input would then depend on the
-picture's content and on WHEN the program switches — which is what the
+AN3 at all with 80COL off unless the picture holds bytes with bit 7 set.
+It does see LDPS in blanking (this page said the opposite until 2026-12-25),
+and the maker's routine clocks the latch there (§ 3.1), 80COL always set
+while AN3 is low — when LDPS shows it. Its latch input would then depend on the
+picture's content and on the ORDER of the switches — which is what the
 documented symptoms look like: PoP dropping to mono after the first attract
 loop, fenarinarsa's non-reproducible pattern sheets (AppleWin's withdrawn
 "80COL must have been written" heuristic, § 3.1, was one guess at the same
@@ -950,7 +1004,7 @@ Purplesoft need.
 |---|---|
 | ~~COL280A/B bit order~~ **Closed 2026-09-01, from Purplesoft's `& PLOT` run in POM2** (`tests/purplesoft_eve_probe.cpp COL280`): `& COLOR= 9` writes (main `$2A`, aux `$55`), `12` writes (`$55`, `$2A`), `15` writes (`$7F`, `$7F`) — i.e. COL280 is the **560-dot stream in 2-dot cells** (aux byte then main byte, bit 0 first; code = dot + 2 × next dot), NOT one bit from each bank per dot. Codes 1/2/3 = orange/green/white (A), light blue/pink/yellow (B) — the manual's lists in code order. | — |
 | ~~The latch at power-on and Ctrl-Reset~~ **Done 2026-11-28**: Video-7 560 mono [B], Féline / adapter COL140 [B], Eve / RVB Graph COL140 [F]; Ctrl-Reset keeps it [A], the ROM's `$C05F` clocking it once | a Féline owner, for the Féline's own reset |
-| **Does the Eve take the patent latch?** ([B] its decoder gives no support: § 3.5.1) [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch to 00 at start-up (`STA $C000,Y` at `$E053`, twice, 80COL off) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 1` twice, then with `POKE -16208,0` (ENHRCPREG off) |
+| **Does the Eve take the patent latch?** ([B] its decoder gives no support: § 3.5.1) [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch with 80COL off (`STA $C000,Y` at `$E053`, at each `& GR 1` after a `& GR 6`; in POM2 the latch is 00 at its prompt) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 6: & GR 1` twice (a second `& GR 1` alone clocks nothing: AN3 is already on), then with `POKE -16208,0` (ENHRCPREG off) |
 | ~~HR3 alone (001) and HR1+HR3 (101) with AN3 off~~ **Closed 2026-12-24**: black, from the PLA ([B] roles inferred, § 3.5.1) | — |
 | Does an Eve switch decode on a READ? (the manual has them set by writes) [F] | a `LDA $C0B9` on a real Eve |
 | Double lo-res on the Eve: not in its manual, [E] reported unsupported (fenarinarsa ?p=1370, 2022-06-05); POM2 renders it [F] | an Eve owner's capture of a DGR screen |
@@ -959,7 +1013,7 @@ Purplesoft need.
 | Eve palette (any revision) [F] | a capture from an owner (system-cfg, WDA forums) |
 | ~~RVB Graph HGR colour registers~~ **Closed 2026-10-20**: its manual (§ 3.6) | — |
 | ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
-| RVB Graph: a 3-tick dot / 1-tick gap at a bit-7 byte boundary; the 74LS258A input order; R/W truly absent [F] | a real card's RGB output; a continuity check on finger 18 |
+| RVB Graph: the 74LS258A input order [F]; ~~a 3-tick dot at a bit-7 byte boundary; R/W truly absent~~ closed 2026-12-25 (§ 3.6) | a real card's RGB output |
 | RVB Graph in DHGR on a //e: POM2 shows COL140 / BW560 from the latch [F] — the manual is a ][ / ][+ one | an RVB Graph in a //e |
 | //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter; or the //c calibration disk's reel (M19) filmed on one (calibration_disk_iic.md) |
 | Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX; for the //c adapter, the //c calibration disk's M17 |
@@ -978,11 +1032,14 @@ Purplesoft need.
   `.jed`, demo disks, front/back photos).
 - [B] Le Chat Mauve, *Féline* manual (~1985, 27-page scan of 48 printed
   pages; chapter 5 pp. 37-41, installation p. 8, trim pots p. 13, outputs
-  pp. 47-48) —
+  pp. 45-46) —
   http://www.apple-iigs.info/doc/fichiers/Le%20chat%20mauve%20Feline%20-%20Manuel.pdf
   (plain http: the https certificate fails), with its addendum.
+- [A] Féline board, front and back photos: mirrors.apple2.org.za, *Apple II
+  Documentation Project / Interface Cards / Apple IIe / Le chat mauve
+  Feline / Photos* (contacts § 1, resistors § 3.7).
 - [B] *Manuel Arlequin* — https://archive.org/details/LeChatMauveArlequin;
-  its mixed-mode statement as quoted by "Extasie Chat Mauve Reloaded"
+  pp. 224-228 read as page images on "Extasie Chat Mauve Reloaded"
   (boutillon.free.fr), whose own analysis and annexes (the `$F2` image
   format, the switch sequences, annexe 6) are [C].
 - [B] Apple IIe Technical Reference Manual, Table 7-21 (the aux slot,
@@ -1003,7 +1060,9 @@ Purplesoft need.
 - [B] Video-7, US patent 4,631,692 *RGB interface*
   (patents.google.com/patent/US4631692A — FIG. 1 shift register and its
   power-on, the four modes, the MIX mux per seven 14 MHz periods).
-- [B] Bob Sander-Cederlof, *Apple Assembly Line*, 1986-08 (F/B mode).
+- [A] David C. Johnson, "Convert Lo-Res Pictures to Double Hi-Res", *Apple
+  Assembly Line*, 1986-08 (F/B and 160 modes, on their own card):
+  http://www.txbobsc.com/aal/1986/aal8608.html
 - [D] MAME `pla.cpp` and `jedutil.cpp` @ mame0289 (PLS100 fuse order);
   [B] DataIO «UniSite 82S100 Dumping V1.00» (bitsavers).
 - [B] FR 2 509 560 A1, *Dispositif de décodage couleur*, Chaillat &
@@ -1017,6 +1076,11 @@ Purplesoft need.
 - forum.system-cfg.com t=9395 — a three-TTL-chip RGB card (Sonotec?),
   schematic reverse-engineered from its PCB artwork (2018); **not** a Le
   Chat Mauve card, despite what § 3.6 used to say.
+- [B] *Carte couleur I.S.T.C. R.V.B.*, 33-page manual (same mirror, *Interface
+  Cards / Video / ISTC Carte couleur RVB*): another French slot-7 card, also
+  programmed at `$C0F0` but with ONE byte, `POKE −16144, 16 × background +
+  dot colour`, for what the program writes next. Not modelled; its programs are
+  not RVB Graph programs.
 - [D] MAME `src/mame/apple/apple2video.cpp` @ e1479b7a (= mame0287 on the
   rgbmode lines): `dhgr_update`, `an3_w`, `text_update` — the byte-level
   Video-7 rules POM2 ported before P1.

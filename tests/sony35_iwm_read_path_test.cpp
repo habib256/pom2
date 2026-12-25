@@ -359,7 +359,7 @@ int main()
     //  1. The IWM state machine was clocked in whole CPU cycles — two samples
     //     per 2.02-cycle Sony cell, so a window edge could not be placed
     //     inside a cell. It now runs on IWM ticks (7 per CPU cycle,
-    //     `POM2_IWM_TICKS_PER_CPU_CYCLE`), where a cell is 14.17 units wide
+    //     `POM2_IWM_TICKS_PER_CPU_CYCLE`), where a cell is 14.62 units wide
     //     and MAME's window constants (28/14/36/18) are usable verbatim.
     //     That alone took address-field recovery from 4 to 17 of 24 — and
     //     still zero sectors, because of:
@@ -371,7 +371,7 @@ int main()
     //     exactly the shape the numbers had.
     //
     // Two modes work, and which two is the point: $0A is the 14-tick window
-    // against a 14.17-tick Sony cell, and $1A's 16 ticks ([D] MAME
+    // against a 14.62-tick Sony cell, and $1A's 16 ticks ([D] MAME
     // iwm.cpp window_size, the row POM2 once carried as 18) still resyncs on
     // every transition before GCR's longest run of two zeros drifts out of
     // it. $02 and $12 (28 and 36 ticks) are the 4 µs 5.25" settings and

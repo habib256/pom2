@@ -1,5 +1,5 @@
 // Differential checks against MAME a2b6ba2d4be70dabf7ff7a642749dda0c6e70498.
-// sound/ay8910.cpp:1073-1084 (tone), :1113-1147 (envelope),
+// sound/ay8910.cpp:1113-1147 (envelope; the tone follows the die, toneMatch),
 // :1305-1325 (reset), :1356-1393 (selection).
 #include "AyPsgSynth.h"
 #include "Via6522.h"
@@ -10,36 +10,51 @@
 #include <cstring>
 
 namespace {
-void toneParity()
+// [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:975-1010): count >=
+// period clears the count and toggles once, however far past it was. MAME
+// (:1073-1084) keeps the remainder and toggles by parity instead.
+void toneMatch()
 {
-    // Independent transcription of MAME's count/subtract loop. Exercise
-    // every 12-bit old period, dropping to periods with odd/even quotients,
-    // zero-period aliasing, and all three channels at different phases.
+    // Every 12-bit old period, dropping to periods with odd/even quotients,
+    // period 0, and all three channels at different phases.
     for (int old = 2; old <= 4095; ++old) {
         for (int next : {0, 1, 2, 3, 7, 31, 255, 4095}) {
             pom2::ay::ChipSynthState cs;
             uint8_t r[16] = {};
-            int count[3], duty[3] = {};
+            int count[3], out[3];
             for (int ch = 0; ch < 3; ++ch) {
                 cs.toneCounter[ch] = count[ch] = old - 1 - std::min(ch, old - 1);
+                out[ch] = cs.toneOut[ch];
                 r[ch*2] = next & 255;
                 r[ch*2+1] = (next >> 8) | 0xf0; // inaccessible bits ignored
             }
             for (int tick = 0; tick < 8; ++tick) {
                 pom2::ay::stepTick(cs, r);
                 for (int ch = 0; ch < 3; ++ch) {
-                    ++count[ch];
-                    while (count[ch] >= std::max(1, next)) {
-                        duty[ch] = (duty[ch] - 1) & 31;
-                        count[ch] -= std::max(1, next);
-                    }
-                    if (cs.toneCounter[ch] != count[ch] || cs.toneOut[ch] != (duty[ch] & 1)) {
+                    if (++count[ch] >= std::max(1, next)) { count[ch] = 0; out[ch] ^= 1; }
+                    if (cs.toneCounter[ch] != count[ch] || cs.toneOut[ch] != out[ch]) {
                         std::fprintf(stderr, "tone mismatch old=%d new=%d tick=%d ch=%d\n", old, next, tick, ch);
                         std::abort();
                     }
                 }
             }
         }
+    }
+    // The netlist simulated: 1000 -> 470 at count 950 toggles on the next
+    // tick, then every 470. By parity it would wait 460 ticks.
+    pom2::ay::ChipSynthState cs;
+    uint8_t r[16] = {};
+    r[0] = 470 & 255; r[1] = 470 >> 8;
+    cs.toneCounter[0] = 950;
+    uint8_t last = cs.toneOut[0];
+    int edge[3] = {}, n = 0;
+    for (int t = 1; n < 3 && t < 2000; ++t) {
+        pom2::ay::stepTick(cs, r);
+        if (cs.toneOut[0] != last) { last = cs.toneOut[0]; edge[n++] = t; }
+    }
+    if (edge[0] != 1 || edge[1] != 471 || edge[2] != 941) {
+        std::fprintf(stderr, "tone 1000->470: edges %d %d %d, not 1 471 941\n", edge[0], edge[1], edge[2]);
+        std::abort();
     }
 }
 
@@ -172,7 +187,7 @@ void repeatedPortB()
 int main(int argc, char** argv)
 {
     const char* which = argc > 1 ? argv[1] : "all";
-    if (!std::strcmp(which, "all") || !std::strcmp(which, "tone")) toneParity();
+    if (!std::strcmp(which, "all") || !std::strcmp(which, "tone")) toneMatch();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "envelope")) envelopeParity();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "reset")) resetSelection();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "bus")) repeatedPortB();

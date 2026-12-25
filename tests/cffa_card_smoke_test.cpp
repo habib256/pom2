@@ -183,6 +183,29 @@ int main() {
     }
     assert((regR(0xF) & pom2::AtaBlockDevice::kStDRQ) == 0); // transfer drained
 
+    // $C0n6 = CS1: alternate status / device control. [B] CFFA Manual 2.11,
+    // Table 9 and Listing 1 (the read mask covers CS1 too). The firmware's
+    // own $06, $02 soft reset ends a transfer left half-way.
+    setLba(3, 1);
+    regW(15, 0x20);
+    assert(regR(6) == regR(15) && (regR(6) & pom2::AtaBlockDevice::kStDRQ));
+    regR(1);
+    assert(regR(6) == 0x65);
+    regR(2);
+    assert(regR(7) == 0x65 && regR(5) == 0x65);
+    regW(6, 0x06);
+    assert(regR(6) == pom2::AtaBlockDevice::kStBSY && regR(15) == regR(6));
+    regW(6, 0x02);
+    assert(regR(15) == 0x50 && regR(10) == 1);
+
+    // [B] p. 37: the EEPROM never answers at $CFEF and $CFFF.
+    for (const uint16_t at : { uint16_t{0xCFEF}, uint16_t{0xCFFF} }) {
+        (void)mem.memRead(0xC700);
+        assert(mem.memRead(0xCFEE) != 0x65);
+        assert(mem.memRead(at) == 0x65);
+        assert(mem.memRead(0xC800) == 0x65);
+    }
+
     // CF byte mode advances on every $C0F8 access, bypassing the
     // high latch. Return to words before the normal write below.
     regW(9, 0x01); regW(15, 0xEF);

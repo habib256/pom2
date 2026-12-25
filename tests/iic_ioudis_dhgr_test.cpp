@@ -65,18 +65,21 @@
 // [D] MAME apple2e.cpp:2286-2292 @ mame0289 — as here. MAME took the
 //     manual's RdIOUDis sense in 85e73ca1 (2025-09) and went back in
 //     7f67e396 (#14307): the //c self-test failed (MAME issue #12468).
-// Settled for good by: reading $C07E/$C07F on a real //c.
+// [A] (by report) Settled: a real French //c reads them so. SWITCHES and PDLTEST
+//     photos, testRealIicPhotos below.
 //
 // $C060 gets the same treatment (`:2177-2185`, `case 0x60: case 0x68:`):
 // the cassette comparator in bit 7, the floating bus in bits 0-6, on BOTH
 // halves of the `.mirror(0x8)` pair — POM2's $C060 branch dropped it while
 // its $C068 twin kept it.
 
+#include "IIcMouse.h"
 #include "M6502.h"
 #include "Memory.h"
 
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -98,6 +101,87 @@ std::string firstExisting(const std::string& rel)
     for (const std::string& p : { rel, "../" + rel, "../../" + rel })
         if (fs::exists(p)) return p;
     return {};
+}
+
+// ── What a real //c answers, $C000-$C08F ─────────────────────────────────
+// [A] (by report) two photos of a French //c ("apple2cfr_HW") in MAME PR #14388,
+// arekkusu42, 2025-10-21, of two programs of his; page images and sources read.
+//   * SWITCHES_251013: the hi-res page is filled with $00, then $FF, and each
+//     address is read once in order, in HIRES graphics. The last key was '1'.
+//     Rows $C060-$C06F: 80 columns, no button, a joystick that has timed out.
+//     $C066/$C06E read 1 and $C067/$C06F 0: the levels of two mouse lines at
+//     rest, whatever was on the port; not a rule, left out.
+//   * PDLTEST_251019: reads, then writes, each $C070-$C07F; what it shows is
+//     in the second half.
+void testRealIicPhotos(Memory& mem, const std::string& rom)
+{
+    mem.slotBus().plug(4, std::make_unique<IIcMouse>(4));
+    mem.resetSoftSwitches();
+    const auto fillHgr = [&](uint8_t v) {
+        for (int a = 0x2000; a < 0x4000; ++a) mem.memWrite(static_cast<uint16_t>(a), v);
+    };
+    const auto graphics = [&] {
+        for (uint16_t a : { 0xC057, 0xC052, 0xC054, 0xC050 }) (void)mem.memRead(a);
+    };
+    const auto same = [&](uint16_t a, uint8_t got, uint8_t want) {
+        char msg[96];
+        std::snprintf(msg, sizeof msg, ": $%04X read $%02X, the real //c $%02X", a, got, want);
+        expect(got == want, rom + msg);
+    };
+    mem.queueKey('1');
+    (void)mem.memRead(0xC010);
+    mem.advanceCycles(5000);                       // the paddles have timed out
+    for (const uint8_t fill : { uint8_t{0x00}, uint8_t{0xFF} }) {
+        fillHgr(fill);
+        for (int low = 0; low < 0x90; ++low) {
+            graphics();
+            const uint16_t a = static_cast<uint16_t>(0xC000 + low);
+            const uint8_t got = mem.memRead(a);
+            if ((low & 0xF0) == 0x20) (void)mem.memRead(a);        // ROMBANK back
+            if ((low & 0xF0) == 0x70) mem.advanceCycles(5000);
+            if (low >= 0x80) { (void)mem.memRead(0xC081); (void)mem.memRead(0xC081); }
+            if ((low & 0xF7) == 0x66 || (low & 0xF7) == 0x67) continue;
+
+            uint8_t want = fill;                                   // floats
+            const uint8_t bus7 = fill & 0x7F;
+            if (low < 0x20) want = (low == 0x11 || low == 0x1D) ? 0xB1 : 0x31;
+            else if (low >= 0x40 && low <= 0x43) want = bus7;      // four masks, all 0
+            else if ((low & 0xF0) == 0x60) want = bus7 | ((low & 7) == 3 ? 0x80 : 0);
+            else if ((low & 0xF0) == 0x70) want = bus7 | 0x80;     // GR, IOUDIS on, DHIRES off
+            same(a, got, want);
+        }
+    }
+
+    // PDLTEST: with IOUDIS on, a STORE to $C05A (it looks for a Zip Chip)
+    // leaves DHIRES on: $C079-$C07F odd read 0, $C071-$C077 stay 1. Only the
+    // writes to $C078-$C07F move IOUDIS, by A0. Any access to $C070-$C07F
+    // drops VBLINT, and VBLINT comes only while $C041 reads 1.
+    fillHgr(0x00);
+    for (const bool write : { false, true })
+        for (uint16_t a = 0xC070; a <= 0xC07F; ++a) {
+            mem.memWrite(0xC07F, 0);
+            (void)mem.memRead(0xC05B);
+            mem.memWrite(0xC07E, 0);
+            mem.memWrite(0xC05A, 0xA5);
+            same(0xC041, mem.memRead(0xC041) & 0x80, 0x80);
+            graphics();
+            for (int i = 0; i < 312 * 65 + 1; ++i) mem.advanceCycles(1);
+            same(0xC019, mem.memRead(0xC019) & 0x80, 0x80);
+            if (write) mem.memWrite(a, 0); else (void)mem.memRead(a);
+            same(0xC019, mem.memRead(0xC019) & 0x80, 0x00);
+            const bool cleared = write && a >= 0xC078 && (a & 1);
+            same(0xC07E, mem.memRead(0xC07E) & 0x80, cleared ? 0x00 : 0x80);
+            mem.memWrite(0xC07E, 0);
+            const bool dhires = a >= 0xC078 && (a & 1);
+            graphics();
+            same(a, mem.memRead(a), dhires ? 0x00 : 0x80);
+        }
+    mem.memWrite(0xC07F, 0);
+    (void)mem.memRead(0xC05A);
+    mem.memWrite(0xC07E, 0);
+    same(0xC041, mem.memRead(0xC041) & 0x80, 0x00);
+    for (int i = 0; i < 312 * 65 + 1; ++i) mem.advanceCycles(1);
+    same(0xC019, mem.memRead(0xC019) & 0x80, 0x00);
 }
 
 } // namespace
@@ -279,7 +363,11 @@ int main()
                        rom + (dhOn ? ": ROM $F3CB missed DHGR on"
                                    : ": ROM $F3CB saw DHGR while it was off"));
             }
+            (void)mem.memRead(0xC05F);
+            mem.memWrite(0xC000, 0);
+            mem.memWrite(0xC00C, 0);
         }
+        if (candidate != "roms/apple2cp.rom") testRealIicPhotos(mem, rom);
     }
 
     // ── A plain //e must NOT answer RDIOUDIS at all ────────────────────

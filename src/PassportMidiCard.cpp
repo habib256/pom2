@@ -30,7 +30,7 @@ constexpr char kMagic[4] = { 'P', 'M', 'D', '1' };
 
 PassportMidiCard::PassportMidiCard(int /*slot*/)
 {
-    acia_.setTiming(busHz_ / kAciaClockHz);
+    acia_.setTiming(kBusTicksPerAciaClock);
     onPowerCycle();
 }
 
@@ -38,8 +38,6 @@ void PassportMidiCard::setStandardClock(double hz)
 {
     if (hz <= 0.0) return;
     busClock_.setBusClock(hz);
-    busHz_ = hz;
-    acia_.setTiming(busHz_ / kAciaClockHz);
 }
 
 // Run both chips up to `cpuCycle`. The PTM counts whole bus ticks (its E
@@ -153,7 +151,7 @@ void PassportMidiCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (len < 4 + ptmLen) return;
     Mc6840Ptm ptm;
     Mc6850Acia acia;
-    acia.setTiming(busHz_ / kAciaClockHz);
+    acia.setTiming(kBusTicksPerAciaClock);
     if (!ptm.loadState(data + 4, len - 4)) return;
     if (!acia.loadState(data + 4 + ptmLen, len - 4 - ptmLen)) return;
     ptm_ = ptm;

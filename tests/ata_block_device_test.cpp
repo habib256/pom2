@@ -779,7 +779,7 @@ int main() {
     // [B] ATA-2 rev 4c § 8.1.1 g / § 8.2.1 g: SC 01h, SN 01h, cylinder 0,
     // D/H 00h; § 8.1.1 h + Annex A.4: Error 01h (device 0 passed, no device
     // 1). POM2 left SC 0, SN 0, D/H $A0 until 2026-11-29. [B] § 7.2 and the
-    // SanDisk CF manual § 5.1.17: the default translation geometry comes
+    // SanDisk CF manual § 5.1.18: the default translation geometry comes
     // back on a reset, SRST included. No feature $66 was sent here.
     {
         AtaBlockDevice a;
@@ -793,6 +793,13 @@ int main() {
         a.cs0_w(6, 0xE5);
 
         a.cs1_w(6, 0x04);                       // SRST high...
+        // [B] ATA-2 § 8.2.1 b, f, h: BSY while it is held; § 6.2.12: a
+        // command block write is then ignored.
+        assert(a.cs0_r(7) == AtaBlockDevice::kStBSY);
+        assert(a.cs1_r(6) == AtaBlockDevice::kStBSY);
+        a.cs0_w(2, 0x5A);
+        a.cs0_w(7, AtaBlockDevice::kCmdIdentify);
+        assert(!a.transferInFlight());
         a.cs1_w(6, 0x00);                       // ...and released
         assert(a.cs0_r(1) == 0x01 && "error = 01h, diagnostics passed");
         assert(a.cs0_r(2) == 0x01 && "sector count = 01h");

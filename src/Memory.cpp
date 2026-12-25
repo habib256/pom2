@@ -1235,8 +1235,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // (page image). [B] GLU fuse map 342-0243-A (JEDEC, ReactiveMicro): the
         // same, read or write; it carries the //c PLUS part name, so for a plain
         // //c the levels are inferred. Both Technical Reference editions say only
-        // "reserved" (p. 355, © 1984, 1986; p. 463, © 1989; page images), and the
-        // //c ROMs touch these with IOUDIS on in the Plus's accelerator code alone.
+        // "reserved" (p. 355, © 1984, 1986; p. 463, © 1989; page images). [A] (by report)
+        // $C05A does it on a plain //c: PDLTEST photo, iic_ioudis_dhgr_test.cpp.
         if (iicProfile_) setDhiresSwitch(low);
         // Annunciators don't drive the data bus: a READ returns the floating
         // bus (video scanner byte), like the paddle/catch-all paths below —
@@ -1253,8 +1253,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // scanner byte, not a hard 0). Writes don't drive the bus.
     if (low == 0x40) return isWrite ? 0 : floatingBus();
 
-    // RDVBLMSK ($C041) — //c-class ONLY. [D] MAME `c000_iic_r`
-    // (`apple2e.cpp:2262-2263 @ mame0289`): `(m_vblmask ? 0x80 : 0x00) | uFloatingBus7`.
+    // RDVBLMSK ($C041) — //c-class ONLY: bit 7 = 1 when armed, bits 0-6 float.
+    // [A] (by report) real //c, SWITCHES and PDLTEST photos (iic_ioudis_dhgr_test.cpp).
     // The plain-//e `c000_r` has no case for it and drops out to the
     // floating bus, which is what POM2 returned on EVERY machine: a //c
     // program that arms its 50/60 Hz frame interrupt with $C05B and then
@@ -1518,8 +1518,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // [B] says OTHERWISE: IIe Technical Reference (1985) Table 2-10 p. 29
         // (page image) lists IOUDIS, RdIOUDIS and RdDHIRES; its note "resets VBLINT" is
         // the //c's. Sather UtA IIe Tables 2.1, 7.1 have none. [D] AppleWin @ d3c98bae answers $C07F.
-        // POLARITY — RDIOUDIS bit 7 = 1 while IOUDIS is ON; RDDHIRES bit 7 =
-        // 1 while double hi-res is OFF (AN3 high). The manual's tables print
+        // POLARITY — RDIOUDIS bit 7 = 1 while IOUDIS is ON; RDDHIRES bit 7 = 1 while
+        // double hi-res is OFF: [A] (by report) real //c, PDLTEST photo. The manual's tables print
         // RdIOUDis "(1 = off)" (every edition) and RdDHiRes "(1 = on)"
         // (before 1989): ERRATA — do not "fix" POM2 from them.
         // [C] //c ROM: the self-test (bank 1: ROM 0 $C4EF-$C53E, //c Plus $C4DF-$C52E,
@@ -1814,7 +1814,7 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
             address |= 0x1000;
         }
     }
-    return mem[address];
+    return mem[address];   // main RAM only, 80 columns too: [A] (by report) MAME PR #15247, tested
 }
 
 std::string Memory::recentIoReadSummary() const
@@ -2124,9 +2124,9 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         }
         // $C800-$CFFF with `intC8Rom` set: shared expansion window
         // mapped to internal ROM. Reading $CFFF additionally clears
-        // `intC8Rom` and releases the slot expansion-ROM owner —
-        // [D] MAME `apple2e.cpp:3172-3181 @ mame0289`: `if (offset == 0x7ff) {
-        // m_cnxx_slot = CNXX_UNCLAIMED; m_intc8rom = false; ... }`.
+        // `intC8Rom` and releases the card ([A], see memWrite's $CFFF).
+        // [F] the byte $CFFF itself reads here: the flip-flop clears inside the
+        // cycle. Settled by: a //e, BIT $C300, LDA $CFFF, known floating byte.
         if (intC8Rom && addr >= 0xC800 && addr <= 0xCFFF) {
             uint8_t v = internalIORom[addr - 0xC000];
             // NSC hook at $C800-$C8FF (AppleWin parity: only page 8 is
@@ -2281,11 +2281,11 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         slots.deviceSelectWrite(addr, value);
         return;
     }
-    // $CFFF: no I/O STROBE under the internal ROM — the card sees the write
-    // only with INTCXROM and INTC8ROM off, and keeps its claim under INTCXROM
-    // ([D] MAME master c800_int_r/c800_w @ 4033598f20, PR #16814; [B] Sather
-    // UTAIIe pp. 5-28..5-29 (page images): INTCXROM or INTC8ROM internal gives I/O
-    // STROBE' high, INTC8ROM "reset by access to $CFFF or an MMU reset").
+    // $CFFF, read or write: the card keeps its claim under INTCXROM and loses it
+    // under INTC8ROM alone. [A by report] INTC8ROM screen of a real //e, photo in
+    // MAME PR #16814 (POM2 gives the same bytes). [B] MMU schematic, Synertek
+    // 3134 "ADAM REDO" (ReactiveMicro, page image): CFFF and PHI0 clear the INTC8
+    // latch, no R/W term, so I/O STROBE' falls in the same cycle. Sather p. 5-28.
     if (iieMode && addr == 0xCFFF) {
         const bool cxrom = (iieMemMode & MF_INTCXROM) != 0, internal = cxrom || intC8Rom;
         intC8Rom = false;   // same flip-flop reset as the read side; then card + release

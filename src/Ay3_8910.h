@@ -241,24 +241,26 @@ struct Ay3_8910
         //     on every ORB store (6522via.cpp:847-853); a PA store only
         //     parks m_porta1 (:436-439). AppleWin Mockingboard.cpp:366-437
         //     @ 6c579da5 — a function executes only from INACTIVE (GH#320).
-        // [B] for the 8910: what the AY does when PA changes under a HELD
+        // [B] What the AY does when PA changes under a HELD
         //     LATCH or WRITE. POM2 re-strobes the latched register with each
         //     new data byte (the level-sensitive reading); MAME parks the
         //     byte, AppleWin ignores it. The 8910 die netlist (lvd2
         //     @ cf8d14db, rtl/ay_model.v:363-380 and ay_model_rw_latch
         //     :1134-1158, `if (gate && write) q <= d;`) has the address and
         //     register latches transparent while the strobe is held — the
-        //     register follows DA, POM2's reading. [F] The 8913 itself:
-        //     settled by a logic-analyser capture of DA0-7 against BDIR/BC1
-        //     on a real AY-3-8913. The edge tracking below feeds the
-        //     diagnostic counters only.
+        //     register follows DA, POM2's reading. The 8913 die too
+        //     (frozen-signal @ 189282fd): functional reference, "follow the
+        //     inputs during LATCH ADDRESS"; DET-B and DET-G, a bit follows
+        //     DATA while the write switch is open. Read, not captured on a
+        //     chip. The edge tracking feeds the diagnostic counters only.
         ApplyResult result = ApplyResult::NoChange;
         const bool edge = (cmd != prevCommand);
         switch (cmd) {
         case 0b11:    // LATCH ADDR
             if (edge) ++latchCount;
             // A high nibble other than 0 deselects the chip and leaves the
-            // register latch alone (MAME keeps m_register_latch). A stray
+            // register latch alone (MAME keeps m_register_latch; the 8913 die
+            // takes the new number too, unseen while deselected). A stray
             // $1x latch used to select register x and the next data byte
             // landed in it as a note (bug hunt 2026-09-17). [B] 8910 die
             // netlist (lvd2 @ cf8d14db, rtl/ay_model.v:297, 315-339): chip select

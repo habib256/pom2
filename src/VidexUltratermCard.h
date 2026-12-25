@@ -87,14 +87,22 @@
 // [B] Schematic: U24 has D = D6, clock = U9's, /CLR = RESET, and /PRE on the
 //     net of the VRAM /WE and of U2's /OE (U16 pin 19). [F] That U16, a PAL, pulls the
 //     net low for a CPU write only is read from what the net drives. A write
-//     to $CFFF is left out: [B] App. Y § Y.1 (text layer) has the PALs disable
-//     the firmware there, [C] the card's own SHUTUP routine ($CB1E, listing
-//     p. F.19) is STA $CFFF, and a picture brought back by every other card's
-//     release would not be usable. Settled by: the PAL equations or a card.
-// LEAD, not followed: [C] two fuse dumps exist, ult_2a313.jed and ult_251c.jed
+//     that releases the window ($CFE0-$CFFF, below) is left out: [C] the
+//     card's own SHUTUP routine ($CB1E, listing p. F.19) is STA $CFFF, and a
+//     picture brought back by every other card's release would not be
+//     usable. Settled by: the PAL equations or a card.
+// The window is released by $CFE0-$CFFF, not $CFFF alone (releasesC800At).
+// [B] Schematic (page image): the bus decoders are U4 (A5-A10) and U5 (A0,
+//     A10-A15; A1 must reach it too, but is not drawn). A2-A4 go to neither,
+//     so $CFFF cannot be told from $CFE3. [B] App. Y § Y.2 (page image):
+//     firmware bank 2 overlays "$CC00 to $CFE0". § Y.1 only says the PALs
+//     detect "$CF00 to $CFFF" and act "when $CFFF is addressed".
+// [C] Both fuse dumps below hold that term: A5-A10 all 1. [F] A0 or A1
+//     joined to it in U5. Settled by: reads of $CFE0 and $CFFE on a card.
+// LEAD, followed for the release only: [C] two fuse dumps exist, ult_2a313.jed and ult_251c.jed
 //     (MAME's a2ulttrm / a2ultrme sets, RetroBIOS @ 441d4129). Read as a
 //     PAL14L8 with U4's pin names, they decode video RAM at $CC00-$CDFF only
-//     and the release over $CFE0-$CFFF. [F] The reading: some outputs would be
+//     (POM2 mirrors it up to $CFDF). [F] The reading: some outputs would be
 //     stuck low, and pins 7-10 have no name. Settled by: U4 on a card.
 // [B] Schematic: the page latch U11 has no clear, so RESET leaves the
 //     window's block; [F] a clock from the PAL U5 during RESET.
@@ -243,6 +251,8 @@ public:
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override;
     void    expansionRomWrite(uint16_t offset, uint8_t v) override;
     bool    takesC800() const override { return true; }
+    /// [B] A2-A4 reach no decoder on the board (header).
+    bool    releasesC800At(uint16_t offset) const override { return offset >= 0x7E0; }
     void    onReset() override;
     void    onPowerCycle() override;   // VRAM, control 2 and the 6845 file
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;

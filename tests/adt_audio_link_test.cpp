@@ -247,21 +247,25 @@ int main()
     CHECK(link.status().peak >= topLevel);
     CHECK(link.status().checksumErrors == 0);
 
-    // ── Send a disk: put, 4 blocks a transmission; one cut short ────────
+    // ── Send a disk: put, 4 blocks a transmission; one cut short ends the
+    //    copy and says so: on a NAK the cassette client overwrites itself
+    //    ([C] adtproaud.raw 2.1.0 $204C) ─────────────────────────────────
+    {
+        const Bytes cut = pattern(16 * 512, 33);
+        CHECK(exchange(request(0xD0, "CUT", {16, 0})));
+        CHECK((answer == Bytes{0x00}));
+        const uint64_t played = link.status().packetsOut;
+        apple->transmit(dataPacket(cut.data(), 2048, 0), 512 + 2 + 16 * 300);
+        CHECK(runUntil([&] { return engine.status().notices == 1; }, 60.0));
+        CHECK(!runUntil([&] { return link.status().packetsOut != played; }, 3.0));
+        CHECK(engine.status().total == 0 && !fs::exists(dir / "CUT.po"));
+    }
     {
         const Bytes up = pattern(16 * 512, 33);
         CHECK(exchange(request(0xD0, "UP", {16, 0})));
         CHECK((answer == Bytes{0x00}));
         for (uint32_t b = 0; b < 16; b += 4) {
             const Bytes pkt = dataPacket(up.data() + b * 512, 2048, b);
-            if (b == 4) {
-                // The tone stops in the middle of the data: the server knows
-                // the transmission ended and answers NAK at once.
-                const double before = clock;
-                CHECK(exchange(pkt, 60.0, 512 + 2 + 16 * 300));
-                CHECK((answer == Bytes{0x15}));
-                CHECK(clock - before < 10.0);
-            }
             CHECK(exchange(pkt));
             CHECK((answer == Bytes{0x06}));
         }

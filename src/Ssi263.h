@@ -583,7 +583,7 @@ private:
     bool irqEnabled_ = false;
 
     // Playback timing — countdown in CPU cycles to the end of the
-    // current phoneme period. Zero = not playing / power-down.
+    // current phoneme period. Runs on in power-down; zero = never started.
     int phonemeRemainingCycles_ = 0;
     /// Where the running period's sixteen slots stand, for `rescaleForRate`
     /// (in XCK ticks). `anchorUniform_`: every slot of this period so far has
@@ -606,8 +606,8 @@ private:
     // Current phoneme being rendered + position into its PCM segment.
     // `playbackPhoneme_` is sticky — it follows the most recently
     // WRITTEN phoneme; when the chip is requesting next (aRequest=true)
-    // we keep playing the same phoneme in a loop ([D] AppleWin
-    // SSI263.cpp:727-745 @ 6c579da5; the data sheet does not say).
+    // we keep playing the same phoneme in a loop ([A] real cards, tomcw,
+    // AppleWin issue #175; the data sheet does not say).
     int    playbackPhoneme_ = 0;
     size_t playbackOffset_  = 0;
     // Resampler accumulator (host-rate fraction of a source-rate sample).

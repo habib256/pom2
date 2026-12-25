@@ -27,7 +27,9 @@
 namespace {
 constexpr uint8_t kMagic = 0xAC;
 constexpr uint8_t kOk = 0x00, kIoErr = 0x27, kNoDev = 0x28, kWriteProt = 0x2B;
-// Snapshot: "DAN1", port C, flags (b0 in command), the command bytes (count +
+// Snapshot: "DAN1", port C (b3 the control word is the firmware's $FA), flags
+// (b0 in command; b7..1 any other word's D6..0 XOR its reset value: an older
+// POM2 reads the whole byte as b0), the command bytes (count +
 // 6), the write in flight (unit + 1, block, count + bytes; unit + 1 = 3 is a
 // write whose disk left mid-block, taken and dropped), the reply queue.
 constexpr char kSnapMagic[4] = { 'D', 'A', 'N', '1' };
@@ -169,11 +171,17 @@ uint8_t Dan2Card::deviceSelectRead(uint8_t low4)
         // word $FA, fig. 4, p. 5), PC0 the EPROM's A8. /OBF is always high
         // (the ATmega takes every byte at once); IBF while a reply byte waits.
         // INTE1 and INTE2 are the PC6 and PC4 bit set/reset flags (p. 14,
-        // "Set/Reset Port C Bit"). [F] INTRA is not modelled (always 0): no
-        // DAN ][ firmware sets an INTE. Settled by: the INTRA equations of
-        // the data sheet's mode 2 timing pages.
-        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20) | (portC_ & 0x50) | (portC_ & 7));
-    default:
+        // "Set/Reset Port C Bit"). INTRA: [B] same sheet p. 12, figs. 12 and
+        // 13 (page image): the OR of INTE1 AND PC7, INTE2 AND PC5, with the
+        // four strobes at rest. No DAN ][ firmware sets an INTE, and PC3 is
+        // not connected on the card.
+        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20) | (portC_ & 0x50) | (portC_ & 7)
+                       | ((portC_ & 0x40) || (!out_.empty() && (portC_ & 0x10)) ? 0x08 : 0x00));
+    case 3:
+        // [B] FN2969 rev. 11, p. 4 (page image): "The control word register
+        // can be both written and read"; D7 then reads 1.
+        return control_;
+    default:   // port B: page jumpers and the J4 header, not modelled
         return 0;
     }
 }
@@ -193,6 +201,7 @@ void Dan2Card::deviceSelectWrite(uint8_t low4, uint8_t v)
             // [B] FN2969 rev. 11, Mode Selection (pp. 5-6): a mode set
             // clears the output registers, including the PC0 page latch.
             portC_ = 0;
+            control_ = v;
         }
         break;
     default:
@@ -323,11 +332,14 @@ void Dan2Card::failInterruptedTransfer(int bay, int /*offset*/)
 }
 
 // [B] FN2969 rev. 11, Mode Selection (p. 5): RESET makes all ports inputs.
-// POM2 starts on page 0. [C] eprom.asm, badpage: even a boot in page 1
-// has a path back to page 0. That stub does not establish PC0's reset level.
+// Page 0 then: [B] DAN ][ schematic rev 1.1.1 (Apple2Card-schematic.pdf,
+// page image): R2, 4.7k to ground, holds the EPROM's A8 low. The bus /RES,
+// inverted, drives the 82C55A's RESET. [B] FN2969 p. 4: RESET "initializes
+// the control register to 9Bh".
 void Dan2Card::onReset()
 {
     portC_ = 0;
+    control_ = kResetControl;
     inCommand_ = false;
     cmd_.clear();
     writeUnit_ = -1;
@@ -338,8 +350,9 @@ void Dan2Card::onReset()
 void Dan2Card::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     out.insert(out.end(), kSnapMagic, kSnapMagic + 4);
-    out.push_back(portC_);
-    out.push_back(inCommand_ ? 1 : 0);
+    const bool fw = control_ == kFirmwareControl;
+    out.push_back(uint8_t((portC_ & 0x57) | (fw ? 0x08 : 0)));
+    out.push_back(uint8_t((inCommand_ ? 1 : 0) | (fw ? 0 : ((control_ ^ kResetControl) & 0x7F) << 1)));
     out.push_back(uint8_t(cmd_.size()));
     for (std::size_t i = 0; i < 6; ++i) out.push_back(i < cmd_.size() ? cmd_[i] : 0);
     out.push_back(uint8_t(writeUnit_ + 1));
@@ -354,7 +367,8 @@ bool Dan2Card::restoreRuntime(const uint8_t* d, std::size_t len)
 {
     if (!d || len < 4 + 3 + 6 + 3 + 2 || std::memcmp(d, kSnapMagic, 4) != 0) return false;
     std::size_t p = 4;
-    const uint8_t pc = d[p++], inCmd = d[p++], n = d[p++];
+    const uint8_t pc = d[p++], flags = d[p++], n = d[p++];
+    const bool inCmd = (flags & 1) != 0;
     // A command still collecting has under 6 bytes (the 6th executes it),
     // and a write in flight under 512 (the 512th commits it): a record
     // saying otherwise wedged the parser, every later byte growing a vector.
@@ -369,8 +383,10 @@ bool Dan2Card::restoreRuntime(const uint8_t* d, std::size_t len)
     const uint8_t* w = d + p; p += wn;
     const std::size_t on = std::size_t(d[p] | d[p + 1] << 8); p += 2;
     if (p + on > len || on > kMaxUnreadReply + 513) return false;
-    portC_ = pc;
-    inCommand_ = inCmd != 0;
+    portC_ = pc & 0x57;
+    inCommand_ = inCmd;
+    control_ = (pc & 0x08) ? kFirmwareControl
+                           : uint8_t(kResetControl ^ (flags >> 1));   // an older record: the reset word
     cmd_.assign(c, c + n);
     writeUnit_ = wu;
     writeBlock_ = wb;

@@ -377,8 +377,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     "Only 1-cycle delay for VF_TEXT & VF_MIXED mode changes
         //     (GH#656)", Video.cpp:218 @ d3c98bae. sosaria7 (appleinpc#9): "There
         //     is no delay except TXTCLR, TXTSET, MIXEDCLR, MIXEDSET".
-        // [A] arekkusu42, "VIDMODE LATENCY" photos, MAME PR #15247 (//e,
-        //     ][+, IIgs, //c PAL): TEXT and MIXED 3 PH0 cycles vs PAGE2 2
+        // [A] arekkusu42, "VIDMODE LATENCY" photos, MAME PR #15247 (//e, ][+,
+        //     IIgs; a //c PAL is thanked, not shown): TEXT and MIXED 3 PH0 cycles vs PAGE2 2
         //     (marked "glitching, approximate") — MAME apple2video.cpp
         //     txt_w/mix_w delayed_update(3) (:237, :247) vs scr_w
         //     delayed_update(2) (:256) @ mame0289.

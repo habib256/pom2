@@ -467,7 +467,7 @@ void testTruncatedSnapshotIsIgnored()
 }
 
 
-// Whoever holds the bus runs the program. The card brings its own W65C02, so
+// Whoever holds the bus runs the program. The card brings its own 65C02, so
 // on an NMOS machine (][, ][+, unenhanced //e) the program runs on CMOS
 // silicon until $C074=3 hands the bus back. POM2 used to run the AE firmware
 // on the Apple's NMOS table, where `STZ $C072` ($9C) is a 3-byte NOP: $C072
@@ -501,6 +501,25 @@ void testCardCpuIsA65C02()
     assert(cpu.effectiveCpuMode() == Mode::CMOS && "the card's 65C02 holds the bus");
     assert(cpu.getCpuMode() == Mode::NMOS && "the machine's own chip is unchanged");
     assert(stzRuns());
+
+    // [A] It is a Rockwell R65C02 (board photo, M6502::ncrDispatch): RMB0 and
+    // BBS1 run, $CB and $DB are one-byte NOPs. The program was read as the NCR
+    // subset until 2026-12-25, where $07 $10 is a NOP and then BPL.
+    assert(cpu.instructionSet() == pom2::Cpu6502Set::Rockwell65C02);
+    mem.memWrite(0x0010, 0xFF);
+    const uint8_t bitOps[] = {0x07, 0x10, 0x9F, 0x10, 0x02};   // RMB0 $10 / BBS1 $10,$0807
+    for (int i = 0; i < 5; ++i) mem.memWrite(uint16_t(0x0800 + i), bitOps[i]);
+    cpu.setProgramCounter(0x0800);
+    cpu.step();
+    assert(mem.memRead(0x0010) == 0xFE && cpu.getProgramCounter() == 0x0802);
+    cpu.step();
+    assert(cpu.getProgramCounter() == 0x0807);
+    for (uint8_t nop : {uint8_t{0xCB}, uint8_t{0xDB}}) {
+        mem.memWrite(0x0800, nop);
+        cpu.setProgramCounter(0x0800);
+        cpu.step();
+        assert(cpu.getProgramCounter() == 0x0801 && !cpu.isHalted());
+    }
 
     // The CPU menu or a profile re-apply must not take the bus back.
     cpu.setCpuMode(Mode::NMOS);

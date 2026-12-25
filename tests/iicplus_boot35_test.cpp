@@ -274,8 +274,8 @@ int bootOnce(bool writable)
 // $E4A7 under mode $0F), so every call takes the ROM's MotorOn path
 // ($E9C5-$EA02): the strobe, then 16 × $EE2D, about 80 000 cycles — 6.5
 // sector times at 1 MHz, which misses the next 4:1 sector too. A block now
-// costs a turn (12.39 sector times) plus about 4.4 at 4:1 (16.78), and still
-// a turn plus 2 at 2:1 (14.52). The angle still survives the deselect: a
+// costs a turn (12.23 sector times) plus about 4.3 at 4:1 (16.57), and still
+// a turn plus 2 at 2:1 (14.34). The angle still survives the deselect: a
 // drive that restarted at cell 0 on every select would read the same at both
 // interleaves.
 //
@@ -356,7 +356,7 @@ int rotationTiming(bool hfs, double& sectorsPerBlock)
     std::filesystem::remove(path);
     if (seen < 12) return 1;
     // Blocks 1-11 after block 0, in sector times of zone 0.
-    const double slot = 1022727.0 * 60.0 / 394.0 * 6208.0 / 76950.0;
+    const double slot = 1022727.0 * 60.0 / 394.0 * 6096.0 / 74558.0;
     sectorsPerBlock = double(last - first) / 11.0 / slot;
     return 0;
 }
@@ -372,14 +372,14 @@ int main()
         std::printf("FAIL iicplus_boot35: the rotation-timing read did not complete\n");
         return 1;
     }
-    // A turn (12.39 sector times on zone 0) plus 4.4 at 4:1, a turn plus 2
-    // at 2:1 (plus the index gap once): 16.78 and 14.52 over blocks 1-11,
-    // measured 2026-12-22 (see above). Before the /ENBL preset: 4.38 and
+    // A turn (12.23 sector times on zone 0) plus 4.3 at 4:1, a turn plus 2
+    // at 2:1 (plus the index gap once): 16.57 and 14.34 over blocks 1-11,
+    // measured 2026-12-25 (16.78 and 14.52 with MAME's longer sectors). Before the /ENBL preset: 4.38 and
     // 14.52; before the disk kept turning, both read 9.78 (DEV § SmartPort
     // 3.5" stack).
-    if (at41 < 16.5 || at41 > 17.1 || at21 < 14.3 || at21 > 14.8) {
+    if (at41 < 16.3 || at41 > 16.9 || at21 < 14.1 || at21 > 14.6) {
         std::printf("FAIL iicplus_boot35: %.2f sector times a block at 4:1, %.2f at 2:1 "
-                    "(want 16.78 and 14.52: the disk must keep turning across a deselect, "
+                    "(want 16.57 and 14.34: the disk must keep turning across a deselect, "
                     "and each call must take the ROM's MotorOn wait)\n",
                     at41, at21);
         return 1;

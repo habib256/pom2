@@ -136,7 +136,7 @@ int main()
     check("LAX ($30),Y    ($B3)", N, {0xB3, 0x30},       1, 0, 0, 1, 5);
     check("LAX ($30,X)    ($A3)", N, {0xA3, 0x30},       1, 0, 0, 1, 6);
 
-    // [F] NCR part, following Clark/Laughton §9 note i. X distinguishes the
+    // [B] The NCR part too (Sather, Table 4.4 p. 4-28). X distinguishes the
     // unindexed read from an indexed read or a repeated operand fetch.
     check("NOP $C030      ($DC)", C, {0xDC, 0x30, 0xC0}, 1, 0x40, 0, 1, 4);
     check("NOP $C030      ($FC)", C, {0xFC, 0x30, 0xC0}, 1, 0x40, 0, 1, 4);

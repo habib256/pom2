@@ -94,7 +94,7 @@ inline const char* motherboardIoName(uint16_t address, bool iicClass)
         case 0xC056: return "HIRES off (lo-res)";
         case 0xC057: return "HIRES on";
         // On a //c these eight are the mouse's and the VBL's while IOUDIS is
-        // off; with it on, only $C05E/$C05F act, as the double hi-res switch.
+        // off; with it on, all eight are the double hi-res switch (even = on).
         case 0xC058: return iicClass ? "mouse interrupts off (IOUDIS off)" : "AN0 off";
         case 0xC059: return iicClass ? "mouse interrupts on (IOUDIS off)" : "AN0 on";
         case 0xC05A: return iicClass ? "VBL interrupt off (//c)" : "AN1 off";

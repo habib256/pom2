@@ -228,8 +228,8 @@ public:
     /// Modelled as it is on the surface: every nibble $00, so every cell is
     /// a 0 and the track carries ZERO flux events. Reads then take the two
     /// paths MAME takes over unmagnetised media — `getNextTransition`
-    /// answers `kFluxNever` and `DiskIICard::advanceNoise` serves
-    /// read-amplifier noise, or, once a format has written part of the
+    /// answers `kFluxNever` and `DiskIICard::lssSync` takes
+    /// read-amplifier noise from `blankTrackPulse`, or, once a format has written part of the
     /// track, the weak-zone pulse train (`kWeakGapLss`, the WOZ reference's
     /// 4-cell window) fills what is still blank. RWTS answers
     /// I/O ERROR to every read, and a real format writes the address fields
@@ -498,6 +498,11 @@ public:
     static constexpr int64_t kFluxNever = INT64_MAX;
     int64_t getNextTransition(int qt, int64_t fromLssCycle,
                               int64_t revolutionStart = -1) const;
+    /// The read amplifier's next false pulse at or after `fromLssCycle` over
+    /// a quarter-track with no flux at all (`kFluxNever`): one candidate a
+    /// 4 us cell, 30 % drawn, as in a weak zone (kWeakOnes has the source).
+    /// A pure function of the time, so a rewind re-reads the same noise.
+    static int64_t blankTrackPulse(int64_t fromLssCycle);
     /// A WOZ track's platter speed drifts a little on each revolution
     /// (DiskImageWozFlux.cpp). Off: the steady platter, for tests that pin
     /// exact cycles of sequencer logic rather than the drive.

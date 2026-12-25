@@ -91,7 +91,8 @@ void Tms5220::write(uint8_t value)
         update_fifo_status_and_ints();
         // MAME :688-712 — the edge that raises SPEN also zeroes the frame
         // it will interpolate from. A late refill used to resume from the
-        // half-parsed frame of the phrase that ran dry.
+        // half-parsed frame of the phrase that ran dry. Not taken: MAME's
+        // FAST_START_HACK (TALK with SPEN), which "does not match the patent".
         if (!s_.m_SPEN && wasLow && !s_.m_buffer_low) {
             zeroNewFrame();
             s_.m_SPEN = true;

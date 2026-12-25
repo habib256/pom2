@@ -93,7 +93,7 @@ void mameDhgrRow(Mode mode, const uint8_t aux[40], const uint8_t main[40],
         // black margins): the card's patent, US 4,631,692, has each video
         // byte held "for seven 14 MHz pixels" and transferred twice — two
         // codes a byte, 160 across the whole 560 (Apple2Display.cpp, same
-        // place; the 4 + 3 split and the low nibble first are [F]).
+        // place; low nibble first [A], the 4 + 3 split [F]).
         // Written from the DOT's side, not as the painter's loop (a copy of
         // the production code would prove nothing): dot d belongs to video
         // byte d / 7 — even bytes aux, odd bytes main, the order they are

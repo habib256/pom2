@@ -949,7 +949,7 @@ static const uint8_t kAscii5x7[96 * 8] = {
 bool Apple2Display::textFlashPhase(const Memory& mem)
 {
     // [B] Sather, Understanding the Apple IIe, p. 3-19 Table 3.3 (page image):
-    // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase. ][/][+:
+    // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase; [D] MAME PR #14554, checked on a real //e. ][/][+:
     // [B] Apple, Addendum to the Apple II Reference Manual (031-0004-C), Fig. 22-6 (page image):
     // 555 B3, R12 12K, R13 3.3M, C15 0.1 uF: kFlash555HalfPeriod. Sather's "2 Hz" (p. 8-16) is rounded.
     // Emulated time, so a paused machine freezes it and the speed menu's
@@ -2040,9 +2040,9 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 //     RGBMonitor.cpp @ 7fd7fd7c also fills the 560.
                 // [B] Aux byte first, codes not rotated: Video-7 64K RGB
                 //     Interface Manual § 7.6.3 p. 39.
-                // [F] The 4 + 3 split (the second transfer cannot fall on a
-                //     half dot) and the low nibble first (the patent leaves
-                //     it open). [D] AppleWin `UpdateDHiRes160Cell`
+                // [A] Low nibble first: D. C. Johnson, owner, AAL 1986-08;
+                //     [C] Video-7's own plot driver.
+                // [F] The 4 + 3 split (no half dot). [D] AppleWin `UpdateDHiRes160Cell`
                 //     (RGBMonitor.cpp:963-989 @ 7fd7fd7c): the same, two
                 //     dots further right. Settled by: a Video-7 capture.
                 // Video-7 variant only; the Chat Mauve boards fold this latch

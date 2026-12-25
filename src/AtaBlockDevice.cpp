@@ -534,6 +534,9 @@ uint16_t AtaBlockDevice::cs0_r(uint8_t reg)
 void AtaBlockDevice::cs0_w(uint8_t reg, uint16_t val)
 {
     const uint8_t v = static_cast<uint8_t>(val & 0xFF);
+    // Only a held SRST shows BSY here (cs1_w). [B] ATA-2 rev 4c § 6.2.12:
+    // with BSY set a command block write "shall be ignored by the device".
+    if (status_ & kStBSY) return;
     switch (reg & 0x07) {
         case 0: { // data port (PIO out)
             // Like cs0_r and command dispatch, data writes belong only to
@@ -585,10 +588,20 @@ uint16_t AtaBlockDevice::cs1_r(uint8_t reg)
 
 void AtaBlockDevice::cs1_w(uint8_t reg, uint16_t val)
 {
-    // Offset 6 = device control: bit 2 = SRST (software reset).
+    // Offset 6 = device control: bit 2 = SRST (software reset). It is a
+    // level: [B] ATA-2 rev 4c § 6.2.6 "The device is held reset when this bit
+    // is set", § 8.2.1 b, f, h: BSY from SRST = 1 until the host clears it.
+    // The time the device then takes is not modelled: ready at once.
     if ((reg & 0x07) == 6) {
-        control_ = static_cast<uint8_t>(val & 0xFF);
-        if (control_ & 0x04) resetTaskFile(true);
+        const bool held = (control_ & 0x04) != 0;
+        const uint8_t v = static_cast<uint8_t>(val & 0xFF);
+        if (v & 0x04) {
+            resetTaskFile(true);          // clears control_ too
+            status_ = kStBSY;
+        } else if (held) {
+            status_ = kStDRDY | kStDSC;
+        }
+        control_ = v;
     }
 }
 

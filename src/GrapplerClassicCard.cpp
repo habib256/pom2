@@ -21,7 +21,7 @@
 GrapplerClassicCard::GrapplerClassicCard(int slot) : slot_(slot)
 {
     // A held byte that finally prints: /ACK low clears the latch
-    // ([D] MAME grappler.cpp:414-434 @ mame0289).
+    // ([B] schematic p. 17, page image: /ACK is U3's R input, pin 14).
     printer_.setAckHandler([this] { ackLatch_ = false; });
 }
 
@@ -35,7 +35,7 @@ bool GrapplerClassicCard::loadRom(const std::vector<uint8_t>& bytes)
 
 uint8_t GrapplerClassicCard::deviceSelectRead(uint8_t low4)
 {
-    // [D] MAME grappler.cpp:279-304 @ mame0289: the strobe side effects happen on reads too.
+    // [B] schematic p. 17 (page image): the A1 and A2 gates (U2) see /DEV, not R/W, so reads strobe too.
     if (low4 & 0x02)      setStrobe(false);
     else if (low4 & 0x04) setStrobe(true);
     if (low4 & 0x01) {
@@ -52,7 +52,7 @@ uint8_t GrapplerClassicCard::deviceSelectRead(uint8_t low4)
 
 void GrapplerClassicCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // [D] MAME grappler.cpp:307-318 @ mame0289.
+    // [B] schematic p. 17 (page image): U7 latches when /DEV, A0 and a write meet (U2, U1).
     if (low4 & 0x01) dataLatch_ = v;
     if (low4 & 0x02)      setStrobe(false);
     else if (low4 & 0x04) setStrobe(true);
@@ -60,7 +60,7 @@ void GrapplerClassicCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void GrapplerClassicCard::setStrobe(bool level)
 {
-    // [D] MAME grappler.cpp:391-411 @ mame0289: the falling edge sets the latch ("waiting")
+    // [B] schematic p. 17 (page image): /STB low sets the latch (U3 pin 15, "waiting")
     // while /ACK is idle. The printer takes the byte on the rising edge; taking it
     // is its /ACK pulse, which clears the latch.
     if (strobe_ && !level) ackLatch_ = true;
@@ -87,7 +87,7 @@ uint8_t GrapplerClassicCard::expansionRomRead(uint16_t offset)
 
 void GrapplerClassicCard::onReset()
 {
-    setStrobe(true);                                  // [D] MAME grappler.cpp:362-365 @ mame0289
+    setStrobe(true);                                  // [B] schematic p. 17 (page image): /RES sets the strobe latch
     printer_.dropPending();
 }
 

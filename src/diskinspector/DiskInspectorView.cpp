@@ -175,11 +175,11 @@ int slotAtRadius(float r, int slots)
 // ── 3.5" nominal layout ─────────────────────────────────────────────────────
 //
 // GCR (400K, 800K): the fields as POM2's Sony drive encodes them, which is
-// [D] MAME flopimg.cpp:2019-2108 `build_mac_track_gcr` @ mame0289 as ported in
-// Sony35Drive.cpp `buildTrackBits`: a pregap of cellsPerRev - 6208 x sectors
-// cells, then per physical sector 384 cells of sync, an 88-cell address field
-// (D5 AA 96, five GCR bytes, DE AA FF), 48 cells of sync and a 5688-cell data
-// field. Cells per turn: MAME's 60 / 1.979 us over the zone's RPM (394 .. 590).
+// Sony35Drive.cpp `encodeTrackBits` (sources at its kSonyCellNumerator: Apple's
+// 1988 memo, 762 nybbles a sector and 2.0425 us a cell): a pregap of
+// cellsPerRev - 6096 x sectors cells, then per physical sector 248 cells of
+// sync, an 88-cell address field (D5 AA 96, five GCR bytes, DE AA FF), 72 cells
+// of sync and a 5688-cell data field.
 // [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 140, Fig. 7-8
 // "Disk-sector format": the same field order — D5 AA 96, track, sector,
 // sides, format, checksum, two slip bytes; "5-10 bytes sync"; D5 AA AD,
@@ -222,10 +222,10 @@ int slotAtRadius(float r, int slots)
 // 1..18 in order on every track, and [C] MS-DOS 4.0 FORMAT's track table;
 // sources, and the one [F] left (the Mac's own MFM formatter), there.
 namespace {
-constexpr int kSonyCellNumerator = 30318342;
+constexpr int kSonyCellNumerator = 60 * 489600;
 constexpr std::array<int, 5> kRpm{{394, 429, 472, 525, 590}};
-constexpr int kCellsPerSector = 6208;
-constexpr int kGap1Cells = 384, kAddressCells = 88, kGap2Cells = 48;
+constexpr int kCellsPerSector = 6096;
+constexpr int kGap1Cells = 248, kAddressCells = 88, kGap2Cells = 72;
 constexpr int kMfmTrackBytes = 12500, kMfmPregap = 146, kMfmSector = 22 + 22 + 530 + 101;
 constexpr int kMfmIdStart = 12, kMfmIdEnd = 22;          // (A1)* x3, (FE), C H S N, EDC
 constexpr int kMfmDataStart = 44 + 12, kMfmDataEnd = 44 + 530;   // (A1)* x3, (FB), 512, EDC

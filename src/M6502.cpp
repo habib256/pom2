@@ -347,7 +347,8 @@ void M6502::Ind(void)
     if (cpuMode == CpuMode::CMOS) {
         ptrLo = (uint16_t)(hi | lo);
         ptrHi = (uint16_t)(ptrLo + 1);  // linear, carries into hi byte
-        cycles++;                       // CMOS: one more internal cycle, 6 total
+        // T3 re-reads the HIGH operand byte. [A] The IndAbsX captures: 31 787 of 31 787.
+        discard(static_cast<uint16_t>(programCounter - 1)); cycles++;   // 6 total
     } else {
         ptrLo = (uint16_t)(hi | lo);
         ptrHi = (uint16_t)(hi | ((lo + 1) & 0xFF));  // NMOS page-wrap bug
@@ -382,10 +383,9 @@ void M6502::IndAbsX(void)
     const uint16_t base = vectorRead(operand);
     programCounter += 2;
     // [A] hoglet67/6502Decoder, captures of a Rockwell R65C02P2 and a BBC 65C12:
-    // T3 re-reads the HIGH operand byte ([D] SingleStepTests/65x02 7c.json has
-    // the low one). [F] The NCR part: neither capture is one. Its extra cycle
-    // passes without a read that could reach MMIO.
-    if (!ncrDispatch()) discard(static_cast<uint16_t>(operand + 1));
+    // T3 re-reads the HIGH operand byte. [B] Apple's NCR part too: Sather,
+    // Understanding the Apple IIe, Table 4.3 row 32 p. 4-27 (page image).
+    discard(static_cast<uint16_t>(operand + 1));
     ++cycles;
     op = vectorRead(static_cast<uint16_t>(base + xRegister));
 }
@@ -440,7 +440,7 @@ void M6502::WAbsX(void)
 // Rockwell 2004, WDC W65C02S and R65C02P4 2015). [B] WDC Table 7-1, GTE, NCR and
 // Apple's //c and //e Tech. Ref. Table A-1 print 6 for INC/DEC: the measurement wins.
 // [A] hoglet67/6502Decoder: 3932 INC on a 65C12, 3849 INC and 17 DEC on an R65C02P2, 7 each.
-// [F] The NCR part is unmeasured; settled by INC against ROL abs,X under a 6522 T1.
+// [F] The NCR part (Sather's Table 4.4 says 6, for Rockwell's too): INC against ROL abs,X.
 void M6502::RmwAbsX(void)
 {
     const uint16_t base = vectorRead(programCounter);
@@ -1348,8 +1348,8 @@ void M6502::TRB(void)
 // member-function instantiation that the dispatch table can target.
 
 // [A] hoglet67/6502Decoder, dormann_d65c11 capture of a Rockwell R65C02: RMB/SMB 5 cycles, one
-// write, in the last; BBR/BBS 5, 6 when taken. [D] MAME `ow65c02.lst`: +1 more on a page cross,
-// which the capture does not show. Each bus access is issued while `cycles` equals its bus cycle
+// write, in the last; BBR/BBS 5, 6 when taken. [B] 7 on a page cross: Sather, Understanding the
+// Apple IIe, Table 4.3 row 35 p. 4-27 (page image). Each bus access is issued while `cycles` equals its bus cycle
 // (the opcode fetch is cycle 0), in
 // MAME's order: zp operand, zp read, a second (dummy) zp read, then the
 // write — or, for BBR/BBS, the branch offset AFTER the two zp reads.
@@ -1494,14 +1494,14 @@ void M6502::applyDispatch(CpuMode mode)
     cpuMode = mode;
     std::memcpy(opcodeTable, kCmosTable, sizeof(opcodeTable));
     if (mode == CpuMode::CMOS) {
-        // NCR65C02 (setNcr65C02), a TransWarp's or a socket Zip Chip's 65C02
-        // (ncrDispatch): no Rockwell bit ops, no WAI/STP — 1-byte, 1-cycle NOPs.
-        if (ncrDispatch()) {   // also what instructionSet() reports
-            const auto nop = OpcodeEntry{&M6502::Unoff, nullptr};
-            for (int hi = 0; hi < 16; ++hi) {
-                opcodeTable[(hi << 4) | 0x07] = nop;
-                opcodeTable[(hi << 4) | 0x0F] = nop;
-            }
+        // instructionSet()'s rule: WAI/STP on the superset only, the bit ops on it
+        // and on a TransWarp's Rockwell part. 1-byte, 1-cycle NOPs elsewhere.
+        const auto nop = OpcodeEntry{&M6502::Unoff, nullptr};
+        const auto isa = instructionSet();
+        for (int hi = 0; isa == pom2::Cpu6502Set::Ncr65C02 && hi < 16; ++hi) {
+            opcodeTable[(hi << 4) | 0x07] = opcodeTable[(hi << 4) | 0x0F] = nop;
+        }
+        if (isa != pom2::Cpu6502Set::Superset65C02) {
             opcodeTable[0xCB] = nop;
             opcodeTable[0xDB] = nop;
         }

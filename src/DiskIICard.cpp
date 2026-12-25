@@ -1143,7 +1143,7 @@ void DiskIICard::legacyAdvance(int cycles)
             // forever, because bit 7 never comes up — RWTS cannot even reach
             // its retry counter, so a blank disk HANGS the guest instead of
             // answering I/O ERROR. The LSS path has answered this since
-            // 2026-09-07 (`advanceNoise`, and the weak-zone train in
+            // 2026-09-07 (noise pulses, and the weak-zone train in
             // getNextTransition); the legacy gate had not, and a harness that
             // loads the boot PROM without `roms/diskii_p6.rom` runs the
             // legacy gate — which is how a2filecmd's format bench hit it
@@ -1155,10 +1155,10 @@ void DiskIICard::legacyAdvance(int cycles)
     }
 }
 
-// The legacy gate's half of `advanceNoise`: one pseudo-random byte, high bit
-// set as on every byte the drive ever hands the CPU. Hashed from the CPU
-// cycle cursor rather than drawn from a PRNG member, for the reason spelled
-// out there — no hidden generator state to serialise, so a REWIND reads the
+// The legacy gate's stand-in for DiskImage::blankTrackPulse: that gate works
+// in whole bytes, so one pseudo-random byte with the high bit set, as on every
+// byte the drive ever hands the CPU. Hashed from the CPU cycle cursor, not
+// drawn from a PRNG: no generator state to serialise, so a REWIND reads the
 // same surface the same way.
 uint8_t DiskIICard::legacyNoiseNibble() const
 {
@@ -1230,45 +1230,8 @@ void DiskIICard::lssStart()
     }
 }
 
-// Read-amplifier noise: what the LSS shifts in when nothing on the surface
-// is modulating the head. Two callers — an empty drive, and a LOADED disk
-// whose current quarter-track carries no flux at all (a WOZ TMAP $FF entry,
-// a track past 34, an unformatted half-track under a nibble scanner). Both
-// used to differ: the empty drive got this, the blank track got kFluxNever
-// and PULSE that never fired, so `LDA $C08C,X / BPL` spun forever on the
-// same wire that the empty-drive fix already rescued. MAME reaches the same
-// place from the other end — `floppy_image_device::cache_weakness_setup`
-// flags a cell buffer of one entry or less as weak and serves hash-drawn
-// blips ([D] MAME floppy.cpp:1158-1200 @ mame0289).
-// [F] A BYTE-level stand-in (about 56 % ones), not the WOZ 2.1 reference's
-//     30 % bit stream that a weak zone gets. Settled by: feeding the
-//     sequencer a 30 % pulse train here too.
-void DiskIICard::advanceNoise(uint64_t extraCycles)
-{
-    // One pseudo-random byte per 8 bit cells (4 us each → 64 LSS cycles),
-    // high bit set as on every byte the LSS ever hands the CPU. Derived
-    // from the cycle cursor by hash rather than from a PRNG member: no
-    // hidden generator state to serialise, so REWIND reproduces the byte
-    // exactly (RewindBuffer captures with includeSlots=true and restores
-    // this cursor). A FILE save-state does NOT — it captures with
-    // includeSlots=false, so no slot section is written and the cursor keeps
-    // its free-running value across a load. Nothing here makes that worse
-    // (the rest of the LSS timing is equally unrestored), but do not read
-    // the hash as a promise of save-state determinism.
-    const uint64_t target = cpuCycleTotal * 2 + extraCycles;
-    if (target > lssCycle) {
-        uint64_t h = (target / 64) * 0x9E3779B97F4A7C15ull;
-        h ^= h >> 29;
-        h *= 0xBF58476D1CE4E5B9ull;
-        h ^= h >> 32;
-        lssData = static_cast<uint8_t>(static_cast<uint8_t>(h) | 0x80);
-        // Inside the test: the sequencer clock never goes back (it used to).
-        lssCycle = target;
-    }
-}
-
 // MAME `wozfdc_device::lss_sync(extra_cycles)`, plus POM2's anchor roll, the
-// flux-less noise and the empty drive (below). The LSS
+// flux-less track's noise and the empty drive (below). The LSS
 // runs at 2× CPU clock; one PROM lookup per LSS cycle. We catch up from
 // the persistent `lssCycle` counter to a target derived from the CPU
 // total, optionally with an `extra` LSS-cycle bump to model the read-
@@ -1372,35 +1335,25 @@ void DiskIICard::lssSync(uint64_t extraCycles)
             revolutionStartLssCycle[activeDrive] = revStart;
         }
     }
-    int64_t nextFlux = img.getNextTransition(qt,
-                          static_cast<int64_t>(lssCycle), revStart);
+    // A loaded disk on a quarter-track with NO flux at all (`kFluxNever`: a
+    // WOZ TMAP $FF, a track past 34, an erased half-track): the head is over
+    // a spinning surface all the same, so the read amplifier's false pulses
+    // come instead, and `LDA $C08C,X / BPL` gets its bit 7.
+    // [B] WOZ 2.1 reference, "Freaking Out Like a MC3470": the random buffer,
+    //     "roughly 30%" ones, "should also be used for empty tracks".
+    // READ mode only (Q6 and Q7 low): a write must not be fed invented
+    // transitions, and with Q6 high the guest is sensing write-protect, whose
+    // line the sequencer shifts into bit 7 ([D] MAME `wozfdc.cpp:411-413 @
+    // mame0289`): a pulse has no part in it (bug hunt 2026-09-16).
+    const auto transitionFrom = [&](uint64_t from) {
+        const int64_t t = img.getNextTransition(qt, static_cast<int64_t>(from), revStart);
+        return t == DiskImage::kFluxNever && !writeMode && !loadMode
+                   ? DiskImage::blankTrackPulse(static_cast<int64_t>(from)) : t;
+    };
+    int64_t nextFlux = transitionFrom(lssCycle);
     int64_t nextFluxDown = (nextFlux != DiskImage::kFluxNever)
                               ? nextFlux + 1
                               : DiskImage::kFluxNever;
-
-    // A loaded disk whose current quarter-track carries NO flux at all —
-    // `getNextTransition` answers kFluxNever only for that. PULSE would then
-    // never fire, the sequencer would shift in nothing but zeros, bit 7 of
-    // `lssData` would never come up, and `LDA $C08C,X / BPL -3` would spin
-    // forever: the exact hang the empty-drive path above was fixed for, one
-    // step further in (WOZ TMAP $FF, tracks past 34, half-tracks a nibble
-    // scanner walks onto). The head is over a spinning surface either way, so
-    // it gets the same read-amplifier noise. READ side only: a blank track is
-    // precisely what a format writes to, and the write walker below is happy
-    // with no transitions to cross.
-    //
-    // And READ-MODE only: Q6 low. With Q6 high the guest is not reading data
-    // at all, it is sensing write-protect (`LDA $C08D,X / LDA $C08E,X / BMI`),
-    // and the sequencer's shift-right state puts the WP line into bit 7
-    // ([D] MAME `wozfdc.cpp:411-413 @ mame0289`). Noise there has bit 7 SET on every
-    // byte, so a writable blank disk read as protected and DOS 3.3 refused to
-    // INIT it — on every machine with slots, where the //c's $C0nE status
-    // hook is off; the hook answered the sense itself and hid it (bug hunt
-    // 2026-09-16). With no flux the sequencer simply never sees a pulse.
-    if (nextFlux == DiskImage::kFluxNever && !writeMode && !loadMode) {
-        advanceNoise(extraCycles);
-        return;
-    }
 
     // DIAGNOSTIC (POM2_TRACE_LSS=path): sampled LSS state to see whether
     // lssCycle / nextFlux / qt advance during a stuck read. Every 80th
@@ -1497,8 +1450,7 @@ void DiskIICard::lssSync(uint64_t extraCycles)
             address = static_cast<uint8_t>(address & ~0x10);
         } else if (static_cast<int64_t>(lssCycle) == nextFluxDown) {
             address = static_cast<uint8_t>(address | 0x10);
-            nextFlux = img.getNextTransition(qt,
-                          static_cast<int64_t>(lssCycle), revStart);
+            nextFlux = transitionFrom(lssCycle);
             nextFluxDown = (nextFlux != DiskImage::kFluxNever)
                                ? nextFlux + 1
                                : DiskImage::kFluxNever;

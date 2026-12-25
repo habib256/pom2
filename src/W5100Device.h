@@ -47,7 +47,10 @@
 // Known limits: no ping is ever answered, whatever MR's Ping Block bit says
 // ([B] data sheet v1.2.8 p. 20: only PB = 1 silences the chip), and an IPRAW
 // SEND above 1480 bytes leaves as one oversized frame ([F] on the chip, which
-// does not fragment: p. 5).
+// does not fragment: p. 5). [B] WIZnet errata sheet v2.6 (2015): erratum 1, not
+// modelled, loses a UDP/IPRAW SEND met by an arriving frame (no SEND_OK, Sn_TX_RD
+// left behind; WIZnet has no fix but closing the socket); erratum 3, with SIPR
+// 0.0.0.0 the chip ARPs for the gateway, not the target: macForAddress does too.
 //
 // Memory map ([B] datasheet v1.2.8 § 2 p. 14, page image; [D] AppleWin `W5100.h:15-36` @ d3c98bae)
 // ------------------------------------

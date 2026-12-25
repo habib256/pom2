@@ -37,10 +37,10 @@
 //    the Z80 runs CP/M.
 //  - [B] p. 72: a Z80B "three times as fast as those for the previous
 //    SoftCard circuit boards", "not synchronized or phase-locked to the Apple
-//    IIe internal clocks". [F] 6 MHz = 3 x the SoftCard's 2.041 MHz and the
-//    Z80B's rating; the manual gives no MHz figure and the crystal is not
-//    seen. Timed here in T-states against the CPU clock. Memory contention
-//    with the 6502 and the video is not modelled.
+//    IIe internal clocks". [A] Board photo (mirrors.apple2.org.za, Interface
+//    Cards/Z80 Cards/Microsoft Premium Softcard IIe): a 12.00000 MHz oscillator.
+//    Halved = 6 MHz: inferred, the rating of the manual's Z80B. Timed here in
+//    T-states. Contention with the 6502 and the video is not modelled.
 //  - **The Z80 calls the 6502** — "storing information in a 7-byte area
 //    located at 45-4B, and then performing a Z80 CALL instruction to memory
 //    location 40" (p. 74). $0040 is `LD A,$80 / LD I,A / XOR A / LD I,A /

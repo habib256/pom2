@@ -405,9 +405,9 @@ bool appendState(SlotPeripheral& card, Blob& out, std::size_t& mediaBytes, std::
         // /CTS low and keeps them so. [B] The 7710 manual § 5.2 pp. 26-27 +
         // schematic A.3 and the SN75154 data sheet (SLLS083B) read the other
         // way: fail-safe receivers on DTR/RTS put both HIGH with the cable
-        // pulled, and /CTS high stops TDRE. [F] Unsettled, since the scan
-        // hides the 75154's threshold pins; both readings and what settles
-        // them are in Ccs7710Card.h.
+        // pulled, and /CTS high stops TDRE. A known departure, not modelled:
+        // a restored guest that prints goes on, where the real one would wait
+        // for the cable (the 7710A manual's words are in Ccs7710Card.h).
         ccs->appendSnapshotState(runtime);
         runtime.resize(9);
         runtime[7] = runtime[8] = 0;

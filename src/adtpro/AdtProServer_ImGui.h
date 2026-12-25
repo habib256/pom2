@@ -247,9 +247,9 @@ public:
     /// 75, 3 = 110, 4 = 135, 5 = 150, 6 = 300, 7 = 600, 8 = 1200, 9 = 1800,
     /// 10 = 2400, 11 = 3600, 12 = 4800, 13 = 7200, 14 = 9600, 15 = 19200 —
     /// the 6551's control-register table ([B] Rockwell R6551 data sheet,
-    /// bits 0-3). [F] the //c's table: the IIc TRM's is garbled in the OCR;
-    /// its $047C = $16 "300 baud" screen hole agrees on 6 = 300. Settled by:
-    /// that page's image.
+    /// bits 0-3). [B] The //c's modem port has the same codes, 1 to 15: Apple
+    /// IIc Technical Reference Manual p. 170, Table 8-2 (page image); its table
+    /// lists no 0.
     static int sscBaudCode(int baud);
 
     /// For the screenshot probe (tests/adtpro_server_ui_probe.cpp) alone: a

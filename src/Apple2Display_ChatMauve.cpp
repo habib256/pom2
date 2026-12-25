@@ -72,8 +72,8 @@ using namespace pom2::a2disp;
 // actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
 // Chat Mauve too — they're never grays on plain HGR.
 //
-// Single HGR under a Le Chat Mauve / Video-7 card — docs/chatmauve_plan.md
-// § 3.2. [A] fenarinarsa, every bit combination on the //c adapter
+// Single HGR under a Le Chat Mauve card — docs/chatmauve_plan.md § 3.2. The
+// Video-7 variant borrows it, wrongly ([A] a film of the card, plan § 3.1.2). [A] fenarinarsa, every bit combination on the //c adapter
 // (AppleWin #764, 2020-02-24) and a Féline (PR #837); [D] pixel for pixel
 // AppleWin `RGBMonitor.cpp` `UpdateHiResRGBCell` @ 7fd7fd7c (pinned by
 // chatmauve_dot_rules against a port of it). [B] The Eve's HRAPPLE: its
@@ -185,14 +185,17 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 //   - a lit dot with no lit neighbour is "isolé" → Cn of its own position;
 //   - 2+ consecutive lit dots → Bn of the run's LEFTMOST dot ("si le premier
 //     point à gauche est en colonne paire…", p. 15) — or, with S bit 1 set
-//     (S = 2/3), each dot's own Cn: "la couleur B n'apparaît plus" (p. 13);
+//     (S = 2/3), each dot's own Cn: "La couleur B n'apparaît plus" (p. 13),
+//     with the run's first bit 7 throughout (the video has no edge inside a
+//     run to show another: [B] FR 2 509 560 Fig. 2, chip 8);
 //   - an unlit dot is black with S bit 0 set (S = 1/3, "tout point
 //     représenté en mémoire par un 0 apparaît noir"). With it clear, the
 //     "traits horizontaux des couleurs C0, C1, C2, C3 sont continus" (p. 13):
 //     a horizontal line in Cn is alternate 1s and 0s (p. 12). A single 0
 //     between two lit dots takes the C colour of its LEFT neighbour's
 //     position, even when that neighbour closes a run (11011 → B B C B B:
-//     [B] FR 2 509 560 Fig. 2, the fill below). Two 0s or more stay black.
+//     [B] FR 2 509 560 Fig. 2, the fill below), in the bit-7 bank of the
+//     0's own byte. Two 0s or more stay black.
 //   - U = 0 (registers ignored): the usual colours C = 3, 12, 6, 9 (the
 //     values p. 10 calls "la façon habituelle") and every B = CT — "la
 //     couleur des points usuellement blanc … est liée à la couleur
@@ -207,9 +210,10 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 // the relative levels (white = 1 per channel), with [F] assumptions: TTL
 // high ≈ 3.4 V (the ratios do not depend on it) and the CRT's own gamma left
 // to the CRT stage. (The "620" is read 620, not 680: its middle glyph is the
-// "820"'s, and no 880 Ω part exists — settled on the page image, 2026-12-04.
+// "820"'s, and no 880 Ω part exists. [A] The colour bands on a real board's
+// photo give the same eight values: plan § 3.6.)
 // The drivers are a 74LS244's totem-pole outputs, so an OFF bit sinks to
-// ground and the level is proportional to the conductances switched on.) The production board
+// ground and the level is proportional to the conductances switched on. The production board
 // adds three 1 kΩ trim pots (manual p. 7: "jusqu'à ce que le texte
 // apparaisse blanc") — the per-channel gain is the user's. Settled by: a
 // capture of a real card's output. ABGR, like kLoResPalette.
@@ -283,15 +287,18 @@ void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState&
             if (px[i]) {
                 if (!px[i - 1]) runStart = i;
                 if (!px[i - 1] && !px[i + 1]) rgb = cRgb[np[i]];
-                else if (fourOnly)            rgb = cRgb[np[i]];
+                // The bank is latched on a dot edge only (chip 8, enabled by
+                // B2⊕B4): a run keeps its first dot's, the column its own.
+                else if (fourOnly)            rgb = cRgb[(np[runStart] & 2) | (i & 1)];
                 else                          rgb = bRgb[np[runStart]];
             } else if (!dotted && px[i - 1] && px[i + 1]) {
                 // [B] FR 2 509 560 Fig. 2 (gate N2, chip 5's skipped load):
                 // a single 0 before a lit dot repeats the LEFT neighbour's
-                // sample, phase included — the C register at its position,
-                // even when it closes a run (11011 → B B C B B). Two 0s or
-                // more stay black; S1 (dotted) turns the fill off.
-                rgb = cRgb[np[i - 1]];
+                // sample, column phase included, even when it closes a run
+                // (11011 → B B C B B). The bank is not held (chip 8): the
+                // falling edge latches the 0's own byte's. Two 0s or more
+                // stay black; S1 (dotted) turns the fill off.
+                rgb = cRgb[(np[i] & 2) | (np[i - 1] & 1)];
             }
             outRow[i * 2 + 0] = rgb;
             outRow[i * 2 + 1] = rgb;

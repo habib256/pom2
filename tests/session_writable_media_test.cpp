@@ -578,7 +578,7 @@ void fluxBeforeItsWindow() {
 }
 int main() {
     framing(); diskII(); diskIIPreWrite(); diskIIHeadStep(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite(); sonyWholeTurnWrite(70000);
-    sonyWholeTurnWrite(77500);      // past the nominal 76950 cells, short of the turn
+    sonyWholeTurnWrite(77500);      // past the nominal 74558 cells, short of the turn
     fluxBeforeItsWindow();
     std::puts("writable session media: all passed");
 }

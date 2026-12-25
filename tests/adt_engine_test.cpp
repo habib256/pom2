@@ -347,7 +347,10 @@ int main()
         CHECK(talk(e, ack(0x06, 2)).empty());
     }
     // ── Put: a 140 KB disk arrives in ProDOS order, saved as .dsk in DOS
-    //    order; a packet already stored is ACKed again; a bad CRC is NAKed
+    //    order; a packet already stored is ACKed again. A bad CRC gets no
+    //    answer, nor does a packet cut short: the serial client sends it again
+    //    after 1.99 s, whole; on a NAK it sends an envelope of length 0 and all
+    //    of its memory ([C] adtpro.raw 2.1.0 $1F69, $2B8A) ───────────────
     {
         const Bytes original = pattern(143360, 77);
         const Bytes po = pom2::diskbuild::dosOrderToProdosOrder(original);
@@ -358,7 +361,11 @@ int main()
             if (b == 40) {
                 Bytes bad = pkt;
                 bad[bad.size() - 1] ^= 0xFF;
-                CHECK((talk(e, bad) == Bytes{0x15}));
+                CHECK(talk(e, bad).empty());
+                CHECK(talk(e, Bytes(pkt.begin(), pkt.end() - 700)).empty());
+                Bytes none;
+                for (int i = 0; i < 199; ++i) e.take(none, 1 << 20, 0.01);
+                CHECK(none.empty());
             }
             CHECK((talk(e, pkt) == Bytes{0x06}));
             if (b == 60) CHECK((talk(e, pkt) == Bytes{0x06}));   // a duplicate
@@ -561,7 +568,7 @@ int main()
             out.resize(pom2::adt::kNibbleCaptureBytes);
             return out;
         };
-        const Bytes ok{0x06}, trackOk{0x06, 0x06}, again{0x06, 0x05}, nak{0x15};
+        const Bytes ok{0x06}, trackOk{0x06, 0x06}, again{0x06, 0x05};
         // `per` blocks a packet; `repeats` of each track's last packet. Track
         // 3 cannot be analysed: the server asks for it a second time.
         const auto copyDisk = [&](const char* name, uint32_t per, int repeats) {
@@ -579,7 +586,7 @@ int main()
                     // Another packet under that number is no repeat: refused.
                     if (repeats && per < 26 && t == 5) {
                         const Bytes other = capture(6, false);
-                        CHECK(talk(e, dataPacket(other.data() + (26 - per) * 512, std::size_t(per) * 512, 26 - per)) == nak);
+                        CHECK(talk(e, dataPacket(other.data() + (26 - per) * 512, std::size_t(per) * 512, 26 - per)).empty());
                     }
                     // Asked for again: the client that lost the ACK still
                     // waits for the ENQ. Accepted: the ACK alone.
@@ -664,12 +671,12 @@ int main()
     }
 
     // ── A Put packet of an odd number of pages (768 bytes, CRC valid) is
-    //    NAKed: stored, it shifted every later block by 256 bytes (bug hunt
+    //    refused: stored, it shifted every later block by 256 bytes (bug hunt
     //    2026-12-17) ─────────────────────────────────────────────────────
     {
         const Bytes two = pattern(2 * 512, 21);
         CHECK((talk(e, request(0xD0, "ODDPAGES", {2, 0})) == Bytes{0x00}));
-        CHECK((talk(e, dataPacket(two.data(), 768, 0)) == Bytes{0x15}));
+        CHECK((talk(e, dataPacket(two.data(), 768, 0)).empty()));
         CHECK(e.status().done == 0);
         CHECK((talk(e, dataPacket(two.data(), two.size(), 0)) == Bytes{0x06}));
         talk(e, summary(0));

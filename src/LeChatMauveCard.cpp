@@ -221,7 +221,8 @@ uint8_t LeChatMauveCard::deviceSelectRead(uint8_t low4)
     // Nothing on this board DRIVES the data bus in $C0(8+n)X: the read sees
     // the floating bus (a card answering $FF hides it — CLAUDE.md § Memory
     // map). But [B] FR 2 509 560 Fig. 4: the RVB Graph's control register is
-    // a 74LS273 clocked by DEVICE SELECT with no R/W gate, so a READ latches
+    // a 74LS273 clocked by DEVICE SELECT with no R/W gate ([A] board photo:
+    // finger 18 goes nowhere, plan § 3.6), so a READ latches
     // it too — the address's S/U/K and, as the text colour, whatever the
     // floating bus holds. The manual only ever POKEs it.
     const uint8_t v = openBus();
@@ -372,8 +373,8 @@ void LeChatMauveCard::clockFifo(bool dataBit)
     fifo = static_cast<uint8_t>(((fifo << 1) | (dataBit ? 1u : 0u)) & 0b11);
     mode = static_cast<RenderMode>(fifo);
     // A program clocking the FÉLINE mixed mode on a card that does not have
-    // it ([B] Manuel Arlequin, as quoted by Extasie Chat Mauve Reloaded:
-    // "la carte Eve n'est pas compatible avec ce mode") gets the fallback — and one loud line saying why
+    // it ([B] Manuel Arlequin p. 224: "impossible sur carte ève")
+    // gets the fallback — and one loud line saying why
     // the picture looks wrong and what to switch to. Extasie and Arlequin
     // are the canonical cases.
     if (mode == RenderMode::Mixed && !mixedWarned_ &&
@@ -440,7 +441,7 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
     case Variant::IIcAdapter:
         // No 160-wide mode on the Chat Mauve boards: [D] AppleWin's
         // RGB_Is140Mode() @ 7fd7fd7c folds it into COL140 for the Féline,
-        // and [B] the Manuel Arlequin lists only 140 / 560 / mixed.
+        // and [B] the Manuel Arlequin lists only 140 / 560 / mixed (p. 224).
         switch (latch) {
             case RenderMode::BW560:     return DhgrMode::BW560;
             case RenderMode::Mixed:     return DhgrMode::Mixed;
@@ -475,19 +476,19 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
         // Mauve card boots Apple II DeskTop in BW560 through the latch (#631);
         // and fenarinarsa's *Modes vidéo chelous*: the Arlequin routine
         // programs the latch «y compris sur la EVE». So BW560 at latch 00,
-        // COL140 otherwise ([B] "la carte Eve n'est pas compatible avec ce
-        // mode", Manuel Arlequin as quoted by Extasie Chat Mauve Reloaded:
+        // COL140 otherwise ([B] mixed is "impossible sur carte
+        // ève", Manuel Arlequin p. 224, page image:
         // mixed → 140; no 160). Until 2026-11-28 POM2 ignored
         // the latch on the Eve, from [C] Purplesoft's `& GR 6` expecting
         // colour. Both stand if the Eve follows the latch only while its own
         // switches are out of the way [F]: the AppleColor demo ran with every
         // Eve switch off (power-on), while Purplesoft turns ENHRCPREG on for
         // every AN3-off mode ([C] `$E06F-$E0A0`) — and its `& GR` itself
-        // clocks the latch to 00 during start-up ([C] `STA $C000,Y` at
-        // `$E053`, AN3 rising with 80COL off, twice), so `& GR 6` would be
+        // clocks the latch with 80COL off ([C] `STA $C000,Y` at `$E053`: each
+        // `& GR 1` that follows a `& GR 6` is one edge), so `& GR 6` would be
         // black and white if the latch ruled there. So: ENHRCPREG off → the
         // latch; on → table IX-1. Settled by: an owner — Purplesoft `& GR 6`
-        // after `& GR 1` twice, then the same with `POKE -16208,0` (ENHRCPREG
+        // after `& GR 6: & GR 1` twice, then `POKE -16208,0` (ENHRCPREG
         // off). Whether the other HR rows follow the latch is [F]: table IX-1
         // alone decides them here. The decoder gives this rule no support:
         // [B] board photos + fuse map (plan § 3.5.1; wiring partly traced),
@@ -537,10 +538,11 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // [B] Video-7 64K RGB Interface Manual (1984) § 7.5 p. 36 and
         // App. A row 11 (AN3 0, HIRES 1, 80COL 0): «A "one" chooses the
         // foreground color (high nibble in extension RAM), while a "zero"
-        // chooses the background color (low nibble)». [B] Bob S-C, Apple
-        // Assembly Line 1986-08: «F/B mode is active any time the 80 column
+        // chooses the background color (low nibble)». [A] D. C. Johnson, owner,
+        // Apple Assembly Line 1986-08: «F/B mode is active any time the 80 column
         // switch is off and annunciator 3 is off». [D] MAME `hgr_update` @
         // e1479b7a: rgb_monitor && m_dhires && !m_80col, the same.
+        // LcmColor is the Féline's rule: wrong for this card (plan § 3.1.2).
         return an3On ? HgrMode::LcmColor : HgrMode::FgBg;
 
     case Variant::RvbGraph:
@@ -603,7 +605,7 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         // [B] Video-7 64K RGB Interface Manual (1984) § 7.2 p. 35 + App.
         // A row 7 (AN3 0, TEXT 1, 80COL 0): «The most significant nibble of
         // each byte is used to generate any one of 16 foreground colors while
-        // the least significant nibble is used for the background»; [B] AAL
+        // the least significant nibble is used for the background»; [A] AAL
         // 1986-08 the same switches; [D] MAME `text_update` @ e1479b7a (:788).
         if (!eightyCol && !an3On) return TextMode::Color;
         // Outside F/B the text takes the board's switch colour: [B] Video-7

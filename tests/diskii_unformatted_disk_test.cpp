@@ -38,7 +38,7 @@
 // Run twice, once per READ GATE. POM2 ships `roms/diskii_p6.rom`, so a real
 // machine always takes the bit-level LSS path — and that one has served
 // read-amplifier noise over flux-less surface since 2026-09-07
-// (`advanceNoise`, plus the weak-zone train in `getNextTransition`). A
+// (`DiskImage::blankTrackPulse`, plus the weak-zone train in `getNextTransition`). A
 // harness that loads only the boot PROM gets the LEGACY 32-cycle nibble
 // gate, which had no such rule: an erased slot is `$00`, no legal GCR byte
 // is, so `LDA $C08C,X / BPL -3` waited for a bit 7 that never came, RWTS

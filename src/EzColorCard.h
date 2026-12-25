@@ -56,8 +56,8 @@
 // both, only rearranged ([B] TMS9918A Data Manual, R1; [D] openMSX
 // VDPVRAM.cc:290-355 @ a0a4f24199 — its two branch comments are swapped,
 // VDP.cc:1507 — and meisei vdp.c:365-372 @ pipagerardo 1f0c777a46be agree;
-// TMS9918::remapVramForR1Bit7. [F] not checked on an E-Z Color; settled by a
-// write/flip/read on the iron). Writes catch the raster up to the beam first and a
+// TMS9918::remapVramForR1Bit7. [A] second-hand: C. MacDonald on a TMS9929A
+// with the same eight 16Kx1 DRAMs as Fig. 4). Writes catch the raster up to the beam first and a
 // status read syncs the sprite scan and the frame flag to it (POM1's Étapes 0/1), with the
 // in-flight cycles of the CPU's current instruction — and the access window
 // is judged at that same cycle (TMS9918::fireDueAccess, bug hunt 2026-12-17).

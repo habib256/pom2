@@ -351,12 +351,12 @@ void testGcrEncoderShape()
     drv.setImage(&img);
     drv.notifyMediaChange();
 
-    // Outer zone (track 0): 12 sectors × 6208 cells + pregap = 76950.
+    // Outer zone (track 0): 12 sectors × 6096 cells + pregap = 74558.
     assert(drv.track() == 0);
-    assert(drv.cellsPerRev() == 76950);
+    assert(drv.cellsPerRev() == 74558);
 
     const auto cells = dumpTrackCells(drv);
-    assert(static_cast<int>(cells.size()) == 76950);
+    assert(static_cast<int>(cells.size()) == 74558);
 
     // Each sector emits one D5 AA 96 (address prologue) and one
     // D5 AA AD (data prologue). MAME 2057 / 2071. For a 12-sector
@@ -368,6 +368,19 @@ void testGcrEncoderShape()
     std::printf("    data    markers: %d (want 12)\n", dataCnt);
     assert(addrCnt == 12);
     assert(dataCnt == 12);
+    // [A] A UniDisk's own disk: data mark 160 cells after the address mark.
+    // [B] Apple's 1988 memo: 762 nybbles a sector (Sony35Drive.cpp).
+    std::vector<int> addr, data;
+    uint32_t w = 0;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        w = ((w << 1) | cells[i]) & 0xFFFFFF;
+        if (w == 0xD5AA96) addr.push_back(int(i));
+        if (w == 0xD5AAAD) data.push_back(int(i));
+    }
+    for (size_t s = 0; s < 12; ++s) {
+        assert(data[s] - addr[s] == 160);
+        assert(s == 0 || addr[s] - addr[s - 1] == 762 * 8);
+    }
 
     fs::remove(p);
     std::printf("  ok: Sony GCR encoder lays 12× D5 AA 96 + 12× D5 AA AD on track 0\n");
@@ -377,7 +390,7 @@ void testGcrEncoderZones()
 {
     // Walk through all 5 zones; each zone has 16 tracks and one
     // fewer sector than the previous. Verify cellsPerRev matches
-    // MAME `flopimg.cpp:2022-2028 @ mame0289 cells_per_speed_zone[]` and that
+    // 60 x 489600 / RPM (Sony35Drive.cpp, kSonyCellNumerator) and that
     // the address-marker count matches the zone's sector count.
     const std::string p = makeRaw800k(0x55);
     pom2::Disk35Image img;
@@ -389,8 +402,8 @@ void testGcrEncoderZones()
 
     struct ZoneCheck { int track; int cells; int sectors; };
     static constexpr ZoneCheck kZones[] = {
-        {  0, 76950, 12 }, { 16, 70695, 11 }, { 32, 64234, 10 },
-        { 48, 57749,  9 }, { 64, 51388,  8 },
+        {  0, 74558, 12 }, { 16, 68475, 11 }, { 32, 62237, 10 },
+        { 48, 55954,  9 }, { 64, 49789,  8 },
     };
 
     for (const auto& z : kZones) {
@@ -901,15 +914,15 @@ void testFluxWriteBackRoundTrip()
 // the host's write-protect opt-out.
 // ─────────────────────────────────────────────────────────────────────────
 // Bug hunt #4 · #1 — a write laid down at the CONTROLLER's bit period must
-// survive, and it must not eat every ~84th bit.
+// survive, and it must not eat every ~23rd bit.
 //
 // `Sony35Drive::writeFlux` used to quantise every flux stamp onto the
 // ENCODER's cell grid: cell = round((t - revStart) * n / period). That grid
-// is 14.1678 IWM ticks wide on track 0 (76950 cells over 1090215 ticks),
+// is 14.6224 IWM ticks wide on track 0 (74558 cells over 1090215 ticks),
 // while the IWM lays one bit every `2 * half_window_size()` ticks — 14 in
 // the mode the read path decodes, 28/32/16 otherwise (MAME iwm.cpp:335-347 @ mame0289).
-// 14 != 14.1678, so two consecutive written bits collided into one cell
-// roughly every 84 bits and 1.2 % of the stream was silently deleted: no
+// 14 != 14.6224, so two consecutive written bits collided into one cell
+// roughly every 23 bits and 4 % of the stream was silently deleted: no
 // sector on the track decoded afterwards, and the sector aimed at was
 // destroyed. The read path never showed it because its window walker
 // re-syncs on every transition.
@@ -990,7 +1003,7 @@ void testWriteFluxAtControllerBitPeriod()
             assert(old.readBlock(blk, want));
             assert(std::memcmp(want, got, sizeof(want)) == 0);
         }
-        const int fits = (bits - (ncells - 12 * 6208)) / 6208;   // after the pregap
+        const int fits = (bits - (ncells - 12 * 6096)) / 6096;   // after the pregap
         if (landed != fits) {
             std::printf("    bitTicks=%lld: %d of the %d sectors that fit\n",
                         static_cast<long long>(bitTicks), landed, fits);

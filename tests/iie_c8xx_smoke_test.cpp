@@ -17,8 +17,9 @@
 // Pins the //e auto-INTCXROM for the $C800-$CFFF expansion-ROM window.
 //
 // Real Apple //e hardware has a hidden flip-flop ("m_intc8rom" in MAME)
-// that is set whenever a CPU read hits $C300-$C3FF with SLOTC3ROM=off,
-// and cleared whenever a read hits $CFFF. While set, the shared expansion
+// that is set whenever an access hits $C300-$C3FF with SLOTC3ROM=off, and
+// cleared whenever one hits $CFFF ([B] MMU schematic, Synertek 3134: no R/W
+// term; [A by report] //e photos, MAME PR #16814). While set, the shared expansion
 // window $C800-$CFFF returns the motherboard internal ROM instead of the
 // active slot's expansion ROM — that is how the //e 80-col firmware
 // reaches its 2 KB continuation in $C800+ from a `JSR $C300` entry, and

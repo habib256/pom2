@@ -19,7 +19,7 @@
 // three push-buttons ($C061-$C063), and the Open/Solid-Apple + Shift modifier
 // keys OR'd onto PB0/PB1/PB2. Memory owns one of these and forwards its
 // $C061-$C067 reads and $C070 re-arm to it; the only piece Memory keeps is
-// the master `cycleCounter`, which the RC-discharge read needs and which is
+// the master `cycleCounter`, which the paddle timer needs and which is
 // passed in rather than duplicated here.
 //
 // Threading: the modifier keys are written from the GLFW key callback (the UI
@@ -234,6 +234,7 @@ public:
     // (Memory::stockCyclesBetween), or under a Zip with its paddle slow-down
     // off the paddles read 3-4x low. The count is the value AT the trigger,
     // as MAME stores an expiry time.
+    // (The name is historical: the capacitor charges while this is true.)
     bool discharging(int idx, uint64_t stockElapsed) const {
         return !connected() || stockElapsed < armed_[idx];
     }

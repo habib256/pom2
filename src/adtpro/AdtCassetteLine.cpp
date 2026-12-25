@@ -148,7 +148,7 @@ void AdtCassetteLine::feedEngine()
         // A bad tape checksum is counted, and the bytes are read all the
         // same, as ADTPro's server reads them ([D] CaptureThread has no
         // checksum test @ 3580637b): the protocol's own checks decide, and
-        // a damaged data packet gets its NAK.
+        // a damaged data packet ends the copy (endOfPacket).
         if (!p.checksumOk) checksumErrors_.fetch_add(1, std::memory_order_relaxed);
         if (p.streamed < p.bytes.size())
             engine_.feed(p.bytes.data() + p.streamed, p.bytes.size() - p.streamed);

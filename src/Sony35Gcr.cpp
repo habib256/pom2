@@ -29,7 +29,7 @@ namespace {
 
 // The GCR tables. The write side is in Sony35Drive.cpp (`kGcr6fw`).
 //
-// `kGcr6bw[]` is the read-side inverse ([D] MAME `flopimg.cpp:979-998 @ mame0289`).
+// `kGcr6bw[]` is its inverse ([B] Apple 699-0452-A 800K ERS (1986) App. B, sheet 42).
 // Indexed by an 8-bit disk byte; returns the 6-bit value, or 0 for
 // invalid encodings.
 constexpr uint8_t kGcr6bw[0x100] = {
@@ -51,7 +51,7 @@ constexpr uint8_t kGcr6bw[0x100] = {
     0x00, 0x00, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x00, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
 };
 
-// [D] MAME `flopimg.cpp:522-532 @ mame0289 gcr6_decode` — 4 disk bytes → 3 raw bytes.
+// 4 disk bytes → 3 raw bytes. [B] ERS sheet 42, step 8. [D] MAME flopimg.cpp:522-532 @ mame0289.
 inline void gcr6Decode(uint8_t e0, uint8_t e1, uint8_t e2, uint8_t e3,
                        uint8_t& va, uint8_t& vb, uint8_t& vc)
 {
@@ -205,7 +205,7 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
             pos = wrap(pos + 1);
         }
 
-        // Address-field decode ([D] MAME flopimg.cpp:2153-2163 @ mame0289).
+        // Address field: [B] ERS sheet 40. [D] MAME flopimg.cpp:2153-2163 @ mame0289.
         const uint8_t v2 = kGcr6bw[h[2]];
         const uint8_t v3 = kGcr6bw[h[3]];
         const uint8_t tr = static_cast<uint8_t>(
@@ -232,10 +232,10 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
         }
         if (!foundData) continue;
 
-        // Skip the sector-number duplicate byte ([D] MAME flopimg.cpp:2186 @ mame0289).
+        // Skip the sector number again: [B] ERS sheets 40-41. [D] MAME flopimg.cpp:2186 @ mame0289.
         pos = wrap(pos + 1);
 
-        // Decode 175 groups of 4-in/3-out ([D] MAME flopimg.cpp:2191-2223 @ mame0289).
+        // 175 groups of 4-in/3-out: [B] ERS sheets 41-42. [D] MAME flopimg.cpp:2191-2223 @ mame0289.
         uint8_t sdata[524];
         std::memset(sdata, 0, sizeof(sdata));
         uint8_t ca = 0, cb = 0, cc = 0;

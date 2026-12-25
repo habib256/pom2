@@ -189,6 +189,8 @@ OpcodeInfo describeOpcode6502(uint8_t opcode, Cpu6502Set set)
     switch (set) {
         case Cpu6502Set::Nmos6502: return opcodeInfo[opcode];
         case Cpu6502Set::Ncr65C02: return ncrInfo(opcode);
+        case Cpu6502Set::Rockwell65C02:   // the superset without WDC's WAI/STP
+            return opcode == 0xCB || opcode == 0xDB ? ncrInfo(opcode) : cmosInfo(opcode);
         default:                   return cmosInfo(opcode);
     }
 }

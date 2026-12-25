@@ -184,8 +184,8 @@ bool Ccs7710Card::loadProms(const std::vector<uint8_t>& hi, const std::vector<ui
 
 uint8_t Ccs7710Card::status() const
 {
-    // /DCD and /CTS low: wired (an open DB-25 may read high: Ccs7710Card.h,
-    // the 75154 fail-safe question).
+    // /DCD and /CTS low: wired (an open DB-25 reads high: Ccs7710Card.h,
+    // the fail-safe 75154).
     // [B] Motorola MC6850, Control Register, Counter Divide Select:
     // CR1:0 = 11 clears status except the external CTS and DCD conditions.
     // TDRE therefore reads clear while the ACIA is held in master reset.

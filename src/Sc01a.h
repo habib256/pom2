@@ -53,8 +53,7 @@ class Sc01a {
     u32 clockPhase = 0;     // advanceBus: the division's remainder
     bool pending = false;
     void commit() {
-        m_phone = input & 63;
-        m_inflection = input >> 6;
+        m_phone = input & 63;          // P0-P5 only: I1/I2 are not latched
         phone_commit();
     }
 public:
@@ -138,8 +137,15 @@ public:
 	memset(m_vn_6, 0, sizeof(m_vn_6));
 
     }
+    // I1/I2, port B's top two bits, level-sensitive. [B] Votrax SC-01 data
+    // sheet (1980) p. 4: "Instantaneously sets pitch level of voiced
+    // phonemes"; US 4,433,210: the strobe latches the six phoneme bits, the
+    // inflection bits go to the pitch counter's load inputs. [D] MAME
+    // a2mockingboard.cpp @ mame0289 takes them at the strobe.
+    void inflection(u8 data) { m_inflection = data >> 6; }
     void write(u8 data) {
         input = data;
+        inflection(data);
         if (!pending) remaining = 72;
         pending = true;
     }
@@ -159,6 +165,7 @@ public:
         // a fresh strobe gets: [B] Votrax SC-01 data sheet (1980) Table 3,
         // "Strobe must remain low (72x Master Clock Period)".
         if (pending && remaining == 0) remaining = 72;
+        inflection(data);              // the card then gives the live pins
         if (loaded && ticks && !pending) commit();
     }
     // `busTicks` phase-0 ticks of a bus at `busHz`, in chip clocks.

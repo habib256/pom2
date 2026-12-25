@@ -252,7 +252,49 @@ int main()
     assert(card.hostStrobeLog()[1].reg == 0x0 &&
            card.hostStrobeLog()[1].value == 0x71 &&
            card.hostStrobeLog()[1].write);
-    std::printf("  ok: $C0nX accesses are logged (semantics still open)\n");
+    std::printf("  ok: $C0nX accesses are logged\n");
+
+    // ─── $C0n0 pages $C800-$CBFF, $7A00 the $Cn00 window ─────────────────
+    // Below it, a window on card memory; $C0n0 is the card address >> 10.
+    {
+        assert(card.expansionRomRead(0x000) == card.rom()[0xC400]);   // page $31
+        card.deviceSelectWrite(0x0, 0x50);                            // card $4000
+        for (int i = 0; i < 0x400; ++i) {
+            const uint16_t offset = static_cast<uint16_t>(i);
+            const uint16_t ram = static_cast<uint16_t>(0x4000 + i);
+            const uint8_t keep = card.cardRam(ram);
+            uint8_t seen = 0;
+            assert(card.expansionRomRead(offset) == keep);
+            card.expansionRomWrite(offset, static_cast<uint8_t>(~keep));
+            assert(card.cardRam(ram) == static_cast<uint8_t>(~keep));
+            assert(card.peekExpansionRom(offset, seen) && seen == static_cast<uint8_t>(~keep));
+            card.expansionRomWrite(offset, keep);
+        }
+        card.deviceSelectWrite(0x0, 0x40);                            // card $0000
+        assert(card.expansionRomRead(0x2F9) == 'A' && "the ATLK of card $02F9");
+        card.expansionRomWrite(0x400, 0x00);
+        assert(card.expansionRomRead(0x400) == 0xD8 && "$CC00 is ROM");
+        card.deviceSelectWrite(0x0, 0x71);
+        card.expansionRomWrite(0x000, 0x00);
+        assert(card.expansionRomRead(0x000) == card.rom()[0xC400]);
+    }
+
+    // $7A00 picks the page behind $Cn00: a small image writes 5 to it.
+    {
+        std::vector<uint8_t> image(pom2::WorkstationCard::kRomBytes, 0xEA);
+        const uint8_t code[] = { 0xA9, 0x77, 0x8D, 0x34, 0x05,    // $0534 = $77
+                                 0xA9, 0x05, 0x8D, 0x00, 0x7A,    // $7A00 = 5
+                                 0x80, 0xFE };                    // BRA *
+        for (std::size_t i = 0; i < sizeof code; ++i) image[0xC000 + i] = code[i];
+        image[0xFFFC] = 0x00; image[0xFFFD] = 0xC0;
+        pom2::WorkstationCard paged(4);
+        assert(paged.installRom(std::move(image)));
+        paged.slotRomWrite(0x34, 0x22);
+        assert(paged.cardRam(0x0234) == 0x22 && "page 2 after a reset");
+        paged.advanceCycles(4096);
+        assert(paged.slotRomRead(0x34) == 0x77 && "$7A00 did not move the $Cn00 page");
+    }
+    std::printf("  ok: $C0n0 pages $C800-$CBFF, $7A00 moves the $Cn00 page\n");
 
     // ─── Snapshot round-trip ─────────────────────────────────────────────
     std::vector<uint8_t> blob;
@@ -486,6 +528,38 @@ int main()
             assert(live->hostStrobeLog().size() < 500);
             std::printf("  ok: serviced an ATINIT-style $Cn14 call "
                         "(cmd $42, %zu strobes)\n", live->hostStrobeLog().size());
+
+            // GetInfo (block: async 0, command 2) must bring the answers back:
+            // the ROM version (dump $8000/$8001) and the node number.
+            const uint8_t block[16] = { 0x00, 0x02 };
+            for (std::size_t i = 0; i < sizeof block; ++i)
+                host.writeRamUnchecked(static_cast<uint16_t>(0x9000 + i), block[i]);
+            hostCpu.setProgramCounter(0x0300);
+            hostCpu.setStackPointer(0xF8);
+            for (long n = 0; n < 4000000 && hostCpu.getProgramCounter() != 0x0306; ++n)
+                hostCpu.step();
+            assert(hostCpu.getProgramCounter() == 0x0306 && hostCpu.getAccumulator() == 0x00);
+            assert(host.memRead(0x900C) == live->rom()[0x8000] &&
+                   host.memRead(0x900D) == live->rom()[0x8001]);
+            assert(host.memRead(0x900E) == live->localTalkNode() && live->localTalkNode() != 0);
+            std::printf("  ok: GetInfo returns the ROM version and node $%02X\n",
+                        host.memRead(0x900E));
+
+            // The driver tells the card which bank the caller reads (RAMRD)
+            // through $C974, window page $50: card RAM $4174. The stub sits in page 1, which
+            // RAMRD does not move.
+            assert(live->cardRam(0x4174) == 0x00);
+            const uint8_t aux[] = { 0x8D, 0x03, 0xC0, 0x20, 0x14, 0xC4, 0x42, 0x00,
+                                    0x90, 0x8D, 0x02, 0xC0, 0x4C, 0x0C, 0x01 };
+            for (std::size_t i = 0; i < sizeof aux; ++i)
+                host.writeRamUnchecked(static_cast<uint16_t>(0x100 + i), aux[i]);
+            hostCpu.setProgramCounter(0x0100);
+            hostCpu.setStackPointer(0xF8);
+            for (long n = 0; n < 4000000 && hostCpu.getProgramCounter() != 0x010C; ++n)
+                hostCpu.step();
+            assert(hostCpu.getProgramCounter() == 0x010C && "the RAMRD call never returned");
+            assert(live->cardRam(0x4174) == 0x01 && "the card never heard about RAMRD");
+            std::printf("  ok: a call made with RAMRD on says so to the card\n");
         }
     }
 

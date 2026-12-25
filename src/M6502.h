@@ -177,11 +177,12 @@ public:
     CpuMode effectiveCpuMode() const { return cpuMode; }
     /// The instruction set `opcodeTable` dispatches right now, NCR included:
     /// the debugger's disassembler and assembler decode THIS, so a listing
-    /// never shows RMB/BBR/WAI/STP the core runs as one-byte NOPs. Same
-    /// condition as `applyDispatch` (`ncrDispatch`), not a second copy.
+    /// never shows RMB/BBR/WAI/STP the core runs as one-byte NOPs.
+    /// `applyDispatch` builds the table from it.
     pom2::Cpu6502Set instructionSet() const
     {
         if (cpuMode != CpuMode::CMOS) return pom2::Cpu6502Set::Nmos6502;
+        if (cmosSubstitute_) return pom2::Cpu6502Set::Rockwell65C02;   // the card has the bus
         return ncrDispatch() ? pom2::Cpu6502Set::Ncr65C02 : pom2::Cpu6502Set::Superset65C02;
     }
 
@@ -536,15 +537,15 @@ private :
     bool        substituted() const { return cmosSubstitute_ || socketCmos_; }
     /// Sets one of the two sources; neither clears the other.
     void        setSubstituteSource(bool& source, bool on);
-    /// A CMOS dispatch drops the Rockwell/WDC opcodes (RMB/SMB/BBR/BBS,
-    /// WAI/STP → 1-byte NOPs): the machine's own NCR part, and a TransWarp's
-    /// 65C02 too. [D] MAME a2bus/transwarp.cpp:172 @ b2a182f0b7 seats a
-    /// W65C02, whose dw65c02.lst has no bit ops and no WAI/STP. POM2 gave the
-    /// substitute the superset with no source: a stray $DB halted an
-    /// accelerated machine — the bug setNcr65C02 exists to prevent (bug hunt
-    /// 2026-11-07). [F] The card's chip vendor is unknown; settled by a board
-    /// photo, or a $DB run on a real TransWarp.
-    /// A socket Zip Chip takes the same subset. [B] The manual says only
+    /// A TransWarp's 65C02 is a ROCKWELL part: RMB/SMB/BBR/BBS run, $CB/$DB are
+    /// 1-byte, 1-cycle NOPs. [A] Photo of a v1.4 board (mirrors.apple2.org.za,
+    /// Interface Cards/Accelerators/AE TransWarp/Photos), chip "R65C02P4
+    /// 11450-14 8825" and Rockwell's logo. [B] Sather, Understanding the Apple
+    /// IIe, Tables 4.3/4.4 pp. 4-27/4-28 (page images): $X3 and $XB are NOPs in
+    /// all 65C02s. One board seen: [F] an earlier card may carry another
+    /// maker's. [D] MAME transwarp.cpp:172 seats a W65C02, no bit ops.
+    /// The machine's own NCR part has neither the bit ops nor WAI/STP (all
+    /// 1-byte NOPs), and a socket Zip Chip takes the same subset. [B] The manual says only
     /// "65C02 Processor Chip (rated to 4.0 megahertz)" (1987, Table 1 p. 18,
     /// page image). [F] Whether its core has the Rockwell bit instructions or
     /// WAI/STP is not known; settled by running RMB0 ($07) and STP ($DB) on a

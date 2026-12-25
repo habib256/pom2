@@ -610,10 +610,61 @@ void testEpsonAgainstTheManuals()
     std::printf("  ok: Epson and Diablo resets, pitches, MX heads, FX speeds\n");
 }
 
+// Scripts, Double-Strike, ESC A and ESC K's n2 on the MX, RX and FX, and the
+// LaserWriter's own Diablo list: pages beside the code.
+void testMxScriptsAndLaserWriterShadow()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    auto run = [](M m, const Bytes& job) {
+        auto iw = std::make_unique<ImageWriter>(144, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        iw->setSpeed(ImageWriter::Speed::Instant);
+        iw->printBytes(job.data(), job.size());
+        return iw;
+    };
+    auto pix   = [&](M m, const Bytes& b) { return run(m, b)->currentPage().pix; };
+    auto style = [&](M m, const Bytes& b) { return run(m, b)->status().styleText; };
+    auto near  = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+    constexpr uint8_t E = 0x1B;
+    const M mx = M::EpsonMX80Graftrax, rx = M::EpsonRX80, fx = M::EpsonFX80;
+    // ESC H ends a script on the MX alone; ESC T leaves the MX in Double-Strike.
+    assert(style(mx, { E, 'S', 0, E, 'H' }) == "normal");
+    assert(style(fx, { E, 'S', 0, E, 'H' }) == "superscript" && style(rx, { E, 'S', 0, E, 'H' }) == "superscript");
+    assert(pix(mx, { E, 'S', 1, E, 'T', 'A' }) == pix(mx, { E, 'G', 'A' }));
+    assert(pix(fx, { E, 'S', 1, E, 'T', 'A' }) == pix(fx, { 'A' }));
+    // Any n but 0 is a subscript on the MX; a script always prints twice.
+    assert(style(mx, { E, 'S', 2 }) == "subscript" && style(fx, { E, 'S', '0' }) == "superscript");
+    assert(pix(fx, { E, 'S', 0, 'A' }) == pix(fx, { E, 'G', E, 'S', 0, 'A' }));
+    // Expanded and Emphasized mask it on the MX, and give it back.
+    assert(style(mx, { E, 'S', 0, E, 'W', 1 }) == "double-width");
+    assert(style(mx, { E, 'S', 0, E, 'E', E, 'F' }) == "superscript");
+    assert(style(fx, { E, 'S', 0, E, 'W', 1 }) == "double-width superscript");
+    // n2 = $80 is 0 on the MX and RX: 60 columns, not 32828.
+    Bytes g = { E, 'K', 60, 0x80 };
+    g.insert(g.end(), 60, 0x01);
+    g.push_back('A');
+    for (M m : { mx, rx })
+        assert(near(run(m, g)->status().headX, ImageWriter::kHomeX + 1.1));
+    // ESC A counts from 0 again at 128 on the FX; 85/72 in is the most.
+    assert(near(run(fx, { E, 'A', 140 })->status().lineSpacing, 12.0 / 72.0));
+    assert(near(run(fx, { E, 'A', 100 })->status().lineSpacing, 85.0 / 72.0));
+    // LaserWriter: ESC W strikes again 1/120" over and does not move the head
+    // further; CR, ESC & and ESC X end it. ESC . takes no parameter.
+    const M lw = M::LaserWriterDiablo;
+    assert(pix(lw, { E, 'W', 'l' }) != pix(lw, { 'l' }));
+    assert(near(run(lw, { E, 'W', 'l' })->status().headX, run(lw, { 'l' })->status().headX));
+    assert(pix(lw, { E, 'W', 0x0D, 'l' }) == pix(lw, { 0x0D, 'l' }));
+    for (uint8_t off : { '&', 'X' }) assert(pix(lw, { E, 'W', E, off, 'l' }) == pix(lw, { 'l' }));
+    assert(pix(lw, { E, '.', 'A' }) == pix(lw, { 'A' }));
+    std::printf("  ok: MX scripts, ESC K modulo 8, LaserWriter shadow\n");
+}
+
 int main()
 {
     testTabCancelAndPageFloor();
     testEpsonAgainstTheManuals();
+    testMxScriptsAndLaserWriterShadow();
     testSwallowedDataCostsNothing();
     // ── The Diablo 630 tab racks are BOUNDED ─────────────────────────────
     // `ESC 1` (horizontal) and `ESC -` (vertical) cost no mechanism time, so

@@ -105,36 +105,35 @@ constexpr uint8_t kBitLSTRB = 0x08;
 //     64-79 : 590", ±2.5 %: the kRpm table below, from Apple's drive spec.
 //
 // Five concentric speed zones cover the 80 tracks. Each zone keeps the
-// IWM bit-cell rate constant (~505 kHz) by spinning the platter slower
+// IWM bit-cell rate constant (489.6 kHz) by spinning the platter slower
 // at the outer zones. Cells per revolution × RPM × 60 / 1 µs ≈ constant.
 //
-// kCellsPerRev[zone] = 30318342 / RPM  (MAME's constant, ticks per cell)
-// kRpm[zone]         = nominal spindle RPM at this zone
+// kCellsPerRev[zone] = 60 x 489600 / RPM: the formatter's bit rate over the
+// zone's turn. kRpm[zone] = nominal spindle RPM at this zone.
 //
-// The magic numerator is MAME's own `60.0 / 1.979e-6` (flopimg.cpp:2021 @ mame0289) —
-// one minute divided by the 1.979 µs bit cell. [D] only: [B] the ERS § 2.3.2
-// (sheet 5, text layer) asks the host for "489.6k bits/sec +/- 0.1%" (2.0425 µs,
-// a Mac's 7.8336 MHz / 16), while a //c Plus IWM writes a cell every 14 FCLK
-// (1.956 µs). [F] Whose formatter a track's cell count follows. Settled by:
-// the bit count of a MOOF capture of a //c Plus-formatted disk. Written as the division
-// rather than as literals because three of the five had drifted from it
-// (zone 1 by 23 cells, zones 2 and 4 by one each), and `buildTrackBits`
-// sizes the pregap as `cellsRev - 6208 * sectors`: a cells/rev that is not
-// MAME's puts every sector of that zone at a different angle than the
-// formatter MAME's own images came out of.
+// [B] Apple memo "Macintosh versus IIgs Sector Sizes and Two-to-One
+// Interleave" (2 May 1988; bitsavers pdf/apple/disk/sony/
+// Mac_v_IIgs_sectors.pdf, p. 1, page image): the UniDisk 3.5 and the
+// Macintosh run their IWM at 7.8336 MHz, a cell is 2.04248366 us and a
+// formatted sector is 762 nybbles; the IIGS runs it at 7.15909, 1.9556 us
+// and 792 nybbles. [B] ERS 699-0452-A § 2.3.2 (sheet 5): "489.6k bits/sec
+// +/- 0.1%", the first of the two.
 // [A] A disk written by a UniDisk 3.5 (robertrico/a2m2053_controller @
 // 9eb1d0f, docs/captures/m3 scan7_driveA_caps and scan5_drive2; bits counted
-// 2026-12-24): 74691, 68565, 62258, 55975 and 49809 cells on tracks 0, 20,
-// 40, 60 and 79, side 0 — the ERS rate within 0.2 %. This numerator gives 3 %
-// more; kept, since the sector pitch and the pregap are MAME's with it.
-constexpr int kSonyCellNumerator = 30318342;
+// 2026-12-25): 74692, 68567, 62258, 55976 and 49810 cells on tracks 0, 20,
+// 40, 60 and 79, side 0 — this table within 0.2 %; sectors 6106 to 6124
+// cells apart, address mark to data mark 160.
+// [D] MAME flopimg.cpp:2021 @ mame0289 has 60 / 1.979 us and 6208 cells a
+// sector, which is neither machine's; followed here until 2026-12-25.
+constexpr int kSonyCellNumerator = 60 * 489600;
+constexpr int kCellsPerSector = 762 * 8;                    // 6096, the memo's
 constexpr int kRpm[5]         = {   394,   429,   472,   525,   590 };
 constexpr int kCellsPerRev[5] = {
-    kSonyCellNumerator / kRpm[0],   // 76 950
-    kSonyCellNumerator / kRpm[1],   // 70 672
-    kSonyCellNumerator / kRpm[2],   // 64 233
-    kSonyCellNumerator / kRpm[3],   // 57 749
-    kSonyCellNumerator / kRpm[4],   // 51 387
+    kSonyCellNumerator / kRpm[0],   // 74 558
+    kSonyCellNumerator / kRpm[1],   // 68 475
+    kSonyCellNumerator / kRpm[2],   // 62 237
+    kSonyCellNumerator / kRpm[3],   // 55 954
+    kSonyCellNumerator / kRpm[4],   // 49 789
 };
 
 // Per-zone CPU cycles per revolution. (60 / RPM) seconds × CPU clock.
@@ -154,7 +153,10 @@ constexpr int zoneForTrack(int track) {
     return std::min(track / 16, 4);
 }
 
-// [D] MAME `flopimg.cpp:967-977 @ mame0289 gcr6fw_tb` — 64-entry write-side GCR table.
+// [B] Apple 699-0452-A 800K ERS (1986) App. B, sheet 42 of 47 (page image),
+//     "GCR Codeword Table": these 64 entries, but $18, printed DB, a misprint
+//     (DB comes again at $24); the 400K drive's 699-0285-A App. B prints BD.
+// [D] MAME `flopimg.cpp:967-977 @ mame0289 gcr6fw_tb` — the same.
 // Maps 6-bit values to the 8-bit "disk bytes" the IWM writes (always
 // has bit 7 set, at most ONE pair of adjacent zero bits: $96 has one —
 // the 6-and-2 rule of DOS 3.3 too, sources in DiskFormatMap.h).
@@ -177,7 +179,9 @@ constexpr uint8_t kGcr6fw[0x40] = {
     0xf7, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
 };
 
-// [D] MAME `flopimg.cpp:512-520 @ mame0289 gcr6_encode` — 3 raw bytes → 4 GCR bytes.
+// 3 raw bytes → 4 GCR bytes. [B] The same sheet 42, step 8: "NIBL1 <-A7 A6 B7
+// B6 C7 C6", then the low six bits of A, B, C. [D] MAME `flopimg.cpp:512-520
+// @ mame0289 gcr6_encode`.
 inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
 {
     uint32_t r =
@@ -202,7 +206,9 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 }
 
 // Build the bit-cell stream for one (track, head) pair using the
-// Sony 800K GCR layout. Port of [D] MAME `flopimg.cpp:2019-2107
+// Sony 800K GCR layout. [B] Fields, order and the running checksum (steps
+// 1-7): Apple 699-0452-A 800K ERS (1986) App. B, sheets 40-42 (page images).
+// Port of [D] MAME `flopimg.cpp:2019-2107
 // build_mac_track_gcr` @ mame0289, except the sector order and the format
 // byte, which come from the image (see the per-sector loop). The output is
 // one bit per cell, total = kCellsPerRev[zone].
@@ -214,8 +220,8 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
     const int zone     = zoneForTrack(track);
     const int sectors  = sectorsForTrack35(track);
     const int cellsRev = kCellsPerRev[zone];
-    // [D] MAME flopimg.cpp:2037 @ mame0289: pregap = cells_per_speed_zone - 6208 × sectors.
-    const int pregap   = cellsRev - 6208 * sectors;
+    // What the sectors leave of the turn, before the first one.
+    const int pregap   = cellsRev - kCellsPerSector * sectors;
 
     cells.clear();
     cells.reserve(cellsRev);
@@ -253,8 +259,10 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
     for (int s = 0; s < sectors; ++s) {
         const int logicalSec = physicalToLogical(s);
 
-        // 8× 48-cell self-sync gap before each sector (MAME 2054-2057).
-        for (int i = 0; i < 8; ++i) {
+        // 248 cells of self-sync before each sector: what the other fields
+        // (88 + 72 + 5688) leave of the memo's 762 nybbles.
+        rawW(cells, 8, 0xff);
+        for (int i = 0; i < 5; ++i) {
             rawW(cells, 24, 0xff3fcf);
             rawW(cells, 24, 0xf3fcff);
         }
@@ -275,7 +283,9 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         rawW(cells, 8, kGcr6fw[chk & 0x3f]);
         rawW(cells, 24, 0xdeaaff);
 
-        // Inter-field self-sync (MAME 2068-2069).
+        // Inter-field self-sync: 72 cells, so the data mark comes 160 after
+        // the address mark ([A] the UniDisk disk above; MAME 2068-2069: 48).
+        rawW(cells, 24, 0xf3fcff);
         rawW(cells, 24, 0xff3fcf);
         rawW(cells, 24, 0xf3fcff);
 
@@ -320,7 +330,7 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
         rawW(cells, 32, 0xdeaaffff);
     }
 
-    // The pregap was sized so the sum of pregap + N × 6208 equals
+    // The pregap was sized so the sum of pregap + N × 6096 equals
     // cellsRev exactly — but the prepregap rounding above can leave
     // the stream a few cells shy. Pad with self-sync if needed; trim
     // if a rounding accident overshot.
@@ -603,17 +613,17 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
     // The controller's bit period. It is NOT the medium's cell period: the
     // IWM lays one bit every `2 × half_window_size()` ticks ([D] MAME iwm.cpp:335-347 @ mame0289
-    // → 14/16/28/32) while an outer-zone Sony cell is period/n = 14.17 ticks
+    // → 14/16/28/32) while an outer-zone Sony cell is period/n = 14.62 ticks
     // wide. Rounding each flux stamp onto the cell grid therefore folded two
-    // consecutive bits into one cell every ~84 bits — 1.2 % of every byte
+    // consecutive bits into one cell every ~23 bits — 4 % of every byte
     // ever written to a 3.5" disk silently deleted, and the sector it landed
     // in unreadable afterwards. A head lays bits down one after another; so
     // do we. Fall back to the cell period only for a caller with no
     // controller behind it.
     // A caller with no controller behind it (a bench harness splicing a
     // track it encoded itself) hands us stamps that ARE on the medium's cell
-    // grid, and `period / n` truncates 14.17 to 14, which would drift a cell
-    // every 84 bits — the very failure this argument exists to remove. So
+    // grid, and `period / n` truncates 14.62 to 14, which would drift a cell
+    // every 23 bits — the very failure this argument exists to remove. So
     // that case keeps the exact grid mapping instead of counting bits.
     const bool    countBits = bitPeriodTicks > 0;
     const int64_t bitTicks  = countBits ? bitPeriodTicks
@@ -658,8 +668,8 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
 
     // A write of a whole turn or more leaves nothing of the old track: the
     // track is now as many cells as the controller lays in one turn, 77878 at
-    // 14 ticks against the nominal 76950 of zone 0. Kept at the nominal count,
-    // the write ended ~1000 cells away from the head's real angle.
+    // 14 ticks against the nominal 74558 of zone 0. Kept at the nominal count,
+    // the write ended ~3300 cells away from the head's real angle.
     // [C] //c Plus ROM bank 1 (roms/apple2cp.rom) and the UniDisk 3.5 ROM
     // (roms/unidisk.bin) format a track in one write longer than a turn
     // (81427 bits on the UniDisk's track 0); the //c Plus checks it at once
@@ -853,7 +863,7 @@ void Sony35Drive::reset(bool newMechanism)
     // floppy_image_device::device_reset (:603-618) nor
     // mac_floppy_device::device_reset (:3221-3227) touches `m_dir`.
     if (newMechanism) {
-        track_ = 0;
+        track_ = 0;   // [B] ERS 699-0452-A § 3.5.3, sheet 36 (page image): at power on the drive seeks track 0
         directionIn_ = false;
         ejectAt_ = kNoAnchor;
         dskchg_ = isInserted();
@@ -1260,10 +1270,10 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     on the A2M2053 controller's drive (robertrico/
             //     a2m2053_controller @ 9eb1d0f7, as cited in docs/audits/
             //     bug-hunt-2026-12-20.md, "Sony 800K sense lines").
-            // [F] That every 800K mechanism answers so is a generalisation
-            //     from that one unit (same audit). Settled by: the same read
-            //     on other 800K drives (an early and a late Apple 3.5 Drive,
-            //     a Mac 800K).
+            // [B] Every 800K drive answers so: Apple 699-0452-A 800K ERS
+            //     (1986) § 3.2.4.13, sheet 20 (page image): "When REVISED is a
+            //     one, the drive Part No. will be 699-0326 or when REVISED is
+            //     a zero, the drive Part No. will be 699-0285" (the 400K one).
             return true;
         default:
             return true;

@@ -374,7 +374,7 @@ bool disasmFollowTarget(const uint8_t* mem, uint16_t addr, Cpu6502Set set, uint1
     const uint8_t b2 = mem[static_cast<uint16_t>(addr + 2)];
     // Bxx: $10 $30 … $F0; BRA ($80) exists from the 65C02 on.
     const bool branch = (op & 0x1F) == 0x10 || (op == 0x80 && set != Cpu6502Set::Nmos6502);
-    if (len == 3 && (op & 0x0F) == 0x0F && set == Cpu6502Set::Superset65C02)
+    if (len == 3 && (op & 0x0F) == 0x0F && hasBitOps(set))
         target = static_cast<uint16_t>(addr + 3 + static_cast<int8_t>(b2));   // BBR / BBS
     else if (len == 3)
         target = static_cast<uint16_t>(b1 | (b2 << 8));

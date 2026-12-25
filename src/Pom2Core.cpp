@@ -1448,7 +1448,7 @@ bool Core::setMouse(int x, int y, bool button)
     } else {
         // The MCU keeps its position to itself; the firmware publishes it in the
         // slot's screen holes when the guest reads the mouse ([C] mouse_341-0270-c.bin:
-        // STA $03B8,X with X = $Cn, offset $34E). The MCU replays a push as quadrature
+        // STA $03B8,X with X = $Cn, offset $6DB). The MCU replays a push as quadrature
         // edges over several frames, so a correction computed before it has been
         // replayed — and published — stacks on the previous one and overshoots (the
         // A2FILECMD jump, MouseSync.h). Wait for both.

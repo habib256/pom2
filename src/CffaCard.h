@@ -143,6 +143,10 @@ public:
     ///     p. 30 (Listing 1) and the A4 sentence on p. 37 (text layer).
     bool    releasesC800At(uint16_t offset) const override
     { return offset == 0x7FF || offset == 0x7EF; }
+    /// The EEPROM does not answer the access that deselects it: the bus floats.
+    /// [B] Manual 2.11 Listing 1 p. 30: "/EEAddr = (/C800_FF # /IO_STRB #
+    ///     !/CFFF) ..."; p. 37: "EEPROM never enabled for these two locations".
+    uint8_t releasingRead(uint16_t) override { return openBus(); }
     void    expansionRomWrite(uint16_t offset, uint8_t v) override; // write_c800
 
     /// Snapshot/rewind: 'CFA1'-tagged blob wrapping the ATA chip state

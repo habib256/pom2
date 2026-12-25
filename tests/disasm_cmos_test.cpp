@@ -147,6 +147,11 @@ int main()
         int lNcr = 0, lSup = 0;
         const std::string ncr = disSet(0x0300, Cpu6502Set::Ncr65C02, lNcr);
         const std::string sup = disSet(0x0300, Cpu6502Set::Superset65C02, lSup);
+        // A TransWarp's Rockwell part: the superset, but no WAI/STP.
+        int lRock = 0;
+        const std::string rock = disSet(0x0300, Cpu6502Set::Rockwell65C02, lRock);
+        const bool wdc = op == 0xCB || op == 0xDB;
+        assert(rock == (wdc ? ncr : sup) && lRock == (wdc ? lNcr : lSup));
         const bool gone = (op & 0x0F) == 0x07 || (op & 0x0F) == 0x0F ||
                           op == 0xCB || op == 0xDB;
         if (gone ? !(ncr == "NOP" && lNcr == 1) : !(ncr == sup && lNcr == lSup)) {
@@ -156,7 +161,7 @@ int main()
         }
     }
     // The bool overload keeps meaning the superset (card coprocessors, the
-    // TransWarp's own 65C02, the probes).
+    // probes).
     put(0x0300, {0x07, 0x40});
     assert(dis(0x0300, true, len) == "RMB0 $40" && len == 2);
 
