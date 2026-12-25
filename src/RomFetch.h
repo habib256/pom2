@@ -99,13 +99,13 @@ struct RomFetchEntry {
     /// anything between it and here) could serve a chosen file that matches
     /// both the size and the CRC. SHA-256 is what makes the gate mean
     /// "this is the dump POM2 vouches for" rather than "this is not
-    /// corrupted". Computed from the copies that ship in the repository's
-    /// roms/ — the same dumps RetroBIOS serves. Verified before install.
+    /// corrupted". Computed from the dumps RetroBIOS serves (the repository
+    /// and the packages hold no ROM). Verified before install.
     const char*   expectedSha256;
     /// A LOCAL file of this size also counts as "already present", even
     /// though a fresh download must still match `expectedSize`. 0 = none.
     /// The II+ firmware is the case that needs it, now the other way round:
-    /// RetroBIOS publishes the same 20 KB dump POM2 ships (4 KB pad + the
+    /// RetroBIOS publishes the 20 KB dump (4 KB pad + the
     /// $C000-$FFFF firmware), so that is what a fresh fetch must match — but
     /// a tree holding the 12 KB six-chip image POM2 used to assemble out of
     /// apple2p.zip has a legitimate II+ firmware too and must not be

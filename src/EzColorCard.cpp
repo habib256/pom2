@@ -36,6 +36,15 @@ EzColorCard::EzColorCard()
     clk_.setBusClock(static_cast<double>(POM2_CPU_CLOCK_HZ));   // the VDP's tables' unit
 }
 
+void EzColorCard::setStandardClock(double hz)
+{
+    if (!(hz > 0.0)) return;
+    constexpr double tables = static_cast<double>(POM2_CPU_CLOCK_HZ);
+    constexpr double longCycle = static_cast<double>(TMS9918::kCyclesPerFrame) /
+                                 POM2_TIMING_NTSC.cyclesPerFrame;   // 17067 / 17030 (header)
+    clk_.setBusClock(hz == tables ? tables * longCycle : tables);
+}
+
 int EzColorCard::inFlight() const
 {
     if (!cpu_) return 0;

@@ -122,6 +122,8 @@ bool awp(const Bytes& b, std::string& text)
     }
     return false;
 }
+// [B] Apple II File Type Note $19 (July 1990): names at +357, 22 bytes each;
+// reports of 600 bytes, counted at +38; the first data record is the standard values.
 bool database(const Bytes& b, DiskFilePreview& out)
 {
     if (b.size() < 381 || !b[35] || b[35] > 30)
@@ -195,6 +197,7 @@ std::string storedDouble(const Bytes& b, size_t at)
     s << d;
     return s.str();
 }
+// [B] Apple II File Type Note $1B, "Value Formulas": tokens $C0-$FF.
 bool formula(const Bytes& b, size_t at, size_t end, unsigned col, unsigned row, std::string& out)
 {
     static constexpr const char* names[] = {
@@ -242,6 +245,7 @@ bool formula(const Bytes& b, size_t at, size_t end, unsigned col, unsigned row, 
     }
     return true;
 }
+// [B] Apple II File Type Note $1B: rows start at +300, +302 when +242 is not zero.
 bool spreadsheet(const Bytes& b, DiskFilePreview& out)
 {
     if (b.size() < 302)

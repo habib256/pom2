@@ -96,6 +96,10 @@ from end to end, the user documents and the claims with no grade. Report:
   previewed (`disk_file_preview`).
 - **Hard disks**: a save that worked no longer leaves the message of the refusal
   before it (`block512_notch_flush`).
+- **E-Z Color on an NTSC machine**: a frame of its VDP lasts the Apple's 17030
+  cycles, no longer 17067. Both draw a line in 912 periods of 14.31818 MHz
+  (Sather, Table 3.1), and POM2's NTSC clock leaves out the long cycle, which
+  the card now adds back. PAL was right (`ezcolor_card`).
 - About seventy corrections of comments and documents. The ones that said the
   opposite of the machine: the Grappler+ switch S1:1, the drive that `$CE60`
   selects on a //c Plus, the reset of `$C021` on a VidHD.

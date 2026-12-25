@@ -655,6 +655,29 @@ int main()
         const long pal = firstF(1015625.0);
         const long palWant = long(double(k) * 1015625.0 / 1022727.0 + 0.999);
         CHECK(pal >= palWant - 1 && pal <= palWant + 1 && "PAL host: the VDP's own 59.92 Hz");
+        // On an NTSC Apple a VDP frame is the Apple's 17030 cycles (912 periods of
+        // 14.31818 MHz a line for both); on PAL the VDP keeps 59.92 Hz.
+        auto tenFrames = [](double standard, double factor) {
+            EzColorCard c;
+            c.vdp().setSiliconStrictMode(false);
+            c.setStandardClock(standard);
+            c.setCpuClock(standard * factor);
+            c.setMachineCpuClock(standard * factor);
+            long first = 0;
+            int seen = 0;
+            for (long n = 1; n < 1000000; ++n) {
+                c.advanceCycles(1);
+                if (!(c.vdp().statusRegister() & 0x80)) continue;
+                c.vdp().readControl();   // lowers the flag
+                if (seen++ == 0) first = n;
+                else if (seen == 11) return n - first;
+            }
+            return -1L;
+        };
+        const auto near = [](long got, double want) { return got >= want - 2 && got <= want + 2; };
+        CHECK(near(tenFrames(1022727.0, 1.0), 170300) && "NTSC: ten frames are ten Apple frames");
+        CHECK(near(tenFrames(1022727.0, 4.0), 681200) && "NTSC at 4x: four times the CPU cycles");
+        CHECK(near(tenFrames(1015625.0, 1.0), 170670 * 1015625.0 / 1022727.0) && "PAL: 59.92 Hz");
         // The VDP's frame is its own 262 x 342 clocks, not the 59.94 Hz
         // broadcast field (17062) — POM1 989d019b, ported 2026-11-16.
         static_assert(TMS9918::kCyclesPerFrame == 17067, "342 x 262 x 4/21");

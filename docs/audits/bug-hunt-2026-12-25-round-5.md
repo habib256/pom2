@@ -16,12 +16,15 @@ those of [conventions.md](../conventions.md) § Evidence.
 | 9 | Weak notes: archives, ADTPro, disk formats | Five defects in the ShrinkIt reader, one in the Business BASIC preview |
 | 10 | Refutation | Ten defects in "Restart when a disk is rebuilt", corrected before its release; none in round 4; 1 wrong citation in 40 |
 
+## Corrected after the round
+
+**E-Z Color on an NTSC machine.** [B] Sather, *Understanding the Apple IIe*,
+Table 3.1 p. 3-5: a VDP frame is exactly 17030 CPU cycles. POM2's was 17067,
+because its NTSC clock leaves out the long cycle (`CpuClock.h`). The card now
+converts (`EzColorCard::setStandardClock`; test `ezcolor_card`).
+
 ## Left as it is
 
-- **E-Z Color on an NTSC machine.** [B] Sather, *Understanding the Apple IIe*,
-  Table 3.1 p. 3-5: a VDP frame is exactly 17030 CPU cycles. POM2's is 17067,
-  because its NTSC clock leaves out the long cycle on purpose (`CpuClock.h`).
-  A ratio of 910/912 for the VDP alone would settle it. Owner's decision.
 - **VidHD, `$C021` after Ctrl-Reset.** Its firmware clears the flag, POM2 keeps
   it. It belongs with the colours: a Ctrl-Reset on a real card settles both.
 - **//c Plus, a read of `$CCC0`.** The ROM uses it to deselect the internal
