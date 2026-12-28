@@ -349,6 +349,19 @@ static bool flatVolumes(const fs::path& temp)
         raw.prodosType = 6;
         if (!test(volume.place(raw, data, where, type, error) && where == "PICTURE" && type == 5 && data.size() == 1024,
                   "Pascal data")) return false;
+        // A name the Filer cannot type, given by a program: kept, and edited in place.
+        FlatVolume::Source odd;
+        odd.leaf = "PR#1";
+        odd.pascalKind = 3;
+        for (int round = 0; round < 2; ++round)
+            if (!test(volume.place(odd, data, where, type, error) && where == "PR#1" && type == 3 &&
+                      volume.write(where, type, data, error), "Pascal name kept")) return false;
+        LegacyCatalog after;
+        if (!test(after.pascalVolume(volume.blocks()) && after.entries.size() == 1 && after.entries[0].name == "PR#1",
+                  "one Pascal file of that name")) return false;
+        odd.pascalKind = -1;
+        odd.host = true;
+        if (!test(volume.place(odd, data, where, type, error) && where == "PR1", "a host name made typeable")) return false;
         FlatVolume::Source cpm;
         cpm.leaf = "PROG.ASM";
         cpm.cpm = true;

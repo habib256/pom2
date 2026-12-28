@@ -116,6 +116,12 @@ bool LegacyCatalog::pascalName(std::string& name)
     return validName(name) && name.size() <= 15 && name.find_first_of(" :$,=?[]#") == std::string::npos;
 }
 
+// [C] The disk "APPLE1:" of a Pascal 1.1 set holds PR#1 and UNIT#1.
+bool LegacyCatalog::pascalNameKept(const std::string& name)
+{
+    return validName(name) && name.size() <= 15 && name.find_first_of(":?") == std::string::npos;
+}
+
 LegacyCatalog::PascalRoom LegacyCatalog::pascalRoom() const
 {
     PascalRoom room;
@@ -143,12 +149,13 @@ bool LegacyCatalog::writePascal(std::string name, uint8_t kind, const std::vecto
                                 bool replace, uint16_t date, std::string& error)
 {
     if (format != "Pascal" || data.size() < 3072) { error = "Not a Pascal volume"; return false; }
-    if (!pascalName(name)) { error = "Invalid Pascal name (1-15 characters): " + name; return false; }
+    if (auto typed = name; pascalName(typed)) name = std::move(typed);
+    else if (!pascalNameKept(name)) { error = "Invalid Pascal name (1-15 characters): " + name; return false; }
     if (bytes.empty()) { error = "Pascal cannot store an empty file"; return false; }
     int old = -1;
     for (size_t i = 0; i < entries.size(); ++i) {
         if (!entries[i].readable) { error = "The Pascal directory has a damaged entry"; return false; }
-        if (upperName(entries[i].name) != name) continue;
+        if (upperName(entries[i].name) != upperName(name)) continue;
         if (!replace) { error = "Pascal file already exists"; return false; }
         if (old >= 0) { error = "Two Pascal files are named " + name; return false; }
         old = int(i);
@@ -284,6 +291,7 @@ std::vector<uint8_t> LegacyCatalog::blankPascal(unsigned blocks, std::string nam
 
 bool LegacyCatalog::appendPascal(std::string name, const std::vector<uint8_t>& bytes, std::string& error)
 {
+    if (!pascalName(name)) { error = "Invalid Pascal name (1-15 characters): " + name; return false; }
     return writePascal(std::move(name), kPascalData, bytes, false, 0, error);
 }
 

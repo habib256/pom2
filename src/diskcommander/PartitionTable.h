@@ -17,6 +17,13 @@ namespace pom2 {
 //   FocusDrive            block 0, names in blocks 1 and 2, up to 30
 //   CFFA                  no map at all: a volume every 32 MB
 //
+// [C] Measured 2026-12-28 on two disks not made here: ReactiveMicro's
+// "2021-02-07 - 512MB CF Card" for the MicroDrive/Turbo (4 partitions, the last
+// one blank), and Apple's "Phil and Dave's Excellent CD" of 1989 (Apple map,
+// ProDOS + HFS; the ProDOS partition has the SHA-1 archive.org publishes for it,
+// d554cbb377aa77e0c8d289bbc7e53cae1855a13b).
+// [F] FocusDrive and CFFA: no image of a real card tried yet.
+//
 // Each partition is one entry of a catalog (PartitionedDisk),
 // opened like a disk image inside another; none is kept in memory, so the size
 // of the whole disk does not matter.

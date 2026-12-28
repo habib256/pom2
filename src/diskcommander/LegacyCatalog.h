@@ -33,6 +33,11 @@ struct LegacyCatalog {
     bool renamePascal(const std::string& name, std::string newName, std::string& error);
     /// A name the Pascal Filer can type back: 1-15 characters, upper case.
     static bool pascalName(std::string& name);
+    /// A name a Pascal program gave a file, although the Filer reads some of
+    /// its characters as wildcards or units ("PR#1"): kept as it is when the
+    /// file is edited or copied. '?' may stand for a character that is only
+    /// shown so, and is not kept.
+    static bool pascalNameKept(const std::string& name);
     struct PascalRoom { unsigned blocks = 0, largest = 0, entries = 0; };
     PascalRoom pascalRoom() const;
     /// Moves every file down so that all the free blocks are in one piece, at

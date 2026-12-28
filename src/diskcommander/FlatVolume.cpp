@@ -246,6 +246,11 @@ bool FlatVolume::place(Source source, std::vector<uint8_t>& data, std::string& p
         suffix = ".CODE";
     } else kind = LegacyCatalog::kPascalData;
     if (data.empty()) { error = source.leaf + ": Pascal cannot store an empty file"; return false; }
+    if (source.pascalKind >= 0 && LegacyCatalog::pascalNameKept(leaf)) {
+        auto typed = leaf;
+        path = LegacyCatalog::pascalName(typed) ? typed : leaf;
+        return true;
+    }
     if (!pascalLeaf(leaf, suffix, path)) { error = "No Pascal name can be made of " + source.leaf; return false; }
     return true;
 }
