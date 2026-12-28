@@ -60,7 +60,7 @@ RebuiltDiskWatch::RebuiltDiskWatch(Stamp stamp, Own own, Readable readable)
     : stamp_(std::move(stamp)), own_(std::move(own)), readable_(std::move(readable)) {}
 
 std::vector<MountedImageLocation>
-RebuiltDiskWatch::poll(const std::vector<MountedImageLocation>& mounted)
+RebuiltDiskWatch::poll(const std::vector<MountedImageLocation>& mounted, bool offer)
 {
     std::vector<Entry> next;
     std::vector<std::size_t> ready;
@@ -100,7 +100,7 @@ RebuiltDiskWatch::poll(const std::vector<MountedImageLocation>& mounted)
     }
     entries_ = std::move(next);
     std::vector<MountedImageLocation> out;
-    if (writing) return out;                      // one build, one restart
+    if (writing || !offer) return out;            // one build, one restart
     for (const std::size_t i : ready) {
         entries_[i].taken = entries_[i].seen;     // offered once, mounted or not
         entries_[i].quiet = 0;
@@ -109,12 +109,23 @@ RebuiltDiskWatch::poll(const std::vector<MountedImageLocation>& mounted)
     return out;
 }
 
+std::vector<MountedImageLocation>
+RebuiltDiskWatch::changed(const std::vector<MountedImageLocation>& mounted)
+{
+    poll(mounted, /*offer=*/false);
+    std::vector<MountedImageLocation> out;
+    for (const Entry& e : entries_)
+        if (!e.missing && e.seen.known && e.seen.size && !e.seen.sameTimeAndSize(e.taken))
+            out.push_back(e.where);
+    return out;
+}
+
 bool restartOnRebuiltDisks(EmulationController& controller, Settings& settings,
                            StorageCoordinator& storage,
-                           const std::vector<MountedImageLocation>& rebuilt, std::string& error)
+                           const std::vector<MountedImageLocation>& rebuilt, std::string& error,
+                           const std::function<void()>& beforeBoot)
 {
     error.clear();
-    if (rebuilt.empty()) return false;
     // One disk needs no rehearsal: its mount refuses it and changes nothing.
     if (rebuilt.size() > 1)
         for (const auto& disk : rebuilt)
@@ -128,6 +139,7 @@ bool restartOnRebuiltDisks(EmulationController& controller, Settings& settings,
         auto state = controller.lockState();
         controller.debugger().resetPassCounts();
     }
+    if (beforeBoot) beforeBoot();
     std::string refused;
     if (startedFrom > 0 && bootMountedMedia(controller, startedFrom, 0, refused)) return true;
     auto order = rebuilt;
@@ -135,7 +147,7 @@ bool restartOnRebuiltDisks(EmulationController& controller, Settings& settings,
                      [](const auto& a, const auto& b) { return a.slot > b.slot; });
     for (const auto& disk : order)
         if (bootMountedMedia(controller, disk.slot, disk.bay, refused)) return true;
-    if (order.front().bay != 0 && bootMountedMedia(controller, order.front().slot, 0, refused)) return true;
+    if (!order.empty() && order.front().bay != 0 && bootMountedMedia(controller, order.front().slot, 0, refused)) return true;
     controller.coldBoot();
     controller.resumeAfterBoot();
     return true;

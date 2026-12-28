@@ -47,6 +47,7 @@
 #include "DebuggerSymbols.h"
 #include "DebuggerSourceMap.h"
 #include "DebuggerWatchFrame.h"
+#include "SymbolStops.h"
 #include "SessionDebugger.h"
 #include "InstructionTrace.h"
 #include "Opcode6502.h"
@@ -142,6 +143,12 @@ public:
     /// Source tab's button, and `--source-map`. Same rules; load the symbols
     /// first when an ACME `!pseudopc` names a label.
     bool loadSourceMapFile(const std::string& path);
+    /// The program was assembled again and is about to be started: read its
+    /// symbol files again and move the breakpoints to their labels' new
+    /// addresses, removing those that have none (SymbolStops.h). Nothing moves
+    /// and nothing is removed without symbols, or when a file cannot be read.
+    /// Returns what the user should know, or "". The caller must NOT hold the lock.
+    std::string followRebuiltProgram(EmulationController& ctrl);
     const std::string& symbolStatus() const { return symbolStatus_; }
     const std::string& sourceStatus() const { return sourceStatus_; }
 
@@ -303,6 +310,9 @@ private:
     void drawSymbols(const Snapshot& snap);
     void rebuildSymbols();
     void pollSymbols();
+    bool reloadSymbolLayer(const std::string& path);
+    void observeStops(EmulationController& ctrl);
+    SymbolStops symbolStops_;          ///< the label each breakpoint follows
     void drawAnalysis(const Snapshot& snap);
     std::unique_ptr<Memory> previewMemory_;
     struct StopValues {

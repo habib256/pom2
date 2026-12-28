@@ -136,11 +136,22 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
         DebugAddress location;
         const std::string entry(bpEntry_);
         const auto split=entry.find("..");
-        const bool resolved = symbols_.resolveLocation(entry.substr(0,split), location);
+        const std::string start = entry.substr(0, split);
+        const bool resolved = symbols_.resolveLocation(start, location);
+        // Typed by name: the name to follow, also where the address has several.
+        std::string typedLabel = start;
+        if (!symbols_.names().count(typedLabel)) typedLabel.erase(0, typedLabel.find(':') + 1);
+        if (!symbols_.names().count(typedLabel)) typedLabel.clear();
         if (bpKind_ && split!=std::string::npos) {
             uint16_t last=0;
             if (resolved && symbols_.resolve(entry.substr(split+2),last)) {
                 if (debugger::watchRange(ctrl, location, last, bpKind_)) {
+                    // A range follows as one: every byte from the start's label.
+                    if (typedLabel.empty()) typedLabel = symbols_.labelAt(location.addr, location.bank);
+                    if (!typedLabel.empty())
+                        for (unsigned a = location.addr; a <= last; ++a)
+                            symbolStops_.name({true, {static_cast<uint16_t>(a), location.bank}}, typedLabel,
+                                              static_cast<uint16_t>(a - location.addr));
                     bpEntry_[0]=0;
                     bpStatus_.clear();
                 } else bpStatus_="Invalid range or bank.";
@@ -154,6 +165,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
             bpStatus_ = noCellReason(location);   // DebugAddress.h, shared with the Watch rows
         } else if (resolved) {
             debugger::addStop(ctrl, location, bpKind_);
+            if (!typedLabel.empty()) symbolStops_.name({bpKind_ != 0, location}, typedLabel);
             bpStatus_.clear();
             bpEntry_[0] = '\0';
         } else {
@@ -216,7 +228,10 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
         ImGui::SameLine();
         ImGui::TextUnformatted(kindName(access));
         ImGui::TableNextColumn();
-        const std::string label = symbols_.label(at.addr, at.bank);
+        // The label it follows from build to build, not the one a newer symbol
+        // file puts at its old address.
+        const std::string* follows = symbolStops_.labelOf({memory, at});
+        const std::string label = follows ? *follows : symbols_.label(at.addr, at.bank);
         char text[160];
         std::snprintf(text, sizeof text, "%s%s%s", at.text().c_str(), label.empty() ? "" : "  ",
                       label.c_str());

@@ -107,7 +107,10 @@ public:
 
     bool visible = true;
     std::string label(uint16_t addr, DebugBank bank = {}) const {
-        if (!visible) return {};
+        return visible ? labelAt(addr, bank) : std::string{};
+    }
+    /// The same, also while the labels are hidden.
+    std::string labelAt(uint16_t addr, DebugBank bank = {}) const {
         auto it = cells_.find(physicalCell({addr,bank}));
         if (it == cells_.end()) it = cells_.find({addr,{}});
         return it == cells_.end() ? std::string{} : it->second;

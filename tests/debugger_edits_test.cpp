@@ -5,12 +5,14 @@
 #include "M6502.h"
 #include "Memory.h"
 #include <cstdio>
+#include "symbol_stops_cases.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
 int main()
 {
     using namespace pom2;
+    if (symbolStopsCases()) return 1;
     EmulationController ctrl;
     Cpu6502Set isa;
     std::vector<DebugBank> banks(65536);

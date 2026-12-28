@@ -11134,6 +11134,7 @@ set_tests_properties(debugger PROPERTIES TIMEOUT 120)
 
 # Debugger machine commands, exercised without ImGui or a CPU worker.
 add_executable(test_debugger_edits debugger_edits_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/debugger/SymbolStops.cpp
     ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerCommands.cpp
     ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerWatchFrame.cpp)
 target_link_libraries(test_debugger_edits PRIVATE pom2_core_test)
