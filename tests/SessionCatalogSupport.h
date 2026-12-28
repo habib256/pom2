@@ -184,7 +184,8 @@ struct Options {
     int  nscSlot = 1;
     // The guest's own accelerator set-up, first thing in its program: the
     // Zip Chip unlocked with no slot or speaker slow-downs, the FASTChip //e
-    // with every slot fast, the TransWarp's ROM overlay dropped ($C072) —
+    // with every slot fast, the TransWarp's ROM overlay dropped ($C072) and
+    // its slot switches closed —
     // what the accelerators' own utilities do. The walk's loop reads slot
     // I/O without end; left at their defaults the Zip and the FASTChip would
     // spend the whole run in a 52 ms slow window.
@@ -305,6 +306,12 @@ inline void installProgram(EmulationController& c, bool iicClass, const Options&
         store(0x00, 0xC06B); store(0xFF, 0xC06C); store(0xA6, 0xC06A);
         break;
     case Options::Accel::TransWarp:    // TranswarpCard.h: $C072 drops the overlay
+        // Every block 2 slot switch closed: a slot access left at stock speed
+        // slows the board for half a second, and the SoftCard's Z80, running
+        // what the RAM holds, makes them without end.
+        for (int s = 1; s <= 7; ++s)
+            if (auto* tw = dynamic_cast<TranswarpCard*>(m.slotBus().peripheral(s)))
+                for (int slot = 1; slot <= 7; ++slot) tw->setSlotAccelerated(slot, true);
         store(0x00, 0xC072);
         break;
     case Options::Accel::None: break;

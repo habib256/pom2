@@ -325,13 +325,13 @@ void testModels()
     };
     assert(widthFor(IwModel::AppleDMP) > widthFor(IwModel::ImageWriterII));
 
-    // ESC a (quality select) exists only on the II. On the other two it must
-    // be SWALLOWED — parameter included. If the parameter leaked through it
-    // would print as a stray '2', which is the classic symptom.
+    // ESC a (quality select) exists only on the II. The other two drop ESC and
+    // its letter and nothing more, so the '2' prints: [B] DMP manual p. 34 and
+    // the ImageWriter manual (the sources are at kIw1Ignored, ImageWriter.cpp).
     for (IwModel m : { IwModel::ImageWriterI, IwModel::AppleDMP }) {
         auto plain = makePrinter();
         plain->setModel(m);
-        printText(*plain, "AB");
+        printText(*plain, "2AB");
 
         auto withEsc = makePrinter();
         withEsc->setModel(m);
@@ -339,8 +339,8 @@ void testModels()
         withEsc->printBytes(cmd, 3);
         printText(*withEsc, "AB");
 
-        // Same ink: no quality change, and no leaked '2'.
-        assert(measure(*withEsc).count == measure(*plain).count);
+        // Same page: no quality change, and the parameter as text.
+        assert(withEsc->currentPage().pix == plain->currentPage().pix);
     }
 
     // ...and on the II the very same bytes DO change the face.
