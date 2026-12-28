@@ -34,6 +34,8 @@
 #include "aykeys/AyRegisterStream.h"
 #include "aykeys/AyTimeText.h"
 #include "aykeys/AyTuneLoader.h"
+#include "aykeys/ElectricDuet.h"
+#include "aykeys/Mb1Player.h"
 #include "aykeys/LhaArchive.h"
 #include "aykeys/Pt3Player.h"
 #include "aykeys/Pt3Tables.h"
@@ -45,6 +47,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -455,7 +458,7 @@ void testPt3Refusals()
     const uint8_t junk[300] = {};
     assert(!renderPt3(junk, sizeof junk, t, err));
 
-    // TurboSound, two-module form: detected and named, first module played.
+    // TurboSound, two-module form: the second module is the second chip.
     std::vector<uint8_t> ts = m;
     ts.insert(ts.end(), m.begin(), m.end());
     const uint8_t footer[16] = { 'P', 'T', '3', '!', static_cast<uint8_t>(m.size() & 0xFF),
@@ -465,7 +468,130 @@ void testPt3Refusals()
     ts.insert(ts.end(), footer, footer + 16);
     assert(renderPt3(ts.data(), ts.size(), t, err));
     assert(!t.notes.empty() && t.notes.back().find("TurboSound") != std::string::npos);
+    assert(t.chips == 2);
+    std::size_t events[2] = {};
+    for (const auto& e : t.events) ++events[e.chip];
+    assert(events[0] == full.events.size() && events[1] == events[0]);   // the same module twice
+    // A damaged second module: the first still plays, on one chip, and says so.
+    std::vector<uint8_t> half = ts;
+    putLe16(half, m.size() + 0x67, 0xFFF0);          // its pattern table, past the end
+    assert(renderPt3(half.data(), half.size(), t, err));
+    assert(t.chips == 1 && t.events.size() == full.events.size());
+    assert(!t.notes.empty() && t.notes.back().find("not played") != std::string::npos);
     std::printf("  PT3 truncation, corruption, TurboSound\n");
+}
+
+// TurboSound, six-channel form (Vortex Tracker 3.7+): one module whose mode
+// byte is not $20. The second chip plays pattern (mode-1) - n where the first
+// plays n.
+void testPt3SixChannels()
+{
+    Pt3Parts p;
+    p.version = '7';
+    p.a = { 0x50 + 48, 0x00 };
+    p.b = { 0x50 + 24 };
+    p.c = { 0x50 + 36 };
+    p.samples = { {}, kSampleTone };
+    p.ornaments = { kOrnFlat };
+    std::vector<uint8_t> m = makePt3(p);
+    // A second pattern, notes an octave up, in a table of its own.
+    const std::size_t old = static_cast<std::size_t>(m[0x67] | (m[0x68] << 8)), table = m.size();
+    m.resize(table + 12, 0);
+    for (std::size_t i = 0; i < 6; ++i) m[table + i] = m[old + i];
+    const uint8_t up[3][2] = { { 0x50 + 60, 0x00 }, { 0x50 + 36, 0x00 }, { 0x50 + 48, 0x00 } };
+    for (std::size_t i = 0; i < 3; ++i) {
+        putLe16(m, table + 6 + 2 * i, m.size());
+        m.insert(m.end(), up[i], up[i] + 2);
+    }
+    putLe16(m, 0x67, table);
+    m[0x62] = 2;                                   // two patterns: 0 pairs with 1
+
+    AyTimeline t;
+    std::string err;
+    assert(renderPt3(m.data(), m.size(), t, err));
+    assert(t.chips == 2);
+    int period[2] = { -1, -1 };
+    for (const auto& e : t.events) if (e.tick == 0 && e.reg < 2) {
+        if (period[e.chip] < 0) period[e.chip] = 0;
+        period[e.chip] |= e.val << (8 * e.reg);
+    }
+    assert(period[0] == pt3::notePeriod(0, 7, 48));
+    assert(period[1] == pt3::notePeriod(0, 7, 60));
+    // Before 3.7 that byte is no mode: A2FC's generated modules leave it at 0.
+    m[0x0D] = '6';
+    assert(renderPt3(m.data(), m.size(), t, err) && t.chips == 1);
+    std::printf("  PT3 six channels\n");
+}
+
+// ── MB1 and Electric Duet ──────────────────────────────────────────────
+
+std::map<int, int> registersAt(const AyTimeline& t, uint32_t tick, int chip)
+{
+    std::map<int, int> r;
+    for (const auto& e : t.events) if (e.tick <= tick && e.chip == chip) r[e.reg] = e.val;
+    return r;
+}
+
+void testMb1()
+{
+    const std::vector<uint8_t> tune = {
+        'M', 'B', '1', 0, 0, 0, 0, 0,
+        0xA0, 13, 0xA3, 9,          // volumes: voice 0, voice 3 (the second chip)
+        0x80, 33, 0x83, 0, 60,      // A4 on voice 0, C2 on voice 3, 60 ticks
+        0x90, 0xB1, 7, 10,          // voice 0 off, noise 7 on voice 1, 10 ticks
+        0xE0 };
+    AyTimeline t;
+    std::string err;
+    assert(looksLikeMb1(tune.data(), tune.size()));
+    assert(detectTune(tune.data(), tune.size()) == TuneFormat::Mb1);
+    assert(loadTune(tune, t, err));
+    assert(t.format == "MB1" && t.chips == 2 && t.tickRate == 50 && t.lengthTicks == 70);
+    auto r = registersAt(t, 59, 0);
+    assert((r[0] | r[1] << 8) == 145 && r[8] == 13 && (r[7] & 9) == 8);   // tone A, no noise
+    auto second = registersAt(t, 59, 1);
+    assert((second[0] | second[1] << 8) == 977 && second[8] == 9);
+    r = registersAt(t, 65, 0);
+    assert(r[8] == 0 && r[6] == 7 && r[9] == 12 && (r[7] & 0x12) == 0x02);   // noise B, no tone
+    // The song fades in: silent at first.
+    assert(registersAt(t, 0, 0)[8] < 13);
+
+    // Every truncation, a value out of range, a wait of 0, data after the end.
+    for (std::size_t n = 0; n < tune.size(); ++n)
+        assert(!renderMb1(tune.data(), n, t, err));
+    for (const auto& [at, value] : { std::pair<std::size_t, int>{ 9, 16 }, { 13, 60 }, { 16, 0 }, { 12, 0xC0 }, { 12, 0x86 } }) {
+        auto bad = tune;
+        bad[at] = static_cast<uint8_t>(value);
+        assert(!renderMb1(bad.data(), bad.size(), t, err) && !err.empty());
+    }
+    auto longer = tune;
+    longer.push_back(0);
+    assert(!renderMb1(longer.data(), longer.size(), t, err));
+    std::printf("  MB1\n");
+}
+
+void testElectricDuet()
+{
+    // Duration, then the two periods; 1 changes the voices' timbre; 0 ends.
+    const std::vector<uint8_t> song = { 1, 8, 8, 100, 96, 192, 50, 0, 128, 0, 0, 0 };
+    AyTimeline t;
+    std::string err;
+    assert(looksLikeElectricDuet(song.data(), song.size()));
+    // Its bytes say nothing: only the name makes it a tune.
+    assert(!loadTune(song, t, err));
+    assert(!loadTune(song, t, err, {}, "SONG.BIN"));
+    assert(loadTune(song, t, err, {}, "SONG.ED"));
+    assert(t.chips == 1 && t.lengthTicks > 0 && !t.notes.empty());
+    assert(isElectricDuetName("x.ed") && isElectricDuetName("JESU.JOY#d5d0e7") && !isElectricDuetName("ed"));
+    auto r = registersAt(t, 0, 0);
+    assert((r[0] | r[1] << 8) == 73 * 96 / 16 && (r[2] | r[3] << 8) == 73 * 192 / 16);
+    r = registersAt(t, t.lengthTicks - 1, 0);
+    assert(r[8] == 0 && (r[2] | r[3] << 8) == 73 * 128 / 16);       // voice 1 rests
+    for (std::size_t n = 0; n < song.size(); ++n)
+        assert(!looksLikeElectricDuet(song.data(), n));
+    auto tail = song;
+    tail.push_back(5);
+    assert(!looksLikeElectricDuet(tail.data(), tail.size()));
+    std::printf("  Electric Duet\n");
 }
 
 // ── Pitch ──────────────────────────────────────────────────────────────
@@ -1691,6 +1817,9 @@ int main()
     testPt3EnvelopeOffsetSlide();
     testPt3FreshLoad();
     testPt3Refusals();
+    testPt3SixChannels();
+    testMb1();
+    testElectricDuet();
     testPitch();
     testVgmRoundTrip();
     testYmRoundTrip();

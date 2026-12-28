@@ -18,7 +18,7 @@ set(readers
     HostFileImport.cpp HostFileTag.cpp Disassembler6502.cpp
     ApplesoftListing.cpp ApplesoftTokenizer.cpp IntegerBasicListing.cpp
     aykeys/AyRegisterStream.cpp aykeys/AyTuneLoader.cpp aykeys/LhaArchive.cpp
-    aykeys/Pt3Player.cpp aykeys/Pt3Tables.cpp
+    aykeys/ElectricDuet.cpp aykeys/Mb1Player.cpp aykeys/Pt3Player.cpp aykeys/Pt3Tables.cpp
     hgrpaint/Cam16.cpp hgrpaint/DhgrNtsc8Palette.cpp hgrpaint/HgrConvert.cpp
     hgrpaint/HgrPaintModel.cpp)
 list(TRANSFORM readers PREPEND "${src}/")

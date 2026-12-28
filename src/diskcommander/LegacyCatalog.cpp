@@ -70,56 +70,169 @@ bool LegacyCatalog::smallDos(const std::vector<uint8_t>& image)
     return false;
 }
 
-bool LegacyCatalog::appendPascal(std::string name,const std::vector<uint8_t>& bytes,std::string& error)
+namespace {
+constexpr unsigned kPascalFiles = 77;
+std::string upperName(std::string n)
 {
-    if (format!="Pascal" || data.size()<3072 || !validName(name) || name.size()>15 ||
-        name.find_first_of(" :$,=?[]#")!=std::string::npos || entries.size()>=77) {
-        error="Invalid Pascal name or full directory"; return false;
+    for (char& c : n) if (c >= 'a' && c <= 'z') c -= 32;
+    return n;
+}
+void putWord(uint8_t* b, size_t n) { b[0] = uint8_t(n); b[1] = uint8_t(n >> 8); }
+uint8_t* pascalEntry(std::vector<uint8_t>& blocks, size_t i) { return blocks.data() + 1024 + 26*(i+1); }
+
+// The entry `name` designates, as a read finds it. -1 with `error` when the
+// directory cannot be edited, or when no entry or more than one has the name.
+int pascalIndex(const LegacyCatalog& disk, const std::string& name, std::string& error)
+{
+    if (disk.format != "Pascal") { error = "Not a Pascal volume"; return -1; }
+    int found = -1;
+    for (size_t i = 0; i < disk.entries.size(); ++i) {
+        // A damaged entry hides where the files really end: write nothing.
+        if (!disk.entries[i].readable) { error = "The Pascal directory has a damaged entry"; return -1; }
+        if (disk.entries[i].name != name) continue;
+        if (found >= 0) { error = "Two Pascal files are named " + name; return -1; }
+        found = int(i);
     }
-    // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): dlastbyte is
-    // 1..512, so a file holds at least one byte. [D] CiderPress II 3134148d
-    // DiskArc/FS/Pascal-notes.md: an entry with no bytes used is silently
-    // removed when the system boots.
-    if (bytes.empty()) { error="Pascal cannot store an empty file"; return false; }
-    // A damaged entry hides where the files really end: write nothing.
-    if (std::any_of(entries.begin(),entries.end(),[](const Entry& e){return !e.readable;})) {
-        error="The Pascal directory has a damaged entry"; return false;
-    }
-    const auto fold=[](std::string n) {
-        for (char& c:n) if (c>='a' && c<='z') c-=32;
-        return n;
+    if (found < 0) error = name + ": no such Pascal file";
+    return found;
+}
+void dropPascalEntry(std::vector<uint8_t>& blocks, size_t index, size_t count)
+{
+    std::copy(pascalEntry(blocks, index+1), pascalEntry(blocks, count), pascalEntry(blocks, index));
+    std::fill_n(pascalEntry(blocks, count-1), 26, uint8_t(0));
+    putWord(blocks.data() + 1024 + 16, count-1);
+}
+// The volume's own end (EOV) may lie past the image (Wizardry IV says 2048 on
+// a 280-block disk): the image is the bound too.
+size_t pascalLimit(const std::vector<uint8_t>& blocks)
+{
+    return std::min<size_t>(word(blocks.data() + 1024 + 14), blocks.size()/512);
+}
+}
+
+bool LegacyCatalog::pascalName(std::string& name)
+{
+    name = upperName(std::move(name));
+    return validName(name) && name.size() <= 15 && name.find_first_of(" :$,=?[]#") == std::string::npos;
+}
+
+LegacyCatalog::PascalRoom LegacyCatalog::pascalRoom() const
+{
+    PascalRoom room;
+    if (format != "Pascal") return room;
+    size_t from = 6;
+    const auto gap = [&](size_t to) {
+        if (to <= from) return;
+        room.blocks += unsigned(to-from);
+        room.largest = std::max(room.largest, unsigned(to-from));
     };
-    name=fold(name);
-    for (const auto& entry:entries) if (fold(entry.name)==name) {
-        error="Pascal file already exists";return false;
+    for (const auto& e : entries) if (e.readable) {
+        gap(e.offset/512);
+        from = (e.offset + e.length + 511)/512;
     }
-    auto copy=data;
-    auto* h=copy.data()+1024;
-    auto* entry=h+26*(entries.size()+1);
-    const unsigned start=word(entry-26+2);
-    const size_t count=std::max<size_t>(1,(bytes.size()+511)/512);
-    // The volume's own end (EOV) may lie past the image (Wizardry IV says
-    // 2048 on a 280-block disk): the image is the bound too.
-    const size_t limit=std::min<size_t>(word(h+14),copy.size()/512);
-    if (start+count>limit) {error="Not enough contiguous Pascal space";return false;}
-    const auto put=[](uint8_t* b,size_t n){b[0]=uint8_t(n);b[1]=uint8_t(n>>8);};
-    std::fill_n(entry,26,0);
-    put(h+16,entries.size()+1);
-    put(entry,start);
-    put(entry+2,start+count);
-    entry[4]=5; // datafile (.DATA), no Pascal text header synthesized
-    entry[6]=uint8_t(name.size());
-    std::copy(name.begin(),name.end(),entry+7);
-    put(entry+22,bytes.size()-512*(count-1));
-    std::fill_n(copy.begin()+start*512,count*512,0);
-    std::copy(bytes.begin(),bytes.end(),copy.begin()+start*512);
+    gap(pascalLimit(data));
+    room.entries = kPascalFiles - unsigned(std::min<size_t>(kPascalFiles, entries.size()));
+    return room;
+}
+
+// [B] Apple II Pascal 1.3 manual p. IV-15 (page image): the 26-byte entry,
+// dlastbyte 1..512, so a file holds at least one byte.
+// [D] CiderPress II 3134148d DiskArc/FS/Pascal-notes.md: entries in block order;
+// one with no bytes used is silently removed when the system boots.
+bool LegacyCatalog::writePascal(std::string name, uint8_t kind, const std::vector<uint8_t>& bytes,
+                                bool replace, uint16_t date, std::string& error)
+{
+    if (format != "Pascal" || data.size() < 3072) { error = "Not a Pascal volume"; return false; }
+    if (!pascalName(name)) { error = "Invalid Pascal name (1-15 characters): " + name; return false; }
+    if (bytes.empty()) { error = "Pascal cannot store an empty file"; return false; }
+    int old = -1;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!entries[i].readable) { error = "The Pascal directory has a damaged entry"; return false; }
+        if (upperName(entries[i].name) != name) continue;
+        if (!replace) { error = "Pascal file already exists"; return false; }
+        if (old >= 0) { error = "Two Pascal files are named " + name; return false; }
+        old = int(i);
+    }
+    auto copy = data;
+    size_t files = entries.size();
+    if (old >= 0) dropPascalEntry(copy, size_t(old), files--);
+    if (files >= kPascalFiles) { error = "The Pascal directory is full (77 files)"; return false; }
+
+    const size_t count = (bytes.size()+511)/512, limit = pascalLimit(copy);
+    size_t slot = 0, start = 6;
+    for (; slot < files; ++slot) {
+        const auto* e = pascalEntry(copy, slot);
+        if (start + count <= word(e)) break;
+        start = word(e+2);
+    }
+    if (start + count > limit) { error = "Not enough contiguous Pascal space for " + name; return false; }
+    auto* entry = pascalEntry(copy, slot);
+    std::copy_backward(entry, pascalEntry(copy, files), pascalEntry(copy, files+1));
+    std::fill_n(entry, 26, uint8_t(0));
+    putWord(copy.data() + 1024 + 16, files+1);
+    putWord(entry, start);
+    putWord(entry+2, start+count);
+    entry[4] = kind;
+    entry[6] = uint8_t(name.size());
+    std::copy(name.begin(), name.end(), entry+7);
+    putWord(entry+22, bytes.size() - 512*(count-1));
+    putWord(entry+24, date);
+    std::fill_n(copy.begin() + start*512, count*512, uint8_t(0));
+    std::copy(bytes.begin(), bytes.end(), copy.begin() + start*512);
+
     LegacyCatalog checked;
-    if (!checked.pascalVolume(copy) || !checked.entries.back().readable ||
-        checked.entries.back().length!=bytes.size()) {
-        error="Pascal verification failed";return false;
+    if (!checked.pascalVolume(copy) || checked.entries.size() != files+1 ||
+        !std::all_of(checked.entries.begin(), checked.entries.end(), [](const Entry& e) { return e.readable; }) ||
+        checked.entries[slot].name != name || checked.entries[slot].length != bytes.size()) {
+        error = "Pascal verification failed";
+        return false;
     }
-    *this=std::move(checked);
+    *this = std::move(checked);
     return true;
+}
+
+bool LegacyCatalog::removePascal(const std::string& name, std::string& error)
+{
+    const int index = pascalIndex(*this, name, error);
+    if (index < 0) return false;
+    auto copy = data;
+    dropPascalEntry(copy, size_t(index), entries.size());
+    LegacyCatalog checked;
+    if (!checked.pascalVolume(copy) || checked.entries.size() + 1 != entries.size()) {
+        error = "Pascal verification failed";
+        return false;
+    }
+    *this = std::move(checked);
+    return true;
+}
+
+bool LegacyCatalog::renamePascal(const std::string& name, std::string newName, std::string& error)
+{
+    const int index = pascalIndex(*this, name, error);
+    if (index < 0) return false;
+    if (!pascalName(newName)) { error = "Invalid Pascal name (1-15 characters): " + newName; return false; }
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (int(i) != index && upperName(entries[i].name) == newName) {
+            error = "Pascal file already exists";
+            return false;
+        }
+    auto copy = data;
+    auto* entry = pascalEntry(copy, size_t(index));
+    std::fill_n(entry+6, 16, uint8_t(0));
+    entry[6] = uint8_t(newName.size());
+    std::copy(newName.begin(), newName.end(), entry+7);
+    LegacyCatalog checked;
+    if (!checked.pascalVolume(copy) || checked.entries[size_t(index)].name != newName) {
+        error = "Pascal verification failed";
+        return false;
+    }
+    *this = std::move(checked);
+    return true;
+}
+
+bool LegacyCatalog::appendPascal(std::string name, const std::vector<uint8_t>& bytes, std::string& error)
+{
+    return writePascal(std::move(name), kPascalData, bytes, false, 0, error);
 }
 
 // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): directory at block 2,

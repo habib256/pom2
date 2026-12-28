@@ -4,9 +4,12 @@
 #include "AppleSingle.h"
 #include "BinSCII.h"
 #include "BinaryII.h"
+#include "HostFileTag.h"
 #include "NuFxArchive.h"
+#include "ZipMember.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 namespace pom2 {
@@ -139,11 +142,62 @@ bool addImpliedDirectories(std::vector<ArchiveCatalog::Member>& members)
     return members.size() <= kMaxEntries;
 }
 
+// [B] PKWARE APPNOTE 6.3.x § 4.3.7, local file header; RFC 1952 § 2.3.1, with
+// deflate, the only method defined.
+bool looksLikeZip(const std::vector<uint8_t>& b)
+{
+    return b.size() > 30 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4;
+}
+bool looksLikeGzip(const std::vector<uint8_t>& b)
+{
+    return b.size() > 18 && b[0] == 0x1F && b[1] == 0x8B && b[2] == 8;
+}
+
+// A host file's type: its NAME#TTAAAA tag (HostFileTag.h), else text by its
+// extension, else binary.
+void hostType(ArchiveCatalog::Member& m)
+{
+    m.type = 0x06;
+    if (stripHostFileTag(m.path, m.type, m.aux) || m.path.size() < 4) return;
+    auto ext = m.path.substr(m.path.size() - 4);
+    for (char& c : ext) c = char(std::toupper(static_cast<unsigned char>(c)));
+    if (ext == ".TXT") m.type = 0x04;
+}
+
+bool zipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::Member>& members,
+                std::string& error, std::size_t budget)
+{
+    std::vector<ZipEntry> entries;
+    if (!listZipEntries(bytes, entries, error)) return false;
+    for (const auto& e : entries) {
+        // What macOS adds beside each file: not part of what was archived.
+        if (e.name.rfind("__MACOSX/", 0) == 0 || leafName(e.name) == ".DS_Store") continue;
+        ArchiveCatalog::Member m;
+        m.path = cleanPath(e.name);
+        if (m.path.empty()) m.path = "(no name)";
+        if (!e.name.empty() && e.name.back() == '/') {
+            m.type = 0x0F;
+            m.directory = true;
+        } else {
+            hostType(m);
+            std::string why;
+            // One member that cannot be read does not hide the others.
+            if (e.uncompressedSize > budget) why = "too large with the files before it";
+            else readZipEntry(bytes, e, m.data, why, budget);
+            m.readable = why.empty();
+            if (!m.readable) { m.data.clear(); m.note = "Listed only: " + why + "."; }
+            budget -= std::min(budget, m.data.size());
+        }
+        members.push_back(std::move(m));
+    }
+    return true;
+}
+
 } // namespace
 
 bool ArchiveCatalog::looksLikeArchive(const std::vector<uint8_t>& bytes)
 {
-    return nufx::looksLikeNuFx(bytes) || binary2::looksLikeBinaryII(bytes.data(), bytes.size()) ||
+    return looksLikeZip(bytes) || looksLikeGzip(bytes) || nufx::looksLikeNuFx(bytes) || binary2::looksLikeBinaryII(bytes.data(), bytes.size()) ||
            applesingle::looksLikeAppleSingle(bytes.data(), bytes.size()) || binscii::looksLikeBinSCII(bytes);
 }
 
@@ -246,6 +300,30 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
             m.data = std::move(f.data);
             result.members.push_back(std::move(m));
         }
+    } else if (looksLikeZip(bytes)) {
+        if (!zipMembers(bytes, result.members, error, maxBytes)) {
+            error = "Zip archive: " + error;
+            return false;
+        }
+        result.format = "Zip";
+    } else if (looksLikeGzip(bytes)) {
+        Member m;
+        std::string inner;
+        if (!gunzip(bytes, m.data, error, maxBytes, &inner)) {
+            error = "Gzip file: " + error;
+            return false;
+        }
+        result.format = "Gzip";
+        // The name it was compressed under, else the file's without ".gz".
+        m.path = cleanPath(leafName(inner));
+        if (m.path.empty()) {
+            m.path = leaf;
+            const auto dot = m.path.rfind('.');
+            if (dot != std::string::npos && dot > 0) m.path.resize(dot);
+        }
+        if (m.path.empty()) m.path = "(no name)";
+        hostType(m);
+        result.members.push_back(std::move(m));
     } else {
         return false;
     }

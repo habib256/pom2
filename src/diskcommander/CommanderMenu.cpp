@@ -59,6 +59,7 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
     const bool file=s.readableSelection();
     const bool pro=s.catalog_.proDisk()!=nullptr;
     const bool writable=s.writableImage() && commit;
+    const bool flat=s.flatWritable() && commit;
     if (plain && ImGui::IsKeyPressed(ImGuiKey_M,false)) s.markDifferences(t);
     if (keys && io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter,false) && selected) s.request_="Properties";
     const auto mirror=[&] {
@@ -92,10 +93,10 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
         if (ImGui::MenuItem(name,key,false,enabled)) s.request_=name;
     };
     item("Properties",selected,"Alt+Enter");
-    item("Rename",selected && (writable || s.host()),"Shift+F6");
+    item("Rename",selected && (writable || flat || s.host()),"Shift+F6");
     item("Edit",file,"F4");
     if (ImGui::BeginMenu("File operations")) {
-        item("New text file",writable);
+        item("New text file",writable || flat);
         item("Batch rename",writable && !s.selection().empty());
         item("Batch date",pro && writable && !s.selection().empty());
         item("Identify and fix type",file);

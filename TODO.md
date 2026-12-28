@@ -115,7 +115,7 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
 | [UI-024](docs/backlog/ui-debugger.md#ui-024) | Designed, not built: a click on the Apple II Screen places the Text editor's cursor. |
-| [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk Commander** navigates, previews, opens archives and nested disks, plays AY tunes and saves previews as PNG / text / CSV; left: MB1 and Electric Duet music. |
+| [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk Commander** navigates, previews, opens archives and nested disks, plays music, edits CP/M and Pascal disks and saves previews as PNG / text / CSV; left: a ShrinkIt archive with a squeezed thread to check against. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Desktop cache and hover implemented. Verify the online path when Libretro publishes the Apple II pictures. |
 
 ### Follow-up from the document hunt of 2026-12-24

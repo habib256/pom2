@@ -8,12 +8,20 @@
 //     the files that need an unreadable block listed as such;
 //   - A2R and Trackstar .app dumps of 5.25" disks;
 //   - ProDOS volumes on raw and 2IMG images of 400K, 800K, 1.44M and 32M;
+//   - hard disks of several volumes, by each partition map and with none, more
+//     than the 64 MiB a catalog holds included (PartitionTable.h);
+//   - disks a standard reader refuses: a DOS VTOC with other numbers, an image
+//     some bytes short or long, a hybrid disk with one half damaged. All open
+//     to read only;
+//   - any of them inside a zip or gzip file;
 //   - a disk of any size with no known filesystem is refused, and says so.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
 #include "Mfm35Fixture.h"
+#include "Dos33DiskFs.h"
 #include "ProDOSDiskFs.h"
+#include "ProDOSImageFile.h"
 #include "Utf8Path.h"
 #include "Woz35Fixture.h"
 #include "diskcommander/CommanderFormats.h"
@@ -132,11 +140,11 @@ void expectVolume(const std::string& path)
     expect(reads(c, "BIG", bigFile()) && reads(c, "SMALL", smallFile()), path + ": its files are the ones written");
 }
 
-void expectRefused(const std::string& path)
+void expectRefused(const std::string& path, const char* reason = "No readable filesystem")
 {
     pom2::DiskCatalog c;
     std::string error;
-    expect(!c.open(path, error) && error.rfind("No readable filesystem", 0) == 0 && c.files().empty(),
+    expect(!c.open(path, error) && error.rfind(reason, 0) == 0 && c.files().empty(),
            path + " has no filesystem: " + error);
 }
 
@@ -249,6 +257,300 @@ void trackDumps()
     expectVolume(save("dump.a2r", a2r));
 }
 
+void place(Bytes& disk, std::size_t block, const Bytes& part)
+{
+    if (disk.size() < block * 512 + part.size()) disk.resize(block * 512 + part.size());
+    std::copy(part.begin(), part.end(), disk.begin() + static_cast<std::ptrdiff_t>(block * 512));
+}
+
+void le32(Bytes& b, std::size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) b[at + std::size_t(i)] = uint8_t(v >> (8 * i)); }
+void be32(Bytes& b, std::size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) b[at + std::size_t(i)] = uint8_t(v >> (24 - 8 * i)); }
+
+struct AppleEntry { const char *name, *type; uint32_t start, blocks; };
+
+Bytes appleMap(const std::vector<AppleEntry>& entries)
+{
+    Bytes disk(64 * 512, 0);
+    disk[0] = 'E'; disk[1] = 'R'; disk[2] = 2;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const std::size_t at = (i + 1) * 512;
+        disk[at] = 'P'; disk[at + 1] = 'M';
+        be32(disk, at + 4, uint32_t(entries.size()));
+        be32(disk, at + 8, entries[i].start);
+        be32(disk, at + 12, entries[i].blocks);
+        std::strcpy(reinterpret_cast<char*>(&disk[at + 16]), entries[i].name);
+        std::strcpy(reinterpret_cast<char*>(&disk[at + 48]), entries[i].type);
+    }
+    return disk;
+}
+
+// Opens the partition `name` of the disk as the panel does.
+void expectPartition(const pom2::DiskCatalog& disk, const std::string& name, const std::string& what)
+{
+    const auto* file = find(disk, name);
+    if (!expect(file && file->readable && disk.canOpen(*file), what + ": partition " + name)) return;
+    Bytes bytes;
+    std::string leaf, error;
+    pom2::DiskCatalog inner;
+    expect(disk.readForOpening(*file, bytes, leaf, error) && inner.openNested(std::move(bytes), leaf, error) &&
+           inner.proDisk() && reads(inner, "BIG", bigFile()), what + ": files of " + name + ": " + error);
+}
+
+pom2::DiskCatalog opened(const std::string& path)
+{
+    pom2::DiskCatalog c;
+    std::string error;
+    expect(pom2::DiskCatalog::supportsPath(path) && c.open(path, error), path + ": " + error);
+    return c;
+}
+
+void hardDisks()
+{
+    const auto part = volume(k400);   // 800 blocks
+    {   // One volume, as Apple's SCSI card formats a disk: it is the disk.
+        auto disk = appleMap({{"Apple", "Apple_partition_map", 1, 63}, {"", "Apple_PRODOS", 64, 800}});
+        place(disk, 64, part);
+        for (const bool wrapped : {false, true}) {
+            const auto c = opened(save(wrapped ? "scsi.2mg" : "scsi.hdv", wrapped ? pom2::commander::twoImg(disk) : disk));
+            expect(c.proDisk() && c.readOnly() && reads(c, "BIG", bigFile()), "one Apple partition is the disk");
+        }
+    }
+    {   // Two, a Macintosh volume that is only listed, and one past the end.
+        auto disk = appleMap({{"Apple", "Apple_partition_map", 1, 63}, {"One", "Apple_PRODOS", 64, 800},
+                              {"Mac", "Apple_HFS", 864, 100}, {"Two", "Apple_ProDOS", 964, 800},
+                              {"Extra", "Apple_Free", 1764, 10}, {"Lost", "Apple_PRODOS", 9000, 800}});
+        place(disk, 64, part);
+        place(disk, 964, part);
+        disk[866 * 512] = 0x42; disk[866 * 512 + 1] = 0x44;
+        const auto c = opened(save("apple.hdv", disk));
+        expect(c.files().size() == 4 && c.readOnly() && c.viewName(0) == "Partitions", "four partitions listed");
+        expectPartition(c, "1 MEDIA", "Apple map");
+        expectPartition(c, "3 MEDIA", "Apple map");
+        const auto* mac = find(c, "2 Mac");
+        const auto* lost = find(c, "4 Lost");
+        expect(mac && !mac->readable && mac->note.find("HFS") != std::string::npos, "the HFS volume says what it is");
+        expect(lost && !lost->readable, "a partition past the end is only listed");
+    }
+    {   // The ninth partition starts the second table.
+        Bytes disk(256 * 512, 0);
+        disk[0] = 0xCA; disk[1] = 0xCC; disk[0x0C] = 1; disk[0x0D] = 1;
+        le32(disk, 0x20, 256); le32(disk, 0x40, 0x01000000u | 800);   // the high byte is no size
+        le32(disk, 0x80, 1056); le32(disk, 0xA0, 800);
+        place(disk, 256, part);
+        place(disk, 1056, part);
+        const auto c = opened(save("microdrive.po", disk));
+        expect(c.files().size() == 2, "MicroDrive: two partitions");
+        expectPartition(c, "1 MEDIA", "MicroDrive");
+        expectPartition(c, "2 MEDIA", "MicroDrive");
+    }
+    {
+        Bytes disk(3 * 512, 0);
+        std::memcpy(disk.data(), "Parsons Engin.", 14);
+        disk[15] = 2;
+        le32(disk, 0x20, 3); le32(disk, 0x24, 800);
+        le32(disk, 0x30, 803); le32(disk, 0x34, 800);
+        std::memcpy(&disk[512 + 64], "SECOND", 6);
+        place(disk, 3, part);
+        disk.resize(1603 * 512);   // the second one was never formatted
+        const auto c = opened(save("focus.hdv", disk));
+        expectPartition(c, "1 MEDIA", "FocusDrive");
+        const auto* empty = find(c, "2 SECOND");
+        expect(empty && !empty->readable, "FocusDrive: an empty partition keeps its name");
+    }
+    {   // No map: a volume every 32 MB. 160 MB, written sparse.
+        const auto path = dir() / "cffa.hdv";
+        {
+            std::ofstream out(path, std::ios::binary);
+            for (const std::streamoff at : {0, 1, 3}) {
+                out.seekp(at * (32 << 20));
+                out.write(reinterpret_cast<const char*>(part.data()), std::streamsize(part.size()));
+            }
+        }
+        std::error_code ec;
+        fs::resize_file(path, std::uintmax_t{160} << 20, ec);
+        if (!ec) {
+            const auto c = opened(pom2::utf8(path));
+            expect(c.files().size() == 3 && c.readOnly(), "CFFA: three volumes");
+            expectPartition(c, "3 MEDIA", "CFFA");
+        }
+        fs::remove(path, ec);
+    }
+}
+
+Bytes dosDisk()
+{
+    std::string error;
+    Bytes image(143360, 0);
+    auto* v = &image[17 * 4096];
+    v[1] = 17; v[2] = 15; v[3] = 3; v[6] = 254; v[0x27] = 122; v[0x30] = 17; v[0x31] = 1;
+    v[0x34] = 35; v[0x35] = 16; v[0x37] = 1;
+    for (int t = 3; t < 35; ++t) if (t != 17) v[0x38 + t * 4] = v[0x39 + t * 4] = 0xFF;
+    for (int s = 15; s > 1; --s) { image[(17 * 16 + std::size_t(s)) * 256 + 1] = 17; image[(17 * 16 + std::size_t(s)) * 256 + 2] = uint8_t(s - 1); }
+    pom2::dos33fs::Dos33Disk disk;
+    expect(disk.open(image, pom2::dos33fs::SectorOrder::Dos, error), "the DOS disk opens: " + error);
+    expect(disk.writeFile("SMALL", pom2::dos33fs::FileType::Binary, smallFile(), 0x2000, error), "a DOS file: " + error);
+    return disk.image();
+}
+
+void unusualDisks()
+{
+    const auto dos = dosDisk();
+    expect(!opened(save("plain.dsk", dos)).readOnly(), "a standard DOS disk stays writable");
+    // Numbers met on real disks: 32 or 40 tracks, the sector size with its
+    // bytes swapped, a DOS 3.2 VTOC, no pair count.
+    const std::vector<std::vector<std::pair<int, int>>> odd{
+        {{0x34, 32}}, {{0x34, 40}}, {{0x36, 1}, {0x37, 0}}, {{0x35, 13}, {0x03, 2}}, {{0x27, 0xA1}}};
+    for (const auto& change : odd) {
+        auto image = dos;
+        for (const auto& [at, value] : change) image[std::size_t(17 * 4096 + at)] = uint8_t(value);
+        for (const bool blocks : {false, true}) {
+            const auto c = opened(save(blocks ? "odd.po" : "odd.dsk",
+                                       blocks ? pom2::prodosfs::dosOrderToBlockOrder(image) : image));
+            expect(c.dosDisk() && c.readOnly() && !c.warning().empty() && reads(c, "SMALL", smallFile()),
+                   "an unusual VTOC reads, to read only");
+        }
+        // The same numbers with no catalog behind them are no DOS disk.
+        std::fill(image.begin() + 17 * 4096 + 256, image.begin() + 18 * 4096, uint8_t{0});
+        expectRefused(save("odd.dsk", image));
+    }
+
+    // Short and long: what is there reads, what is not is listed as such.
+    const auto pro = volume(143360);
+    for (const auto& [ext, whole] : {std::pair<std::string, Bytes>{".dsk", dos}, {".po", pro}}) {
+        for (const int by : {-2, -450, 128}) {
+            auto image = whole;
+            image.resize(std::size_t(int(image.size()) + by));
+            const auto c = opened(save("odd_size" + ext, image));
+            expect(c.readOnly() && reads(c, "SMALL", smallFile()), "an image " + std::to_string(by) + " bytes off reads");
+            expect(c.warning().find(by < 0 ? "too short" : "too long") != std::string::npos, "and says so");
+        }
+    }
+    {
+        auto image = pro;   // BIG runs over the cut
+        image.resize(100 * 512);
+        const auto path = save("half.po", image);
+        expectRefused(path);   // under half a disk
+        image = volume(k800);
+        image.resize(image.size() / 2 + 512);
+        const auto c = opened(save("half800.po", image));
+        expect(c.readOnly() && reads(c, "BIG", bigFile()), "a long 3.5\" image cut in its free space");
+        auto cut = volume(143360);
+        pom2::prodosfs::ProDOSDisk full;
+        std::string error;
+        expect(full.open(cut, error) && full.writeFile("LAST", 6, 0, bigFile(), error), "a last file: " + error);
+        cut = full.image();
+        cut.resize(200 * 512);
+        const auto d = opened(save("cut.po", cut));
+        const auto* last = find(d, "LAST");
+        expect(reads(d, "BIG", bigFile()) && last && !last->readable && d.missingSectors() == 160,
+               "a file past the cut is listed, not read");
+    }
+
+    // A hybrid: ProDOS on the first tracks, DOS on the rest (track 17 catalog).
+    {
+        auto image = dos;
+        const auto blocks = pom2::prodosfs::dosOrderToBlockOrder(image);
+        auto both = blocks;
+        std::copy(pro.begin(), pro.begin() + 7 * 512, both.begin());
+        both[2 * 512 + 4 + 0x25] = 0x18;
+        both[2 * 512 + 4 + 0x26] = 1;
+        auto* sub = &both[2 * 512 + 4 + 39];   // an entry that leads out of the volume
+        std::memset(sub, 0, 39);
+        sub[0] = 0xD3; std::memcpy(sub + 1, "SUB", 3); sub[0x10] = 0x0F; sub[0x11] = 0xDC; sub[0x12] = 0xDC;
+        const auto c = opened(save("hybrid.dsk", pom2::prodosfs::blockOrderToDosOrder(both)));
+        expect(c.dosDisk() && c.readOnly() && reads(c, "SMALL", smallFile()) &&
+               c.warning().find("ProDOS: ") != std::string::npos, "the sound half of a hybrid disk reads");
+    }
+}
+
+uint32_t crc32(const Bytes& data)
+{
+    uint32_t crc = ~0u;
+    for (const auto b : data) {
+        crc ^= b;
+        for (int i = 0; i < 8; ++i) crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
+    }
+    return ~crc;
+}
+
+// [B] PKWARE APPNOTE § 4.3: local headers and data, central directory, its end;
+// every member stored.
+Bytes zip(const std::vector<std::pair<std::string, Bytes>>& files, bool damaged = false)
+{
+    const auto put = [](Bytes& b, uint32_t v, int n) { for (int i = 0; i < n; ++i) b.push_back(uint8_t(v >> (8 * i))); };
+    Bytes out, directory;
+    for (const auto& file : files) {
+        const std::string& name = file.first;
+        const Bytes& data = file.second;   // no structured binding: C++17 lambdas cannot capture one
+        const auto offset = uint32_t(out.size());
+        const auto common = [&](Bytes& b) {
+            put(b, 20, 2); put(b, 0, 2); put(b, 0, 2); put(b, 0, 4);
+            put(b, crc32(data) ^ (damaged ? 1u : 0u), 4);
+            put(b, uint32_t(data.size()), 4); put(b, uint32_t(data.size()), 4);
+            put(b, uint32_t(name.size()), 2); put(b, 0, 2);
+        };
+        put(out, 0x04034B50, 4);
+        common(out);
+        out.insert(out.end(), name.begin(), name.end());
+        out.insert(out.end(), data.begin(), data.end());
+        put(directory, 0x02014B50, 4); put(directory, 20, 2);
+        common(directory);
+        put(directory, 0, 2); put(directory, 0, 2); put(directory, 0, 2); put(directory, 0, 4); put(directory, offset, 4);
+        directory.insert(directory.end(), name.begin(), name.end());
+    }
+    const auto at = uint32_t(out.size());
+    out.insert(out.end(), directory.begin(), directory.end());
+    put(out, 0x06054B50, 4); put(out, 0, 4); put(out, uint32_t(files.size()), 2); put(out, uint32_t(files.size()), 2);
+    put(out, uint32_t(directory.size()), 4); put(out, at, 4); put(out, 0, 2);
+    return out;
+}
+
+// [B] RFC 1952 § 2.3, one member; RFC 1951 § 3.2.4, stored blocks.
+Bytes gzip(const Bytes& data)
+{
+    Bytes out{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+    for (std::size_t at = 0; at < data.size();) {
+        const auto n = std::min<std::size_t>(data.size() - at, 65535);
+        out.push_back(at + n == data.size());
+        for (const auto v : {uint32_t(n), uint32_t(~n)}) { out.push_back(uint8_t(v)); out.push_back(uint8_t(v >> 8)); }
+        out.insert(out.end(), data.begin() + std::ptrdiff_t(at), data.begin() + std::ptrdiff_t(at + n));
+        at += n;
+    }
+    for (const auto v : {crc32(data), uint32_t(data.size())})
+        for (int i = 0; i < 4; ++i) out.push_back(uint8_t(v >> (8 * i)));
+    return out;
+}
+
+void hostArchives()
+{
+    const auto disk = volume(143360);
+    for (const auto& path : {save("one.zip", zip({{"games/One.po", disk}, {"__MACOSX/games/._One.po", Bytes(9)}})),
+                             save("two.po.gz", gzip(disk)),
+                             save("three.zip", zip({{"three.po.gz", gzip(disk)}}))}) {
+        const auto c = opened(path);
+        expect(c.proDisk() && c.readOnly() && reads(c, "BIG", bigFile()), path + " is the disk in it");
+    }
+    {
+        const auto c = opened(save("several.zip", zip({{"A.po", disk}, {"B.dsk", dosDisk()}, {"docs/READ.TXT", smallFile()},
+                                                       {"PIC#062000", smallFile()}})));
+        expect(c.files().size() == 5 && c.viewName(0) == "Zip", "every member of a zip is listed");
+        const auto* b = find(c, "B.dsk");
+        const auto* text = find(c, "docs/READ.TXT");
+        const auto* pic = find(c, "PIC");
+        expect(b && c.canOpen(*b) && text && text->type == 4 && pic && pic->type == 6 && pic->aux == 0x2000 &&
+               reads(c, "PIC", smallFile()), "with its type, by its tag or its extension");
+        expectPartition(c, "A.po", "zip");
+    }
+    {
+        const auto c = opened(save("bad.zip", zip({{"A.po", disk}}, true)));
+        const auto* a = find(c, "A.po");
+        expect(a && !a->readable && !a->note.empty(), "a member that fails its CRC is only listed");
+    }
+    auto cut = gzip(disk);
+    cut.resize(cut.size() / 2);
+    expectRefused(save("cut.gz", cut), "Gzip");
+}
+
 }  // namespace
 
 int main()
@@ -260,6 +562,9 @@ int main()
     damaged();
     noFilesystem();
     trackDumps();
+    hardDisks();
+    unusualDisks();
+    hostArchives();
     if (failures) {
         std::printf("disk_catalog_media: %d failure(s)\n", failures);
         return 1;

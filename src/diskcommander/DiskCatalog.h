@@ -7,6 +7,7 @@
 #include "CpmDiskFs.h"
 #include "LegacyCatalog.h"
 #include "ArchiveCatalog.h"
+#include "PartitionTable.h"
 #include <atomic>
 #include <map>
 #include <variant>
@@ -60,12 +61,15 @@ public:
     /// What a filesystem of this catalog says before any write: a CP/M
     /// directory that reads the same in two sector orders (CpmDisk::
     /// ambiguityNote), whose writes are refused, or files CP/M does not see
-    /// (strandedNote); and the sectors of a nibble or WOZ image that could not
+    /// (strandedNote); what makes it readOnly; and the sectors of a nibble or WOZ image that could not
     /// be read. Empty when nothing is said.
     std::string warning() const;
     /// Sectors of a nibble, WOZ or MOOF image that did not verify. The files that
     /// need one are listed and not readable; the disk has no whole image.
     std::size_t missingSectors() const { return missing_; }
+    /// Files that read, on something no write may go back to: a volume found in
+    /// a damaged or odd-sized image, or inside an archive or a partition.
+    bool readOnly() const { return readOnly_; }
     size_t viewCount() const { return views_.size(); }
     const std::string& viewName(size_t index) const { return views_[index].format; }
     bool usesDosTypes(const File& file) const {
@@ -102,9 +106,15 @@ private:
     /// The same with some sectors missing: what does not depend on them.
     bool openIncomplete(std::vector<uint8_t> image, const Decoded& decoded, const std::string& path,
                         std::string& error);
+    /// The one volume of a partitioned disk, or a catalog of its partitions.
+    bool openPartitions(PartitionedDisk disk, const std::string& path, std::string& error, int depth,
+                        std::size_t budget);
+    /// A 140 or 800 KB image some bytes short or long.
+    bool openOddSize(const std::vector<uint8_t>& image, const std::string& ext, const std::string& path,
+                     std::string& error);
     static constexpr std::size_t kExpandBudget = std::size_t{64} << 20;
     using Disk = std::variant<prodosfs::ProDOSDisk, dos33fs::Dos33Disk, cpmfs::CpmDisk, LegacyCatalog,
-                              ArchiveCatalog>;
+                              ArchiveCatalog, PartitionedDisk>;
     // `byName`: an archive member's or a legacy entry's index by the name a
     // read asks for (the first of a repeated name). A linear search per read
     // made every all-files action quadratic: Verify on 16 000 members took
@@ -114,6 +124,8 @@ private:
     std::string volume_;
     std::vector<File> files_;
     std::size_t sectors_ = 0, missing_ = 0;   // of a nibble, WOZ or MOOF image
+    std::string note_;                        // for warning()
+    bool readOnly_ = false;
     bool opened_ = false;
 };
 

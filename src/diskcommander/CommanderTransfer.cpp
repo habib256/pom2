@@ -82,7 +82,29 @@ bool DiskCommander_ImGui::State::CatalogPane::stage(DiskFileImport& pending, con
 bool DiskCommander_ImGui::State::CatalogPane::mutate(const CommitCatalogImport& commit, const DiskFileImport::Edit& edit)
 {
     DiskFileImport pending;
-    if (!commit || !stage(pending,edit) || !commit(pending,false,catalogError_)) return false;
+    return commit && stage(pending,edit) && finishMutation(commit,pending);
+}
+
+bool DiskCommander_ImGui::State::CatalogPane::mutateFlat(const CommitCatalogImport& commit, const FlatEdit& edit)
+{
+    const auto volume = flatVolume();
+    if (!commit || !volume) { catalogError_ = "Select a writable CP/M or Pascal image"; return false; }
+    const auto before = volume->blocks();
+    if (!edit(*volume,catalogError_)) return false;
+    // Only its files tell a CP/M disk from another one (DiskCatalog.cpp): an
+    // emptied one would not open again, unless its name says CP/M.
+    if (volume->cpm() && volume->empty() && DiskFileImport::supports(catalogPath_)) {
+        catalogError_ = "A CP/M disk is recognised by its files: the last one stays";
+        return false;
+    }
+    DiskFileImport pending;
+    return pending.stageBlocks(catalogPath_,before,volume->blocks(),volume->order(),catalogError_) &&
+        finishMutation(commit,pending);
+}
+
+bool DiskCommander_ImGui::State::CatalogPane::finishMutation(const CommitCatalogImport& commit, const DiskFileImport& pending)
+{
+    if (!commit(pending,false,catalogError_)) return false;
     const auto actual = stampMediaFile(catalogPath_,true);
     if (!actual.known || actual.hash != hashMediaBytes(pending.image.data(),pending.image.size())) {
         catalogError_ = "Saved image failed verification. Refresh the panel.";
@@ -143,6 +165,10 @@ bool DiskCommander_ImGui::State::CatalogPane::removeSelected(const CommitCatalog
         refresh();
         return true;
     }
+    if (flatWritable()) return mutateFlat(commit,[&](FlatVolume& volume, std::string& error){
+        for (int i : chosen) if (!volume.remove(entries()[i].path,error)) return false;
+        return true;
+    });
     return mutate(commit,[&](auto* pro, auto* dos, std::string& error){
         for (auto it=chosen.rbegin(); it!=chosen.rend(); ++it) {
             const auto& file = entries()[*it];
@@ -168,8 +194,9 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
     std::error_code ec;
     const bool same = !host() && !target.host() && fs::equivalent(fsPath(catalogPath_),fsPath(target.catalogPath_),ec);
     if (same && catalogDirectory_ == target.catalogDirectory_) { error="Both panels show the same directory"; return plan; }
-    if (!target.host() && !target.writableImage()) { error="Read-only destination"; return plan; }
-    if (moving && !host() && !writableImage()) { error="Read-only source"; return plan; }
+    const auto flat = target.host() ? nullptr : target.flatVolume();
+    if (!target.host() && !flat && !target.writableImage()) { error="Read-only destination"; return plan; }
+    if (moving && !host() && !writableImage() && !flatWritable()) { error="Read-only source"; return plan; }
     if (host() && target.host() && hostPath_ == target.hostPath_) { error="Same host folder"; return plan; }
     const bool dosTarget = target.catalog_.dosDisk() != nullptr;
     std::map<std::string,bool> existing;
@@ -208,6 +235,7 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
         std::string leaf = relative.substr(slash+1);
         if (!row.readable || row.storage == 4 || row.storage == 5) { error="Unsupported entry: "+row.path; return; }
         if (row.directory && dosTarget) { error="DOS 3.3 cannot store directories"; return; }
+        if (row.directory && flat) { error="CP/M and Pascal disks have no directories: select the files"; return; }
         if (host()) {
             const auto path = fsPath(hostPath_)/fsPath(row.path);
             if (protectedPath(path) || (!target.host() && fs::equivalent(path,fsPath(target.catalogPath_),ec))) {
@@ -216,7 +244,7 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
             if (!row.directory) {
                 if (!readHost(path,item.data)) { error="Cannot read "+row.path; return; }
                 item.stamp = stampMediaFile(utf8(path),item.data.data(),item.data.size());
-                if (!target.host()) {
+                if (!target.host() && !flat) {
                     ImportedFile parsed;
                     if (!importHostFile(utf8(path),item.data,parsed,error)) return;
                     leaf=parsed.name;
@@ -228,6 +256,10 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
         } else if (!row.directory) {
             if (!catalog_.read(row.path,item.data,error)) return;
             if (target.host()) leaf = suggestedName(catalog_,row);
+            else if (flat) {
+                if (row.disk) { error="Extract this format to a host folder first"; return; }
+                if (catalog_.usesDosTypes(row) && row.type==0) item.data=dos33fs::Dos33Disk::textFromDos(item.data);
+            }
             else if (catalog_.usesDosTypes(row)) {
                 item.meta.type=prodosTypeFromDos33(row.type);
                 if (row.type==2) item.meta.aux=0x0801;
@@ -244,8 +276,31 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
                 error="Extract this format to a host folder first"; return;
             }
         }
-        if (!target.host() && !row.directory && (host() || (!catalog_.usesDosTypes(row) && dosTarget)) && item.meta.type==4)
+        if (!target.host() && !flat && !row.directory && (host() || (!catalog_.usesDosTypes(row) && dosTarget)) && item.meta.type==4)
             item.data=dosTarget ? dos33fs::Dos33Disk::textToDos(item.data) : textToProdos(item.data);
+        if (flat) {
+            FlatVolume::Source from;
+            from.leaf=leaf;
+            from.host=host();
+            if (!host()) {
+                const auto* legacy=catalog_.legacyDisk();
+                from.cpm=catalog_.cpmDisk()!=nullptr;
+                if (from.cpm) from.user=std::atoi(row.path.c_str());   // "3/NAME.EXT"
+                else if (legacy && legacy->format=="Pascal") from.pascalKind=row.type;
+                else if (catalog_.usesDosTypes(row)) from.prodosType=prodosTypeFromDos33(row.type);
+                else if (catalog_.prodosTyped(row)) from.prodosType=row.type;
+            }
+            uint8_t kind=0;
+            if (!flat->place(std::move(from),item.data,item.dest,kind,error)) return;
+            item.meta.type=kind;
+            item.meta.access=catalog_.cpmDisk() && !host() ? row.access : 0;
+            item.exists=existing.count(folded(item.dest))!=0;
+            if (!paths.insert(folded(item.dest)).second) { error="Two of these files would be named "+item.dest; return; }
+            plan.bytes+=item.data.size();
+            if (plan.bytes > (64u<<20) || plan.items.size()>=65536) { error="Transfer exceeds 64 MiB or 65536 entries"; return; }
+            plan.items.push_back(std::move(item));
+            return;
+        }
         if (!safeLeaf(leaf)) { error="Invalid destination name: "+leaf; return; }
         item.dest = folder+leaf;
         if (target.host()) {
@@ -316,6 +371,7 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
             if (!error.empty()) break;
         }
     }
+    if (flat) plan.estimate=flat->room();
     if (const auto* pro=target.catalog_.proDisk()) {
         uint64_t need=0;
         for (const auto& item:plan.items) {
@@ -352,6 +408,7 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
                                        prodosfs::packTime(local->tm_hour,local->tm_min));
         } else if (auto* disk=target.catalog_.dosDisk())
             plan.dos=std::make_unique<dos33fs::Dos33Disk>(*disk);
+        else if ((plan.flat=target.flatVolume())) plan.flatBefore=plan.flat->blocks();
         else { catalogError_="Unsupported destination"; return false; }
     }
     const size_t end=std::min(plan.items.size(),plan.cursor+4);
@@ -394,6 +451,11 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
                     if (!i.exists && (!pro || !pro->makeDirectory(i.dest,error))) return false;
                     continue;
                 }
+                if (plan.flat) {   // write() reads back by itself
+                    if (!plan.flat->write(i.dest,i.meta.type,i.data,error) ||
+                        !plan.flat->setAccess(i.dest,i.meta.access,error)) return false;
+                    continue;
+                }
                 std::vector<uint8_t> check;
                 if (pro) {
                     if (!pro->writeFile(i.dest,i.meta.type,i.meta.aux,i.data,error)) return false;
@@ -419,12 +481,16 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
         };
         if (!batch(plan.pro.get(),plan.dos.get(),catalogError_)) return false;
         if (end<plan.items.size()) return true;
-        if (!host() && catalogParents_.empty() && writableImage() && !same &&
+        if (!host() && catalogParents_.empty() && (writableImage() || flatWritable()) && !same &&
             !matchesMediaVersion(stampMediaFile(catalogPath_,true),openedVersion_)) {
             catalogError_="Source changed. Refresh before copying.";
             return false;
         }
-        const bool ok=target.mutate(commit,[&](auto* pro,auto* dos,std::string& error){
+        const bool ok=plan.flat ? target.mutateFlat(commit,[&](FlatVolume& volume,std::string& error){
+            if (volume.blocks()!=plan.flatBefore) { error="Destination changed"; return false; }
+            volume=std::move(*plan.flat);
+            return true;
+        }) : target.mutate(commit,[&](auto* pro,auto* dos,std::string& error){
             if (pro && plan.pro) *pro=std::move(*plan.pro);
             else if (dos && plan.dos) *dos=std::move(*plan.dos);
             else { error="Destination changed"; return false; }

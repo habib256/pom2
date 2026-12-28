@@ -800,6 +800,16 @@ captures of 5¼-inch disks and Trackstar `.app` dumps. A disk with no catalog PO
 open, and the message says so: many demos and games load themselves by track
 and sector and have none, SSG's games and Nibbles Away II's disks among them.
 
+A hard disk image that holds several volumes (Apple SCSI, MicroDrive, FocusDrive or
+CFFA) lists its partitions: press **Enter** on one to open it. Macintosh HFS partitions
+are listed but not read. A `.zip` or `.gz` file opens too, directly on the disk when it
+holds only one.
+
+Some damaged or unusual disks open to read only, and an amber line says why: an image a
+few bytes short or long, a DOS disk whose table of contents has non-standard values, or a
+hybrid disk with one damaged catalog. To edit such a disk, copy its files to a new image.
+Partitions and disks inside archives are read only as well.
+
 ### Disk Commander
 
 Open **File → Disk Commander…** to resume the current panels. On first use,
@@ -866,8 +876,9 @@ only older dated files. Review the list before accepting. Sync keeps files
 unique to the destination.
 
 Transfers include subdirectories and are limited to 64 MiB and 65,536
-entries. DOS 3.3 has no directories. Image writes require a single writable
-DOS 3.3 or ProDOS filesystem. The entire batch is staged before the image
+entries. DOS 3.3, CP/M and Pascal have no directories. Image writes require a
+sector or block image (raw or 2IMG, or `.cpm`) with a single DOS 3.3, ProDOS,
+CP/M or Apple Pascal filesystem. The entire batch is staged before the image
 is replaced. Cancel during staging to discard it. Host copies keep files
 already written and verified. A host move stores each original inside a
 sibling folder ending in `.pom2-deleted`. F8 on the host backs up regular
@@ -913,10 +924,23 @@ writes first. Conversion omits track timing and container metadata. Use
 blocks, including boot and free space. **Allocation map** shows ProDOS block
 owners and offers a report and a separate copy with free blocks zeroed.
 
-To add selected files to a CP/M or Pascal volume, open it opposite and
-choose **Add to CP/M or Pascal copy**. This produces a new PO. CP/M uses
-8.3 names and 128-byte records. Pascal appends DATA files in contiguous
-space after the last file. SmallDOS (Wilderness) is read-only. Extraction
+**CP/M and Apple Pascal** disks are edited in place like DOS 3.3 ones: F4, F5, F6,
+Shift+F6, F8 and **New text file**, with the same undo. Neither has directories.
+
+- CP/M: files go to user 0, or keep their user when they come from another CP/M
+  disk. Names are cut to 8.3 (the copy window shows the result). Renaming takes
+  `USER/NAME.EXT`, so `4/NOTE.TXT` moves a file to user 4. A read-only file and a
+  disk whose sector order is uncertain are refused. The last file cannot be
+  deleted, since only its files tell a CP/M disk (except in a `.cpm` image).
+- Pascal: 77 files at most, names of 15 characters. A file needs one free piece
+  of the disk, whose size the copy window shows: **K(runch** in the Pascal Filer
+  joins the free space.
+- A text file (`.TXT`, `.ASM`, a ProDOS or DOS TXT...) becomes the target's own text:
+  CR LF and ^Z on CP/M, a `.TEXT` file on Pascal. One that is not plain ASCII is
+  stored byte for byte, as any other file is.
+
+For an image that cannot be written (WOZ, nibble), **Add to CP/M or Pascal copy**
+in **Tools → Images** produces a new PO with the selected files added. SmallDOS (Wilderness) is read-only. Extraction
 keeps sector padding because the catalog lacks an exact byte length.
 
 **Tools → Volume** creates data disks and verifies files. To create a
@@ -1443,7 +1467,7 @@ these machines so versatile.
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS disk downloads and a ProDOS host-folder volume |
-| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on private AY chips synthesised like the Mockingboard's — no card needed, Tools ▸ AY Keyboard), screenshots and print exports |
+| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM / MB1 / Electric Duet player on private AY chips synthesised like the Mockingboard's — no card needed, Tools ▸ AY Keyboard), screenshots and print exports |
 | **Inspection** | Memory viewer, bank-aware debugger with symbols, conditional breakpoints, step over/out, source correspondence, profiling and history; OS-call trace; snapshots, resumable sessions and an optional AI-control HTTP API |
 
 For card keys, firmware details and implementation notes, see

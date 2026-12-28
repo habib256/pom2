@@ -19,6 +19,7 @@ The test creates a temporary ProDOS image, checks the saved location, moves
 focus away and reopens the window. It also opens a window without callbacks,
 edits a host text file (Escape keeps the text, a save keeps the file's line
 endings, `LineEndings.h`) and deletes a file whose backup names are taken.
+It copies to a CP/M and a Pascal image, renames and deletes there (`FlatVolume.h`).
 It reads the listed order for both directions of the Name and Type headings.
 No window system, graphics driver or running emulation is needed for this test.
 

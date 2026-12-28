@@ -697,6 +697,17 @@ void testTunes()
     CHECK(!pom2::describeCatalogTune(Bytes{'Y', 'M', '3', '!'}, summary));
     CHECK(!pom2::describeCatalogTune(Bytes(100, 0x20), summary));
     CHECK(!pom2::describeCatalogTune(Bytes{}, summary));
+    // Electric Duet is known by what the catalog says, not by its bytes.
+    const Bytes song = {1, 8, 8, 100, 96, 192, 0, 0, 0};
+    CHECK(pom2::catalogTuneName("JESU", 0xD5, 0xD0E7) == "JESU.ED");
+    CHECK(pom2::catalogTuneName("M.CANON", 6, 0x2000) == "M.CANON.ED");
+    CHECK(pom2::catalogTuneName("CODE", 6, 0x2000) == "CODE");
+    CHECK(pom2::catalogTuneName("A.ED", 0xD5, 0xD0E7) == "A.ED");
+    CHECK(!pom2::describeCatalogTune(song, summary, "CODE"));
+    CHECK(pom2::describeCatalogTune(song, summary, "JESU.ED") && summary.find("one AY") != std::string::npos);
+    const Bytes mb = {'M','B','1',0,0,0,0,0, 0x80,33, 50, 0xE0};
+    CHECK(pom2::describeCatalogTune(mb, summary) && summary.find("Format: MB1") == 0 &&
+          summary.find("two AY") != std::string::npos);
 }
 
 void testCommanderVolumes()
@@ -826,6 +837,38 @@ void testLegacyCatalogs()
         CHECK(pas.pascalVolume(image));
         const auto saved = pas.data;
         CHECK(!pas.appendPascal("EMPTY", Bytes{}, error) && pas.data == saved);
+        {
+            // Editing: the first gap that fits, entries kept in block order.
+            pom2::LegacyCatalog v = pas;
+            using L = pom2::LegacyCatalog;
+            CHECK(v.writePascal("A", L::kPascalData, Bytes(1000, 1), false, 0, error));     // 6-7
+            CHECK(v.writePascal("B.CODE", L::kPascalCode, Bytes(1536, 2), false, 0x1234, error));  // 8-10
+            CHECK(v.writePascal("C", L::kPascalData, Bytes(512, 3), false, 0, error));      // 11
+            CHECK(v.removePascal("B.CODE", error) && v.entries.size() == 2);
+            CHECK(v.pascalRoom().blocks == 271 && v.pascalRoom().largest == 268 && v.pascalRoom().entries == 75);
+            CHECK(v.writePascal("D", L::kPascalData, Bytes(2048, 4), false, 0, error));     // 12-15
+            CHECK(v.writePascal("e.text", L::kPascalText, Bytes(1024, 5), false, 0, error)); // 8-9
+            CHECK(v.entries.size() == 4 && v.entries[1].name == "E.TEXT" && v.entries[1].type == 3 &&
+                  v.entries[1].offset == 8*512 && v.entries[3].name == "D" && v.entries[3].offset == 12*512);
+            // Replacing one that grew moves it; the others keep their bytes.
+            CHECK(!v.writePascal("A", L::kPascalData, Bytes(3000, 6), false, 0, error));
+            CHECK(v.writePascal("a", L::kPascalData, Bytes(3000, 6), true, 0xabcd, error) && v.entries.size() == 4);
+            CHECK(v.entries[3].name == "A" && v.entries[3].offset == 16*512 && v.entries[3].length == 3000);
+            CHECK(v.data[1024 + 26*4 + 24] == 0xcd && v.data[1024 + 26*4 + 25] == 0xab);
+            CHECK(std::all_of(v.data.begin() + 12*512, v.data.begin() + 16*512, [](uint8_t b) { return b == 4; }));
+            CHECK(v.renamePascal("D", "new.name", error) && v.entries[2].name == "NEW.NAME" && v.entries[2].length == 2048);
+            const auto kept = v.data;
+            CHECK(!v.renamePascal("C", "A", error) && !v.renamePascal("C", "BAD NAME", error) &&
+                  !v.renamePascal("C", "SIXTEENCHARACTER", error) && !v.renamePascal("Z", "Y", error) &&
+                  !v.removePascal("Z", error) && v.data == kept);
+            // 77 files fill the directory.
+            v = pas;
+            for (int i = 0; i < 77; ++i)
+                CHECK(v.writePascal("F" + std::to_string(i), L::kPascalData, Bytes(1, 1), false, 0, error));
+            CHECK(!v.writePascal("LAST", L::kPascalData, Bytes(1, 1), false, 0, error));
+            CHECK(v.writePascal("F3", L::kPascalData, Bytes(2, 2), true, 0, error));
+            CHECK(v.removePascal("F76", error) && v.removePascal("F0", error) && v.entries.size() == 75);
+        }
         // Entry 1 all zero: listed as damaged, entry 2 still listed and read,
         // and nothing more may be written.
         image[1024+16] = 2;

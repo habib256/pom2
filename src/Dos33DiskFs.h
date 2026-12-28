@@ -76,6 +76,10 @@ public:
     /// extension's guess: the catalog chain overrules it when it reads as
     /// INIT laid it out in the other order only (`orderOverridden`).
     bool open(std::vector<uint8_t> image, SectorOrder order, std::string& error);
+    /// For an image `open` refuses: a volume whose catalog reads although its
+    /// VTOC does not say 35 tracks, 16 sectors, 256 bytes and 122 pairs. To
+    /// read only: the free-sector map of such a VTOC proves nothing.
+    bool openUnusual(std::vector<uint8_t> image, SectorOrder order);
     // Catalog-only reader for 35x13 and 50x32 track/sector ordered volumes.
     bool openLegacy(std::vector<uint8_t> image);
     SectorOrder order() const { return order_; }
@@ -115,6 +119,7 @@ public:
     static std::vector<uint8_t> textFromDos(const std::vector<uint8_t>& dos);
 
 private:
+    void settleOrder();
     uint8_t* sector(int track, int sec);
     const uint8_t* sector(int track, int sec) const;
     struct Entry { int track, sec, offset; };   // a catalog slot

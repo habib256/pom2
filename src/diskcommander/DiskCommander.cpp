@@ -158,10 +158,35 @@ bool DiskCommander_ImGui::State::CatalogPane::readableSelection() const
     return catalogSelection_ >= 0 && !entries()[catalogSelection_].directory && entries()[catalogSelection_].readable;
 }
 
+// A `.cpm` image: known as CP/M by its name, even without a file on it.
+static bool cpmImagePath(const std::string& path)
+{
+    auto ext = utf8(fsPath(path).extension());
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 32;
+    return ext == ".cpm";
+}
+
 bool DiskCommander_ImGui::State::CatalogPane::writableImage() const
 {
-    return catalogParents_.empty() && DiskFileImport::supports(catalogPath_) &&
+    return catalogParents_.empty() && !catalog_.readOnly() && !catalog_.missingSectors() &&
+        DiskFileImport::supports(catalogPath_) &&
         catalog_.viewCount() == 1 && (catalog_.viewName(0) == "DOS" || catalog_.viewName(0) == "ProDOS");
+}
+
+bool DiskCommander_ImGui::State::CatalogPane::flatWritable() const
+{
+    if (host() || !catalogParents_.empty() || catalog_.readOnly() || catalog_.missingSectors() ||
+        (!DiskFileImport::supports(catalogPath_) && !cpmImagePath(catalogPath_))) return false;
+    if (const auto* cpm = catalog_.cpmDisk()) return FlatVolume::refusal(*cpm).empty();
+    if (const auto* pascal = catalog_.legacyDisk()) return FlatVolume::refusal(*pascal).empty();
+    return false;
+}
+
+std::unique_ptr<FlatVolume> DiskCommander_ImGui::State::CatalogPane::flatVolume() const
+{
+    if (!flatWritable()) return nullptr;
+    if (const auto* cpm = catalog_.cpmDisk()) return std::make_unique<FlatVolume>(*cpm);
+    return std::make_unique<FlatVolume>(*catalog_.legacyDisk());
 }
 
 std::vector<int> DiskCommander_ImGui::State::CatalogPane::selection() const
@@ -725,12 +750,12 @@ void DiskCommander_ImGui::State::renderCatalog()
     ImGui::EndDisabled();
     ImGui::SameLine();
     const bool canCopy = (!source.marks_.empty() || selected) && !quickView_ &&
-        (dest.host() || (dest.writableImage() && commitImport));
+        (dest.host() || ((dest.writableImage() || dest.flatWritable()) && commitImport));
     ImGui::BeginDisabled(!canCopy);
     const bool copy = ImGui::Button((activePane_ ^ swapped_) ? "F5 Copy <" : "F5 Copy >");
     ImGui::EndDisabled();
     if (!wrap) ImGui::SameLine();
-    const bool canMove = canCopy && (source.writableImage() || source.host());
+    const bool canMove = canCopy && (source.writableImage() || source.flatWritable() || source.host());
     ImGui::BeginDisabled(!canMove);
     const bool move = ImGui::Button("F6 Move") || (plain && ImGui::IsKeyPressed(ImGuiKey_F6, false));
     ImGui::EndDisabled();
@@ -753,7 +778,8 @@ void DiskCommander_ImGui::State::renderCatalog()
         ImGui::OpenPopup("New folder");
     }
     ImGui::SameLine();
-    const bool canDelete = (source.host() || source.writableImage()) && (selected || !source.marks_.empty());
+    const bool canDelete = (source.host() || source.writableImage() || (source.flatWritable() && commitImport)) &&
+        (selected || !source.marks_.empty());
     ImGui::BeginDisabled(!canDelete);
     if (ImGui::Button("F8 Delete") || (canDelete && plain && ImGui::IsKeyPressed(ImGuiKey_F8,false)))
         source.request_ = "Delete";

@@ -563,6 +563,8 @@ set(SOURCES
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
     src/aykeys/LhaArchive.cpp
+    src/aykeys/ElectricDuet.cpp
+    src/aykeys/Mb1Player.cpp
     src/aykeys/Pt3Player.cpp
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
@@ -1226,6 +1228,8 @@ set(POM2_FRONTEND_HEADERS
     src/aykeys/AyTuneLoader.h
     src/aykeys/LhaArchive.h
     src/aykeys/IAyKeysHost.h
+    src/aykeys/ElectricDuet.h
+    src/aykeys/Mb1Player.h
     src/aykeys/Pt3Player.h
     src/aykeys/Pt3Tables.h
 )
@@ -1300,6 +1304,8 @@ set(POM2_FRONTEND_SOURCES
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
     src/aykeys/LhaArchive.cpp
+    src/aykeys/ElectricDuet.cpp
+    src/aykeys/Mb1Player.cpp
     src/aykeys/Pt3Player.cpp
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
@@ -1561,6 +1567,7 @@ set(POM2_MACHINE_SOURCES
 )
 
 set(POM2_MEDIA_HEADERS
+    src/ZipMember.h
     src/SectorFields.h
     src/DisketteFile.h
     src/NewDiskette.h
@@ -1582,6 +1589,7 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
+    src/ZipMember.cpp
     src/TrackstarImage.cpp
     src/A2rFlux.cpp
     src/NewDiskette.cpp
@@ -1789,7 +1797,6 @@ set(POM2_RUNTIME_SOURCES
     src/PrinterSoundDevice.cpp
     src/RomFetch.cpp
     src/RomImport.cpp
-    src/ZipMember.cpp
     src/SevenZipArchive.cpp
     src/RewindBuffer.cpp
     src/SlirpNetworkBackend.cpp
@@ -1946,7 +1953,6 @@ set(HEADERS
     src/RomFetch.h
     src/RomImport.h
     src/ProfileSwitch.h
-    src/ZipMember.h
     src/SevenZipArchive.h
     src/ExchangeMedia.h
     src/A2rFlux.h
@@ -3376,6 +3382,8 @@ add_executable(pom2_disk
     src/DiskCopy42.cpp
     src/diskcommander/DiskCatalog.cpp
     src/diskcommander/ArchiveCatalog.cpp
+    src/diskcommander/PartitionTable.cpp
+    src/ZipMember.cpp
     src/NuFxArchive.cpp
     src/Squeeze.cpp
     src/BinaryII.cpp

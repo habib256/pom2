@@ -119,7 +119,7 @@ uint16_t Pt3Player::period(int note) const
     return pt3::notePeriod(header_.noteTable, header_.version, note);
 }
 
-bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error)
+bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error, int chip)
 {
     *this = Pt3Player{};
     if (!data || size < kHeaderMin) { error = "too short for a PT3 header"; return false; }
@@ -132,16 +132,27 @@ bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error)
     // TurboSound, two-module form: [first][second][16-byte footer ending
     // "02TS"], the footer giving both sizes. [C] Vortex Tracker 5be961f,
     // main.pas TSData and its BlockWrite calls. [D] zxtune
-    // formats/chiptune/aym/turbosound.cpp `Footer`. Only the first module is
-    // played; keep the size so nothing past it is read as this module.
-    std::size_t useSize = size;
+    // formats/chiptune/aym/turbosound.cpp `Footer`. This player takes the
+    // module of its chip, and nothing past it is read as that module.
+    std::size_t useSize = size, start = 0;
     bool tsFooter = false;
     if (size > 16 && std::memcmp(data + size - 4, "02TS", 4) == 0) {
         const std::size_t f = size - 16;
         const std::size_t size1 = data[f + 4] | (data[f + 5] << 8);
         const std::size_t size2 = data[f + 10] | (data[f + 11] << 8);
         if (size1 + size2 == f && size1 >= kHeaderMin) { useSize = size1; tsFooter = true; }
+        if (tsFooter && chip == 1) {
+            if (size2 < kHeaderMin) { error = "too short for a PT3 header"; return false; }
+            start = size1;
+            useSize = size2;
+            if (!startsWith(data + start, useSize, "ProTracker 3.") &&
+                !startsWith(data + start, useSize, "Vortex Tracker II") && !pt3HeaderTextAt(data + start, useSize)) {
+                error = "no signature";
+                return false;
+            }
+        }
     }
+    data += start;
     data_.assign(data, data + useSize);
     header_.turboSoundFooter = tsFooter;
 
@@ -161,7 +172,11 @@ bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error)
     } else {
         header_.title = trimmed(&data_[kOffTitle], 68);
     }
-    header_.turboSoundMode = data_[kOffMode] != 0x20;
+    // The six-channel form exists from 3.7 on; an older module's byte there
+    // means nothing (A2 File Cmd's demo, a 3.6, has 0). [D] French Touch's
+    // 6502 player, pts.a "v0.12" (GROUiK, 2020, GPL-3.0) INIT: `CMP #7 / BCC
+    // NOTS`, then `CMP #$20 / BEQ NOTS`. zxtune does not test the version.
+    header_.turboSoundMode = header_.version >= 7 && data_[kOffMode] != 0x20;
     header_.noteTable = data_[kOffNoteTable];
     header_.tempo     = data_[kOffTempo];
     if (header_.tempo < 1) { error = "tempo 0"; return false; }   // zxtune CheckTempo
@@ -182,6 +197,20 @@ bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error)
     if (n == 0) { error = "no positions"; return false; }
     header_.positions = n;
     header_.loopPosition = data_[kOffLoop] < n ? data_[kOffLoop] : 0;
+
+    // Six channels: the second chip plays, at each position, the pattern
+    // counted from the other end, mode - 1 - pattern. [D] zxtune @ 736bf600
+    // vortex.cpp TurboSoundDataIterator::Advance; [D] pts.a PLNLP / TSSub,
+    // the same on the times-three numbers the list holds.
+    if (chip == 1 && !tsFooter) {
+        if (!header_.turboSoundMode) { error = "one chip only"; return false; }
+        mirror_ = 3 * (data_[kOffMode] - 1);
+        for (int i = 0; i < n; ++i)
+            if (data_[kOffPositions + static_cast<std::size_t>(i)] > mirror_) {
+                error = "a pattern has no counterpart";
+                return false;
+            }
+    }
 
     // Initial state. [D] pt3_lib_init.s: every channel at volume 15,
     // ornament 0, sample 1; zxtune DEFAULT_SAMPLE / DEFAULT_ORNAMENT agree.
@@ -227,7 +256,8 @@ void Pt3Player::loadOrnament(Channel& c, int n)
 void Pt3Player::loadPosition(int pos)
 {
     const std::size_t patternsOff = static_cast<uint16_t>(rdLe16s(kOffPatterns));
-    const std::size_t pat3 = rd(kOffPositions + static_cast<std::size_t>(pos));
+    std::size_t pat3 = rd(kOffPositions + static_cast<std::size_t>(pos));
+    if (mirror_ >= 0) pat3 = static_cast<std::size_t>(mirror_) - pat3;
     // Three LE16 channel pointers per pattern: pattern*6 = (pattern*3)*2.
     const std::size_t at = patternsOff + pat3 * 2;
     for (int i = 0; i < 3; ++i)
@@ -491,12 +521,41 @@ void Pt3Player::nextFrame(uint8_t r[14], bool& r13Written)
     ++frame_;
 }
 
+namespace {
+
+/// The first pass of `first`, with `second` under it when there is one.
+/// False, with the player at fault in `bad`, on a read past a module's end.
+bool renderPass(Pt3Player& first, Pt3Player* second, AyTimeline& out, uint32_t maxFrames,
+                const Pt3Player*& bad)
+{
+    uint8_t prev[2][14] = {};
+    uint8_t regs[2][14];
+    uint32_t f = 0;
+    out.events.clear();
+    for (; f < maxFrames; ++f) {
+        bool r13[2] = {};
+        first.nextFrame(regs[0], r13[0]);
+        if (first.corrupt()) { bad = &first; return false; }
+        if (first.wrapped()) break;                  // this frame starts pass 2
+        const bool full = f == 0 || static_cast<int>(f) == first.loopFrame();
+        appendFrame(out, f, 0, regs[0], r13[0], prev[0], full);
+        if (!second) continue;
+        second->nextFrame(regs[1], r13[1]);
+        if (second->corrupt()) { bad = second; return false; }
+        appendFrame(out, f, 1, regs[1], r13[1], prev[1], full);
+    }
+    out.lengthTicks = f;
+    return true;
+}
+
+}  // namespace
+
 bool renderPt3(const uint8_t* data, std::size_t size, AyTimeline& out,
                std::string& error, uint32_t maxFrames)
 {
-    Pt3Player p;
+    Pt3Player p, q;
     if (!p.load(data, size, error)) return false;
-    const Pt3Header& h = p.header();
+    const Pt3Header h = p.header();
 
     out = AyTimeline{};
     out.format   = h.program;
@@ -508,31 +567,37 @@ bool renderPt3(const uint8_t* data, std::size_t size, AyTimeline& out,
     out.clockOrigin = "no clock in a PT3: a ZX Spectrum 128 assumed "
                       "(written on a Pentagon, 1.75 MHz, it would sound 23 cents sharp)";
     out.tickRate = kPt3FrameRate;
-    out.chips    = 1;
     if (h.noteTable > 4)
         out.notes.push_back("note table " + std::to_string(h.noteTable) +
                             " is not one PT3 or Vortex Tracker defines: played with table 0");
-    if (h.turboSoundMode || h.turboSoundFooter)
-        out.notes.push_back("TurboSound module: the second AY is not played");
 
-    uint8_t prev[14] = {};
-    uint8_t regs[14];
-    uint32_t f = 0;
-    for (; f < maxFrames; ++f) {
-        bool r13 = false;
-        p.nextFrame(regs, r13);
+    std::string why;
+    const bool turbo = h.turboSoundMode || h.turboSoundFooter;
+    bool two = turbo && q.load(data, size, why, 1);
+    const Pt3Player* bad = nullptr;
+    if (!renderPass(p, two ? &q : nullptr, out, maxFrames, bad)) {
+        if (bad == &q) {                             // the first chip plays alone
+            why = "it reads past its end";
+            two = false;
+            p.load(data, size, error);
+            renderPass(p, nullptr, out, maxFrames, bad);
+        }
         if (p.corrupt()) {
             error = "truncated or corrupt: read past the end at offset " +
                     std::to_string(p.corruptOffset());
             return false;
         }
-        if (p.wrapped()) break;                      // this frame starts pass 2
-        appendFrame(out, f, 0, regs, r13, prev, f == 0 || static_cast<int>(f) == p.loopFrame());
     }
+    out.chips = two ? 2 : 1;
+    if (two)
+        out.notes.push_back("TurboSound: six voices on two AY chips");
+    else if (turbo)
+        out.notes.push_back("TurboSound module: the second AY is not played (" + why + ")");
+
+    const uint32_t f = out.lengthTicks;
     if (f == maxFrames)
         out.notes.push_back("no loop found in the first " + std::to_string(maxFrames / kPt3FrameRate) +
                             " s: cut there");
-    out.lengthTicks = f;
     out.hasLoop   = f < maxFrames && f > 0;
     out.loopTick  = out.hasLoop ? static_cast<uint32_t>(p.loopFrame()) : 0;
     out.loopEvent = firstEventAtOrAfter(out, out.loopTick);

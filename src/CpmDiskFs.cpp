@@ -560,18 +560,51 @@ std::string readOnlyError(const std::string& name)
 bool CpmDisk::removeFile(int user, const std::string& name, std::string& error, bool unseen)
 {
     if (ambiguousOrders_) { error = ambiguityNote(); return false; }
-    std::vector<int> entries;
-    if (unseen) {
-        entries = locate(user, name, true, error);
-        if (entries.empty()) return false;
-    } else {
-        std::string n11;
-        if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
-        entries = entriesOf(user, n11);
-        if (entries.empty()) { error = noSuchFile(user, name, false); return false; }
-    }
+    // The name as `list()` gives it: format.COM beside FORMAT.COM is another file.
+    const auto entries = locate(user, name, unseen, error);
+    if (entries.empty()) return false;
     if (!unseen && anyReadOnly(entries, dir_)) { error = readOnlyError(name); return false; }
     for (int idx : entries) dir_[idx][0] = kDeleted;
+    storeDirectory();
+    return true;
+}
+
+bool CpmDisk::renameFile(int user, const std::string& name, int newUser, const std::string& newName,
+                         std::string& error)
+{
+    if (ambiguousOrders_) { error = ambiguityNote(); return false; }
+    if (newUser < 0 || newUser > 15) { error = "user number must be 0-15"; return false; }
+    const auto entries = locate(user, name, false, error);
+    if (entries.empty()) return false;
+    if (anyReadOnly(entries, dir_)) { error = readOnlyError(name); return false; }
+    std::string n11;
+    if (!toDirName(newName, n11)) { error = "invalid CP/M file name: " + newName; return false; }
+    // Whatever the case: two names CP/M could not tell apart are refused.
+    for (int i = 0; i < kDirEntries; ++i)
+        if (holdsFile(dir_[i]) && dir_[i][0] == newUser && sameName(dir_[i], n11) &&
+            std::find(entries.begin(), entries.end(), i) == entries.end()) {
+            error = newName + ": already exists in user " + std::to_string(newUser);
+            return false;
+        }
+    for (int idx : entries) {
+        dir_[idx][0] = uint8_t(newUser);
+        for (int k = 0; k < 11; ++k)   // the high bits are the attributes
+            dir_[idx][1 + k] = uint8_t((dir_[idx][1 + k] & 0x80) | uint8_t(n11[size_t(k)]));
+    }
+    storeDirectory();
+    return true;
+}
+
+bool CpmDisk::setAttributes(int user, const std::string& name, bool readOnly, bool system,
+                            std::string& error)
+{
+    if (ambiguousOrders_) { error = ambiguityNote(); return false; }
+    const auto entries = locate(user, name, false, error);
+    if (entries.empty()) return false;
+    for (int idx : entries) {
+        dir_[idx][9]  = uint8_t((dir_[idx][9]  & 0x7F) | (readOnly ? 0x80 : 0));
+        dir_[idx][10] = uint8_t((dir_[idx][10] & 0x7F) | (system ? 0x80 : 0));
+    }
     storeDirectory();
     return true;
 }

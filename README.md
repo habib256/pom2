@@ -143,7 +143,7 @@ ProDOS, DOS 3.2/3.3, CP/M, Pascal, RDOS, Gutenberg, Infocom and SmallDOS images
 (and the halves of an 800 KB UniDOS, AmDOS or OzDOS disk) and from ShrinkIt, Binary II,
 AppleSingle and BinSCII archives, with previews of many document and picture formats. A disk
 image or an archive found inside opens in place (**Open contents**), a preview
-saves as PNG, text or CSV, and an AY tune (PT3, YM, VGM) plays in the AY Keyboard.
+saves as PNG, text or CSV, and an AY tune (PT3, YM, VGM, MB1, Electric Duet) plays in the AY Keyboard.
 
 New to the Apple II? With no disk inserted the machine keeps trying to boot, so
 press **F11** to reach the BASIC prompt, type `PRINT "HELLO, APPLE II!"` and

@@ -17,7 +17,8 @@
 // AyTuneLoader — which format a file is, and the one call that turns its
 // bytes into an AyTimeline. Detection is by CONTENT (signatures), never by
 // the file name: a tune renamed or served without an extension still loads,
-// and a mis-named one is not mis-read.
+// and a mis-named one is not mis-read. One format has no signature, Electric
+// Duet: that one alone needs its name as well as its structure.
 //
 // The formats, in the order they are tried:
 //   gzip   ($1F $8B)          — a .vgz: inflated through the caller's
@@ -34,11 +35,9 @@
 //   YM     ("YM2!"..."YM6!")  — AyRegisterStream.h
 //   PT3    ("ProTracker 3." / "Vortex Tracker II", or the header text
 //           after an overwritten signature) — Pt3Player.h
-//
-// "MB" — the owner named an "MB" format without defining it, and none is
-// identified yet. It is NOT guessed at. To add it: a `TuneFormat` value, a
-// signature test in `detectTune`, and a reader returning an AyTimeline
-// beside readVgm/readYm — the engine and the window need nothing else.
+//   MB1    ("MB1")            — Mb1Player.h
+//   Electric Duet             — ElectricDuet.h; last, and only for a file
+//                               whose name says so
 
 #ifndef AYKEYS_AY_TUNE_LOADER_H
 #define AYKEYS_AY_TUNE_LOADER_H
@@ -52,22 +51,23 @@
 
 namespace aykeys {
 
-enum class TuneFormat { Unknown, Gzip, Lha, Vgm, Ym, Pt3 };
+enum class TuneFormat { Unknown, Gzip, Lha, Vgm, Ym, Pt3, Mb1 };
 
 TuneFormat detectTune(const uint8_t* data, std::size_t size);
 
 /// Inflate a gzip stream (RFC 1952) into `out`; false when it cannot.
 using Gunzip = std::function<bool(const std::vector<uint8_t>& in, std::vector<uint8_t>& out)>;
 
-/// True when a file NAME says AY tune (.pt3, .vgm, .vgz, .ym, any case):
+/// True when a file NAME says AY tune (.pt3, .vgm, .vgz, .ym, .mb, .ed, any case):
 /// how a host routes a dropped file to the AY Keyboard before reading it.
 /// The load itself still goes by content.
 bool isTuneFileName(const std::string& name);
 
 /// Bytes → timeline, whatever the format. False, with a one-line `error`
 /// fit for the window's status line, when the file cannot be played.
+/// `name` matters to Electric Duet only (see the top of this file).
 bool loadTune(const std::vector<uint8_t>& bytes, AyTimeline& out, std::string& error,
-              const Gunzip& gunzip = {});
+              const Gunzip& gunzip = {}, const std::string& name = {});
 
 }  // namespace aykeys
 

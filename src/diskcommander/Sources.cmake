@@ -9,6 +9,7 @@ set(DISKCOMMANDER_CATALOG_SOURCES
     ${_dc_dir}/CaptureBlocks.cpp
     ${_dc_dir}/LegacyCatalog.cpp
     ${_dc_dir}/ArchiveCatalog.cpp
+    ${_dc_dir}/PartitionTable.cpp
 )
 set(DISKCOMMANDER_FRONTEND_SOURCES
     ${_dc_dir}/DiskCommander_ImGui.cpp
@@ -23,6 +24,7 @@ set(DISKCOMMANDER_FRONTEND_SOURCES
     ${_dc_dir}/PreviewExport.cpp
     ${_dc_dir}/CatalogTune.cpp
     ${_dc_dir}/DiskFileImport.cpp
+    ${_dc_dir}/FlatVolume.cpp
     ${_dc_dir}/DiskFilePreview.cpp
     ${_dc_dir}/LegacyDocuments.cpp
     ${_dc_dir}/GraphicPreview.cpp
