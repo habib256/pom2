@@ -70,22 +70,16 @@ uint8_t indexByte(uint16_t value, unsigned shift)
 
 /// How many bytes the guest has staged between Sn_TX_RD and Sn_TX_WR.
 ///
-/// TWO CONVENTIONS, and both are in the field. [B] W5100 data sheet v1.2.8
-/// § 4.2 Sn_TX_WR p. 33, Sn_RX_RD p. 35 treats
-/// the pointers as free-running 16-bit counters whose masked value is only the
-/// physical OFFSET, and the WIZnet reference driver keeps them that way: the
-/// unmasked difference is the count, and a full ring reads `size` rather than
-/// zero. But a driver that writes back `Sn_TX_WR = (wr + len) & (size - 1)` —
-/// legal, and what several Apple II W5100 drivers do because the mask is what
-/// they need for their own buffer arithmetic anyway — makes that difference
-/// meaningless the first time the ring wraps: rd = $07C0, wr = $0064 gives
-/// $F8A4, which clamping to `size` turned into a 2048-byte send, 1948 of them
-/// stale ring contents, after which Sn_TX_FSR read 0 and the guest stalled.
+/// [B] W5100 v1.2.8 §4.2 Sn_TX_WR p. 34, Sn_RX_RD p. 36 (text layer).
+/// The pointers are free-running 16-bit counters. Only physical offsets
+/// need masking. With the WIZnet driver's unmasked difference, a full ring
+/// reads `size` even though both masked pointers coincide.
 ///
-/// So: trust the unmasked difference when it is a possible byte count, and
-/// fall back to the modulo when it cannot be one. The two agree everywhere the
-/// unmasked convention is in use, which is what keeps the maximum-throughput
-/// path (a staged `size` bytes, rd == wr masked) reading `size` and not 0.
+/// Some Apple II drivers write back `Sn_TX_WR = (wr + len) & (size - 1)`.
+/// After wrap, rd = $07C0 and wr = $0064 give $F8A4 unmasked. Clamping
+/// sent a whole 2048-byte ring for 164 staged bytes, leaving Sn_TX_FSR
+/// at zero and stalling the guest. Keep any possible count and use the
+/// modulo difference only when the unmasked count exceeds the ring.
 uint16_t stagedTxBytes(uint16_t rd, uint16_t wr, uint16_t size)
 {
     const uint16_t unmasked = static_cast<uint16_t>(wr - rd);
@@ -420,6 +414,7 @@ void W5100Device::reset(bool powerCycle)
     setMem(kW5100Rtr0, 0x07);
     setMem(kW5100Rtr1, 0xD0);
     setMem(kW5100Rcr,  0x08);
+    // [B] W5100 v1.2.8 p. 24 (text layer). RMSR and TMSR both default to
     // 0x55 = 2 KB to each of the four sockets, for both directions.
     setRxSizes(0x55);
     setTxSizes(0x55);
@@ -920,7 +915,10 @@ uint8_t W5100Device::rxDataSizeRegister(size_t i, unsigned shift) const
     return indexByte(sockets_[i].rxSize, shift);
 }
 
-// [D] AppleWin `Uthernet2.cpp:897-908` @ d3c98bae
+// [D] AppleWin `Uthernet2.cpp:897-908` @ d3c98bae starts at zero as here.
+// [B] W5100 v1.2.8 p. 36 (page image) gives $0000 in the Sn_RX_RD
+// heading but calls the initial value random in the text. [F] Compare
+// Sn_RX_RD immediately after reset and after OPEN on a real Uthernet II.
 void W5100Device::resetRxTxBuffers(size_t i)
 {
     Socket& s = sockets_[i];
@@ -931,8 +929,9 @@ void W5100Device::resetRxTxBuffers(size_t i)
         setMem(static_cast<uint16_t>(s.registerAddress + r), 0x00);
 }
 
-// [D] AppleWin `Uthernet2.cpp:520-547` @ d3c98bae — RECV re-synchronises the staged size against
-// the read pointer the guest just advanced.
+// [B] W5100 v1.2.8 p. 36 (page image). RECV updates Sn_RX_RSR from Sn_RX_RD
+// and Sn_RX_WR. [D] AppleWin `Uthernet2.cpp:520-547` @ d3c98bae and POM2
+// treat equal masked offsets as empty here.
 void W5100Device::updateRsr(size_t i)
 {
     Socket& s = sockets_[i];

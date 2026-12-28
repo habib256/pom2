@@ -1213,14 +1213,13 @@ void MockingboardCard::resetCard(bool powerCycle)
     // [B] T. Arnold's clone schematic v1.0 (2010-05-17, wiki.reactivemicro.com
     // Mockingboard_Schematic_Arnold.pdf) ties pin 18 to the chip's own TP1
     // (pin 3), not to the RST net.
-    // The AYs above are reset on EVERY variant. [A] (by report) M. J. Mahon,
-    // comp.sys.apple2, 2023-06-15, on the original design: "if it's making a
-    // sound and you reset the Apple, it continues"; they cured it with a
-    // 1N4148 from the 6522's /RESET pin 34 to its pin 12, the 8910's reset
-    // (their article, CALL-A.P.P.L.E. 12/1983, not read). [E] ReactiveMicro
-    // wiki: the original Mockingboard C and the clones have the diodes.
-    // Not modelled (no early variant here). Settled by: Mahon's article and
-    // Sweet Micro's schematics per revision.
+    // POM2 resets both AYs on every variant. [A] M. J. Mahon (comp.sys.apple2,
+    // 2023-06-15) reports sound continuing across reset on an early board.
+    // Their fix added a 1N4148 from VIA pin 34 to pin 12, the 8910's reset
+    // (CALL-A.P.P.L.E. 12/1983, article not read). [B] Arnold's clone drawing
+    // (page image) shows D1/D2 from RST to PB2 at U1/U4 pin 21. ReActiveMicro's
+    // 2019 assembly guide pp. 1, 5 shows both 1N4148s. [E] Its wiki extends
+    // this to the original C. Check Sweet Micro boards by revision.
     // The SC-01A plays on through RESET: [B] its 22 pins hold no reset
     // (Votrax data sheet, 1980, p. 2 Fig. 3, page image). [A] AppleWin
     // SSI263.cpp:819 @ 3f2fe6612d: "Votrax phoneme continues to play after

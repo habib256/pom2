@@ -165,6 +165,8 @@ void CffaCard::onPowerCycle()
 }
 
 // ── $C0nX device-select — [D] MAME a2cffa.cpp read_c0nx (189-222 @ mame0289) ─
+// [B] CFFA Manual 2.11, Table 9 pp. 38-39 (page images). On an unmasked
+// read, $C0n8 returns the low byte and latches the high byte for $C0n0.
 uint8_t CffaCard::deviceSelectRead(uint8_t low4)
 {
     // [D] MAME's read_c0nx at master f8e4e451 (a2cffa.cpp:224) ends every
@@ -206,6 +208,8 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
 }
 
 // ── $C0nX device-select — [D] MAME a2cffa.cpp write_c0nx (230-266 @ mame0289)
+// [B] CFFA Manual 2.11, Table 9 pp. 38-39 (page images). Write the high
+// byte to $C0n0 first. Writing the low byte to $C0n8 sends the whole word.
 void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     switch (low4) {
