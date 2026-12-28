@@ -311,6 +311,11 @@ void speaker()
             SpeakerDevice s;
             s.setSampleRate(44100);
             s.setRealtimeLead(0.10);
+            // The lead alone is under test. The II / //e amplifier lets go of a
+            // level held through a rest (kHoldCycles), so the first edges of
+            // the next note are weak and the onset finder hears it 2 ms late:
+            // that is the amplifier (speaker_smoke), not the cursor.
+            s.setTransistorDrive(false);
             const std::uint64_t half = at(0.0005), note = at(0.08);
             const std::uint64_t period = note + at(restMs / 1000.0);
             std::vector<float> all, out(static_cast<std::size_t>(frames));
