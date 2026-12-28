@@ -98,10 +98,12 @@ public:
     /// "If after 4 ms the paddle output is not low, then there is a good chance
     /// that there is no paddle connected"); and on a ][ / ][+ the pull-downs of PB0
     /// and PB1 are in the controller, so those two inputs float HIGH and
-    /// read pressed — the //e put its pull-downs on the motherboard ([D] MAME
+    /// read pressed. [B] Sather, Understanding the Apple IIe p. 7-7 (page
+    /// image): the //e has 470 ohm pull-downs on the KEYBOARD for PB0 and
+    /// PB1, shared with the two Apple keys. No PB2 pull-down implied. [D] MAME
     /// `apple2.cpp` flags_r cases 1-2, L441-445 @ b2a182f0b7, "polls high if
     /// not connected, unlike IIe" — not in mame0289; `apple2e.cpp` case $C064
-    /// L2162-2165 @ mame0289, `!is_device_connected()`).
+    /// L2162-2165 @ mame0289, `!is_device_connected()`.
     /// On a //c the two inputs rest at 3.2 V and 2.9 V, inside the "0" band
     /// ([B] IIc Technical Reference, © 1984, 1986, Fig. 11-42 p. 289), and the
     /// pots "may remain high indefinitely" (p. 200; page images). Default
@@ -225,8 +227,12 @@ public:
     // A program with its own loop sees it: Learning with Leeper counts 33
     // cycles a pass and wants 96 passes (3168 cycles) for right and down, so
     // the 255 x 11 of before 2026-12-12 never moved its player either way.
-    // [F] A given controller's own end: the pot's and the capacitor's
-    //     tolerances. Settled by: the pulse of one stick at its stop, timed.
+    // [A] nick3092, Applefritter "IIe Joystick Issue" #1 and #16 (April
+    //     2022). Two sticks with X pots of 114 and 118 kOhm topped out at
+    //     244 and 233 on one //e, both 255 on a //c. Replacing C37 on the
+    //     //e brought the two maxima to 255 and about 249 (order unspecified).
+    // [F] The pulse beyond PREAD saturation. Time the 558 output at the
+    //     stop of a given controller. A reading of 255 cannot prove 306.
     //
     // The RC network is still charging — bit 7 high — while fewer than
     // `armed_` STOCK cycles have elapsed since the trigger. The 558 is an

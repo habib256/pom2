@@ -77,10 +77,14 @@
 
 namespace {
 
-// [B] IWM spec rev 19 p. 8 (page image): the enable "will be held low for
-// 2^23 +-100 FCLK periods (about 1 second) after the LMotor-On state bit is
-// reset to zero"; "If the latch mode bit is set the timer is not guaranteed
-// to count up to 2^23" — kLatchDisableDelayCycles.
+// [B] Apple IWM spec rev 19 p. 8 and 343-0041-A sheet 10 (page images):
+// after LMotor-On clears, hold the selected enable low for 2^23 +/- 100
+// FCLK with LATCH clear. The count is unspecified with LATCH set, see
+// kLatchDisableDelayCycles below. [A] UncleBernie, Applefritter
+// node 33721, posts #43, #46 and #74 (rev B bench). After power-up and
+// reset with no intervening work he counted 8,322,817 or 8,322,818 FCLK.
+// The later mode comparison gives 8,322,815. Activity can shorten the
+// delay. POM2 retains the specification's nominal value in both paths.
 // [D] MAME `iwm.cpp:238 @ mame0289`: 1 << 23 = 8388608 ticks of the IWM's CLOCK —
 // which on //c-class machines is the 7 MHz bus clock (`A2BUS_7M_CLOCK`,
 // MAME apple2e.cpp IWM instantiation), NOT the CPU clock. 8388608 / 7 M
@@ -91,14 +95,13 @@ namespace {
 constexpr uint64_t kDriveDisableDelayCycles =
     (8388608ull * POM2_CPU_CLOCK_HZ) / (7159090ull);
 
-// The same timer with the latch mode bit (mode bit 0) set. [B] US patent
-// 4,742,448 (Sander, Bailey; the IWM's designers), col. 6 (page image): "until
-// a one second timer has elapsed (if LATCH is reset or until a one-half
-// millisecond timer has elapsed if LATCH is set)". One source, no count: the
-// spec only says the long count is not guaranteed. [F] The exact length (2^12
-// FCLK would be 0.572 ms). Settled by: status bit 5 polled on a real IWM in
-// mode $01 after the motor latch is cleared. [D] MAME iwm.cpp:235-239 @
-// mame0289 counts 2^23 whatever the latch bit.
+// [B] US patent 4,742,448 (Sander and Bailey), col. 6 (page image),
+// gives half a millisecond with LATCH (mode bit 0) set.
+// [A] UncleBernie, Applefritter comment 111007 (2025-03-10): 4,063 FCLK
+// on a rev B with LATCH set, about 568 us at 7.15909 MHz. Bit 2 bypassed
+// both timers. POM2 uses the patent's 500 us here. [F] Count on rev A
+// and after I/O. Time /ENBL from L4 clear with modes $00/$01/$02/$03.
+// [D] MAME iwm.cpp:235-239 @ mame0289 counts 2^23 in both cases.
 constexpr uint64_t kLatchDisableDelayCycles = POM2_CPU_CLOCK_HZ / 2000ull;
 
 // One platter revolution at 300 RPM (5.25") expressed in IWM ticks. The
@@ -108,7 +111,7 @@ constexpr uint64_t kRevolutionTicks =
     (POM2_CPU_CLOCK_HZ / 5ull) * POM2_IWM_TICKS_PER_CPU_CYCLE;
 
 // Ceiling on how much emulated time one `sync()` call may walk. The bit-cell
-// walker closes the `lastSync_ → nextSync` gap one window at a time (14-36
+// walker closes the `lastSync_ → nextSync` gap one window at a time (14-32
 // ticks), so the cost is linear in the gap: four revolutions is ~0.4 million
 // iterations, a few milliseconds, and already far more than any legitimate
 // caller asks for (`tick()` runs every video frame = 119 210 ticks NTSC, 141 960 PAL). Beyond
@@ -145,6 +148,11 @@ void IWMDevice::reset()
     active_           = MODE_IDLE;
     rw_               = MODE_IDLE;
     rwState_          = S_IDLE;
+    // [B] Bob Bailey, IWM notes (1983-11-29), "Reading", sheet 1 (page
+    // image): the read logic is not reset. Flush a byte before relying on
+    // it. [A] UncleBernie, Applefritter node 33721 #12 and #41: RESET did
+    // not fix the slow FCLK/2 phase on rev A or B. Zero data and read
+    // shifter here give POM2 a deterministic start.
     data_             = 0x00;
     whd_              = 0xBF;
     mode_             = 0x00;
@@ -487,7 +495,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             whd_     &= ~0x40;
             notifyMonW(true);
         } else {
-            // Normal mode: 1 emulated-second drive-disable delay.
+            // Choose the long or short delay from LATCH (constants above).
             // [D] MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
             // `cycles_to_time(8388608)` and fires `m_devsel_cb`
             // with the current drive number BEFORE the timer
@@ -585,12 +593,17 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
     // write cleared a byte nobody had read. An odd read selects the register
     // but drives nothing (drivesBus): nobody read it either. `14` is in IWM
     // ticks, the FSM's unit (left raw in the CPU-cycle era it fired 7x late,
-    // then "fixed" to 2; the spec's 14 FCLK is the number).
+    // then "fixed" to 2). [A] UncleBernie, Applefritter node 33721 #43 and
+    // #45 (rev B bench): D7 sometimes held for 15 FCLK. [F] The trigger
+    // for the extra tick. Sweep RDDATA against /DEV on a rev B. POM2
+    // always schedules the nominal 14.
     if (isRead && drivesBus(offset) && active_ && !(control_ & 0xC0) && !isSync() && (data_ & 0x80)) {
         asyncUpdate_ = lastSync_ + 14;
     }
 
-    // Mode register / data register write ([D] MAME iwm.cpp:287-293 @ mame0289).
+    // [B] IWM spec rev 19 p. 7 (page image): A0 and the new L7 and L6
+    // all high select a write, to mode with MOTOR-ON low, data otherwise.
+    // [D] MAME iwm.cpp:287-293 @ mame0289.
     if ((control_ & 0xC0) == 0xC0 && (offset & 1)) {
         if (active_) { if (!busCapture_) dataW(data); }
         else         modeW(data);
@@ -599,6 +612,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
 
 void IWMDevice::modeW(uint8_t data)
 {
+    // [B] IWM spec rev 19 p. 9 (page image): status D0-D4 mirror mode.
     // [D] MAME `iwm.cpp:296-309 @ mame0289 mode_w`.
     mode_   = data;
     status_ = static_cast<uint8_t>((status_ & 0xE0) | (data & 0x1F));
@@ -655,6 +669,9 @@ void IWMDevice::dataW(uint8_t data)
 
 uint64_t IWMDevice::halfWindowSize() const
 {
+    // [B] Apple IWM spec rev 19 p. 4 (page image): the first read window
+    // starts at 7 or 8 clocks. A slow clock spans two FCLK. This gives
+    // the four FCLK cases below. The Q3 branch is separate.
     // [D] MAME `iwm.cpp:335-347 @ mame0289 half_window_size`, VERBATIM — the state machine
     // is clocked in IWM ticks now (7 per CPU cycle, CpuClock.h), which is
     // the unit these numbers were always in. They used to be divided by 7
@@ -909,6 +926,11 @@ void IWMDevice::sync(uint64_t nowCycles)
                         break;
                     case SR_WINDOW_EDGE_0:
                     case SR_WINDOW_EDGE_1: {
+                        // [A] UncleBernie, Applefritter node 33721 #14 and
+                        // #41: rev A could see two pulses only 10 FCLK apart
+                        // in slow 7M. Rev B filters close pulses. This FSM
+                        // ignores new edges during the half window. Its
+                        // cutoff is not a measurement of either revision.
                         const uint64_t endw = nextStateChange_ +
                             (rwState_ == SR_WINDOW_EDGE_0 ? windowSize() : halfWindowSize());
                         if (rwState_ == SR_WINDOW_EDGE_0 &&

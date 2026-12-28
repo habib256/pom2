@@ -30,6 +30,9 @@ namespace pom2 {
 namespace {
 
 // ── PacketPage register addresses ([D] MAME `cs8900a.cpp:146-201 @ mame0289`) ────
+// [B] Cirrus Logic DS271F2 Table 13 pp. 42-43 (text layer). TxCMD/TxLength
+// at $0144/$0146, LAF/IA at $0150/$0158, RX status/length/data at
+// $0400/$0402/$0404 and TX data at $0A00.
 // Only the subset the model actually decodes is named here; the reserved
 // ranges are handled by address arithmetic in read/writeRegister.
 enum PpAddr : uint16_t {
@@ -68,6 +71,7 @@ enum PpAddr : uint16_t {
 };
 
 // I/O-space register bases ([D] MAME `cs8900a.cpp:61-70 @ mame0289`).
+// [B] DS271F2 Table 18 p. 75 (text layer) gives all eight word offsets.
 enum IoAddr : uint8_t {
     kIoRxTxData   = 0x00,
     kIoRxTxData2  = 0x02,
@@ -100,7 +104,8 @@ constexpr uint16_t kTxEvent16Coll  = 0x8000;
 /// [B] DS271F2 §4.4.22 p. 67 (page image): TestCTL bits 9 and E.
 constexpr uint16_t kTestCtlEndecLoop = 0x0200;
 constexpr uint16_t kTestCtlFdx       = 0x4000;
-/// Everything above the register-number field, i.e. "is anything pending?".
+/// [B] DS271F2 §4.4 Fig. 16 p. 49 (page image). Bits 0-5 identify the
+/// register. Only bits 6-15 can represent pending events.
 constexpr uint16_t kEventBitsMask  = 0xFFC0;
 
 // [D] MAME `cs8900a.cpp:210-220 @ mame0289`
@@ -108,6 +113,9 @@ enum TxState : uint8_t { kTxIdle = 0, kTxGotCmd = 1, kTxGotLen = 2, kTxReadBusSt
 enum RxState : uint8_t { kRxIdle = 0, kRxGotFrame = 1 };
 
 // [D] MAME `cs8900a.cpp:222-226 @ mame0289`
+// [B] DS271F2 Fig. 18 p. 76 (page image). Bits 0-11 hold the address,
+// bit F enables auto-increment to the next word. See autoIncrementPpPtr for
+// the separate question of a single byte access.
 constexpr uint16_t kPpPtrAutoIncrFlag = 0x8000;
 constexpr uint16_t kPpPtrFlagMask     = 0xF000;
 constexpr uint16_t kPpPtrAddrMask     = 0x0FFF;

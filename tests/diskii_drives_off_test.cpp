@@ -323,6 +323,23 @@ void testLiveLatch(const std::string& p6, bool iwm)
         const uint8_t v = rd(c, 0xE); c.advanceCycles(4); rd(c, 0xC);
         return (v & 0x80) != 0;
     };
+    if (!iwm) {
+        // [A] S. Elliott, Applefritter comment 110997, capture823.png,
+        // second Monitor sequence (physical Disk II on drive 2). Q6 stays
+        // high. The phase-1 release passes ONE zero into bit 7 on the very
+        // access that clears the phase. The Floppy Emu on drive 1 gave $FF.
+        // The gaps here let WPT settle between reads, not a Monitor timing.
+        DiskIICard c(6); rig(c);
+        auto read = [&](int offset) {
+            run(c, 64);
+            return rd(c, offset);
+        };
+        read(0x9); read(0xD); read(0xB);
+        check(read(0xE) == 0x00, "drive 2 writable with Q6 high");
+        read(0x3);
+        check(read(0x8) == 0xFF, "phase 1 asserts WPT during motor coast");
+        check(read(0x2) == 0x7F, "phase 1 release shifts one zero on the same read");
+    }
     {   // A phase raised with the drives off waits for the enable.
         DiskIICard c(6); rig(c);
         rd(c, 0x3); run(c, 20000);

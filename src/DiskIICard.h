@@ -758,12 +758,11 @@ private:
     ///     charge the 22 uF before the 556 triggers, some ms by calculation,
     ///     so a few cycles between $C0n9 and $C0n8 might not start the drive.
     ///     POM2 starts at once. Settled by: a scope on ENABLE after $C0n9.
-    /// An IWM host has the IWM's own timer instead, "about 1 second" (IWM device
-    /// specification rev 19, 1982, p. 6): 2^23 ticks of its 7.16 MHz clock,
-    /// 1.172 s — MAME `iwm.cpp` `cycles_to_time(8388608)`, and POM2's own
-    /// IWMDevice (`kDriveDisableDelayCycles`). It was a round 1.0 s here,
-    /// so a //c's 5.25" stopped 0.17 s before its IWM did. With the IWM's
-    /// mode bit 2 set there is no timer at all (`iwmTimerOff()`).
+    /// [B] Apple IWM spec rev 19 p. 8 (page image) gives a nominal 2^23 FCLK
+    /// with LATCH clear. [D] MAME iwm.cpp:235-239 @ mame0289 uses that count.
+    /// This 5.25" shadow also uses it with LATCH set, unlike IWMDevice.
+    /// [A] UncleBernie, Applefritter comment 111007 (rev B bench), measured
+    /// 4,063 FCLK with LATCH set. See IWMDevice.cpp for the long count.
     /// Chosen when $C0n8 starts the countdown; the per-tick path only
     /// counts it down.
     static constexpr double kMotorOffSeconds = 47e3 * 22e-6 * 1.0986122886681098;
@@ -773,7 +772,8 @@ private:
         return static_cast<int>((iwmHost_ ? kIwmMotorOffSeconds : kMotorOffSeconds)
                                 * motorClock_.busHz() + 0.5);
     }
-    /// IWM mode bit 2: "motor-off immediately" ([D] MAME `iwm.cpp:226-234 @ mame0289`:
+    /// [B] IWM spec rev 19 p. 8 and [A] Applefritter 111007 (rev B):
+    /// mode bit 2 bypasses the timer ([D] MAME `iwm.cpp:226-234 @ mame0289`:
     /// `if(m_mode & 0x04)` drops to MODE_IDLE with no timer). A Disk II has
     /// no mode register, so only an IWM host honours it.
     bool iwmTimerOff() const { return iwmHost_ && (iwmMode & 0x04) != 0; }
@@ -800,8 +800,9 @@ private:
     // state above; the bits that diverge from a plain Disk II are:
     //
     //   * mode   — written by `STA $C0EF` when Q6 is already high
-    //              ([D] MAME `iwm.cpp:296-309 mode_w` @ mame0289). Low 5 bits are
-    //              echoed in the status register at $C0EE+Q6 (line 299).
+    //              and the motor is off. [B] IWM spec rev 19 pp. 7, 9 (page
+    //              images) gives the decode and the D0-D4 echo in status.
+    //              [D] MAME `iwm.cpp:296-309 mode_w` @ mame0289 agrees.
     //   * whd    — write-handshake register. Returned by reads of
     //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
     //              MAME `iwm.cpp:130 @ mame0289`). Bit 7 = "ready" (1 = idle/OK),
@@ -1241,7 +1242,12 @@ private:
                images[activeDrive].isWriteProtected();
     }
 
-    /// The WPT line as the CONTROLLER senses it — [D] MAME
+    /// [A] S. Elliott, Applefritter comment 110997 (2025-03-09), Monitor
+    /// capture on an original controller and 20-pin Disk II. With Q6 high,
+    /// phase 1 gives $FF at $C0E8 and clearing it reads $7F at $C0E2.
+    /// See diskii_drives_off. The Floppy Emu in the same capture gave $FF
+    /// on release. This is separate from the write-inhibit circuit above.
+    /// [D] MAME
     /// `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250):
     ///
     ///     return m_wpt || (m_phases & 2);

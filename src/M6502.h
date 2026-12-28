@@ -542,8 +542,10 @@ private :
     /// Interface Cards/Accelerators/AE TransWarp/Photos), chip "R65C02P4
     /// 11450-14 8825" and Rockwell's logo. [B] Sather, Understanding the Apple
     /// IIe, Tables 4.3/4.4 pp. 4-27/4-28 (page images): $X3 and $XB are NOPs in
-    /// all 65C02s. One board seen: [F] an earlier card may carry another
-    /// maker's. [D] MAME transwarp.cpp:172 seats a W65C02, no bit ops.
+    /// all 65C02s. [A] j3356, Applefritter comment 87407, also reports
+    /// removing an R65C02P4 from a TransWarp. [F] Other revisions may carry
+    /// another maker's part. [D] MAME transwarp.cpp:172 @ mame0289 seats a
+    /// W65C02, no bit ops.
     /// The machine's own NCR part has neither the bit ops nor WAI/STP (all
     /// 1-byte NOPs), and a socket Zip Chip takes the same subset. [B] The manual says only
     /// "65C02 Processor Chip (rated to 4.0 megahertz)" (1987, Table 1 p. 18,

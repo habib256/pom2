@@ -764,7 +764,7 @@ void Memory::resetSoftSwitches(bool warm)
     vblIrqPending = false;
     if (cpu) cpu->setIrqLine(M6502::IRQ_SRC_VBL, false);
     if (iicProfile_) iicProfile_->onResetSoftSwitches(warm);  // ROMBANK: kept warm
-    if (warm && isIIcClass() && !isIIcPlus()) slots.iwmReset(); // J8-29 → UD2-23
+    if (warm && isIIcClass() && !isIIcPlus()) slots.iwmReset(); // [B] 050-0093-A sheets 5, 3: J9-29 → UD2-23
     if (accel_) accel_->onReset(cycleCounter);  // Zip: MAME reset_w → accel_reset
     // //c boots with INTCXROM forced on ([D] MAME `apple2e.cpp:1275-1283 @ mame0289`,
     // `apple2e.cpp:1423-1431 @ mame0289`). Gate on `isIIcClass` so BOTH 16 KB

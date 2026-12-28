@@ -6478,10 +6478,12 @@ Floor at 1 ms gap defends `mixLoop` against `INF` rate; pitch in
 **Wall-clock motor-off hold-off**: turbo bumps CPU ~60× → the ~1.1 s
 spin-down (`DiskIICard::motorOffCycles`: the Disk II's 556, R5 47 kΩ ×
 C2 22 µF × ln 3 = 1.136 s on Apple's 050-0005-01 schematic and Sather's Fig. 9.8; an IWM
-host's "about 1 second", IWM spec rev 19 p. 6 — 2^23 ticks of its
-7.16 MHz clock, 1.172 s, as MAME `iwm.cpp` and `IWMDevice`; none at all
-when the IWM's mode bit 2 is set) becomes ~17 ms
-wall-clock. Device defers audible transition by `kMotorOffHoldMs`
+host's nominal 2^23 ticks of its 7.16 MHz clock, 1.172 s, [B] IWM spec
+rev 19 p. 8 with LATCH clear) becomes ~17 ms
+wall-clock. Mode bit 2 bypasses the IWM timer. With LATCH set, the 5.25"
+path still uses the long delay and `IWMDevice` uses 500 µs
+([rev B measurements](docs/audits/sources-research-2026-12-28/README.md#iwm)).
+Device defers audible transition by `kMotorOffHoldMs`
 (default 800 ms) in **audio output frames** not cycles; fresh
 `motor(true)` cancels.
 
@@ -7097,9 +7099,11 @@ plug / power-up / reset / snapshot restore and clears it on halt and unplug.
 snapshot core check and the CPU menu use it); `effectiveCpuMode()` is what
 executes, and the debugger's disassembly follows it. The part is a Rockwell
 R65C02P4 ([A] photo of a v1.4 board, chip dated 8825:
-[apple2.org.za](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Accelerators/AE%20TransWarp/Photos/),
-the only board seen; [F] earlier ones), so RMB/SMB/BBR/BBS run and `$CB`/`$DB`
-are NOPs. The same photo shows no crystal: the clock comes from the bus. Pinned by
+[apple2.org.za](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Accelerators/AE%20TransWarp/Photos/)).
+[A] [j3356](https://www.applefritter.com/content/apple-iie-transwarp-problem#comment-87407)
+reports removing the same part from a TransWarp of unspecified revision.
+[F] Other revisions remain open. POM2 runs RMB/SMB/BBR/BBS and treats `$CB`/`$DB`
+as NOPs. The same photo shows no crystal: the clock comes from the bus. Pinned by
 `transwarp_card` (`testCardCpuIsA65C02`, and a real ][+ ROM booting through
 the v1.4 firmware in ~9.7 M cycles).
 
@@ -11508,7 +11512,7 @@ latch (`writeClockStart` → `Sony35Drive::writeStart`) is taken from
 verbatim, deliberately: the state machine runs on the controller's own
 7.16 MHz FCLK (`POM2_IWM_TICKS_PER_CPU_CYCLE`), Q3 is not modelled — on a
 motor-off during a synchronous write MAME's timeout counts Q3 ticks (~4.1 s)
-where the FCLK timing gives 1.17 s ([B] IWM spec rev 19 p. 8: 2^23 FCLK), and
+where the nominal FCLK timing gives 1.17 s with LATCH clear ([B] IWM spec rev 19 p. 8), and
 POM2 follows the FCLK; a drive with no flux returns amplifier noise
 (`noiseTransition`) where MAME shifts zeros; the catch-up is bounded
 (`kMaxSyncCatchUpTicks`); the flux query asks after `lastSync_`, where MAME
@@ -11524,8 +11528,10 @@ half a cell after that and loads each next byte as the last cell ends ([B]
 those notes, sheet 2; [A] 28 FCLK on a real Liron in mode $07; MAME's first
 flux comes after half of it); a store resets the handshake bit in every
 asynchronous mode ([B] same notes; MAME asks for the latch bit too); the
-drive-disable timer is half a millisecond when the latch bit is set ([B] US
-4,742,448 col. 6, the only source; exact count [F]); L7 starts and ends a write
+drive-disable timer here uses half a millisecond with LATCH set ([B] US
+4,742,448 col. 6). [A] [Bench results for rev B](docs/audits/sources-research-2026-12-28/README.md#iwm)
+give 4,063 FCLK (about 568 µs at 7.16 MHz) and a long count below the
+specified range. [F] Recheck both on rev A and after I/O. L7 starts and ends a write
 while that timer still holds the enable low ([B] spec pp. 7-8); and an odd read drives nothing ([B] pp. 5, 7: A0 is
 /READ) — `IWMDevice::read` still returns the register as MAME does, and its
 callers on the Apple II bus (Memory's //c-class path, `LironCard`,
@@ -17315,7 +17321,9 @@ working mouse.
 **Empty game port and Shift-key mods** *(2026-10-31)*. `game_port_connected`
 (default on) off = nothing plugged in: every paddle reads 255 (the 558
 never times out on an open pot) and a ][ / ][+'s PB0/PB1 read pressed —
-their pull-downs are in the controller, the //e moved them to the board
+their pull-downs are in the controller. [B] The //e has 470 Ω pull-downs
+on the keyboard shared with the Apple keys (Sather, *Understanding the
+Apple IIe*, pp. 7-7 and 7-10, page images).
 ([D] MAME `apple2.cpp` flags_r L441-445 @ b2a182f0b7 — "polls high if not
 connected, unlike IIe", not yet in mame0289 —, `apple2e.cpp` L2162-2165
 @ mame0289 `!is_device_connected()`). The

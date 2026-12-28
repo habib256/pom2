@@ -1209,22 +1209,32 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
         case 0x5:                                       // superdrive capable
             return false;                               // 800K GCR drive
         case 0x6:                                       // double-sided
+            // [B] Apple 699-0452-A Table 1 and §§ 3.2.4.6-8 (sheets 17,
+            // 19, page images). /SINGLE SIDE high for two sides, /DRVIN
+            // low for a connected drive. /CSTIN can also be low with an
+            // empty mechanism in the disk-in position. Here it follows media.
             return true;                                // 800K = 2 heads
         case 0x7:                                       // "drive exists" (MAME: false)
             return false;
         case 0x8:                                       // disk present — 1 = NO disk
             return !(image_ && image_->isLoaded());
         case 0x9:                                       // /WRTPRT — 1 = not protected
+            // [B] 699-0452-A § 3.2.4.9 (sheet 20, page image). Low for
+            // a protected disk or an empty drive.
             // [A] A2M2053 M1 captures (audit 2026-12-20).
             return isInserted() && !image_->isWriteProtected();
         case 0xA:                                       // NOT track 0
+            // [B] 699-0452-A § 3.2.4.10 (sheet 20, page image). /TK0
+            // latches the sensor outside power save. POM2 reads position
+            // directly and has no separate power-save latch.
             return track_ != 0;
         case 0xB: {                                     // tachometer
             // MAME floppy.cpp:3293-3301 @ mame0289: 120 inversions per rotation while a
             // disk spins, and FALSE with no medium or the motor stopped —
             // POM2 answered a hard-wired 1 in every state, i.e. "the platter
             // is turning" to anything that polls the tach on an empty bay.
-            // [B] Apple 699-0452-A 800K ERS (1986) § 3.2.4.11 "/TACH …
+            // [B] Apple 699-0452-A 800K ERS (1986) § 3.2.4.11 (sheet 20,
+            //     page image) "/TACH …
             //     Number of pulse per rotation: 60" and Inside Macintosh
             //     Hardware chapter (preliminary, 1985-02-11) p. 27 (OCR):
             //     "60 pulses for each rotation of the drive motor".
@@ -1244,7 +1254,7 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             return false;                               // GCR only
         case 0xE:                                       // /READY — 0 = ready
             // [B] Apple 699-0452-A 800K Double-Sided ERS (1986) § 3.2.4.12
-            //     (OCR) — "/READY is a zero when the head position is
+            //     (sheets 17, 20, page images) — "/READY is a zero when the head position is
             //     settled on desired track, motor is at the desired speed,
             //     and a diskette is in the drive"; its Table 1 puts /READY at
             //     SEL CA2 CA1 CA0 = 1110, this register. So: a medium AND

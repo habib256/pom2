@@ -642,8 +642,9 @@ void DiskIICard::onReset()
     //     register bits to 0" — on the //c's IWM: phases off, drive 1,
     //     Q6 = Q7 = 0, the enables inactive at once (no coast), which is
     //     what this does. Memory also clears the 5.25" mode shadow via
-    //     SlotBus::iwmReset. Apple drawing 050-0093-A sheets 3 and 5:
-    //     //c keyboard J8-29 RESET* connects directly to IWM UD2 pin 23.
+    //     SlotBus::iwmReset. Apple drawing 050-0093-A sheets 3 and 5
+    //     (page images): //c keyboard J9-29 RESET* connects directly to
+    //     IWM UD2 pin 23. J8 is the 20-pin internal drive connector.
     //     On the //c+ the MIG drives IWMRES* (Table 11-15 pp. 327–328).
     lastReadCycle_.fill(kNeverRead);
     // What the head laid down before RESET stays on the disk: the burst
@@ -1204,7 +1205,10 @@ uint8_t DiskIICard::legacyNoiseNibble() const
 // cycles. Recorded frames are not re-recorded without the owner, so the hold
 // waits for that decision (docs/backlog/validation.md, VALIDATION-008). On
 // an IWM host (the //c) MAME iwm.cpp @ mame0289 also zeroes it on entering
-// read mode — [F], no IWM document read for it.
+// read mode. [B] Bob Bailey, IWM notes (1983-11-29), "Reading", sheet 1
+// (page image): the read logic is not reset. Flush one byte to clear any
+// residual data. [F] The actual first value on enable. Capture the
+// data port before the first full byte with a known previous byte.
 //
 // This also models MAME's `floppy_image_device::mon_w(false)` for the
 // currently-selected drive: its revolution RESUMES at the angle it stopped
