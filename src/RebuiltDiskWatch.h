@@ -47,7 +47,11 @@ public:
 
     /// The images to put back in their drives now. A disk seen for the first
     /// time is only noted, as it stands.
-    std::vector<MountedImageLocation> poll(const std::vector<MountedImageLocation>& mounted);
+    /// `offer` false: only keep up with the files; what changed stays to offer.
+    std::vector<MountedImageLocation> poll(const std::vector<MountedImageLocation>& mounted, bool offer = true);
+    /// Every image that is no longer the version in its drive, without waiting
+    /// for its writer: the user has asked for a restart now.
+    std::vector<MountedImageLocation> changed(const std::vector<MountedImageLocation>& mounted);
     /// Start again from the files as they stand at the next poll.
     void reset() { entries_.clear(); }
 
@@ -72,9 +76,11 @@ private:
 /// the old version goes to a copy beside the image, as for any image changed
 /// under a mount (MediaAutosave.h). False, with no restart, when an image is
 /// refused: `error` says which and why. All are read before the first is
-/// mounted, so an unfinished one changes no drive. UI thread only.
+/// mounted, so an unfinished one changes no drive. `rebuilt` may be empty: the
+/// restart alone. `beforeBoot` is called once the disks are in and before the
+/// machine starts on them, without the lock. UI thread only.
 bool restartOnRebuiltDisks(EmulationController& controller, Settings& settings,
                            StorageCoordinator& storage,
                            const std::vector<MountedImageLocation>& rebuilt,
-                           std::string& error);
+                           std::string& error, const std::function<void()>& beforeBoot = {});
 } // namespace pom2

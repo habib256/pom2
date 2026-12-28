@@ -38,6 +38,9 @@ void MainWindow::renderToolbar()
     };
     tb.displayIsMono      = isMonoHiRes(display->getHiResMode());
     tb.audioMuted         = controller->audio().isMasterMuted();
+#ifndef __EMSCRIPTEN__
+    tb.restartShown       = settings->getBool("advanced_tools", false);
+#endif
 
     const auto tr = toolbar->render(tb);
 #ifdef __EMSCRIPTEN__
@@ -54,6 +57,7 @@ void MainWindow::renderToolbar()
         return true;
     };
 #endif
+    if (tr.requestRestart) restartOnNewestDisks();
     if (tr.requestColdBoot) {
 #ifdef __EMSCRIPTEN__
         if (!browserResetBoot())

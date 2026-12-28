@@ -135,7 +135,6 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         focusPending_ = false;
         selectPc_ = true;
     }
-    pollSymbols();
 
     // ── One snapshot, one lock, then draw ────────────────────────────────
     // Everything the panel needs is copied out here. The 64 KiB memcpy is the
@@ -143,6 +142,8 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // the lock would hold the CPU worker still for the length of a repaint.
     Snapshot snap;
     captureSnapshot(ctrl, snap);
+    observeStops(ctrl);   // before a changed symbol file replaces the labels they were set on
+    pollSymbols();
     // Does the PC's instruction write its operand? Run on the scratch bus
     // (previewInstruction, no lock): the listing's note then names the cell
     // the write replaces, not the byte the CPU reads there.
@@ -361,9 +362,7 @@ void Debugger_ImGui::pollSymbols()
         const auto stamp = std::filesystem::last_write_time(path, ec);
         if (ec || stamp == file.stamp) continue;
         file.stamp = stamp;        // read once per write, also when it does not parse
-        const std::string typed = symbolPath_;   // the File field is the user's
-        loadSymbolFile(file.path);
-        std::snprintf(symbolPath_, sizeof(symbolPath_), "%s", typed.c_str());
+        reloadSymbolLayer(file.path);
     }
 }
 
@@ -489,6 +488,7 @@ bool Debugger_ImGui::loadSymbolFile(const std::string& path)
         layers_.emplace_back();
         it = layers_.end() - 1;
         it->path = path;
+        symbolStops_.retryUnnamed();
     }
     std::error_code ec;
     it->stamp = std::filesystem::last_write_time(pom2::fsPath(path), ec);
@@ -532,6 +532,7 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
                                     std::vector<std::string>& notes)
 {
     if (replace) {
+        symbolStops_.clear();   // the breakpoints are the session's now
         setWatchListText(ui.watchList);
         cycleMark_ = ui.hasMark ? ui.cycleMark : 0;
     }

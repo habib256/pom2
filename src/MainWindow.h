@@ -354,6 +354,8 @@ public:
     void watchRebuiltDisksForThisRun() { rebuiltDiskForced_ = true; }   ///< --watch-disks
     void renderRebuiltDiskMenuItem();
     void pollRebuiltDisks();         ///< each frame: RebuiltDiskWatch.h
+    void restartOnNewestDisks();     ///< the toolbar's Restart
+    bool restartProgram(const std::vector<pom2::MountedImageLocation>& rebuilt);
     void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
 
     /// Build and mount a ProDOS /HOST/ volume from `path` (guest writes go

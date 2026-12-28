@@ -100,6 +100,17 @@ static void policy()
     r = w.poll(moved);
     assert(r.size() == 1 && r[0].path == "a.guest" && r[0].image() == "a");
 
+    // The Restart button: what changed, at once, and until it is mounted.
+    const Where one{{6, 0, "e"}};
+    put("e", 10, 1); assert(w.changed(one).empty());
+    put("e", 10, 2);
+    for (int i = 0; i < 10; ++i) assert(w.poll(one, /*offer=*/false).empty());
+    assert(w.changed(one).size() == 1 && w.changed(one).size() == 1);
+    w.reset(); assert(w.changed(one).empty());
+    own = "e"; put("e", 10, 3); assert(w.changed(one).empty());
+    own.clear();
+    files["e"] = {}; assert(w.changed(one).empty());
+
     put("c", 10, 20);                                  // another disk in the drive
     silent({{6, 0, "c"}}, 10);
     put("c", 10, 21); w.reset();                       // switched off, then on
@@ -257,6 +268,10 @@ static void machine()
     assert(r.size() == 2);
     assert(pom2::restartOnRebuiltDisks(c, settings, storage, r, error));
     assert(c.lastBootSlot() == 6);
+    // The restart alone, no disk rebuilt; the hook runs once, off the lock.
+    int hooks = 0;
+    assert(pom2::restartOnRebuiltDisks(c, settings, storage, {}, error, [&] { auto free = c.lockState(); ++hooks; }));
+    assert(hooks == 1 && c.lastBootSlot() == 6);
     c.coldBoot();                                      // the ROM's scan: highest slot first
     assert(c.lastBootSlot() == 0);
     assert(pom2::restartOnRebuiltDisks(c, settings, storage, r, error) && c.lastBootSlot() == 6);
@@ -266,7 +281,8 @@ static void machine()
     std::fill(built.begin(), built.begin() + 256, 0x3C);
     rebuild(floppy, built); rebuild(side, Bytes(1000, 1));
     r = poll();
-    assert(r.size() == 2 && !pom2::restartOnRebuiltDisks(c, settings, storage, r, error) && !error.empty());
+    assert(r.size() == 2 && !pom2::restartOnRebuiltDisks(c, settings, storage, r, error, [&] { ++hooks; }) && !error.empty());
+    assert(hooks == 1);                                // refused: the breakpoints stay too
     assert(inDrive(0) == before);
 
     // A hard disk whose saves moved to a copy between the build and the

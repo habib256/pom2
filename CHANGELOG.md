@@ -10,6 +10,22 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — Breakpoints follow their labels across a restart
+
+Asked by a user: addresses move at nearly every build, so a breakpoint
+kept at its old one stopped between an opcode and its operand, or
+never.
+
+- **Restart when a disk is rebuilt** reads the symbol files again and moves each
+  breakpoint (BP, BPMR, BPMW, ranges) to its label's new address, conditions
+  included. Those without a label, or whose label is gone, are removed.
+  Hardware addresses stay. Without symbols, or if a file cannot be read, nothing
+  changes (`SymbolStops.h`, `debugger_edits`).
+- The label is noted when the breakpoint is set, not at the restart: *Reload
+  changed files* may have replaced the old build's labels by then.
+- **Restart button** left of the power-cycle, with View → Advanced tools: the
+  same restart at will. It takes the disks that changed since they were mounted.
+
 ## 2026-12-25 — A seventh round: more primary sources
 
 Ten passes on what the sixth had not reached. Report:

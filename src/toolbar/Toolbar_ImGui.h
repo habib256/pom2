@@ -72,10 +72,13 @@ public:
         double        machineCpuHz        = 0.0;
         double        timeSeconds         = 0.0;
         bool          accelerator         = false;
+        // The developer's Restart button (View > Advanced tools).
+        bool          restartShown        = false;
     };
 
     struct Result {
         bool requestColdBoot         = false;   // wipe RAM + boot
+        bool requestRestart          = false;   // the program as last assembled (RebuiltDiskWatch.h)
         bool requestSoftReset        = false;   // F11 / Ctrl-Reset
         bool requestHardReset        = false;   // F12
         bool requestPauseToggle      = false;   // Run ↔ Stopped

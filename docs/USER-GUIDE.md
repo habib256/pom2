@@ -1815,9 +1815,25 @@ POM2 --watch-disks demo.dsk
 
 Each time your assembler rewrites `demo.dsk`, POM2 puts the new version in the
 same drive and restarts, about a second after the last change to the file.
-Breakpoints, the Watch list and the machine's settings stay; tick *Reload
-changed files* in the Debugger's Symbols tab to have the labels follow too. The menu choice is remembered;
+The Watch list and the machine's settings stay. The menu choice is remembered;
 `--watch-disks` is for that run only.
+
+**Breakpoints follow their labels.** With a symbol file loaded (Debugger,
+Symbols tab, or `--symbols`), the restart reads it again:
+
+- A breakpoint on a label, BPMR and BPMW included, moves to that label's new
+  address with its conditions. The breakpoint list shows the label it follows.
+- A breakpoint with no label is **removed**, as is one whose label is gone or
+  whose condition names a symbol that is gone: its address means nothing in the
+  new build. Put a label where you want a breakpoint to last.
+- One on the hardware (`$C000-$CFFF`, or a ROM bank such as `rom0:$FDED`) stays.
+- Without symbols, or when a symbol file cannot be read, no breakpoint moves and
+  none is removed.
+
+With **View → Advanced tools** on, the hammer to the left of the toolbar's power
+button does the same restart when you ask for it, whether the menu option is on
+or not. Power-cycle leaves the breakpoints where they are and does not read the
+disks again.
 
 - Every drive is watched, not only the first one. A disk rebuilt in drive 2 goes
   back in drive 2. When one build writes two disks, or writes one in several

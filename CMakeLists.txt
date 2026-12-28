@@ -430,6 +430,8 @@ set(SOURCES
     src/debugger/Debugger_ImGui.cpp
     src/debugger/Debugger_ImGui_Breakpoints.cpp
     src/debugger/Debugger_ImGui_Watch.cpp
+    src/debugger/Debugger_ImGui_Restart.cpp
+    src/debugger/SymbolStops.cpp
     src/debugger/Debugger_Assembler.cpp
     src/debugger/DebuggerCommands.cpp
     src/debugger/DebuggerWatchFrame.cpp
@@ -1092,6 +1094,7 @@ set(POM2_FRONTEND_HEADERS
     src/DebugCoordinator.h
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
+    src/debugger/SymbolStops.h
     src/debugger/DebuggerWatchFrame.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
@@ -1228,6 +1231,8 @@ set(POM2_FRONTEND_SOURCES
     src/debugger/Debugger_ImGui.cpp
     src/debugger/Debugger_ImGui_Breakpoints.cpp
     src/debugger/Debugger_ImGui_Watch.cpp
+    src/debugger/Debugger_ImGui_Restart.cpp
+    src/debugger/SymbolStops.cpp
     src/debugger/Debugger_Assembler.cpp
     src/debugger/DebuggerCommands.cpp
     src/debugger/DebuggerWatchFrame.cpp
@@ -1879,6 +1884,7 @@ set(HEADERS
     src/InterruptLoad.h
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
+    src/debugger/SymbolStops.h
     src/debugger/DebuggerWatchFrame.h
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h

@@ -252,6 +252,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
                          + comboWidth(ICON_FA_BOLT " MAX")
                          + buttonWidth(ICON_FA_VOLUME_HIGH)      // Sound, after the speed
                          + 7.0f * ImGui::GetStyle().ItemSpacing.x
+                         + (snap.restartShown
+                                ? buttonWidth(ICON_FA_HAMMER) + ImGui::GetStyle().ItemSpacing.x : 0.0f)
                          // The machine-clock label, when it is drawn: the
                          // group stays centred with it (its widest form).
                          + (clockLabel.visible
@@ -264,6 +266,17 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
                                   contentCenter - cpuWidth * 0.5f));
 
     // ── Power and resets ─────────────────────────────────────────────
+    // Restart sits left of the power-cycle: both wipe RAM and boot, but it
+    // takes the new disk images and moves the breakpoints with their labels.
+    if (snap.restartShown) {
+        if (iconButton({ ICON_FA_HAMMER, "Restart",
+                         "Restart on the last build: rebuilt disks and symbol files are\n"
+                         "read again, breakpoints follow their labels. With symbols loaded,\n"
+                         "breakpoints without a label are removed.", pal.danger })) {
+            r.requestRestart = true;
+        }
+        ImGui::SameLine();
+    }
     // Power-cycle wipes RAM, so its icon keeps the danger colour.
     if (iconButton({ ICON_FA_POWER_OFF,    "ColdBoot",
                      "Power-cycle (wipe RAM + cold boot)", pal.danger })) {
