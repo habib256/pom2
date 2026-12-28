@@ -41,6 +41,8 @@
 //   * envelope offsets — signed bytes, as in Bulba's own Pascal (Vortex
 //     Tracker II trfuncs.pas, read as a witness only: that repository has
 //     no licence); pt3_lib adds them unsigned.
+//     (Run on 2026-12-28 with these two rules put right in a copy of pt3_lib:
+//     fourteen registers identical over twenty whole modules.)
 //     Vortex Tracker is cited [C] throughout aykeys/: the tracker that
 //     WRITES the format is proof of the contract, like a ROM's code.
 //   * the version-7 glissando fix and repeated effect bytes — zxtune only.
@@ -143,15 +145,18 @@ struct Pt3Header {
     int  loopPosition = 0;
     std::string program;       // "ProTracker 3.5", "Vortex Tracker II"
     std::string title, author;
-    bool turboSoundMode   = false;   // $62 != $20: VT 3.7+ six channels
-    bool turboSoundFooter = false;   // "02TS" footer: two modules
+    bool turboSoundMode   = false;   // 3.7+, $62 != $20: six channels in one module
+    bool turboSoundFooter = false;   // "02TS" footer: two modules in one file
 };
 
 class Pt3Player {
 public:
     /// Parse and reset to the first frame. False, with `error` set, when the
     /// bytes are not a PT3 module this player can read. The bytes are copied.
-    bool load(const uint8_t* data, std::size_t size, std::string& error);
+    /// `chip` 1 reads the SECOND AY's part of a TurboSound file: the second
+    /// module after a "02TS" footer, or the mirrored patterns of a six-channel
+    /// one. Each chip has a player of its own.
+    bool load(const uint8_t* data, std::size_t size, std::string& error, int chip = 0);
 
     const Pt3Header& header() const { return header_; }
 
@@ -201,6 +206,7 @@ private:
     Channel   ch_[3];
     int  delay_ = 3, delayCounter_ = 1;
     int  curPos_ = 0;
+    int  mirror_ = -1;    // six-channel second chip: pattern*3 becomes mirror_ - it
     int  noiseBase_ = 0, addToNoise_ = 0, addToEnv_ = 0;
     int  envBase_ = 0, curEnvSlide_ = 0, envSlideAdd_ = 0;
     int  envDelay_ = 0, curEnvDelay_ = 0;
@@ -217,8 +223,12 @@ private:
 /// signature (see load()). The loader's detection uses it too.
 bool pt3HeaderTextAt(const uint8_t* data, std::size_t size);
 
-/// Render a module's first pass (to the point it would loop) as a one-chip
-/// timeline at 50 ticks a second, clocked for the Spectrum. A module that
+/// Render a module's first pass (to the point it would loop) as a timeline
+/// at 50 ticks a second, clocked for the Spectrum: one chip, or two for a
+/// TurboSound file. The FIRST chip's module decides the length and the loop;
+/// a second module of another length runs on under it, repeating by itself.
+/// A second part that cannot be read leaves the first one playing alone, and
+/// `notes` says so. A module that
 /// has not looped after `maxFrames` frames is cut there and says so in
 /// `notes`. False, with `error`, when the module cannot be played.
 /// The loop is an approximation: pass 2 replays pass 1's frames from the

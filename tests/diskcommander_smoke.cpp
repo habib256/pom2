@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DiskCommander_ImGui.h"
+#include "DiskFileImport.h"
+#include "FlatVolume.h"
 #include "ProDOSDiskFs.h"
 #include "LineEndings.h"
 #include "imgui.h"
@@ -36,11 +38,14 @@ struct HostPane {
     std::string folder;
     pom2::DiskCommander_ImGui window;
 
-    explicit HostPane(const fs::path& path) : folder(path.string()), window(host(folder))
+    explicit HostPane(const fs::path& path, const std::string& image = {})
+        : folder(path.string()), window(host(folder))
     {
-        window.open();
-        frame();
-        frame();
+        window.open(image);        // read off the UI thread (CatalogOpenJob.h)
+        for (int i = 0; i < (image.empty() ? 2 : 40); ++i) {
+            frame();
+            if (!image.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         key(ImGuiKey_Tab);         // the restored folder is the other pane
         key(ImGuiKey_Home);        // the first file
     }
@@ -49,6 +54,9 @@ struct HostPane {
         pom2::DiskCommanderHost h;
         h.readFavorite = [folder](int slot) { return slot == 11 ? folder : std::string{}; };
         h.saveFavorite = [](int, const std::string&) {};
+        h.commit = [](const pom2::DiskFileImport& pending, bool replace, std::string& error) {
+            return pending.commit(replace, error);
+        };
         return h;
     }
     void frame()
@@ -66,10 +74,11 @@ struct HostPane {
         frame();
         frame();
     }
+    const char* title = "Disk tools";
     ImGuiWindow* dialog()
     {
         for (auto* w : ImGui::GetCurrentContext()->Windows)
-            if (w->Active && !std::strcmp(w->Name, "Disk tools")) return w;
+            if (w->Active && !std::strcmp(w->Name, title)) return w;
         return nullptr;
     }
     void clickAt(ImVec2 at)
@@ -184,6 +193,123 @@ bool deletedAgain(const fs::path& dir)
         get(dir / "A.TXT.pom2-deleted-2") == "second" &&
         get(dir / "A.TXT.pom2-deleted-3") == "third";
     if (!ok) std::fprintf(stderr, "host delete: the backups\n");
+    return ok;
+}
+
+// A CP/M and a Pascal disk are edited in place: F5 from a folder, F6 with
+// Shift to rename (on CP/M, to another user area), F8 to delete.
+// F8 on a DOS disk: the file goes from a standard one, and nothing is written
+// to one whose VTOC says 32 tracks (Dos33Disk::openUnusual).
+bool readOnlyDisk(const fs::path& dir)
+{
+    using namespace pom2;
+    const auto image = dir.parent_path() / "dos.dsk";
+    bool ok = true;
+    for (const int tracks : {35, 32}) {
+        std::vector<uint8_t> bytes(143360);
+        auto* v = &bytes[17 * 4096];
+        v[1] = 17; v[2] = 15; v[3] = 3; v[0x27] = 122; v[0x30] = 18; v[0x31] = 1; v[0x34] = 35; v[0x35] = 16; v[0x37] = 1;
+        for (int t = 18; t < 30; ++t) v[0x38 + t * 4] = v[0x39 + t * 4] = 0xFF;
+        std::string error;
+        dos33fs::Dos33Disk disk;
+        if (!disk.open(bytes, dos33fs::SectorOrder::Dos, error) ||
+            !disk.writeFile("KEEP", dos33fs::FileType::Binary, std::vector<uint8_t>(300, 7), 0x2000, error)) return false;
+        bytes = disk.image();
+        bytes[17 * 4096 + 0x34] = uint8_t(tracks);
+        const std::string before(bytes.begin(), bytes.end());
+        put(image, before);
+        HostPane pane(dir, image.string());
+        pane.title = "Disk tools";
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_Home);
+        pane.key(ImGuiKey_F8);
+        const bool gone = pane.click("Confirm these entries") && pane.click("Delete selected");
+        const bool writes = tracks == 35;
+        if (gone == writes && (get(image) != before) == writes) continue;
+        std::fprintf(stderr, "DOS disk of %d tracks: %s\n", tracks, gone ? "deleted" : "not deleted");
+        ok = false;
+    }
+    fs::remove(image);
+    return ok;
+}
+
+bool flatDisks(const fs::path& dir)
+{
+    using namespace pom2;
+    put(dir / "NOTE.TXT", "ONE\nTWO\n");
+    bool ok = true;
+    for (const bool cpm : {true, false}) {
+        const auto image = dir.parent_path() / (cpm ? "cpm.dsk" : "pascal.po");
+        std::vector<uint8_t> blocks(143360);
+        std::string error;
+        if (cpm) {
+            for (int i = 0; i < 8; ++i)
+                std::fill_n(blocks.begin() + (48 + cpmfs::kSkew[i])*256, 256, uint8_t(0xe5));
+            cpmfs::CpmDisk disk;
+            if (!disk.open(blocks, cpmfs::SectorOrder::Dos, error) ||
+                !disk.writeFile(0, "ZLAST.COM", std::vector<uint8_t>(200, 1), error)) return false;
+            blocks = disk.image();
+        } else {
+            blocks[1024+2] = 6; blocks[1024+6] = 1; blocks[1024+7] = 'P'; blocks[1024+14] = 24; blocks[1024+15] = 1;
+            LegacyCatalog disk;
+            if (!disk.pascalVolume(blocks) || !disk.appendPascal("ZLAST", {1, 2, 3}, error)) return false;
+            blocks = disk.data;
+        }
+        put(image, std::string(blocks.begin(), blocks.end()));
+        const auto files = [&] {   // "path=bytes;"
+            const auto text = get(image);
+            const std::vector<uint8_t> now(text.begin(), text.end());
+            std::string all, why;
+            if (cpm) {
+                cpmfs::CpmDisk disk;
+                if (disk.open(now, cpmfs::SectorOrder::Dos, why))
+                    for (const auto& f : disk.list()) all += std::to_string(f.user) + "/" + f.name + ";";
+            } else {
+                LegacyCatalog disk;
+                if (disk.pascalVolume(now)) for (const auto& e : disk.entries) all += e.name + ";";
+            }
+            return all;
+        };
+        const auto step = [&](bool done, const char* what, const std::string& expected) {
+            const auto now = files();
+            if (done && now == expected) return true;
+            std::fprintf(stderr, "%s disk, %s: %s\n", cpm ? "CP/M" : "Pascal", what, now.c_str());
+            return ok = false;
+        };
+        HostPane pane(dir, image.string());
+        pane.title = "Copy files";
+        pane.key(ImGuiKey_F5);
+        const bool copied = pane.click("Copy and verify");
+        for (int i = 0; i < 4; ++i) pane.frame();
+        if (!step(copied, "copy", cpm ? "0/ZLAST.COM;0/NOTE.TXT;" : "ZLAST;NOTE.TEXT;")) continue;
+        pane.title = "Disk tools";
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_Home);       // NOTE, by name
+        auto& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Shift, true);
+        pane.key(ImGuiKey_F6);
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        pane.frame();
+        bool renamed = pane.click("##value");
+        pane.key(ImGuiKey_Home);
+        io.AddInputCharactersUTF8("1");
+        pane.frame();
+        pane.frame();
+        renamed = pane.click("Apply") && renamed;
+        if (!step(renamed, "rename", cpm ? "0/ZLAST.COM;10/NOTE.TXT;" : "ZLAST;1NOTE.TEXT;")) continue;
+        pane.key(ImGuiKey_Home);
+        pane.key(ImGuiKey_F8);
+        const bool gone = pane.click("Confirm these entries") && pane.click("Delete selected");
+        // User 0 sorts before user 10, and "1NOTE" before "ZLAST".
+        if (!step(gone, "delete", cpm ? "10/NOTE.TXT;" : "ZLAST;")) continue;
+        pane.key(ImGuiKey_Home);
+        pane.key(ImGuiKey_F8);
+        const bool asked = pane.click("Confirm these entries") && pane.click("Delete selected");
+        // Only its files tell a CP/M disk: the last one stays, and it says so.
+        step(asked && (pane.dialog() != nullptr) == cpm, "last file", cpm ? "10/NOTE.TXT;" : "");
+        fs::remove(image);
+    }
+    fs::remove(dir / "NOTE.TXT");
     return ok;
 }
 
@@ -366,6 +492,8 @@ int main()
     const auto folder = dir / "host";
     fs::create_directory(folder);
     ok = editorKeepsTextAndEndings(folder) && ok;
+    ok = flatDisks(folder) && ok;
+    ok = readOnlyDisk(folder) && ok;
     ok = deletedAgain(folder) && ok;
     ok = sortOrder(folder) && ok;
     ImGui::DestroyContext();

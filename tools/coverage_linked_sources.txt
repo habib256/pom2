@@ -211,6 +211,8 @@ src/aykeys/AyKeysEngine.cpp
 src/aykeys/AyRegisterStream.cpp
 src/aykeys/AyTuneLoader.cpp
 src/aykeys/LhaArchive.cpp
+src/aykeys/ElectricDuet.cpp
+src/aykeys/Mb1Player.cpp
 src/aykeys/Pt3Player.cpp
 src/aykeys/Pt3Tables.cpp
 src/diskinspector/DiskInspectorView.cpp

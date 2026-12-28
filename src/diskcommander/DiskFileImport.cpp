@@ -193,16 +193,8 @@ bool DiskFileImport::stage(const std::string& path, const std::string& filesyste
     return prepareChange(path, filesystem, {}, {}, error, false, {}, edit);
 }
 
-bool DiskFileImport::prepareChange(const std::string& path, const std::string& filesystem,
-                                    const std::string& directory, std::vector<ImportedFile> files,
-                                    std::string& error, bool nativeText, const std::string& newDirectory, const Edit& edit)
+bool DiskFileImport::openTarget(const std::string& path, std::vector<uint8_t>& source, std::string& error)
 {
-    *this = {};
-    error.clear();
-    if (!supports(path) || (filesystem != "DOS" && filesystem != "ProDOS")) {
-        error = "Import requires a DOS 3.3 or ProDOS sector or block image";
-        return false;
-    }
     std::error_code ec;
     const auto target = std::filesystem::canonical(fsPath(path), ec);
     if (ec) {
@@ -214,22 +206,104 @@ bool DiskFileImport::prepareChange(const std::string& path, const std::string& f
         error = "The disk image is read-only";
         return false;
     }
-    std::vector<uint8_t> source;
     if (!readFile(targetPath, 64u << 20, source, error)) return false;
     if (diskcopy42::hasDiskCopy42Header(source)) {
         error = "Import requires a raw or 2IMG image";
         return false;
     }
-    auto ext = utf8(fsPath(path).extension());
-    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    DiskFileImport pending;
-    pending.imagePath = path;
-    pending.target_ = target;
-    pending.original = stampMediaFile(targetPath, source.data(), source.size());
-    if (!pending.original.known || pending.original.size != source.size()) {
+    imagePath = path;
+    target_ = target;
+    original = stampMediaFile(targetPath, source.data(), source.size());
+    if (!original.known || original.size != source.size()) {
         error = "The disk image changed while it was being read";
         return false;
     }
+    return true;
+}
+
+namespace {
+// A 140 KB image from one sector order to another (Prodos is block order).
+std::vector<uint8_t> reorder(const std::vector<uint8_t>& image, cpmfs::SectorOrder from, cpmfs::SectorOrder to)
+{
+    const auto position = [](cpmfs::SectorOrder order, std::size_t sector) -> std::size_t {
+        return order == cpmfs::SectorOrder::Prodos ? cpmfs::kDosToProdos[sector]
+             : order == cpmfs::SectorOrder::Cpm ? cpmfs::kDosToCpm[sector] : sector;
+    };
+    std::vector<uint8_t> out(image.size());
+    for (std::size_t track = 0; track < 35; ++track)
+        for (std::size_t s = 0; s < 16; ++s)
+            std::copy_n(image.begin() + std::ptrdiff_t((track*16 + position(from, s))*256), 256,
+                        out.begin() + std::ptrdiff_t((track*16 + position(to, s))*256));
+    return out;
+}
+}
+
+bool DiskFileImport::stageBlocks(const std::string& path, const std::vector<uint8_t>& before,
+                                 const std::vector<uint8_t>& after, std::optional<cpmfs::SectorOrder> order,
+                                 std::string& error)
+{
+    using cpmfs::SectorOrder;
+    *this = {};
+    error.clear();
+    auto ext = folded(utf8(fsPath(path).extension()));
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if ((!supports(path) && ext != ".cpm") || before.empty() || before.size() != after.size()) {
+        error = "Editing requires a sector or block image";
+        return false;
+    }
+    DiskFileImport pending;
+    std::vector<uint8_t> source, blocks;
+    if (!pending.openTarget(path, source, error)) return false;
+    prodosfs::ImageFile layout;
+    if (!prodosfs::readImageFile(source, ext, layout, blocks, error)) return false;
+    if (layout.locked) {
+        error = "The 2IMG disk is write-protected";
+        return false;
+    }
+    const bool wrapped = layout.kind == prodosfs::ImageFile::Kind::TwoImg;
+    const std::size_t offset = wrapped ? layout.dataOffset : 0;
+    const std::size_t length = wrapped ? layout.dataLength : source.size();
+    const std::vector<uint8_t> payload(source.begin() + std::ptrdiff_t(offset),
+                                       source.begin() + std::ptrdiff_t(offset + length));
+    std::vector<uint8_t> written;
+    if (payload.size() == cpmfs::kImageBytes) {
+        // The image's own order first: a nearly empty disk can read the same
+        // in two orders, and the other one would put the new sectors astray.
+        const bool dosOrder = layout.kind == prodosfs::ImageFile::Kind::DosOrder || layout.twoImgDosOrder;
+        std::vector<SectorOrder> orders;
+        if (order) orders.push_back(*order);
+        else orders = {dosOrder ? SectorOrder::Dos : SectorOrder::Prodos,
+                       dosOrder ? SectorOrder::Prodos : SectorOrder::Dos};
+        for (const auto candidate : orders)
+            if (written.empty() && reorder(payload, candidate, SectorOrder::Prodos) == before)
+                written = reorder(after, SectorOrder::Prodos, candidate);
+    } else if (payload == before) written = after;
+    if (written.size() != payload.size()) {
+        error = "Disk changed. Refresh before editing.";
+        return false;
+    }
+    pending.image = source;
+    std::copy(written.begin(), written.end(), pending.image.begin() + std::ptrdiff_t(offset));
+    pending.previous = std::move(source);
+    *this = std::move(pending);
+    return true;
+}
+
+bool DiskFileImport::prepareChange(const std::string& path, const std::string& filesystem,
+                                    const std::string& directory, std::vector<ImportedFile> files,
+                                    std::string& error, bool nativeText, const std::string& newDirectory, const Edit& edit)
+{
+    *this = {};
+    error.clear();
+    if (!supports(path) || (filesystem != "DOS" && filesystem != "ProDOS")) {
+        error = "Import requires a DOS 3.3 or ProDOS sector or block image";
+        return false;
+    }
+    DiskFileImport pending;
+    std::vector<uint8_t> source;
+    if (!pending.openTarget(path, source, error)) return false;
+    auto ext = utf8(fsPath(path).extension());
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     if (files.empty() && newDirectory.empty() && !edit) { error = "Select a file first"; return false; }
     std::set<std::string> names;
     for (auto& file : files) {

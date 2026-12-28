@@ -110,6 +110,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
     const auto* pro=s.catalog_.proDisk();
     const auto* dos=s.catalog_.dosDisk();
     const bool writable=s.writableImage() && commit;
+    const bool flat=s.flatWritable() && commit;   // CP/M or Pascal (FlatVolume.h)
     const auto hostPath=fsPath(s.hostPath_)/fsPath(f.path);
     const auto inUse=[&](const fs::path& path) {
         std::error_code ec;
@@ -223,7 +224,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
         if (d.kind=="New image") {init("UNTITLED"); d.offset=280;}
         if (d.kind=="Properties" || d.kind=="Rename") {
             if (!has) {s.catalogError_="Select an entry";return;}
-            init(dos ? f.path : f.path.substr(f.path.rfind('/')+1));
+            // CP/M: "3/NAME.EXT" whole, so that a rename can change the user area.
+            init(dos || s.catalog_.cpmDisk() ? f.path : f.path.substr(f.path.rfind('/')+1));
             d.type=f.type;d.aux=f.aux;d.access=f.access;d.date=f.modified;d.time=f.modificationTime;
         }
         if (d.kind=="Verify" || d.kind=="Repair a copy") {
@@ -268,7 +270,12 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                 if (d.bytes.size()>1024*1024) {s.catalogError_="Editor limit is 1 MiB";return;}
                 auto text=d.bytes;
                 if (dos && f.type==0) text=dos33fs::Dos33Disk::textFromDos(text);
-                d.hex=(!s.host() && !(dos && f.type==0) && !(pro && f.type==4)) ||
+                const bool cpmText=s.catalog_.cpmDisk() && cpmfs::extensionMeansText(f.path);
+                const bool pascalText=!s.host() && s.catalog_.legacyDisk() &&
+                    s.catalog_.legacyDisk()->format=="Pascal" && f.type==LegacyCatalog::kPascalText;
+                if (cpmText) text=cpmfs::CpmDisk::textFromCpm(text);
+                if (pascalText) text=textFromPascal(text);
+                d.hex=(!s.host() && !(dos && f.type==0) && !(pro && f.type==4) && !cpmText && !pascalText) ||
                     std::any_of(text.begin(),text.end(),[](uint8_t c){return !c || c>=128;});
                 if ((pro && f.type==0xfc) || (dos && f.type==2)) {
                     d.aux=f.aux?f.aux:0x801;
@@ -539,6 +546,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
     } else if (d.kind=="Properties" || d.kind=="Rename") {
         input("Name");
         const std::string name=d.input.data();
+        if (flat) ImGui::TextDisabled("%s",s.catalog_.cpmDisk() ? "USER/NAME.EXT, user 0-15" : "1-15 characters");
         if (d.kind=="Properties") {
             ImGui::Text("%u bytes  ·  %u %s",unsigned(f.size),unsigned(f.blocks),dos?"sectors":"blocks");
             if (pro || dos) {
@@ -561,7 +569,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                 }
             }
         }
-        ImGui::BeginDisabled(!writable && !s.host());
+        ImGui::BeginDisabled(!writable && !flat && !s.host());
         if (ImGui::Button("Apply")) {
             if (s.host()) {
                 std::error_code ec;
@@ -574,7 +582,10 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     if (!pom2::moveFileToNewPath(hostPath,next,ec)) d.message=ec.message();
                     else { s.refresh();s.jump(name);done=true; }
                 }
-            } else changed(s.mutate(commit,[&](auto* volume,auto* disk,std::string& error) {
+            } else if (flat) changed(s.mutateFlat(commit,[&](FlatVolume& volume,std::string& error) {
+                return volume.rename(f.path,name,error);
+            }));
+            else changed(s.mutate(commit,[&](auto* volume,auto* disk,std::string& error) {
                 if (volume) {
                     if ((d.date && (!((d.date>>5)&15) || ((d.date>>5)&15)>12 || !(d.date&31))) ||
                         (d.time>>8)>23 || (d.time&255)>59) {error="Invalid ProDOS date or time";return false;}
@@ -619,8 +630,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             std::string listingText=d.editor.data();
             exportBytes(services,"EDIT.txt",{listingText.begin(),listingText.end()},d.message);
         }
-        ImGui::BeginDisabled(!writable && !s.host());
-        if (writable && !creating) {
+        ImGui::BeginDisabled(!writable && !flat && !s.host());
+        if ((writable || flat) && !creating) {
             ImGui::Checkbox("Save as new disk file",&d.cmos);
             if (d.cmos) input("New name");
         }
@@ -655,7 +666,36 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     d.message="Source changed, mounted or linked";
                 else if (writeFileAtomic(hostPath,bytes.data(),bytes.size(),ec,true)) {s.refresh();done=true;}
                 else d.message=ec.message();
-            } else if (d.message.empty()) changed(s.mutate(commit,[&](auto* volume,auto* disk,std::string& error) {
+            } else if (d.message.empty() && flat) changed(s.mutateFlat(commit,[&](FlatVolume& volume,std::string& error) {
+                std::string path=f.path;
+                uint8_t kind=f.type;
+                if (!d.hex && std::any_of(bytes.begin(),bytes.end(),[](uint8_t c){return c>=128;})) {
+                    error="CP/M and Pascal text is plain ASCII";return false;
+                }
+                if (!creating && !d.hex) {
+                    if (volume.cpm()) bytes=cpmfs::CpmDisk::textToCpm(bytes);
+                    else {
+                        std::vector<uint8_t> pages;
+                        if (!textToPascal(bytes,pages,error)) return false;
+                        // The first page is the Pascal editor's own: keep it.
+                        std::copy_n(d.bytes.begin(),std::min<size_t>(1024,d.bytes.size()),pages.begin());
+                        bytes=std::move(pages);
+                    }
+                }
+                if (creating || d.cmos) {
+                    FlatVolume::Source from;
+                    from.leaf=d.input.data();
+                    if (creating) from.prodosType=4;
+                    else if (volume.cpm()) {from.cpm=true;from.user=std::atoi(f.path.c_str());}
+                    else from.pascalKind=f.type;
+                    if (!volume.place(std::move(from),bytes,path,kind,error)) return false;
+                    if (std::any_of(s.entries().begin(),s.entries().end(),[&](const auto& e){return upper(e.path)==upper(path);})) {
+                        error="Choose a new file name";return false;
+                    }
+                }
+                return volume.write(path,kind,bytes,error);
+            }));
+            else if (d.message.empty()) changed(s.mutate(commit,[&](auto* volume,auto* disk,std::string& error) {
                 if (creating || d.cmos) {
                     const auto name=upper(d.input.data());
                     const auto path=s.catalogDirectory_+name;

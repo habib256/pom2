@@ -149,6 +149,39 @@ bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string&
         error = "no DOS 3.3 VTOC on track 17";
         return false;
     }
+    settleOrder();
+    return true;
+}
+
+// Disks in circulation declare 32, 36 or 40 tracks, swap the two bytes of the
+// sector size ($00 $01 → $01 $00), or carry a DOS 3.2 VTOC (13 sectors) on a
+// disk converted to 16. [F] Which tools wrote them is not known; their
+// catalogs and files read, which is all this asks: a chain that starts on
+// track 17 and has no broken link, and one file that reads.
+bool Dos33Disk::openUnusual(std::vector<uint8_t> image, SectorOrder order)
+{
+    if (image.size() != kImageBytes) return false;
+    Dos33Disk disk;
+    disk.image_ = std::move(image);
+    disk.order_ = order;
+    const uint8_t* v = disk.sector(kVtocTrack, 0);
+    if (v[0x01] != kVtocTrack || !v[0x02] || v[0x02] >= kSectors || v[0x03] > 4) return false;
+    disk.settleOrder();
+    std::string error;
+    const auto files = disk.list(&error);
+    if (!error.empty()) return false;
+    bool reads = false;
+    for (const auto& f : files) {
+        std::vector<uint8_t> raw;
+        reads = reads || (disk.readFile(f.name, raw, error) && !raw.empty());
+    }
+    if (!reads) return false;
+    *this = std::move(disk);
+    return true;
+}
+
+void Dos33Disk::settleOrder()
+{
     // The extension is only a hint: DOS 3.3 masters named `.po` exist, and
     // the VTOC cannot tell the orders apart (track 17 sector 0; sectors 0
     // and 15 are fixed points of the skew), so it passes either way and the
@@ -164,6 +197,7 @@ bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string&
     const auto descends = [&](SectorOrder o) {
         const SectorOrder saved = order_;
         order_ = o;
+        const uint8_t* v = sector(kVtocTrack, 0);
         const uint8_t* c0 = sector(v[0x01], v[0x02]);
         const int t1 = c0[0x01], s1 = c0[0x02];
         bool ok = false;
@@ -174,12 +208,12 @@ bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string&
         order_ = saved;
         return ok;
     };
+    const SectorOrder order = order_;
     const SectorOrder other = order == SectorOrder::Dos ? SectorOrder::Prodos : SectorOrder::Dos;
     if (!descends(order) && descends(other)) {
         order_ = other;
         orderOverridden_ = true;
     }
-    return true;
 }
 
 int Dos33Disk::volume() const { return sector(kVtocTrack, 0)[0x06]; }

@@ -10,6 +10,46 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — Disk Commander opens partitioned hard disks, zips and odd disks
+
+- **Hard disks of several volumes**: Apple's partition map (SCSI cards), MicroDrive,
+  FocusDrive, and the CFFA's volumes every 32 MB. The disk lists its partitions, and
+  each opens in place. Only one is in memory at a time, so a disk may exceed 64 MiB.
+  HFS partitions are named, not read.
+- **`.zip` and `.gz`** open; one that holds a single disk image is that disk.
+- **DOS 3.3 disks with an unusual VTOC** (32 or 40 tracks declared, the sector size's
+  bytes swapped, a DOS 3.2 VTOC) were refused: 45 disks of a collection of 1 699.
+- **Images a few bytes short or long** open, as does the sound half of a **hybrid disk**
+  whose other catalog is damaged.
+- All of these are read only, and an amber line says why.
+
+Pinned by `disk_catalog_media` and the portable `diskcommander_smoke`. The partition
+layouts come from CiderPress II's notes; no image written by a real card was tried.
+
+## 2026-12-28 — Disk Commander writes on CP/M and Pascal disks
+
+- **Copy, move, rename, edit and delete in place** on CP/M and Apple Pascal images,
+  with undo. Until now only a separate copy of the disk could be made.
+- Text files are converted to the target's own text, both ways; other files are
+  stored byte for byte. CP/M names are cut to 8.3, shown before the copy.
+- A CP/M file changes user area by renaming it: `4/NOTE.TXT`.
+- Refused: a disk whose sector order is uncertain, a Pascal directory with a damaged
+  entry, a read-only CP/M file, the last file of a CP/M disk.
+- `pom2_cpm rm` given a name in the disk's own mixed case now deletes that file, not
+  its upper-case namesake.
+
+Pinned by `disk_file_import`, `disk_archive`, `cpm_disk_fs` and the portable
+`diskcommander_smoke`.
+
+## 2026-12-28 — MB1, Electric Duet and TurboSound music
+
+- The AY Keyboard, and **Play in AY Keyboard** in Disk Commander, take **MB1** and
+  **Electric Duet** songs. The 47 songs of two Electric Duet disks are recognised.
+- **PT3 TurboSound** modules play their six voices on two chips; only the first
+  three were heard.
+
+Pinned by `ay_keys` and `disk_archive`.
+
 ## 2026-12-28 — Disk Commander reads every kind of disk medium POM2 mounts
 
 - **3.5-inch captures**: WOZ and MOOF, 400K, 800K and 1.44M, through the drive's

@@ -199,6 +199,13 @@ public:
     /// `unseen` removes only the stranded file of that name, R/O or not: CP/M
     /// cannot clear the attribute of a file it does not see.
     bool removeFile(int user, const std::string& name, std::string& error, bool unseen = false);
+    /// Renames, or moves to another user area, a file CP/M sees; its blocks
+    /// and attributes stay. Refused when it is read-only or the name is taken.
+    bool renameFile(int user, const std::string& name, int newUser, const std::string& newName,
+                    std::string& error);
+    /// The R/O and SYS attributes of a file CP/M sees.
+    bool setAttributes(int user, const std::string& name, bool readOnly, bool system,
+                       std::string& error);
 
     /// "bterm.com" → "BTERM   COM" (11 bytes). False for a name CP/M
     /// cannot hold: empty, > 8.3, or a character CCP treats as a delimiter.

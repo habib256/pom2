@@ -3022,6 +3022,9 @@ set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
 add_executable(test_disk_file_import
     disk_file_import_test.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskFileImport.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/FlatVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftTokenizer.cpp
@@ -3101,6 +3104,7 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PreviewExport.cpp
@@ -3121,6 +3125,8 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/ElectricDuet.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Mb1Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/CaptureBlocks.cpp
@@ -3152,6 +3158,7 @@ add_executable(test_disk_catalog_formats
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
@@ -3193,6 +3200,7 @@ add_executable(test_disk_catalog_media
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
@@ -7718,6 +7726,8 @@ add_executable(test_ay_keys
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/ElectricDuet.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Mb1Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
 )
@@ -13255,6 +13265,8 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
     ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
@@ -13415,6 +13427,8 @@ add_executable(aykeys_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/ElectricDuet.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Mb1Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp

@@ -727,10 +727,43 @@ void testTextNaming()
     CHECK(cpmNameFromHost("NOTES.TXT", t2) == "NOTES.TXT");   // not "NOTES"
 }
 
+// Disk Commander renames a file, moves it to another user area and keeps its
+// attributes; the blocks stay where they are.
+void testRenameAndAttributes()
+{
+    CpmDisk d;
+    std::string err;
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err));
+    const auto big = pattern(20000, 3);          // two extents
+    CHECK(d.writeFile(0, "BIG.DAT", big, err) && d.writeFile(3, "TAKEN.DAT", pattern(10, 1), err));
+    const int room = d.freeBlocks();
+    CHECK(d.setAttributes(0, "BIG.DAT", false, true, err));
+    CHECK(d.renameFile(0, "BIG.DAT", 3, "other.bin", err) && d.freeBlocks() == room);
+    std::vector<uint8_t> out;
+    CHECK(!d.readFile(0, "BIG.DAT", out, err));
+    CHECK(d.readFile(3, "OTHER.BIN", out, err) && roundTrips(big, out));
+    const auto files = d.list();
+    CHECK(files.size() == 2);
+    for (const auto& f : files) if (f.name == "OTHER.BIN") CHECK(f.system && !f.readOnly && f.user == 3);
+
+    const auto before = d.image();
+    CHECK(!d.renameFile(3, "OTHER.BIN", 3, "TAKEN.DAT", err) && err.find("already") != std::string::npos);
+    CHECK(!d.renameFile(3, "OTHER.BIN", 16, "A", err));
+    CHECK(!d.renameFile(3, "OTHER.BIN", 3, "TOOLONGNAME.X", err));
+    CHECK(!d.renameFile(3, "ABSENT", 3, "B", err));
+    CHECK(d.image() == before);
+    CHECK(d.renameFile(3, "OTHER.BIN", 3, "OTHER.BIN", err) && d.image() == before);   // its own name
+
+    CHECK(d.setAttributes(3, "OTHER.BIN", true, false, err));
+    CHECK(!d.renameFile(3, "OTHER.BIN", 3, "FREE", err) && err.find("read-only") != std::string::npos);
+    CHECK(d.setAttributes(3, "OTHER.BIN", false, false, err) && d.renameFile(3, "OTHER.BIN", 3, "FREE", err));
+}
+
 } // namespace
 
 int main()
 {
+    testRenameAndAttributes();
     testBlank();
     testCaseOfNames();
     testDirectoryBoundaries();

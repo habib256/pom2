@@ -1209,7 +1209,7 @@ bool AyKeysEditor::loadBytes(const std::vector<uint8_t>& bytes, const std::strin
     const Gunzip gunzip = [this](const std::vector<uint8_t>& gz, std::vector<uint8_t>& out) {
         return host_->gunzip(gz, out);
     };
-    if (!loadTune(bytes, *tune, error, gunzip)) {
+    if (!loadTune(bytes, *tune, error, gunzip, name)) {
         setStatus(name + ": " + error, true);
         return false;
     }
@@ -1229,7 +1229,7 @@ bool AyKeysEditor::loadBytes(const std::vector<uint8_t>& bytes, const std::strin
 void AyKeysEditor::doLoad()
 {
     std::string path;
-    if (host_->pickFilePath(false, "Load an AY tune", "AY music (PT3, VGM, YM)", "pt3,vgm,vgz,ym", "", "",
+    if (host_->pickFilePath(false, "Load an AY tune", "AY music (PT3, VGM, YM, MB1, Electric Duet)", "pt3,vgm,vgz,ym,mb,ed", "", "",
                             path)) {
         loadFile(path);
         return;

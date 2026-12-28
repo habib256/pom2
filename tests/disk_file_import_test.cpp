@@ -6,6 +6,7 @@
 #include "ProDOSImageFile.h"
 #include "diskcommander/DiskFileImport.h"
 #include "diskcommander/CommanderFormats.h"
+#include "diskcommander/FlatVolume.h"
 #include "Utf8Path.h"
 
 #include <chrono>
@@ -29,6 +30,166 @@ static Bytes get(const fs::path& path)
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+// CP/M and Pascal volumes edited in their image file (FlatVolume.h and
+// DiskFileImport::stageBlocks), in every container and sector order.
+static bool flatVolumes(const fs::path& temp)
+{
+    using namespace pom2;
+    using cpmfs::CpmDisk;
+    using cpmfs::SectorOrder;
+    std::string error;
+    const auto test = [&](bool ok, const char* description) {
+        if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());
+        return ok;
+    };
+    const auto bytes = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
+
+    Bytes blank(143360);
+    for (int i = 0; i < 8; ++i)
+        std::fill_n(blank.begin() + (48 + cpmfs::kSkew[i])*256, 256, uint8_t(0xe5));
+    CpmDisk seed;
+    if (!test(seed.open(blank, SectorOrder::Dos, error) &&
+              seed.writeFile(0, "FIRST.COM", Bytes(3000, 0x11), error), "CP/M disk")) return false;
+    // The name says one order, the bytes are in another: the catalog finds it,
+    // and the file keeps it.
+    struct Case { const char* name; SectorOrder order, named; };
+    for (const Case c : {Case{"cpm.dsk", SectorOrder::Dos, SectorOrder::Dos},
+                         Case{"cpm.po", SectorOrder::Prodos, SectorOrder::Prodos},
+                         Case{"cpm.cpm", SectorOrder::Cpm, SectorOrder::Cpm},
+                         Case{"wrong.dsk", SectorOrder::Prodos, SectorOrder::Dos},
+                         Case{"wrong.po", SectorOrder::Cpm, SectorOrder::Prodos}}) {
+        const auto path = temp / c.name;
+        put(path, seed.imageInOrder(c.order));
+        CpmDisk disk;
+        if (!test(disk.open(get(path), c.named, error) && disk.order() == c.order, c.name)) return false;
+        FlatVolume volume(disk);
+        const auto before = volume.blocks();
+        Bytes data = bytes("HELLO\nWORLD\n");
+        std::string where;
+        uint8_t kind = 0;
+        FlatVolume::Source from;
+        from.leaf = "my notes.asm.txt#040000";
+        from.host = true;
+        from.user = 2;
+        DiskFileImport pending;
+        CpmDisk after;
+        Bytes read;
+        if (!test(volume.place(from, data, where, kind, error) && where == "2/MYNOTES.ASM" &&
+                  data == bytes("HELLO\r\nWORLD\r\n\x1a"), "CP/M name and text") ||
+            !test(volume.write(where, kind, data, error) &&
+                  pending.stageBlocks(utf8(path), before, volume.blocks(), volume.order(), error) &&
+                  pending.commit(false, error), c.name) ||
+            !test(after.open(get(path), c.named, error) && after.order() == c.order &&
+                  after.readFile(2, "MYNOTES.ASM", read, error) && read.size() == 128 && read[14] == 0x1a &&
+                  after.readFile(0, "FIRST.COM", read, error) && read[2999] == 0x11, "CP/M file on disk")) return false;
+        // The panel's copy is now stale: nothing is written.
+        const auto now = get(path);
+        if (!test(!pending.stageBlocks(utf8(path), before, volume.blocks(), volume.order(), error) &&
+                  get(path) == now, "Stale CP/M panel")) return false;
+    }
+    {
+        FlatVolume volume(seed);
+        std::string where;
+        uint8_t kind = 0;
+        FlatVolume::Source from;
+        from.leaf = "LongProgramName.v2.data";
+        from.host = true;
+        Bytes data = {1, 2, 3};
+        if (!test(volume.place(from, data, where, kind, error) && where == "0/LONGPROG.DAT" && data.size() == 3,
+                  "8.3 name")) return false;
+        from.leaf = "accent.txt";
+        data = {0xc3, 0xa9};
+        if (!test(volume.place(from, data, where, kind, error) && data == Bytes({0xc3, 0xa9}), "Not 7-bit: raw")) return false;
+        if (!test(volume.rename("0/FIRST.COM", "4/SECOND.COM", error) && !volume.rename("4/SECOND.COM", "17/X", error) &&
+                  volume.setAccess("4/SECOND.COM", 1, error) && !volume.remove("4/SECOND.COM", error) &&
+                  !volume.empty(), "CP/M rename, read-only")) return false;
+    }
+
+    // Pascal: 140 KB in both orders, 2IMG, 800 KB.
+    for (const char* name : {"p.dsk", "p.po", "p.2mg", "p800.po"}) {
+        const auto path = temp / name;
+        const bool large = std::string(name) == "p800.po";
+        Bytes blocks(large ? 819200 : 143360);
+        const unsigned end = unsigned(blocks.size() / 512);
+        blocks[1024+2] = 6; blocks[1024+6] = 1; blocks[1024+7] = 'P';
+        blocks[1024+14] = uint8_t(end); blocks[1024+15] = uint8_t(end >> 8);
+        const std::string kind = name;
+        put(path, kind == "p.dsk" ? prodosfs::blockOrderToDosOrder(blocks)
+                  : kind == "p.2mg" ? commander::twoImg(blocks) : blocks);
+        const auto container = get(path);
+        LegacyCatalog disk;
+        if (!test(disk.pascalVolume(blocks), "Pascal volume")) return false;
+        FlatVolume volume(disk);
+        std::string text;
+        for (int i = 0; i < 100; ++i) text += "LINE " + std::to_string(i) + " OF A TEXT THAT FILLS PAGES\n";
+        Bytes data = bytes(text);
+        std::string where;
+        uint8_t type = 0;
+        FlatVolume::Source from;
+        from.leaf = "a long file name.txt";
+        from.host = true;
+        if (!test(volume.place(from, data, where, type, error) && where == "ALONGFILEN.TEXT" && type == 3 &&
+                  data.size() == 5*1024 && !data[0] && textFromPascal(data) == bytes(text), "Pascal text")) return false;
+        for (size_t page = 1024; page < data.size(); page += 1024) {
+            // Whole lines on every page, then NULs.
+            size_t last = page + 1023;
+            while (!data[last]) --last;
+            if (!test(data[page] == 'L' && data[last] == '\r', "Pascal page")) return false;
+        }
+        DiskFileImport pending;
+        LegacyCatalog after;
+        prodosfs::ImageFile layout;
+        Bytes check;
+        if (!test(volume.write(where, type, data, error) &&
+                  pending.stageBlocks(utf8(path), blocks, volume.blocks(), volume.order(), error) &&
+                  pending.previous == container && pending.commit(false, error), name) ||
+            !test(prodosfs::readImageFile(get(path), utf8(path.extension()), layout, check, error) &&
+                  after.pascalVolume(check) && after.entries.size() == 1 && after.entries[0].name == where &&
+                  after.entries[0].length == data.size() && (check[1024+26+24] || check[1024+26+25]),
+                  "Pascal file on disk, dated")) return false;
+    }
+    {
+        LegacyCatalog disk;
+        Bytes blocks(143360);
+        blocks[1024+2] = 6; blocks[1024+6] = 1; blocks[1024+7] = 'P'; blocks[1024+14] = 24; blocks[1024+15] = 1;
+        disk.pascalVolume(blocks);
+        FlatVolume volume(disk);
+        std::string where;
+        uint8_t type = 0;
+        FlatVolume::Source code;
+        code.leaf = "tool.code";
+        code.host = true;
+        Bytes data(1024, 0xaa);
+        if (!test(volume.place(code, data, where, type, error) && where == "TOOL.CODE" && type == 2, "Pascal code")) return false;
+        FlatVolume::Source raw;
+        raw.leaf = "PICTURE";
+        raw.prodosType = 6;
+        if (!test(volume.place(raw, data, where, type, error) && where == "PICTURE" && type == 5 && data.size() == 1024,
+                  "Pascal data")) return false;
+        FlatVolume::Source cpm;
+        cpm.leaf = "PROG.ASM";
+        cpm.cpm = true;
+        data = bytes("NOP\r\n\x1a\x1a\x1a");
+        if (!test(volume.place(cpm, data, where, type, error) && where == "PROG.ASM.TEXT" && type == 3 &&
+                  textFromPascal(data) == bytes("NOP\n"), "CP/M text to Pascal")) return false;
+        // And back: Pascal's indentation code becomes blanks.
+        FlatVolume target(seed);
+        FlatVolume::Source pas;
+        pas.leaf = "UNIT.TEXT";
+        pas.pascalKind = 3;
+        data.assign(2048, 0);
+        const Bytes line = {0x10, 32+3, 'X', '\r'};
+        std::copy(line.begin(), line.end(), data.begin() + 1024);
+        if (!test(target.place(pas, data, where, type, error) && where == "0/UNIT.TXT" &&
+                  data == bytes("   X\r\n\x1a"), "Pascal text to CP/M")) return false;
+        data = Bytes(1024, 'A');
+        FlatVolume::Source wide;
+        wide.leaf = "WIDE.TXT";
+        if (!test(!volume.place(wide, data, where, type, error), "A line longer than a page")) return false;
+    }
+    return true;
+}
+
 int main()
 {
     const auto temp = pom2test::tempDir() /
@@ -38,6 +199,7 @@ int main()
         fs::path temp;
         ~Cleanup() { std::error_code ec; fs::remove_all(temp, ec); }
     } cleanup{temp};
+    if (!flatVolumes(temp)) return 1;
     std::string error;
     const auto test = [&](bool ok, const char* description) {
         if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());

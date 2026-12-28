@@ -316,6 +316,13 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogPreview()
         catalogPreview_={};catalogFrame_=-1;catalogPlayback_={};
         catalogTune_.clear(); catalogStill_.clear(); catalogContentOpenable_ = false;
     }
+    const auto tuneName = [&] {
+        const auto leaf = file.path.substr(file.path.find_last_of('/') + 1);
+        if (host()) return leaf;
+        const bool dosTyped = catalog_.usesDosTypes(file);
+        return catalogTuneName(leaf, dosTyped ? prodosTypeFromDos33(file.type) :
+                               catalog_.prodosTyped(file) ? file.type : uint8_t(0), file.aux);
+    };
     if (catalogPreview_.format.empty() && catalogPreview_.message.empty()) {
         std::vector<uint8_t> bytes;
         if (readPreview(file, bytes, catalogPreview_.message, interpretation == PreviewInterpretation::Records)) {
@@ -329,8 +336,8 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogPreview()
             } else if (fs.rfind("RDOS", 0) == 0 && (file.type == 'T' || file.type == 'A' || file.type == 'B')) {
                 const uint8_t type = file.type == 'T' ? 0 : file.type == 'A' ? 2 : 4;
                 catalogPreview_ = previewCatalogFile("DOS", type, file.aux, file.path, bytes, {}, true);
-            } else if (std::string tune; describeCatalogTune(bytes, tune)) {
-                catalogPreview_.format = "AY music";
+            } else if (std::string tune, name = tuneName(); describeCatalogTune(bytes, tune, name)) {
+                catalogPreview_.format = "Music";
                 catalogPreview_.text = std::move(tune);
                 catalogTune_ = std::move(bytes);
             } else catalogPreview_ = previewCatalogFile(host() ? "Host" : catalog_.usesDosTypes(file) ? "DOS" :
@@ -379,7 +386,7 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogPreview()
         if (ImGui::Button("Play in AY Keyboard")) {
             const auto& path = file.path;
             std::string error;
-            catalogError_ = playTune_(catalogTune_, path.substr(path.find_last_of('/') + 1), error)
+            catalogError_ = playTune_(catalogTune_, tuneName(), error)
                 ? "Playing " + path + " in the AY Keyboard" : "AY Keyboard: " + error;
         }
         ImGui::EndDisabled();
@@ -603,8 +610,7 @@ void DiskCommander_ImGui::State::CatalogPane::finishCatalogImport(bool replace, 
 void DiskCommander_ImGui::State::CatalogPane::renderCatalogImport(const CommitCatalogImport& commitImport)
 {
     // Into the image itself only: a disk or archive opened inside it is a copy.
-    const bool supported = commitImport && catalogParents_.empty() && DiskFileImport::supports(catalogPath_) &&
-        catalog_.viewCount() == 1 && (catalog_.viewName(0) == "DOS" || catalog_.viewName(0) == "ProDOS");
+    const bool supported = commitImport && writableImage();
     constexpr const char* enterPath = "Import file##catalog";
     std::string path;
     ImGui::BeginDisabled(!supported);
@@ -626,7 +632,8 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogImport(const CommitCa
     }
     ImGui::EndDisabled();
     if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Import is available for raw and 2IMG disks with one DOS 3.3 or ProDOS filesystem.");
+        ImGui::SetTooltip(flatWritable() ? "Open a host folder in the other panel and copy with F5."
+            : "Import is available for raw and 2IMG disks with one DOS 3.3 or ProDOS filesystem.");
 
     constexpr auto flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::BeginPopupModal(enterPath, nullptr, flags)) {

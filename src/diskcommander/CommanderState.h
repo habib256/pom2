@@ -5,6 +5,7 @@
 #include "DiskCatalog.h"
 #include "CatalogOpenJob.h"
 #include "DiskFileImport.h"
+#include "FlatVolume.h"
 #include "AnimationPlayback.h"
 #include "DiskFilePreview.h"
 #include <array>
@@ -83,6 +84,12 @@ struct DiskCommander_ImGui::State {
         void renderPane(bool active, bool keyboard, const ListMountedDisks&, const CommitCatalogImport&);
         bool readableSelection() const;
         bool writableImage() const;
+        // A CP/M or Pascal volume edited in place (FlatVolume.h).
+        bool flatWritable() const;
+        std::unique_ptr<FlatVolume> flatVolume() const;
+        using FlatEdit = std::function<bool(FlatVolume&, std::string&)>;
+        bool mutateFlat(const CommitCatalogImport&, const FlatEdit&);
+        bool finishMutation(const CommitCatalogImport&, const DiskFileImport&);
         bool readPreview(const DiskCatalog::File&, std::vector<uint8_t>&, std::string&, bool records = false);
         std::string hostPath_;
         std::vector<DiskCatalog::File> hostFiles_;
@@ -119,6 +126,8 @@ struct DiskCommander_ImGui::State {
             size_t cursor = 0;
             std::unique_ptr<prodosfs::ProDOSDisk> pro;
             std::unique_ptr<dos33fs::Dos33Disk> dos;
+            std::unique_ptr<FlatVolume> flat;
+            std::vector<uint8_t> flatBefore;   // the volume `flat` started from
         };
         Transfer prepareCopy(const CatalogPane& target, bool moving = false) const;
         bool copyTo(CatalogPane& target, const CommitCatalogImport&, Transfer&);

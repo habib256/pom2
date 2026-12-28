@@ -19,7 +19,9 @@
 #include "aykeys/AyTuneLoader.h"
 
 #include "aykeys/AyRegisterStream.h"
+#include "aykeys/ElectricDuet.h"
 #include "aykeys/LhaArchive.h"
+#include "aykeys/Mb1Player.h"
 #include "aykeys/Pt3Player.h"
 
 #include <cctype>
@@ -50,20 +52,22 @@ TuneFormat detectTune(const uint8_t* d, std::size_t n)
     if (hasPrefix(d, n, "MIX1")) return TuneFormat::Ym;          // refused by readYm, by name
     if (hasPrefix(d, n, "ProTracker 3.") || hasPrefix(d, n, "Vortex Tracker II") || pt3HeaderTextAt(d, n))
         return TuneFormat::Pt3;
+    if (looksLikeMb1(d, n)) return TuneFormat::Mb1;
     return TuneFormat::Unknown;
 }
 
 bool isTuneFileName(const std::string& name)
 {
+    if (isElectricDuetName(name)) return true;
     const auto dot = name.find_last_of('.');
     if (dot == std::string::npos) return false;
     std::string ext = name.substr(dot + 1);
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return ext == "pt3" || ext == "vgm" || ext == "vgz" || ext == "ym";
+    return ext == "pt3" || ext == "vgm" || ext == "vgz" || ext == "ym" || ext == "mb";
 }
 
 bool loadTune(const std::vector<uint8_t>& bytes, AyTimeline& out, std::string& error,
-              const Gunzip& gunzip)
+              const Gunzip& gunzip, const std::string& name)
 {
     const uint8_t* d = bytes.data();
     const std::size_t n = bytes.size();
@@ -96,9 +100,11 @@ bool loadTune(const std::vector<uint8_t>& bytes, AyTimeline& out, std::string& e
     case TuneFormat::Vgm: return readVgm(d, n, out, error);
     case TuneFormat::Ym:  return readYm(d, n, out, error);
     case TuneFormat::Pt3: return renderPt3(d, n, out, error);
+    case TuneFormat::Mb1: return renderMb1(d, n, out, error);
     case TuneFormat::Unknown:
     default:
-        error = "not a PT3, VGM or YM file";
+        if (isElectricDuetName(name)) return renderElectricDuet(d, n, out, error);
+        error = "not a PT3, VGM, YM, MB1 or Electric Duet file";
         return false;
     }
 }

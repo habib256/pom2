@@ -9,7 +9,9 @@ namespace pom2 {
 
 // An archive seen as a volume: ShrinkIt (NuFxArchive.h, .bxy and .sea
 // wrappers included), Binary II (BinaryII.h), AppleSingle (AppleSingle.h)
-// or BinSCII text (BinSCII.h; a file missing segments is listed, unreadable).
+// or BinSCII text (BinSCII.h; a file missing segments is listed, unreadable),
+// and the host's own zip and gzip (ZipMember.h; a member that does not unpack
+// is listed, unreadable).
 // Every member is decoded when the archive is opened, so a read is a copy.
 // Paths are '/'-separated; a directory the archive only implies by a path is
 // added, so the catalog can be walked like a ProDOS volume. A ShrinkIt disk

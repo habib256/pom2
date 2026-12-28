@@ -102,7 +102,8 @@ bool DiskCatalog::supportsPath(const std::string& path)
            ext == ".moof" || ext == ".a2r" || ext == ".app" ||
            // Archives: ShrinkIt (and its Binary II and GS/OS wrappers), Binary II, AppleSingle, BinSCII.
            ext == ".shk" || ext == ".sdk" || ext == ".bxy" || ext == ".sea" || ext == ".bny" ||
-           ext == ".bqy" || ext == ".as" || ext == ".bsc" || ext == ".bsq";
+           ext == ".bqy" || ext == ".as" || ext == ".bsc" || ext == ".bsq" ||
+           ext == ".zip" || ext == ".gz";
 }
 
 bool DiskCatalog::openNested(std::vector<uint8_t> bytes, const std::string& name, std::string& error)
@@ -123,9 +124,9 @@ std::string DiskCatalog::freeSpace(size_t index) const
 
 std::string DiskCatalog::warning() const
 {
-    std::string said;
+    std::string said = note_;
     if (missing_)
-        said = std::to_string(missing_) + " of " + std::to_string(sectors_) +
+        said += (said.empty() ? "" : "\n") + std::to_string(missing_) + " of " + std::to_string(sectors_) +
                " sectors could not be read: the files that need one are listed as unreadable.";
     for (const auto& view : views_)
         if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view.disk))
@@ -190,6 +191,20 @@ bool DiskCatalog::open(const std::string& path, std::string& error, const std::a
     std::error_code ec;
     const bool regular = std::filesystem::is_regular_file(hostPath, ec);
     const auto size = regular ? std::filesystem::file_size(hostPath, ec) : 0;
+    // A disk too large to hold in memory is read one partition at a time.
+    if (!ec && size > (64u << 20)) {
+        PartitionedDisk disk;
+        disk.file = path;
+        std::ifstream in(hostPath, std::ios::binary);
+        std::array<uint8_t, 64> head{};
+        auto end = std::uint64_t(size);
+        if (in.read(reinterpret_cast<char*>(head.data()), head.size()) && std::equal(head.begin(), head.begin() + 4, "2IMG")) {
+            const auto le32 = [&](int at) { return head[at] | head[at+1] << 8 | head[at+2] << 16 | uint32_t(head[at+3]) << 24; };
+            disk.offset = le32(0x18);
+            if (le32(0x1C)) end = std::min<std::uint64_t>(end, disk.offset + le32(0x1C));
+        }
+        if (disk.open(end)) return openPartitions(std::move(disk), path, error, 0, kExpandBudget);
+    }
     if (ec || size == 0 || size > (64u << 20)) {
         error = "Cannot read image or its size is outside the 64 MiB limit: " + path;
         return false;
@@ -239,10 +254,16 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             // One it cannot read is listed as a record instead, to be extracted.
             // The record is copied, as it is listed if it does not open: what
             // the levels below may expand to shrinks by its size.
-            if (files == 1 && archive.members.size() == 1 && archive.members.front().disk &&
-                archive.members.front().data.size() < budget) {
-                const auto& record = archive.members.front();
-                if (openBytes(record.data, record.path + ".po", error, depth + 1, budget - record.data.size())) {
+            // So is a zip or a gzip file of one disk image, by its name.
+            const auto found = std::find_if(archive.members.begin(), archive.members.end(),
+                                            [](const ArchiveCatalog::Member& m) { return !m.directory; });
+            const bool hostArchive = archive.format == "Zip" || archive.format == "Gzip";
+            if (files == 1 && found->readable && found->data.size() < budget &&
+                (hostArchive ? supportsPath(found->path) : found->disk && archive.members.size() == 1)) {
+                const auto& record = *found;
+                if (openBytes(record.data, record.path + (record.disk ? ".po" : ""), error, depth + 1,
+                              budget - record.data.size())) {
+                    readOnly_ = true;
                     const auto slash = path.find_last_of("/\\");
                     volume_ += " in " + (slash == std::string::npos ? path : path.substr(slash + 1));
                     volume_ += " (" + archive.format + " disk)";
@@ -352,6 +373,26 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         image.assign(container.container.begin()+container.dataOffset,
                      container.container.begin()+container.dataOffset+container.dataLength);
     }
+    // Several volumes on one hard disk, which a floppy never is.
+    const bool floppy = image.size() <= 163840 || image.size() == 409600 || image.size() == 819200 || image.size() == 1474560;
+    if (!decoded && !capture35 && !nibbleImage && !woz && !floppy) {
+        PartitionedDisk disk;
+        const auto reader = [&](uint64_t at, std::size_t bytes, uint8_t* out) {
+            if (at > image.size() || bytes > image.size() - at) return false;
+            std::copy_n(image.begin() + std::ptrdiff_t(at), bytes, out);
+            return true;
+        };
+        if (PartitionTable::find(reader, image.size() / 512, disk.table)) {
+            disk.memory = std::make_shared<const std::vector<uint8_t>>(std::move(image));
+            return openPartitions(std::move(disk), path, error, depth, budget);
+        }
+    }
+    // A half of a hybrid disk that does not read leaves the other one, to read only.
+    std::string damaged;
+    const auto skip = [&](const char* system) {
+        damaged += (damaged.empty() ? "" : "\n") + std::string(system) + ": " + error;
+        error.clear();
+    };
     const auto add = [&](std::string format, std::string volume, Disk disk, std::vector<File> files) {
         for (auto& f : files) {
             f.view = candidate.views_.size();
@@ -387,12 +428,14 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         }
         if (hasPro) {
             std::vector<File> files;
-            if (!inventory(pro, files, error)) return false;
+            if (!inventory(pro, files, error)) skip("ProDOS");
+            else {
             const bool sos = std::any_of(files.begin(), files.end(), [](const File& f) {
                 return f.path == "SOS.KERNEL" && f.type == 0x0c;
             });
             auto label = pro.volumeName() + (sos ? " (Apple /// SOS)" : " (ProDOS)");
             add("ProDOS", label, std::move(pro), std::move(files));
+            }
         }
         if (hasPascal) addLegacy(std::move(pascalVol));
         const auto addDos = [&](dos33fs::Dos33Disk dos, const std::string& view, const std::string& system) {
@@ -428,7 +471,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         };
         dos33fs::Dos33Disk dos;
         if (image.size() == 143360 && dos.open(image, dos33fs::orderForPath("disk"+ext), error)) {
-            if (!addDos(std::move(dos), "DOS", "DOS 3.3")) return false;
+            if (!addDos(std::move(dos), "DOS", "DOS 3.3")) skip("DOS 3.3");
         } else if (image.size() == 35*13*256 && dos.openLegacy(image)) {
             if (!addDos(std::move(dos), "DOS 3.2", "DOS 3.2")) return false;
         } else if (image.size() == 819200) {
@@ -456,6 +499,13 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
                 break;
             }
         }
+        // Last of all: nothing else claims the disk.
+        if (candidate.views_.empty() && damaged.empty() &&
+            dos.openUnusual(image, dos33fs::orderForPath("disk"+ext)) &&
+            addDos(std::move(dos), "DOS", "DOS 3.3")) {
+            candidate.readOnly_ = true;
+            candidate.note_ = "The table of contents of this DOS disk is not a standard one: it is opened to read only.";
+        }
         cpmfs::CpmDisk cpm;
         if (image.size() == 143360 && cpm.open(image, cpmfs::orderForPath("disk"+ext), error)) {
             std::vector<File> files;
@@ -473,8 +523,8 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     LegacyCatalog rdos;
     if (ext == ".po" && image.size() == 143360)
         image = prodosfs::blockOrderToDosOrder(image);
-    if (image.size() <= 143360 && rdos.rdos(image, present)) addLegacy(std::move(rdos));
-    if (candidate.views_.empty()) {
+    if (damaged.empty() && image.size() <= 143360 && rdos.rdos(image, present)) addLegacy(std::move(rdos));
+    if (candidate.views_.empty() && damaged.empty()) {
         LegacyCatalog special;
         if (special.smallDos(image) || special.gutenberg(image) || special.infocom(image))
             addLegacy(std::move(special));
@@ -483,8 +533,14 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         error.clear();
         if (!decoded && openArchive(true)) return true;
         if (!error.empty()) return false;
+        if (!damaged.empty()) { error = damaged.substr(damaged.find(": ") + 2); return false; }
+        if (!decoded && !wrapped && openOddSize(image, ext, path, error)) return true;
         error = "No readable filesystem in " + path;
         return false;
+    }
+    if (!damaged.empty()) {
+        candidate.readOnly_ = true;
+        candidate.note_ = "Another catalog of this disk is damaged, so it is opened to read only. " + damaged;
     }
     // A DOS name of blanks, or a CP/M one after its user number. "NAME/" is a
     // DOS name like another.
@@ -519,6 +575,80 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     *this = std::move(candidate);
     error.clear();
     return true;
+}
+
+bool DiskCatalog::openPartitions(PartitionedDisk disk, const std::string& path, std::string& error, int depth,
+                                 std::size_t budget)
+{
+    const auto& parts = disk.table.partitions;
+    const auto slash = path.find_last_of("/\\");
+    const auto leaf = slash == std::string::npos ? path : path.substr(slash + 1);
+    const auto suffix = " (" + disk.table.scheme + ")";
+    // One volume that opens, as Apple's SCSI card formats a disk: it is the disk.
+    if (parts.size() == 1 && parts[0].prodos) {
+        std::vector<uint8_t> blocks;
+        if (disk.volume(0, blocks, error) && blocks.size() < budget) {
+            const auto left = budget - blocks.size();
+            if (openBytes(std::move(blocks), parts[0].name + ".po", error, depth + 1, left)) {
+                volume_ += " in " + leaf + suffix;
+                readOnly_ = true;
+                return true;
+            }
+        }
+        error.clear();
+    }
+    DiskCatalog candidate;
+    std::map<std::string, std::size_t> byName;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        File f;
+        f.path = parts[i].name;
+        f.size = uint32_t(std::min<uint64_t>(parts[i].blocks * 512, 0xFFFFFFFFu));
+        f.readable = f.disk = parts[i].prodos;
+        f.note = parts[i].note;
+        f.ordinal = uint32_t(i);
+        byName.emplace(f.path, i);
+        candidate.files_.push_back(std::move(f));
+    }
+    candidate.volume_ = leaf + suffix;
+    candidate.views_.push_back({"Partitions", std::move(disk), std::move(byName)});
+    candidate.readOnly_ = candidate.opened_ = true;
+    std::sort(candidate.files_.begin(), candidate.files_.end(),
+              [](const File& a, const File& b) { return a.path < b.path; });
+    *this = std::move(candidate);
+    error.clear();
+    return true;
+}
+
+// Transfers that lost the end of a disk, or padded it. What is missing is
+// handled as unread sectors are (openIncomplete); less than a track in excess
+// is dropped, more could be the tracks of a longer disk.
+bool DiskCatalog::openOddSize(const std::vector<uint8_t>& image, const std::string& ext, const std::string& path,
+                              std::string& error)
+{
+    if (ext != ".dsk" && ext != ".do" && ext != ".po" && ext != ".img" && ext != ".image" && ext != ".hdv") return false;
+    for (const std::size_t full : {std::size_t{143360}, std::size_t{819200}}) {
+        // Half a disk at least: DOS keeps its catalog in the middle.
+        if (image.size() == full || image.size() <= full / 2 || image.size() >= full + 4096) continue;
+        const std::size_t unit = full == 143360 ? 256 : 512;
+        auto whole = image;
+        whole.resize(full);
+        std::vector<bool> present(full / unit);
+        for (std::size_t i = 0; i < present.size(); ++i) present[i] = (i + 1) * unit <= image.size();
+        const bool blocks = ext == ".po";   // the extension's order first
+        for (const char* order : {blocks ? ".po" : ".do", blocks ? ".do" : ".po"}) {
+            const Decoded decoded{present, order};
+            const bool opened = image.size() < full
+                ? openIncomplete(whole, decoded, path, error)
+                : openBytes(whole, path, error, 0, kExpandBudget, &decoded);
+            if (!opened) continue;
+            readOnly_ = true;
+            const auto bytes = image.size() < full ? full - image.size() : image.size() - full;
+            note_ = "The image is " + std::to_string(bytes) + " bytes too " +
+                    (image.size() < full ? "short" : "long") + ": it is opened to read only.";
+            return true;
+        }
+    }
+    return false;
 }
 
 // A track that was never formatted, or one bad sector, must not hide the rest
@@ -598,6 +728,11 @@ bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std
         bytes = m.data;
         error.clear();
         return true;
+    }
+    if (const auto* disk = std::get_if<PartitionedDisk>(&view->disk)) {
+        const auto found = view->byName.find(name);
+        if (found == view->byName.end()) { error = "File not found"; return false; }
+        return disk->volume(found->second, bytes, error);
     }
     if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view->disk)) {
         for (const auto& e : cpm->list())

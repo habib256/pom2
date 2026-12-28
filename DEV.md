@@ -5806,9 +5806,14 @@ Vortex files, the four note tables in their 3.3 / 3.4+ forms and Vortex
 Tracker's NATURAL table 4 (zxtune's `TABLE_NATURAL_SCALED`; a number past 4
 plays table 0, as zxtune does), samples,
 ornaments, envelope and its slide, noise, glissando, portamento, sample /
-ornament offsets, vibrato on/off, tempo. TurboSound (the 3.7 six-channel
-mode and the "02TS" two-module file) is detected and named; only the first
-chip plays. **Compared frame by frame** against Volutar's MIT C port of
+ornament offsets, vibrato on/off, tempo. TurboSound plays on two chips
+(since 2026-12-28): the "02TS" file's second module, or the six-channel mode of
+3.7+, where the second chip plays pattern mode-1-n; a second module that cannot be
+read leaves the first on one chip, and the window says so. [A] Checked against
+French Touch's own 6502 player (DIX @ b7a6f233, `TRIBU/Sources/pts.a`, run on
+POM2's CPU) on a two-module tune of 1:59: same loop frame, volumes, mixer and
+envelope shapes on both chips. That player rescales its periods and has two bugs,
+in the noise and the envelope offset. **Compared frame by frame** against Volutar's MIT C port of
 Bulba's player on twenty real modules (2026-11-29): 16 identical; the four
 others differ only where that port is wrong — a 3.3/3.4 volume-table typo
 (cell [12][13]), a C precedence slip in the envelope offset, and a channel's
@@ -5818,6 +5823,14 @@ The loop is an approximation: the timeline is the first pass, and the
 second replays its frames from the loop position, so a tempo set after the
 loop point, or a channel B/C line still counting down when the position
 wraps, plays as the first pass had it (`renderPt3`).
+
+**MB1 and Electric Duet** (2026-12-28). MB1 (`Mb1Player.h`) is A2FileCmd's
+Mockingboard format: six voices, 50 ticks a second, known by its signature; every
+packet is checked before it plays. Electric Duet (`ElectricDuet.h`) is two-voice
+speaker music with no signature, so `loadTune` takes a `name` and only
+`isElectricDuetName` makes it a candidate (`catalogTuneName` gives that name from
+the ProDOS type). It is played as square waves on tones A and B: pitch and
+length are the song's, the speaker's timbres are not.
 
 **VGM / YM** ([B] vgmspec171.txt; [B] ST-Sound, the YM format author's own
 loader, @ a27c2933): every other chip's VGM command is skipped by its
@@ -5864,7 +5877,7 @@ field is active, the editor calls `ImGui::SetNextFrameWantCaptureKeyboard`,
 so the key routing (`keyboard/KeyRouting.h`, through `KeyChord.h` `routeHostKey`) keeps the piano keys
 from the Apple II and still routes the global function keys, Ctrl+Alt+F/G
 and Ctrl+Shift+P.
-**Drops**: a dropped `.pt3/.vgm/.vgz/.ym` opens the window and loads there
+**Drops**: a dropped `.pt3/.vgm/.vgz/.ym/.mb/.ed` opens the window and loads there
 (`routeAyTuneDrop`, before the recording, disk and ROM routes). Pinned by
 `ay_keys`.
 
@@ -19227,6 +19240,13 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   (`diskcommander/CaptureBlocks.cpp`): `Disk35Image` decodes it, and
   `decodeTrackSectors` says which blocks verified, so `openIncomplete` works in
   blocks there. A2R and Trackstar images become a WOZ first. Pinned by `disk_catalog_media`.
+  The same mechanism opens a 140 or 800 KB image cut short (`openOddSize`: what
+  is missing counts as unread). A hard disk of several volumes is a catalog of
+  partitions (`diskcommander/PartitionTable.cpp`), each read from the file when
+  opened; above 64 MiB only such a disk opens. `Dos33Disk::openUnusual` takes a
+  DOS disk whose VTOC `open` refuses, tried after every other filesystem.
+  `DiskCatalog::readOnly` marks all of these, damaged hybrids and disks out of
+  an archive included, and is what the panel's write commands check.
   Pinned by `disk_format_map` (the 31/32 sync edge included); `disk_inspector_ui_probe --surface PATH` renders one
   image.
 - **3.5" surface, both sides at once** (owner, 2026-12-02): side 0 left,
