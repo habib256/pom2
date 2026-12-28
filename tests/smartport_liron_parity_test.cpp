@@ -568,8 +568,9 @@ int main()
     // used to clear the numbers, the "count from 1 over the bays with a
     // disk" fallback then named bay 0, and a resident ProDOS read and wrote
     // the other disk.
-    {
-        const std::string other = pom2test::tempPath("smartport_liron_parity_other.po");
+    for (const bool rescan : {false, true}) {
+        const std::string other = pom2test::tempPath(rescan ? "smartport_liron_parity_init.po"
+                                                            : "smartport_liron_parity_other.po");
         removeOnExit.paths.push_back(other);
         {
             std::vector<char> img(1600u * 512u, 0x33);
@@ -597,11 +598,34 @@ int main()
             std::printf("  %-26s %s / %s / after Ctrl-Reset %s (unit 1 = bay %d)\n",
                         "Liron READ unit 1", hex(before).c_str(), hex(inserted1).c_str(),
                         hex(after).c_str(), l->busBayForChainNumber(1));
-            if (!inserted || before.bytes != bay5 || inserted1.bytes != bay5) {
+            if (!inserted || !before.returned || before.carry || !inserted1.returned ||
+                inserted1.carry || before.bytes != bay5 || inserted1.bytes != bay5) {
                 std::printf("FAIL: unit 1 is not bay 5 before the reset\n"); ++g_failures;
-            } else if (after.carry || after.bytes != bay5 || l->busBayForChainNumber(1) != 5) {
+            } else if (!after.returned || after.carry || after.bytes != bay5 || l->busBayForChainNumber(1) != 5) {
                 std::printf("FAIL: after Ctrl-Reset unit 1 reached another bay's disk\n");
                 ++g_failures;
+            }
+            if (rescan) {
+                // [B] SmartPort TN #2, September 1989 collection p. 515.
+                // INIT unit 0 resets the whole chain. [C] Check the Liron
+                // ROM's new count and both disk identities through $C50D.
+                const Call count{ "STATUS unit 0", 0x00, {3, 0, lo, hi, 0}, 1 };
+                const Result warm = spCall(m, count);
+                const Result init = spCall(m, {"INIT unit 0", 0x05, {1, 0}, 0});
+                const Result scanned = spCall(m, count);
+                const Result first = spCall(m, read1);
+                const Result last = spCall(m, {"READ unit 2 block 2", 0x01, {3, 2, lo, hi, 2, 0, 0}, 4});
+                if (!warm.returned || warm.carry || warm.bytes[0] != 1 ||
+                    !init.returned || init.carry || !scanned.returned || scanned.carry ||
+                    scanned.bytes[0] != 2 || !first.returned || first.carry ||
+                    first.bytes != std::vector<uint8_t>(4, 0x33) ||
+                    !last.returned || last.carry || last.bytes != bay5) {
+                    std::printf("FAIL: Liron after warm reset %s, INIT %s, STATUS %s, reads %s / %s\n",
+                                hex(warm).c_str(), hex(init).c_str(), hex(scanned).c_str(),
+                                hex(first).c_str(), hex(last).c_str());
+                    ++g_failures;
+                }
+                continue;
             }
             // A power cycle is the drives powering up: no numbers left.
             m.mem.slotBus().reset(/*powerCycle=*/true);

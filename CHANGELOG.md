@@ -10,6 +10,50 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — 6522 timers, Epson graphics and Ethernet
+
+- The 6522 now reloads the low byte of timer 2 when it clocks the shift
+  register. A `$0114` count raises the timer flag after 44 cycles.
+  The [VIA checks](docs/audits/sources-research-2026-12-28/decisions.md#6522-shift-clock-and-pb7)
+  compare 14,336 port and interrupt reads with six reference files.
+
+- Epson FX and RX graphics modes 2 and 3 skip a pin for one column after
+  firing. The printed dots and strike counts follow the selected mode,
+  including after a graphics command is reassigned.
+- Uthernet I keeps the IAHash enable for each frame through filter changes
+  and session restores. Older builds reject a save if a queued unicast
+  hash hit needs the new flag. The [hardware notes](docs/audits/sources-research-2026-12-28/decisions.md)
+  also cover the Passport ACIA control words and ImageWriter II recordings.
+- Uthernet II preserves PTIMER through rewind, session loads and DNS
+  setting changes. Only a program that wrote zero to PTIMER needs the
+  new session reader. Old sessions used zero for the DNS marker.
+
+## 2026-12-28 — Serial interrupts, Sony speed and Ethernet status
+
+- The 6551 holds DCD and DSR at the first interrupt until STATUS is read.
+  A short connection is visible even if the peer disconnects before the
+  first poll. [Session compatibility](docs/session-format.md#the-cable-is-unplugged-kinds-42-44-serial-kind-7)
+  depends on whether an earlier sample needs saving.
+- Sony /TACH now follows the platter through all five zones. The last
+  pulse of a revolution no longer absorbs the rounding error of the others.
+- Uthernet I reports AUI in automatic mode without a 10BASE-T link.
+  The [evidence and tests](docs/audits/sources-research-2026-12-28/decisions.md)
+  also distinguish Ctrl-Reset from SmartPort INIT on the Liron.
+
+## 2026-12-28 — IWM drive timing, SSC/Liron overlap and printer data
+
+- Both IWM paths now release the drive at 581 or 1,188,974 stock cycles
+  according to LATCH, or immediately with MOTIM. The [rev B bench counts](docs/audits/sources-research-2026-12-28/README.md#drive-enable-after-motor-off)
+  explain why an IWM driving a 5.25-inch disk can have a very short delay.
+  The original Disk II keeps its 556 timer.
+- The Super Serial Card and Liron can drive `$C800` together. The CPU and
+  debugger see `20 8A` in either order. Snapshots preserve both enables.
+  Other pairs retain the first claimant.
+- Epson bit 7 commands now reach graphics bytes and parameters. The Apple
+  DMP manual confirms programmable vertical tabs. Tests cover its 66- and
+  72-line limits. A separate [ROM comparison](docs/audits/sources-research-2026-12-28/supplement.md)
+  keeps delayed mouse motion interrupts pending in both implementations.
+
 ## 2026-12-28 — MAX speed no longer freezes the window, 8x, Paint Editor paste and sizes
 
 - **Speed MAX left the window at a few frames a second**, hard even to close. On a host

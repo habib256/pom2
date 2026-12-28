@@ -71,19 +71,13 @@ bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio, bool 
     // The SC-01A's clock remainder, four bytes, only when it is not zero.
     if ((bytes.size() != size && !(sc && bytes.size() == size + 4)) || bytes[3] != (speech ? 3 : 2) || bytes[4] != variant ||
         bytes[5] != (speech ? 0x1F : 0x0F)) return false;
-    auto u32 = [&](size_t p) {
-        uint32_t v = 0;
-        for (int i = 0; i < 4; ++i) v |= uint32_t(bytes[p + i]) << (8 * i);
-        return v;
-    };
     for (int chip = 0; chip < 2; ++chip) {
         const size_t p = 6 + chip * Via6522::kSnapshotBytes;
         // Armed counters carry at most the 16-bit latch plus two cycles.
         // Negative/wild values would overflow signed subtraction on advance.
         // The MEGA Audio's T1 also sits one cycle on -1 ($FFFE shown) before
         // it reloads (Via6522::Quirks::t1ExtraCycles).
-        const bool t1MegaAudioPast = megaAudio && u32(p + 9) == 0xFFFFFFFFu;
-        if ((u32(p + 9) > 65537 && !t1MegaAudioPast) || u32(p + 17) > 65537) return false;
+        if (!Via6522::snapshotCountersInRange(bytes.data() + p, megaAudio ? 1 : 0)) return false;
     }
     for (int chip = 0; chip < 2; ++chip) {
         const size_t p = 6 + 2 * Via6522::kSnapshotBytes + chip * Ay3_8910::kSnapshotBytes;

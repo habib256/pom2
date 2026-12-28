@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
     // running. On an IWM host that address pair is the mode/data register, and
     // the chip takes a MODE only while idle — running, the byte is DATA. The
     // shadow in DiskIICard used to skip that check, so this very SAVE latched
-    // $FF as a mode, arming mode bit 2 and killing the 1.17 s motor coast for
+    // $FF as a mode, arming mode bit 2 and killing the long motor coast for
     // the rest of the session (nothing clears iwmMode). This assert is what
     // makes the audit's scenario real rather than hypothetical: it is a stock
     // DOS 3.3 RWTS doing the writing, not a replayed access sequence.

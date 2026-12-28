@@ -1516,6 +1516,7 @@ set(POM2_FRONTEND_SOURCES
 
 set(POM2_MACHINE_HEADERS
     src/CassetteLine.h
+    src/IWMDriveTimer.h
     src/Z80StateBlob.h
     src/DebugAddress.h
     src/Opcode6502.h

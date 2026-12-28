@@ -32,7 +32,7 @@ def retrieve(url, as_text):
     from scrapling.fetchers import Fetcher
 
     response = Fetcher.get(
-        url, timeout=45, retries=1, stealthy_headers=False, impersonate=None,
+        url, timeout=300, retries=1, stealthy_headers=False, impersonate=None,
         headers={"User-Agent": "POM2-Documentation/1.0 (Apple II hardware research)"},
     )
     if response.status != 200:

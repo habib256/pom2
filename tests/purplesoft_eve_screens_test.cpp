@@ -83,6 +83,7 @@ std::vector<Screen> runProgram(const std::string& rom, const std::string& boot,
     mem.setIIEMode(true);
     if (!mem.loadAppleIIRom(rom.c_str())) { std::fprintf(stderr, "ROM load failed\n"); std::exit(1); }
     auto disk = std::make_unique<DiskIICard>();
+    disk->setIwmHost(false);  // SlotCardFactory: slotted IIe, Disk II with a 556 timer
     if (!disk->loadBootRom(boot) || !disk->insertDisk(dsk)) { std::fprintf(stderr, "disk setup failed\n"); std::exit(1); }
     mem.slotBus().plug(6, std::move(disk));
 

@@ -127,7 +127,7 @@ void SlotBus::plug(int slot, std::unique_ptr<SlotPeripheral> card)
     if (slots[slot]) {
         slots[slot]->onUnplug();
         slots[slot]->detachFromBus();
-        if (activeExpansionSlot == slot) activeExpansionSlot = -1;
+        releaseExpansionSlot(slot);
         slots[slot].reset();
     }
     ++generations_[slot];
@@ -162,7 +162,7 @@ std::unique_ptr<SlotPeripheral> SlotBus::unplug(int slot)
     if (!slots[slot]) return nullptr;
     slots[slot]->onUnplug();
     slots[slot]->detachFromBus();
-    if (activeExpansionSlot == slot) activeExpansionSlot = -1;
+    releaseExpansionSlot(slot);
     auto owned = std::move(slots[slot]);   // slots[slot] is now empty
     rebuildActiveCache();                  // ...so rebuild BEFORE returning
     return owned;
@@ -241,52 +241,91 @@ void SlotBus::slotRomWrite(uint16_t addr, uint8_t v)
     }
 }
 
+void SlotBus::claimExpansion(int slot)
+{
+    if (activeExpansionSlot < 0) {
+        activeExpansionSlot = slot;
+        return;
+    }
+    if (slot == activeExpansionSlot || otherExpansionSlot_ >= 1) return;
+    // [A] @retro-mike, MAME #15619, INTC8ROM_2p. Both orders give the
+    // same mixed byte. Other card combinations retain the [D] fallback.
+    using Driver = SlotPeripheral::C800Driver;
+    const auto a = slots[activeExpansionSlot]->c800Driver();
+    const auto b = slots[slot]->c800Driver();
+    if ((a == Driver::SuperSerial && b == Driver::Liron) ||
+        (a == Driver::Liron && b == Driver::SuperSerial))
+        otherExpansionSlot_ = slot;
+}
+
+void SlotBus::releaseExpansionSlot(int slot)
+{
+    if (activeExpansionSlot == slot) {
+        activeExpansionSlot = otherExpansionSlot_;
+        otherExpansionSlot_ = -1;
+    } else if (otherExpansionSlot_ == slot) {
+        otherExpansionSlot_ = -1;
+    }
+}
+
+bool SlotBus::peekExpansionRom(uint16_t offset, uint8_t& out) const
+{
+    if (activeExpansionSlot < 1 || offset > 0x7FF) return false;
+    const auto& first = slots[activeExpansionSlot];
+    if (otherExpansionSlot_ < 1) return first->peekExpansionRom(offset, out);
+
+    // Mirror the two cards' releasingRead values without clearing a latch.
+    const auto peek = [&](int slot, uint8_t& byte) {
+        const auto& card = slots[slot];
+        if (!card->releasesC800At(offset)) return card->peekExpansionRom(offset, byte);
+        byte = card->c800Driver() == SlotPeripheral::C800Driver::SuperSerial
+             ? uint8_t{0xFF} : openBus();
+        return true;
+    };
+    uint8_t other;
+    if (!peek(activeExpansionSlot, out) || !peek(otherExpansionSlot_, other)) return false;
+    out &= other;
+    return true;
+}
+
 uint8_t SlotBus::expansionRomRead(uint16_t addr)
 {
-    if (addr < 0xC800 || addr > 0xCFFF) return openBus();
-    const int      owner  = activeExpansionSlot;
+    if (addr < 0xC800 || addr > 0xCFFF || activeExpansionSlot < 1) return openBus();
     const uint16_t offset = static_cast<uint16_t>(addr - 0xC800);
-    const bool     owned  = owner >= 1 && owner <= 7 && slots[owner];
-    // $CFFF lets go of the window whoever owns it; the owner may let go on
-    // more than that (SlotPeripheral::releasesC800At — the SSC on all of
-    // $CFxx).
-    if (addr == 0xCFFF || (owned && slots[owner]->releasesC800At(offset))) {
-        // Read or write to $CFFF deactivates the expansion ROM — but the
-        // access itself still belongs to the card that owned the window:
-        // [D] MAME `apple2e.cpp:3088-3106` and `apple2.cpp:546-561` (@ mame0289) `c800_r`
-        // save `m_cnxx_slot` before clearing it and return that card's `read_c800(0x7ff)`;
-        // releasingRead has the cards measured. Only an unowned window reads the floating bus.
-        deactivateExpansion();
-        if (!owned) return openBus();
-        const uint8_t v = slots[owner]->releasingRead(offset);
-        logAccess(owner, addr, v, false);
-        return v;
+    // Save both indices before either decode can release a latch. The
+    // releasing access itself still reaches that card (SlotPeripheral.h).
+    const int other = otherExpansionSlot_;
+    const auto read = [&](int slot) {
+        auto& card = slots[slot];
+        if (addr != 0xCFFF && !card->releasesC800At(offset))
+            return card->expansionRomRead(offset);
+        releaseExpansionSlot(slot);
+        return card->releasingRead(offset);
+    };
+    const int owner = activeExpansionSlot;
+    uint8_t value = read(owner);
+    if (other >= 1) {
+        value &= read(other);
+        logAccess(other, addr, value, false);
     }
-    if (owner < 1 || owner > 7) return openBus();
-    const uint8_t v = slots[owner] ? slots[owner]->expansionRomRead(offset) : openBus();
-    logAccess(owner, addr, v, false);
-    return v;
+    logAccess(owner, addr, value, false);
+    return value;
 }
 
 void SlotBus::expansionRomWrite(uint16_t addr, uint8_t v)
 {
-    if (addr < 0xC800 || addr > 0xCFFF) return;
-    const int      owner  = activeExpansionSlot;
+    if (addr < 0xC800 || addr > 0xCFFF || activeExpansionSlot < 1) return;
     const uint16_t offset = static_cast<uint16_t>(addr - 0xC800);
-    const bool     owned  = owner >= 1 && owner <= 7 && slots[owner];
-    if (addr == 0xCFFF || (owned && slots[owner]->releasesC800At(offset))) {
-        // The owner sees the write, then lets go ([D] MAME `c800_w`, apple2.cpp:563-574 and
-        // apple2e.cpp:3244-3255 @ mame0289: write_c800 first, CNXX_UNCLAIMED after).
-        if (owner >= 1 && owner <= 7) {
-            logAccess(owner, addr, v, true);
-            if (auto* p = slots[owner].get()) p->expansionRomWrite(offset, v);
-        }
-        deactivateExpansion();
-        return;
-    }
-    if (owner < 1 || owner > 7) return;
-    logAccess(owner, addr, v, true);
-    if (auto* p = slots[owner].get()) p->expansionRomWrite(offset, v);
+    const int other = otherExpansionSlot_;
+    const auto write = [&](int slot) {
+        auto& card = slots[slot];
+        const bool releases = addr == 0xCFFF || card->releasesC800At(offset);
+        logAccess(slot, addr, v, true);
+        card->expansionRomWrite(offset, v);
+        if (releases) releaseExpansionSlot(slot);
+    };
+    write(activeExpansionSlot);
+    if (other >= 1) write(other);
 }
 
 void SlotBus::enableAccessLog(int slot, std::size_t capacity)
@@ -392,10 +431,14 @@ void SlotBus::reset(bool powerCycle)
     //     p. 46 (page image) — the LS279 latch "is set by an access to the
     //     $Csxx space, and is reset by access to the $CFxx space or by a reset".
     // [D] MAME `reset_w` leaves `m_cnxx_slot` alone (mame0289), for every card.
-    const int owner = activeExpansionSlot;
-    if (powerCycle ||
-        (owner >= 1 && owner <= 7 && slots[owner] && slots[owner]->releasesC800OnReset()))
-        activeExpansionSlot = -1;
+    if (powerCycle) {
+        deactivateExpansion();
+        return;
+    }
+    if (otherExpansionSlot_ >= 1 && slots[otherExpansionSlot_]->releasesC800OnReset())
+        releaseExpansionSlot(otherExpansionSlot_);
+    if (activeExpansionSlot >= 1 && slots[activeExpansionSlot]->releasesC800OnReset())
+        releaseExpansionSlot(activeExpansionSlot);
 }
 
 void SlotBus::clear()
@@ -407,6 +450,6 @@ void SlotBus::clear()
             s.reset();
         }
     }
-    activeExpansionSlot = -1;
+    deactivateExpansion();
     rebuildActiveCache();
 }

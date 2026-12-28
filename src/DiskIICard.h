@@ -758,25 +758,10 @@ private:
     ///     charge the 22 uF before the 556 triggers, some ms by calculation,
     ///     so a few cycles between $C0n9 and $C0n8 might not start the drive.
     ///     POM2 starts at once. Settled by: a scope on ENABLE after $C0n9.
-    /// [B] Apple IWM spec rev 19 p. 8 (page image) gives a nominal 2^23 FCLK
-    /// with LATCH clear. [D] MAME iwm.cpp:235-239 @ mame0289 uses that count.
-    /// This 5.25" shadow also uses it with LATCH set, unlike IWMDevice.
-    /// [A] UncleBernie, Applefritter comment 111007 (rev B bench), measured
-    /// 4,063 FCLK with LATCH set. See IWMDevice.cpp for the long count.
-    /// Chosen when $C0n8 starts the countdown; the per-tick path only
-    /// counts it down.
+    /// On an IWM host the rev B enable timer replaces the 556. See
+    /// IWMDriveTimer.h for the measured counts and mode selection.
     static constexpr double kMotorOffSeconds = 47e3 * 22e-6 * 1.0986122886681098;
-    static constexpr double kIwmMotorOffSeconds = 8388608.0 / 7159090.0;
-    int motorOffCycles() const
-    {
-        return static_cast<int>((iwmHost_ ? kIwmMotorOffSeconds : kMotorOffSeconds)
-                                * motorClock_.busHz() + 0.5);
-    }
-    /// [B] IWM spec rev 19 p. 8 and [A] Applefritter 111007 (rev B):
-    /// mode bit 2 bypasses the timer ([D] MAME `iwm.cpp:226-234 @ mame0289`:
-    /// `if(m_mode & 0x04)` drops to MODE_IDLE with no timer). A Disk II has
-    /// no mode register, so only an IWM host honours it.
-    bool iwmTimerOff() const { return iwmHost_ && (iwmMode & 0x04) != 0; }
+    int motorOffCycles() const;
 public:
     /// The IWM shadow's mode register, for tests that need to prove a guest
     /// never reached it. A real 5.25" write sends its first sync byte to

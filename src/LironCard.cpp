@@ -375,9 +375,13 @@ void LironCard::onReset()
     //     Apple's listing of the //c's version, IIc Technical Reference Manual, 1987, p. 487), then
     //     off, sent only by the INIT scan $CDED: at boot, on an INIT call, when the screen-hole
     //     signature is lost ($CC1B), after a send nobody acknowledged ($CA72, $CA7D).
-    // [F] So, inferred from B + C: the UniDisk 3.5 keeps its number across
-    //     the Apple's RESET. Settled by: Ctrl-Reset on a real //e with a
-    //     Liron and two UniDisks.
+    // [B] SmartPort TN #2 (September 1989 collection p. 515): INIT
+    //     unit 0 resets the whole chain. IIc TRM pp. 123, 274 separates
+    //     warm start from boot and shows the DB-19 pinout (Fig. 11-26).
+    // [C] With valid screen holes, the Liron ROM keeps addressing the old
+    //     unit until a rescan. smartport_liron_parity checks both disks.
+    // [F] Confirm retention on physical drives by logging PH0/PH2 and
+    //     reading distinct disks after Ctrl-Reset on a //e with a Liron.
     bus_.abortTransaction();
     iwm_.setBusCapture(false);
     busMediaMask_ = 0;

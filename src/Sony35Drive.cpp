@@ -1241,14 +1241,24 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             // [A] a2m2053_controller: 392 rpm is 392.93 Hz on the scope, 60 a
             //     turn. With the motor off its line rests at either level
             //     (docs/build_log/m1.md); 0 here.
-            // 120 inversions = 60 full cycles per revolution, so one half
-            // period is `cyclesPerRev() / 120`.
-            if (!(image_ && image_->isLoaded()) || !motorOn_) return false;
+            // [B] Both that sheet and 699-0321 sheet 21 give 60 pulses
+            // and ±0.2% (STD). Dividing the turn into 60 truncated periods
+            // left the remainder on one pulse. Scale the disk angle instead.
+            // [A] robertrico/a2m2053_controller @ 9eb1d0f7, docs/build_log/m2.md
+            // step 1: 48.9% duty on one drive at track 0. [F] POM2 rounds
+            // to 50% in every zone and starts high at cell zero. Compare
+            // /TACH against an address mark for the absolute phase.
+            if (!isInserted() || !motorOn_) return false;
             const int64_t rev = cyclesPerRev();
-            const int64_t seg = rev / 60;
-            if (seg <= 0) return false;
-            return static_cast<int64_t>(nowCycles % static_cast<uint64_t>(rev))
-                       % seg < seg / 2;
+            if (rev <= 0) return false;
+            // Do not seed an old snapshot's missing anchor on a SENSE read.
+            // A rebase may place the anchor just before cycle zero.
+            uint64_t elapsed = nowCycles;
+            if (revAnchor_ != kNoAnchor && nowCycles)
+                elapsed -= static_cast<uint64_t>(revAnchor_);
+            const auto turn = static_cast<uint64_t>(rev);
+            const auto halfPeriod = (elapsed % turn) * 120 / turn;
+            return (halfPeriod & 1) == 0;
         }
         case 0xD:                                       // MFM mode active
             return false;                               // GCR only

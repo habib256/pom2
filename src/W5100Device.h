@@ -303,8 +303,8 @@ public:
     void setBackend(NetworkBackend* backend) { backend_ = backend; }
     NetworkBackend* backend() const { return backend_; }
 
-    /// Virtual DNS on/off. Off makes PTIMER read back its hardware
-    /// default ($28) so software detects a stock W5100.
+    /// Virtual DNS overlays the read-only marker 0 on PTIMER. Disabling
+    /// it exposes the stock register (default $28).
     void setVirtualDnsEnabled(bool enabled);
     bool virtualDnsEnabled() const { return virtualDns_; }
 
@@ -497,7 +497,7 @@ public:
     // connection events), the TX ring's pointers (moved as the host drains a
     // send), UIPR / UPORT (an ICMP unreachable) — and a restore demotes a
     // socket with a host side to CLOSED, zeroing its pointers, so none of
-    // those could be arrived on. PTIMER is re-asserted from a user setting.
+    // those could be arrived on. PTIMER is guest state with virtual DNS off.
     // The TX buffer, which only the guest writes, is txBufferBytes(); the
     // card hashes it (UthernetIICard.cpp). Inline: W5100Device.cpp is at its
     // line ceiling.
@@ -508,6 +508,7 @@ public:
         out.push_back(static_cast<uint8_t>(dataAddress_ >> 8));
         for (uint16_t a = kW5100Mr; a < kW5100Ptimer; ++a)
             if (a != kW5100Ir) out.push_back(mem(a));
+        if (!virtualDns_) out.push_back(mem(kW5100Ptimer));
         out.push_back(mem(kW5100Pmagic));
         for (size_t i = 0; i < kSocketCount; ++i) {
             const uint16_t base = static_cast<uint16_t>(kW5100S0Base + i * 0x100);

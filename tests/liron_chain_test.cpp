@@ -267,7 +267,7 @@ void oneDiskInBayFive(const std::string& rom, const std::string& image)
     if (liron->busProgress().blocksRead == 0) fail("nothing was read from bay 5");
 }
 
-// The Liron's IWM drive-disable delay (8388608 ticks of the 7M crystal) is
+// The Liron's IWM drive-disable delay (rev B, Applefritter #111007) is
 // real time. Under a 4x accelerator it was counted in accelerated cycles and
 // dropped the drive after ~0.3 s (bug hunt 2026-10-27).
 bool lironDelayIsCrystalTime()
@@ -277,7 +277,7 @@ bool lironDelayIsCrystalTime()
     constexpr double kStock = 1022727.0;
     card.setStandardClock(kStock);
     card.setCpuClock(4.0 * kStock);
-    constexpr uint64_t kDelayStock = (8388608ull * 1022727ull) / 7159090ull;
+    constexpr uint64_t kDelayStock = 1'188'974;
     card.advanceCycles(1000);
     (void)card.deviceSelectRead(0x9);            // motor on
     card.advanceCycles(2);

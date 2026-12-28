@@ -5051,7 +5051,7 @@ this model has no CB1 for; PB6 pulse counting for T2 (ACR.5 is honoured as
 "stop counting phase 2", but no POM2 card wires PB6); and port-B external
 inputs (`readPortB()` pulls DDR=0 pins high — the AY read strobe is on port
 A, which does have `setPortAInput`). PCR is partly modelled: CA1 edge select
-and CA2-mode IFR masking are honoured. **T2 underflow: IFR.T2 at N+2, /IRQ at
+and CA2-mode IFR masking are honoured. **Ordinary timed T2 has IFR.T2 at N+2, /IRQ at
 N+3.** The T2CH write pre-biases the counter by 2 so `advance()` raises the
 flag at N+2 ([A] mb-audit T6522_11), and `ifrFresh_` holds it off the pin one
 cycle, which lands the interrupt where MAME's `TIMER2_VALUE + IFR_DELAY`
@@ -5059,6 +5059,13 @@ cycle, which lands the interrupt where MAME's `TIMER2_VALUE + IFR_DELAY`
 pin* above. This is the per-frame sync French Touch / DIX
 drive: `T2 = 7512 − latency`, IRQ → mid-scanline beam-race. Pinned
 by `via_t2_timing`; PB7 and the port-A latch by `via_t1_continuous_period`.
+
+**T2 as the shift clock.** [B] [MOS 6522 die trace and W65C22 Table 2-10](docs/audits/sources-research-2026-12-28/decisions.md#6522-shift-clock-and-pb7).
+With ACR.5 clear, modes 001, 100 and 101 reload the low byte each
+time it underflows. The high byte counts the borrows. With no intervening
+writes, IFR5 rises once after `(high + 1) × (low + 2)` bus cycles.
+The snapshot keeps the reload phase. The serial pins and IFR2 are still
+absent. The same test compares PB7 and IFR against six VICE reference runs.
 
 **AY synthesis** (8910 and 8913 voicings) runs on the audio thread inside inner
 `AudioSrc`. The CPU queues every register write with its emuCycles stamp
@@ -6475,14 +6482,12 @@ PROM's full phase sweep lands in one audio buffer → gap=0 → buzz.
 Floor at 1 ms gap defends `mixLoop` against `INF` rate; pitch in
 [2/3, 2] for `SEEK_2MS` (2 ms over a 1-3 ms gap).
 
-**Wall-clock motor-off hold-off**: turbo bumps CPU ~60× → the ~1.1 s
-spin-down (`DiskIICard::motorOffCycles`: the Disk II's 556, R5 47 kΩ ×
-C2 22 µF × ln 3 = 1.136 s on Apple's 050-0005-01 schematic and Sather's Fig. 9.8; an IWM
-host's nominal 2^23 ticks of its 7.16 MHz clock, 1.172 s, [B] IWM spec
-rev 19 p. 8 with LATCH clear) becomes ~17 ms
-wall-clock. Mode bit 2 bypasses the IWM timer. With LATCH set, the 5.25"
-path still uses the long delay and `IWMDevice` uses 500 µs
-([rev B measurements](docs/audits/sources-research-2026-12-28/README.md#iwm)).
+**Wall-clock motor-off hold-off**. At ~60× turbo speed the ~1.1 s
+motor-off delay lasts only ~19 ms of wall time. `DiskIICard::motorOffCycles`
+uses the Disk II's 556 (R5 47 kΩ × C2 22 µF × ln 3 = 1.136 s on Apple's
+050-0005-01 schematic and Sather's Fig. 9.8). On IWM hosts it shares
+`iwmDisableCycles` with `IWMDevice`. The [rev B bench results](docs/audits/sources-research-2026-12-28/README.md#drive-enable-after-motor-off)
+give ~1.163 s with LATCH clear and ~568 µs with LATCH set. MOTIM bypasses both.
 Device defers audible transition by `kMotorOffHoldMs`
 (default 800 ms) in **audio output frames** not cycles; fresh
 `motor(true)` cancels.
@@ -6880,7 +6885,14 @@ Initialization, and on a counter read that FOLLOWS a status read which saw
 the flag (the RS-RT sequence). Time is skipped arithmetically, not tick by
 tick. The gates are held low ([A] board photos, `Mc6840Ptm.h`), so the two
 measurement modes (which count only after a gate fall) never time out.
-[F] Where the card wires the O1-O3 outputs is unknown without its schematic.
+[B] Passport MH-02 pp. 20, 24, 26, 28 reserves timer 3 for software.
+Offsets +6/+7 still reach it through the shared high-byte latch. Drum Sync
+SET/CLEAR use +E/+F. [F] The wiring of O1–O3 needs a schematic or continuity test.
+
+[B] The [MH-02 control tables and MC6850](docs/audits/sources-research-2026-12-28/decisions.md#passport-midi-control-words)
+resolve the ambiguous example on p. 22. `$13` resets the ACIA, `$11`
+selects ÷16 8N2 and `$15` selects ÷16 8N1 with interrupts disabled.
+Data still flows under `$15` (`passport_midi`).
 
 **MC6850** (`Mc6850Acia`): the data sheet's double buffer. A byte written
 with the shift register idle transfers at once ([F] the data sheet allows up
@@ -7302,18 +7314,17 @@ propagates `onReset()`.
   `SlotBus` — a unit test that never installs a source — keeps the old
   `$FF`, which is what lets the harness note in
   [§ IWM/3.5"](#smartport-35-stack) stay true.
-- **`$C800` is first-one-wins, and only a card that takes it claims it.** POM2
-  was last-one-wins and let an *empty* slot latch the window, so a scan
-  across `$C100-$C7FF` handed the expansion ROM to whichever slot the scan ended
-  on. [B] Apple II Reference Manual 1979 p. 84: each card has its own enable
-  flip-flop, cleared by `$CFFF`; two enabled cards would both drive the bus. [D]
-  First-one-wins is MAME's resolution. Upstream claims only while `m_cnxx_slot
-  == CNXX_UNCLAIMED`
-  (`apple2e.cpp:2928, :2967 @ mame0289`) and releases at `$CFFF`. `claimExpansion()`
-  (`SlotBus.h:429`) is called from the read and write paths only when the
-  slot's card returns true from `SlotPeripheral::takesC800()` (MAME
-  `take_c800`, default false). Pinned by `slot_bus_smoke`;
-  `iie_memory_smoke` was updated for the new open-bus value.
+- **`$C800` can have two drivers.** [B] Apple II Reference Manual 1979
+  p. 84 describes separate card enables, cleared by `$CFFF`. Reads and writes
+  to `$Cnxx` select only cards with `takesC800()`. [A] On [@retro-mike's II+](docs/audits/sources-research-2026-12-28/supplement.md#two-cards-driving-c800),
+  the SSC and Liron presented `20 8A` together in either order. `SlotBus`
+  ANDs these cards' bytes on each read. [F] The rest of the window still
+  needs a dump. `$CF00` releases just the SSC, `$CFFE` releases both. The
+  debugger can inspect a mixed byte without releasing either card and
+  declines single-ROM patches there. The optional second slot in the MEX
+  record preserves a conflict across snapshots. [D] Other pairs retain
+  the first claimant as in MAME `apple2e.cpp:2928, :2967 @ mame0289`.
+  Covered by `c800_release`, `slot_bus_smoke` and `iie_memory_smoke`.
 
 ### IRQ wire-OR
 
@@ -11512,8 +11523,8 @@ latch (`writeClockStart` → `Sony35Drive::writeStart`) is taken from
 verbatim, deliberately: the state machine runs on the controller's own
 7.16 MHz FCLK (`POM2_IWM_TICKS_PER_CPU_CYCLE`), Q3 is not modelled — on a
 motor-off during a synchronous write MAME's timeout counts Q3 ticks (~4.1 s)
-where the nominal FCLK timing gives 1.17 s with LATCH clear ([B] IWM spec rev 19 p. 8), and
-POM2 follows the FCLK; a drive with no flux returns amplifier noise
+where POM2 counts FCLK ticks (see the rev B measurements below).
+In POM2 a drive with no flux returns amplifier noise
 (`noiseTransition`) where MAME shifts zeros; the catch-up is bounded
 (`kMaxSyncCatchUpTicks`); the flux query asks after `lastSync_`, where MAME
 asks after `m_last_sync+1` (`iwm.cpp:402`); the asynchronous data latch
@@ -11527,11 +11538,12 @@ seven CLK, Apple's IWM notes of 29 Nov 1983 "Eight +/- 1/2"), toggles WRDATA
 half a cell after that and loads each next byte as the last cell ends ([B]
 those notes, sheet 2; [A] 28 FCLK on a real Liron in mode $07; MAME's first
 flux comes after half of it); a store resets the handshake bit in every
-asynchronous mode ([B] same notes; MAME asks for the latch bit too); the
-drive-disable timer here uses half a millisecond with LATCH set ([B] US
-4,742,448 col. 6). [A] [Bench results for rev B](docs/audits/sources-research-2026-12-28/README.md#iwm)
-give 4,063 FCLK (about 568 µs at 7.16 MHz) and a long count below the
-specified range. [F] Recheck both on rev A and after I/O. L7 starts and ends a write
+asynchronous mode ([B] same notes, MAME asks for the latch bit too).
+The drive-disable timer uses [A] [published rev B counts](docs/audits/sources-research-2026-12-28/README.md#drive-enable-after-motor-off)
+of 4,063 FCLK with LATCH set and 8,322,815 with it clear, rounded up to
+581 and 1,188,974 stock cycles. [B] US 4,742,448 col. 6 gives a nominal
+0.5 ms and IWM spec rev 19 p. 8 gives 2^23 ± 100 FCLK for the long delay.
+[F] Recheck both on rev A and after I/O. L7 starts and ends a write
 while that timer still holds the enable low ([B] spec pp. 7-8); and an odd read drives nothing ([B] pp. 5, 7: A0 is
 /READ) — `IWMDevice::read` still returns the register as MAME does, and its
 callers on the Apple II bus (Memory's //c-class path, `LironCard`,
@@ -11576,6 +11588,15 @@ for a day, made them refuse every session). A write window keeps the anchor
 it was aimed with (`writeAnchorTick_`, latched at `writeStart` with the track
 and the side): a MotorOff or a zone-crossing step before the flush no longer
 moves the bits it already holds.
+
+`/TACH` uses that same disk angle, divided into 120 half-periods so the
+remainder of a turn is spread across the pulses. [B] Apple 699-0452-A,
+sheet 20 and 699-0321, sheet 21 give 60 pulses per turn. [A] The A2M2053
+M2 log reports 48.9% duty on one mechanism at track 0. [F] POM2 uses
+50% in all zones. The phase relative to an address mark is unknown. The
+[zone tests](docs/audits/sources-research-2026-12-28/decisions.md#sony-800k-tachometer)
+check spacing across revolution boundaries and phase after steps.
+
 Each mechanism keeps its own (the //c Plus's three, a Liron's two). The
 5.25" path does not use it: `iwm_device_smoke`, `iic_diskii_no_iwm_conflict`
 unchanged. Spin-up and spin-down take no time ([F]: POM2 models the Sony
@@ -11657,7 +11678,7 @@ Pinned by `smartport_hub_warm_reset` and `unidisk_control`.
    `POM2_IWM_TICKS_PER_CPU_CYCLE` = 7 per CPU cycle).
 4. `EmulationController::tickFrame()` (and the threaded worker loop)
    calls `IWMDevice::tick(mem.getCycleCounter())` once per video frame
-   so the 1.17 s (2^23 FCLK ticks) drive-disable timer drains when //c+ alt
+   so the drive-disable timer drains when //c+ alt
    firmware stops poking `$C0Ex`.
 
 `iwmAuthoritative` toggle (`Memory::setIWMAuthoritative` or
@@ -11865,8 +11886,9 @@ exactly as before.
 |---|---|
 | One disk, in bay 5 of 14 | ONE unit: chain number 1 is bay 5, the INIT count (`$07F8`+slot, what STATUS unit 0 reports) is 1, ProDOS lists S5,D1 and boots from it. Boot from bay 5 in the UI is allowed when every bay before it is empty (`MediaBoot.cpp`) |
 | A bay emptied after the INIT | keeps its number and answers "offline" until the next bus reset — the real drive is still on the cable; a disk put back is served at that number |
-| A bay filled after the INIT | no number (a packet to it is refused) until the next bus reset, which the firmware issues before every INIT scan — at the next boot. A drive plugged into a live chain is not seen either |
-| Ctrl-Reset (the Apple's RESET line) | the numbers stay (`LironCard::onReset`; only a power cycle forgets them). The firmware sends no INIT after a RESET — it keeps its count in the screen hole — so a resident ProDOS goes on calling the units it numbered. Until 2026-12-03 the reset cleared the table, and the "count from 1" fallback then named the bays holding a disk NOW: a disk put into bay 0 after a boot from bay 5 took unit 1's reads and writes. Pinned by `smartport_liron_parity` |
+| A bay filled after the INIT | no number (a packet to it is refused) until the next bus reset, which the firmware issues before each INIT scan, e.g. at boot or on an explicit INIT. A drive plugged into a live chain is not seen either |
+| Ctrl-Reset (the Apple's RESET line) | [C] With valid screen holes the Liron ROM keeps the count and sends no INIT. `LironCard::onReset` preserves the map. A resident ProDOS keeps its units. Until 2026-12-03 the reset cleared the table, and the "count from 1" fallback then named the bays holding a disk NOW: a disk put into bay 0 after a boot from bay 5 took unit 1's reads and writes. Pinned by `smartport_liron_parity` |
+| INIT `$05` unit 0 | [B] SmartPort TN #2 p. 515 resets the whole chain. [C] The [Liron ROM test](docs/audits/sources-research-2026-12-28/decisions.md#liron-unit-numbers) now reads both disks after the rescan. Bay 0 becomes unit 1, bay 5 becomes unit 2. |
 | Bays 0-1's Sony mechanisms (responder off) | unchanged: the bus is not in use |
 
 The UI keeps BAY numbers (Internal Disks & Media, `--mount`, the drive rack,
@@ -12762,6 +12784,15 @@ Tied lines remain a real cable property and keep their switch; the
 VDrive driver's own IRQ handler is a sound precaution on real hardware.
 `docs/audits/parite-mos6551-2026-11-01.md` (constat 1, with its note).
 
+**DCD and DSR at STATUS.** [B] Rockwell R6551 p. 2-114 and W65C51N
+p. 10 agree on what happens once an edge interrupts. The first interrupt
+holds both levels. STATUS returns that pair, then raises another interrupt
+if the current pair differs and line interrupts are still enabled. CTS
+continues to gate TDRE live. `ssc_acia_smoke` covers a connection that ends
+before the guest polls, a changed pair across rewind and a return to the
+same levels. The [keyboard tests](docs/audits/sources-research-2026-12-28/decisions.md#serial-status-and-keyboard)
+acknowledge the IOU and ACIA in either order.
+
 **A //c port's lines and its keyboard interrupt.** [B] Schematic 050-0093-A
 sheet 4/5 and the Technical Reference, Second Edition, pp. 410 and 415 (page
 images): CTS* is grounded; DCD* is connector pin 5 behind a 15K pull-up to
@@ -12784,7 +12815,8 @@ with its cable pulled (`SuperSerialCard::appendSessionState`,
 SessionCardsNet.cpp): a connected peer contributes the IRQ sources a hang-up
 raises — `connectionEdgeSourcesLocked(false)`, the one rule shared with
 `onConnectionEdge`, so the cable, tied lines and printer tap decide as they
-always have — and DCD/DSR then read from the cable with no peer
+always have — and any earlier unacknowledged sample comes first. After
+that DCD/DSR read from the cable with no peer
 (printer-detection.md § 5). A byte waiting in the RDR is kept (`01` + the
 byte; [B] W65C51N datasheet, introduction: "one byte of data buffering");
 what the host ring held behind it was still on the wire, and the transmit
@@ -15220,6 +15252,14 @@ LineCTL's SerTxON and SerRxON each gate their own half: a change of SerRxON
 neither cancels a transmit nor frees a buffered frame, it stops arrivals
 ([B] DS271F2 §4.4.16 p. 62, §5.2.5 p. 85).
 
+**LineST** (`$0134`). [B] DS271F2 Table 12 and §§3.10.4, 4.4.17 separate
+interface selection and LinkOK. AUIonly wins. Auto selects AUI without
+10BASE-T activity (`$0114`) and 10BASE-T with an active partner (`$1294`
+for normal polarity). With no cable and 10BASE-T forced, POM2 returns the
+reset value `$0014` while RX and TX are off and `$0214` with either on.
+[F] That boundary and the link delays need a [card test](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-interface-selection).
+The two data-port bytes share the sample taken on the low read.
+
 **Receive is polled.** Reading RxEvent (`$0124`) pops the next accepted
 frame into PacketPage and flips to `GOT_FRAME`. Reading RxEvent *again*
 before the payload is drained can be an "implied skip" when another frame
@@ -15269,12 +15309,16 @@ the ISQ when wrong (round 3):
   unsupported).
 - **RxEvent's IndividualAdr / Broadcast / IAHash need RxOK and their RxCTL
   enables** ([B] DS271F5 §4.4.7 p.55, Table 26 p.89); the enables are those
-  in force when the frame arrived (IAHashA: when it is taken, [F]).
+  in force when the frame arrived, including IAHashA across a session save.
+  [F] Verify the sampling time by changing RxCTL with a frame queued.
 
 - **One broadcast exception**: with LAF bit 47 alone and `RxCTL` = `$0F45`, a
   broadcast reads `$0B04`, Hashed set ([B] DS271F4 Table 26 note 6 p. 89).
-- **An own-address frame that passes the hash filter reports the hash form**
-  when IAHashA is set, IndividualA or not ([B] DS271F2 Table 26 p. 89).
+- **An own-address frame that passes the hash filter reports the hash form.**
+  [B] DS271F2 pp. 55, 88–89 distinguish Hashed and IAHash. POM2 keeps
+  the index even with IAHashA clear and clears bit 6 in that case.
+  [F] [Test this combination](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-receive-status)
+  on silicon, as Table 26 gives only one individual hash-hit row.
 - **Act-once bits read back clear** ([B] DS271F2 §4.4.3.1 p. 50): SWint-X
   raises BufEvent's SWint, which reaches the ISQ without an enable;
   ResetRxDMA empties the receive buffers (p. 66).
@@ -15482,6 +15526,11 @@ reachable from the stock driver:
 * `SEND_MAC` (`$21`) and `SEND_KEEP` (`$22`) are handled, not `default:`.
 * `Sn_RX_RSR` pulls a packet on one byte read only (no tearing), and
   `RTR`/`RCR`/`IMR`/`PMAGIC` writes land.
+  [B] [W5100 v1.2.8 p. 25](docs/audits/sources-research-2026-12-28/decisions.md#w5100-ptimer-and-pmagic)
+  also makes `PTIMER` writable on a stock card. Rewind and sessions
+  preserve guest values including zero. The DNS marker masks reads
+  while the extension is enabled. Old `W5S` records with zero recover
+  the stock default `$28`.
 * A TCP send that fails — at once, from the kept tail, or a peer that leaves
   more than 1 MiB unsent — closes the socket **and raises `TIMEOUT`**
   *(2026-12-23)*: [B] W5100 data sheet v1.2.8 § 4.2 Sn_IR p. 29, `TIMEOUT`
@@ -15894,14 +15943,13 @@ II sounds". (3) Otherwise the head buzz, the carriage-return sweep and the
 platen motor are **synthesised noise grains**, ported from mikedaley/web-a2e
 `printer-sound.js` (MIT, Shawn Bullock) — the rest of this section.
 
-**Why grains.** A dot-matrix impact is a short broadband NOISE click, not a
-tone. web-a2e puts the head energy near ~900-1000 Hz with a skirt to ~5 kHz
-and no clean fundamental, citing Backes et al. (USENIX Security 2010) — which
-measured an Epson LQ-300+II, not an ImageWriter, and puts its features above
-20 kHz: the band is [F]; the paper does back the loudness rising with the
-needles fired (Fig. 3), which `strike(pins)` follows. Using an oscillator is what
-makes a printer emulation *sing* rather than clack, so every voice is
-bandpassed noise with a wide Q.
+**Why grains.** POM2 models each impact as a short burst of filtered noise.
+[A] The [bundled ImageWriter II passes](docs/audits/sources-research-2026-12-28/decisions.md#imagewriter-ii-recordings)
+have 0.05–0.09% of decoded power at 900–1000 Hz and 81.90–85.75% at or
+above 5 kHz across three window lengths. They include carriage motion.
+[F] The filter settings for isolated impacts and feeds still need separate
+recordings. `strike(pins)` increases loudness with the number of needles,
+following Backes et al. (USENIX Security 2010, Fig. 3) on an Epson LQ-300+II.
 
 One **grain** per printed character (11 ms, ~1500 Hz) or line feed (40 ms,
 ~950 Hz), and grains are **spaced along the audio timeline** instead of all
@@ -16200,7 +16248,10 @@ restores the default and sets the top of form. The ImageWriter II's ROM takes th
 load for the length and the bottom skip only; its VT feeds 2/144 inch and `US 1`-`6`
 1 to 32/144 ([C]). [B] The ImageWriter I, the DMP and the 8510A count the form in
 lines: `ESC B` makes 66 lines 8.25 inches, and FF feeds that. The NEC keeps its top of
-form through a change of spacing. Pinned by `imagewriter_escape`.
+form through a change of spacing. [B] The DMP manual (pp. 59, 61) confirms
+programmable tabs. SW1-4 selects a limit of 66 or 72 lines. POM2 uses
+the default form length as a proxy for this switch. `imagewriter_escape`
+checks both limits at eight lines per inch.
 
 **Power-on switches** ([B] sources in `olderHeadSwitches`). A full line feeds the paper on
 the ImageWriter I, the DMP, the 8510A and the NEC, and overprints on the ImageWriter
@@ -16943,11 +16994,19 @@ images cited in `ImageWriter_EscP.cpp` / `ImageWriter_Diablo.cpp`)*:
   own card has a jumper grounding D8 ([B]).
   So `FeedBatch::eighthBit` is true for the two Grapplers with their ROM only
   (POM2's stand-in ROM does not clear bit 7). `ESC >` / `ESC =` / `ESC #` force
-  bit 7 on, off, or as sent, for text, on the FX and the Graftrax-Plus. [F] A
+  bit 7 on, off, or as sent on the FX and Graftrax-Plus, including binary
+  parameters, column counts and graphics bytes ([B] [Epson manuals](docs/audits/sources-research-2026-12-28/supplement.md#epson-eighth-bit)).
+  With `ESC >` active the FX recognises escape codes. On Graftrax-Plus
+  `ESC D` and `ESC K` are invalid. [F] POM2 ignores these commands until
+  we can check recovery on a printer. [F] A
   serial card or FujiNet into an Epson stays masked. Pinned by
   `imagewriter_escape`, `parallel_cards`, `grappler_printer_state`.
 * `ESC ?` reassigns K / L / Y / Z. FX graphics run at 16, 12 or 8 in/s by
   density, and Emphasized, Double-Strike and Proportional text at half speed.
+  [B] [FX-80 Fig. 13-1 and ESC/P R-67–68](docs/audits/sources-research-2026-12-28/decisions.md#epson-consecutive-dots)
+  restrict modes 2 and 3. A pin that fired skips the next column, even
+  if requested again. Mode 1 allows consecutive strikes at the same
+  horizontal resolution as mode 2. Both raster and sound use the fired pins.
 
 Not modelled: `CAN` and `DEL`, which edit a line buffer this head has not.
 Pinned by `imagewriter_escape`, `imagewriter_smoke`, `printer_screen_dump`.
@@ -21825,7 +21884,8 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   counters; the Uthernet II its guest-written common and socket registers
   and a digest of its TX buffer — never the RX ring, Sn_RX_RSR, Sn_IR /
   IR, Sn_SR, the TX pointers, UIPR / UPORT (all host-fed, and zeroed for a
-  socket a restore demotes to CLOSED) nor PTIMER (a user setting); the
+  socket a restore demotes to CLOSED). PTIMER counts with virtual DNS off.
+  With the extension on it is a fixed marker. The
   Super Serial Card its 6551 command and control registers, not what
   follows the peer; the Grappler+, the Grappler and the Apple Parallel
   Interface their whole blobs (a byte taken is printed, and printing

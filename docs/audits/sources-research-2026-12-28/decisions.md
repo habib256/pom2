@@ -1,0 +1,348 @@
+# Hardware decisions from the December collection
+
+The [source list](sources.tsv) gives the URLs and SHA-256 digests of the
+local copies. [B] refers to the document cited, [C] to firmware behaviour
+and [F] to outstanding measurements. The device tests run in POM2.
+The [A] evidence comes from published captures and existing recordings.
+No new measurements were made on a physical Apple II.
+
+## Sony 800K tachometer
+
+[B] Apple [699-0321, sheet 21](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/699-0321_800K_Double-Sided_ERS_Aug85.pdf#page=19)
+and [699-0452-A, sheet 20, §3.2.4.11](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/669-0452-A_800K_Double-Sided_ERS_Sep86.pdf#page=20)
+specify 60 pulses per revolution and a period accuracy of ±0.2% (STD).
+Rounding each period down left one irregular interval at the turn boundary.
+`Sony35Drive::senseValue` now derives the 120 half-periods from the same
+angular position as the GCR data, including after a change of speed zone.
+
+`smartport_35_smoke` moves the head to tracks 0, 16, 32, 48 and 64 and samples
+two turns per zone. Each turn must have 60 rising edges. Each gap must be
+the floor or ceiling of one sixtieth of a turn in CPU cycles. This is a
+deterministic simulation check, independent of the drive's period statistics.
+It failed with the old division. The test also covers a negative origin and
+reading an older snapshot without a saved angle.
+
+[A] The [M2 log](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/build_log/m2.md)
+reports 392.93 Hz and **48.9% duty** at track 0. The stored
+[scope image](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m2/2026-10-10_tach_track0_2ms.png)
+shows 392.678 Hz and approximately equal high and low intervals. These
+are separate readings. The [counter log](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m2/2026-10-10_zone_seeks_tach.txt)
+gives 196, 214, 236, 262 and 294 edges in half a second on tracks
+0, 16, 32, 48 and 64 respectively (294 also at 79). With 60 pulses per
+turn those counts correspond to 392, 428, 472, 524 and 588 rpm.
+
+[F] POM2 approximates duty as 50% in all zones. For absolute phase,
+compare /TACH with a known sector address on a scope.
+[The spin-up and step limits](README.md#sony-800k)
+do not establish typical /READY delays.
+
+## Sony sense lines
+
+[A] Eleven A2M2053 files were retrieved with Scrapling at revision
+`9eb1d0f7`. In the [probe's register order](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/firmware/src/mech_addr.h)
+the status bit for selector `n` is `1 << n`. The probe puts SEL at bit 0
+and CA0–CA2 at bits 1–3. POM2 puts SEL at bit 3. The test drives those
+pins directly with LSTRB low, so a wiring error is visible.
+
+| Published M1 sample | Probe word | /TK0 | /CSTIN | /WRTPRT | Stopped /TACH |
+|---|---|---|---|---|---|
+| [Empty](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m1/2026-10-10_status_no-disk.txt) | `$B016` | 0 | 1 | 0 | 0 |
+| [Writable](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m1/2026-10-10_status_disk_write-enabled.txt) | `$B03C` | 1 | 0 | 1 | 0 |
+| [Protected](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m1/2026-10-10_status_disk_protected.txt) | `$B0B4` | 1 | 0 | 0 | 1 |
+
+`testSony35CapturedSenseLines` compares all 15 stable bits on all three
+rows. It masks only probe bit 7, the stopped tachometer. POM2 holds it
+low. Both loaded rows were captured away from track zero, so the test
+steps once to reproduce /TK0 high. [F] The captures do not establish
+whether insertion alone moved the head.
+
+[A] [M1 step 3](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/build_log/m1.md)
+reports 27 ns for CA0 rising to RD falling between SIDES and DRVIN.
+On the opposite edge the [scope](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/captures/m1/2026-10-10_settle_ca0-fall_rd-rise_50ns_measured.png)
+shows 35.16 ns. These are electrical delays on one unit, well below a
+1 MHz CPU cycle. They give no mechanical settling interval.
+
+## CS8900A interface selection
+
+[B] Cirrus [DS271F2, Table 12 and §3.10.4.3](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=36)
+gives AUIonly priority. Automatic selection falls back to AUI in the
+absence of valid 10BASE-T activity and monitors 10BASE-T for its return.
+[LineCTL and LineST, pp. 62–63](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=62)
+give separate fields for interface selection and link integrity.
+
+| Case in `uthernet_cs8900_smoke` | `LineST` at `$0134` |
+|---|---|
+| Reset without a partner | `$0014` |
+| Automatic, no partner, or AUI forced | `$0114` |
+| Automatic with an active 10BASE-T partner, normal polarity | `$1294` |
+| Forced 10BASE-T without a partner, RX or TX enabled | `$0214` |
+
+These are emulator results. Previously auto mode with no partner returned
+`$0014`. The test unplugs the backend between byte reads and checks that
+the old high byte completes the word. The next word reports AUI.
+
+[F] The reset value leaves both interface bits clear. POM2 sets 10BT in
+forced mode with no link while either half is enabled. On an unplugged
+card read `$0134` at reset, after writing `$0053`, `$0093` and `$00D3` to
+LineCTL and after disabling both halves. POM2 treats the backend as an
+active partner immediately. Link acquisition and loss delays remain open.
+
+## IIc serial clocks
+
+[B] [Apple 050-0093-A, sheet 4 of 5](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/IIc/Technical/Apple-IIc-Schematic-Page-4.jpg)
+shows the 74LS161 divider at UC7. Pin 12 gives 14M divided by eight.
+The 1.8432 MHz crystal on the drawing is optional. The parts fitted to
+real boards settle which configurations existed.
+
+| Board marking | [A] Visible on the photographed specimen |
+|---|---|
+| 820-0115-B | The [unmodified board](https://cowgod.org/apple2/iicserial-orig.jpg) has a DIP at the 74LS161 legend. |
+| 820-0115-C | [Cowgod’s second board](https://cowgod.org/apple2/iicserial-fixed.jpg) has a metal can at that position. The [Old Crap close-up](https://oldcrap.org/wp-content/uploads/2019/05/dsc_0060.jpeg) shows FOX 8452, 1.843200 MHz. The [Commons board](https://commons.wikimedia.org/wiki/File:Apple-IIc-Motherboard-Flat-Top.jpg) has a Saronix 1.8432 MHz oscillator marked 84 and 46, and monitor ROM 342-0033-A. |
+| 820-0180-A | The [1986 board](https://oldcrap.org/wp-content/uploads/2019/05/dsc_0007-3.jpeg) has a Saronix 1.8432 MHz oscillator marked 86 and 38. |
+
+The two Cowgod photographs show **different PCB revisions**. Neither
+the copyright year nor the 74LS161 legend establishes which clock is
+present. [A] An [NTSC board owner](https://www.applefritter.com/content/need-help-iic-1843200-crystal)
+reports an oscillator on a 74LS161 footprint. [Divarin](https://www.applefritter.com/content/early-apple-iic-serial-port-timing-issues)
+reports a board without the crystal and [replacing ROM 255 with ROM 0](https://www.applefritter.com/content/early-apple-iic-serial-port-timing-issues#comment-95653).
+[C] In the local ROMs, the revision byte at `$FBBF` (offset `$3BBF`)
+is `$FF` in `apple2c-16K.rom` and `$00` in `3420033a.256`.
+It identifies firmware. Choosing the serial clock by that byte would
+change the hardware when the user replaces a ROM.
+
+At nominal NTSC 14,318,180 Hz the divider gives 1,789,772.5 Hz.
+With the same 6551 divisor (6 × 16), the calculated rates are 18,643.46
+and 19,200 baud, respectively. POM2 keeps the 1.8432 MHz clock for the
+IIc profiles. [F] The divider variant is unmodelled. Check both ACIA
+clock inputs and TxD bit widths with a known control byte on a dated
+board before attributing a transfer failure to this difference.
+The photographs establish component markings only.
+
+## Serial status and keyboard
+
+[B] Rockwell R6551 (1987 databook p. 2-114, cited in the driver) and
+[WDC W65C51N, p. 10](https://www.westerndesigncenter.com/wdc/documentation/w65c51n.pdf#page=10)
+agree on the two status bits once an input change interrupts. The first
+edge captures **both** DCD and DSR. Reading STATUS acknowledges that sample.
+A different pair now present produces a second interrupt. A round trip to
+the captured levels produces none. CTS continues to control TDRE live.
+The existing IRD and DTR rules for each machine stay in force.
+
+`ssc_acia_smoke` used to lose the first pair when the cable changed twice.
+It now checks independent inputs, a short connection, a return to the
+sampled levels and rewind. `session_cards_net` saves before the guest reads
+the connection IRQ. It sees the connection, then the session's simulated
+hang-up, then idle. See the [SSC1 format](../../session-format.md#the-cable-is-unplugged-kinds-42-44-serial-kind-7).
+
+[B] Apple IIc Technical Reference Manual [Figs. 11-16 and 11-17, pp. 254–255](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/machines/Apple%20IIc%20Technical%20Reference%20Manual.pdf#page=282)
+route the keyboard encoder strobe to the IOU and serial port 2. The IOU
+latches the key separately and generates repeat internally.
+[Appendix E, pp. 339–340](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/machines/Apple%20IIc%20Technical%20Reference%20Manual.pdf#page=367)
+confirms the trailing interrupt and excludes repeat from keyboard interrupts.
+The tests acknowledge the IOU and ACIA in both orders and introduce a key
+while a carrier change is pending. [F] Measure the DSR pulse width on pin 17
+and poll `$C0A9` with DTR off. Neither figure provides that timing.
+
+## Liron unit numbers
+
+[B] [SmartPort Technical Note #2, September 1989 collection p. 515](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Companies/Apple/Documentation/Apple%20II%20Technical%20Notes%201989-09.pdf#page=515)
+defines INIT `$05` with unit zero as a reset of the whole chain. Apple
+warns against issuing it from applications. The IIc manual distinguishes
+[warm start with a valid vector, p. 123](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/machines/Apple%20IIc%20Technical%20Reference%20Manual.pdf#page=151)
+from boot. Its [DB-19, Fig. 11-26, p. 274](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/machines/Apple%20IIc%20Technical%20Reference%20Manual.pdf#page=302)
+has no RESET pin. See [the Liron board and firmware evidence](../../../src/LironCard.cpp)
+for the separate phase sequence that resets its bus.
+
+[C] `smartport_liron_parity` executes the Liron ROM at `$C50D` with two
+distinguishable test images. After scanning bay 5, it adds bay 0. With
+the firmware's saved count intact the warm-reset path still reports one
+unit and reads `02 02 02 02` from block 2 of unit 1. Explicit INIT reports
+two units on the next STATUS. Block 2 then starts with `33 33 33 33` on
+unit 1 and `02 02 02 02` on unit 2. A separate run checks power cycling.
+
+The emulator keeps the number until a bus reset or a new scan. [F] A
+physical //e, Liron and two UniDisks are still needed to verify what the
+drives retain. Trace PH0 and PH2 through Ctrl-Reset and check disk identities
+without booting or initiating another scan.
+
+## CS8900A receive status
+
+[B] Cirrus [DS271F2 §4.4.7, p. 55](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=55)
+defines two separate bits. Hashed is bit 9. On a good hashed frame the
+six high bits give the index into the logical address filter (LAF).
+IAHash, bit 6, also needs IAHashA. The chip queues received frames
+([p. 85](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=85)).
+POM2 now keeps that enable with the frame. Changing the filter before
+reading the queue used to change the reported result retroactively.
+
+`testHashFilteredRxEventFormat` queues `04:00:5e:00:00:01`, hash index 34,
+then stops the receiver to change RxCTL. Both RxEvent (`$0124`) and
+RxStatus (`$0400`) must read `$8B44` after `$0145 → $0185` and `$8B04`
+after the reverse change. `session_cards_net` repeats the transition across
+a save and restore. See the [queue flag](../../session-format.md) for compatibility.
+
+**Own address with a matching LAF bit.** [§5.2.12.1, p. 88](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=88)
+assigns the hash format on a hit. [Table 26, p. 89](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=89)
+shows the individual hash hit with bit 6 set but does not split out
+IAHashA disabled. POM2 follows the explicit bit definition on p. 55.
+An own-address packet admitted through IndividualA still reports the
+index on a hit, with bit 6 clear if IAHashA was clear.
+`testOwnAddressThroughTheHashFilter` checks the hit and miss cases.
+[F] Verify this interpretation and the sampling instant on silicon.
+Fill the LAF, receive a frame to the card's MAC under `$0505` and `$0545`,
+then repeat with SerRxON cleared during a change between arrival and read.
+Compare RxEvent and RxStatus for each frame.
+
+## W5100 PTIMER and PMAGIC
+
+[B] WIZnet [W5100 v1.2.8 p. 25](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=26)
+defines two writable bytes, PTIMER at `$0028` (reset `$28`) and PMAGIC
+at `$0029` (reset `$00`). The example programs 200 for about five seconds.
+POM2 models register access only. It does not negotiate PPPoE.
+
+The virtual DNS extension uses a read-only zero at PTIMER to announce
+itself. A rewind used to write the reset value over the guest's timer
+even with the extension off throughout. The saved DNS flag distinguishes
+a marker from a guest write of zero. It never changes the current host
+preference. `uthernet2_w5100_smoke` checks 200 and zero, both directions
+of a preference change, the reset bytes and the replay comparison.
+
+`session_cards_net` reloads 200 and zero before applying the host
+preference. The marker masks the byte until the user disables the
+extension. Only a guest-written zero needs [W5S version 2](../../session-format.md).
+In version 1 a stored zero is ambiguous. POM2 interprets it as the
+legacy marker and restores `$28` on a stock card.
+
+## Epson consecutive dots
+
+[B] The [FX-80 manual, p. 144, Fig. 13-1](https://www.bitsavers.org/pdf/epson/printer/P8294014-0_FX80_Users_Manual_1983.pdf#page=175)
+shows five consecutive requests for the same pin printing dots 1, 3 and 5.
+[Table 13-1, p. 148](https://www.bitsavers.org/pdf/epson/printer/P8294014-0_FX80_Users_Manual_1983.pdf#page=179)
+and the [ESC/P reference, pp. R-67–68](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=298)
+identify the restricted nine-pin modes as 2 (`ESC Y`, 120 dpi) and
+3 (`ESC Z`, 240 dpi). Mode 1 (`ESC L`) also uses 120 dpi and allows adjacent
+dots. POM2 follows the effective mode after `ESC ?` reassignment.
+
+For each column, suppress only the pins that actually fired in the
+preceding column. `testEpsonConsecutiveDots` sends `81 C1 C1 FF FF`
+one byte at a time to the FX and RX models. Modes 2 and 3 print
+`81 40 81 7E 81`. The head advances five columns and the sound receives
+2, 1, 2, 6, 2 strikes. Modes 0 and 1 retain the input. [F] POM2 starts
+each command with every pin available. Check recovery across two contiguous
+commands on paper by splitting a run after the first fired column.
+
+## Passport MIDI control words
+
+[B] The example on [Passport MH-02 p. 22](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=22)
+calls `$15` a shutdown. [Tables 5–7, pp. 31–32](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=31)
+and [Motorola MC6850 p. 8](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=8)
+give the register definition. `$13` selects master reset, `$11` selects
+÷16 with 8N2, and `$15` selects ÷16 with 8N1. Both running settings
+disable interrupts. `testCardOnABus` verifies 352 and 320 ticks at POM2's
+assumed clock and reception with IRQ inactive.
+
+[B] [Pages 20 and 24](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=20)
+reserve timer 3 for software while decoding offsets +6 and +7.
+The test writes `$12` at +2 and `$34` at +7 to load `$1234` through the
+shared high byte (p. 28). Drum Sync SET/CLEAR at +E/+F leave the timer
+and ACIA alone. [Pages 26–28](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=26)
+describe unused timer output mode. The drum clock and start/stop pulse
+are described separately on [p. 10](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=11).
+[F] Trace O1–O3 and the sync connector on a board before modelling output
+or reset levels. Page 34 says MIDI does not use CTS or DCD. Measure pins
+23 and 24 to establish the physical levels.
+
+## ImageWriter II recordings
+
+[A] Scott Lawrence's [three recorded passes](https://github.com/BleuLlama/ImageWriterIISimulator/tree/e7c6df5346084e252371240220d8d8616652b4e7/Sounds)
+are bundled with [attribution](../../../roms/printer_samples/README.txt).
+The following results describe the decoded files. The 900–1000 Hz band
+accounts for less than 0.1% of their power. It cannot be the dominant
+band of these passes. The earlier estimate came from web-a2e [D]
+(`printer-sound.js` at `345455a292`), citing work on an Epson LQ-300+II.
+
+| Pass | Peak bin (Hz) | 900 ≤ Hz < 1000 | ≥ 5000 Hz | 90% of power below (Hz) |
+|---|---:|---:|---:|---:|
+| Draft | 9916.0 | 0.08% | 84.92% | 14362.6 |
+| Medium | 10066.8 | 0.05% | 84.25% | 14093.5 |
+| NLQ | 10056.0 | 0.07% | 81.98% | 14341.1 |
+
+[The script](printer_spectrum.py) decodes to 44.1 kHz mono with FFmpeg
+(8.1.2 here), subtracts each frame mean, applies a periodic Hann window
+with 50% overlap and sums one-sided power over complete frames. The table
+uses 4096 samples. Including 2048 and 8192, the two bands span 0.05–0.09%
+and 81.90–85.75%. Draft's peak moves to 2874.7 Hz at 8192 samples.
+[F] To tune the synthesised clicks, record isolated pin strikes, carriage
+motion and paper feeds separately with a known microphone response.
+These compressed passes combine sources. The synthesis settings stay unchanged.
+
+## 6522 shift clock and PB7
+
+[B] The [W65C22 Table 2-10, p. 20](https://www.westerndesigncenter.com/documentation/w65c22.pdf#page=20)
+selects T2 for shift modes 001, 100 and 101 (ACR bits 4–2).
+The disabled shift interrupt in free-running mode (§2.13.1) concerns
+IFR2. The timer has a separate interrupt, IFR5.
+
+[B] The [MOS 6522 die analysis, post 93995, §§15a–d](https://6502.org/forum/viewtopic.php?p=93995#p93995)
+by ttlworks and Frank Wolf traces the [low counter load](https://6502.org/forum/download/file.php?id=15404)
+and [high counter interrupt gate](https://6502.org/forum/download/file.php?id=15406).
+The low byte rolls from zero to `$FF` and decrements the high byte.
+On the next clock it reloads from T2L. Only an underflow of the high
+byte sets IFR5, once per T2CH write. For an unchanged latch, internal
+clock and starting bytes H and L, that takes `(H + 1) × (L + 2)` cycles.
+The old full-width countdown took `256 × H + L + 2`. For `$0114`, the
+flag now appears after 44 cycles instead of 278. The IRQ pin follows one
+cycle later when enabled. Ordinary timed mode keeps the full-width count.
+
+`via_t2_timing` replays the bus accesses of six
+[VICE VIC-20 tests at SVN r46553](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/).
+With the optional library path it compares **14,336 samples** directly
+to the six dumps, skipping the two-byte load addresses. It reads only
+the rows the original tests load.
+
+The same optional run checks all 65,536 initial counts in each of the
+three T2 shift modes at eight elapsed times, before and after restoring
+the timer and one cycle later. These 4,718,592 checks compare the counter,
+flag and pin to the equation above. They add no hardware samples.
+
+| Programs | Published reference | POM2 comparison |
+|---|---|---|
+| via10–13 | [A] gpz reports checking these against a VIC-20 in the [test notes](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/readme.txt) | 4 × 8 × 256 port B reads, 14 cycles apart, vary DDRB7, ORB7, T1 and ACR. All agree. |
+| via20–21 | [D] [via20](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via20.asm) and [via21](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via21.asm) with their reference dumps. The VIC-20 hardware note stops at via13. See also [VICE 6dab92f1](https://github.com/VICE-Team/svn-mirror/blob/6dab92f1876372341766a205a01423cefd4ae2b5/vice/src/core/viacore.c#L1552). | 2 × 12 × 256 IFR reads at 6 + 18n cycles after T2CH, acknowledged four cycles later. All agree after correcting T2. |
+
+[F] Probe IFR5 on individual Rockwell and WDC parts for all three
+shift modes, especially after changing ACR during a borrow. For the
+PB7 question with a zero T1 latch, [mb-audit T6522_B](https://github.com/tomcw/mb-audit/blob/3b6eb43fa3cb8a8825011171649621d664f717a5/chip-6522.a#L2085)
+samples the counter. The VIC-20 PB7 rows that start T1 load `$0100`.
+A scope trace of PB7 with T1 at `$0000` remains outstanding.
+The serial data pins, shifts and IFR2 remain unmodelled.
+
+## Reproducing the checks
+
+With the test build configured and the IIe and Liron firmware installed,
+run these commands at the root of the checkout.
+
+```sh
+cmake --build build --parallel 5 --target test_smartport_35 test_uthernet_cs8900 \
+  test_ssc_acia test_session_cards_net test_smartport_liron_parity
+ctest --test-dir build --output-on-failure \
+  -R '^(smartport_35_smoke|uthernet_cs8900_smoke|ssc_acia_smoke|session_cards_net|smartport_liron_parity)$'
+cmake --build build --parallel 5 --target test_passport_midi test_imagewriter_escape \
+  test_printer_sound test_uthernet2_w5100
+ctest --test-dir build --output-on-failure \
+  -R '^(passport_midi|imagewriter_escape|printer_sound|uthernet2_w5100_smoke)$'
+python3 docs/audits/sources-research-2026-12-28/printer_spectrum.py
+cmake --build build --parallel 3 --target test_via_t2_timing
+build/tests/test_via_t2_timing .cache/pom2-evidence
+```
+
+The extended tests also run CP/M under `softcard_ssc_bterm`. Its Apple II+
+fixture now selects the Disk II controller with the 556 timer, as
+`SlotCardFactory` does for a slotted machine. The standalone constructor
+had selected the IIc's IWM. The two-second deadline for returning to CP/M
+after a keypress stays unchanged.
+
+The two Le Chat Mauve screen tests also use a slotted IIe. With the
+IIc timer, the Arlequin interpreter page fell out of the list of screens
+stable for two seconds. Selecting the IIe controller restores all seven
+screens. The Féline and Eve reference hashes and time limits are unchanged.

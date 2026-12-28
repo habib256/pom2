@@ -424,6 +424,42 @@ void uthernet2SideBySide()
     assert(g.r16(g.sock(0, kW5100SnRxRsr0)) == t.r16(g.sock(0, kW5100SnRxRsr0)));
     assert(g.r16(g.sock(0, kW5100SnRxRsr0)) == 2 * 66);          // both frames, each with its length
     assert(encode(capture(*target)) == encode(capture(*source)));
+
+    // Stock W5100, [B] v1.2.8 p. 25. On a replacement card the user's
+    // DNS preference is applied after the register file has been restored.
+    at<UthernetIICard>(*source, 3)->chip().setVirtualDnsEnabled(false);
+    g.w(kW5100Ptimer, 200);
+    g.w(kW5100Pmagic, 0xA6);
+    const auto programmed = capture(*source);
+    requireLoad(*target, programmed);
+    auto& restored = at<UthernetIICard>(*target, 3)->chip();
+    assert(restored.virtualDnsEnabled() && t.r(kW5100Ptimer) == 0);
+    restored.setVirtualDnsEnabled(false);
+    assert(t.r(kW5100Ptimer) == 200 && t.r(kW5100Pmagic) == 0xA6);
+    restored.setVirtualDnsEnabled(false);
+    assert(t.r(kW5100Ptimer) == 200);
+
+    // Stock zero and the old extension marker have the same register
+    // byte. The version distinguishes them even with the overlay active.
+    g.w(kW5100Ptimer, 0);
+    auto zero = capture(*source);
+    auto& state = zero.slots[3].state;
+    assert(state[3] == 2 && state[7 + kW5100Ptimer] == 0);
+    requireLoad(*target, zero);
+    auto& chip = at<UthernetIICard>(*target, 3)->chip();
+    chip.setVirtualDnsEnabled(true);
+    assert(capture(*target).slots[3].state[3] == 2);
+    chip.setVirtualDnsEnabled(false);
+    assert(t.r(kW5100Ptimer) == 0);
+    state[3] = 1;
+    requireLoad(*target, zero);
+    at<UthernetIICard>(*target, 3)->chip().setVirtualDnsEnabled(false);
+    assert(t.r(kW5100Ptimer) == 0x28);
+    state[3] = 2;
+    state[7 + kW5100Ptimer] = 1;
+    requireRefused(*target, zero, "nonzero PTIMER in W5S 2");
+    state[3] = 3;
+    requireRefused(*target, zero, "unknown W5S version");
 }
 
 // ── CS8900A in slot 3: $C0B0-$C0BF. ─────────────────────────────────────────
@@ -502,6 +538,30 @@ void uthernet1()
     for (Cs* side : { &g, &t }) { side->transmit(0x90); side->m.advanceCycles(5000); }
     assert(encode(capture(*target)) == encode(capture(*source)));
 
+    (void)g.ppRead(0x0124);
+    (void)g.read(4 + 64);
+    // A held frame keeps the admission filter across an RxCTL change and
+    // across a save. Test both directions, including a zero bit on arrival.
+    for (bool enabled : {true, false}) {
+        for (uint16_t p = 0x0150; p < 0x0158; p += 2) g.pp(p, 0xFFFF);
+        g.pp(0x0104, enabled ? 0x0145 : 0x0185);
+        g.transmit(0x20);
+        g.m.advanceCycles(5000);
+        assert(chip->queuedFrames() == 1);
+        g.pp(0x0112, 0x0093);
+        g.pp(0x0104, enabled ? 0x0185 : 0x0145);
+        g.pp(0x0112, 0x00D3);
+        const auto held = capture(*source);
+        auto copy = machine(SystemProfile::AppleIIe);
+        requireLoad(*copy, held);
+        assert(encode(capture(*copy)) == encode(held));
+        Cs other{copy->memory()};
+        const uint16_t status = g.ppRead(0x0124);
+        assert((status & 0x03FF) == (enabled ? 0x0344 : 0x0304));
+        assert(other.ppRead(0x0124) == status);
+        assert(other.read(4 + 64) == g.read(4 + 64));
+    }
+
     // A session saved before 2026-12-22: the blob is v2 (4193 bytes) and the
     // ISQ flag follows it. Since v3 the flag is the blob's last byte, so the
     // two records differ only in the version; the old one loads the same.
@@ -529,6 +589,8 @@ void uthernet1()
     bad = saved; bad.slots[3].state[frames + 3] = 0x00; bad.slots[3].state[frames + 4] = 0x08;
     requireRefused(*target, bad, "a frame longer than Ethernet allows");
     bad = saved; bad.slots[3].state[frames + 5] = 0x20;
+    requireRefused(*target, bad, "an IAHash override on a frame without a hash hit");
+    bad = saved; bad.slots[3].state[frames + 5] = 0x40;
     requireRefused(*target, bad, "an unknown frame flag");
     bad = saved; bad.slots[3].state[frames + 6] = 64;
     requireRefused(*target, bad, "a hash index past 63");
@@ -582,6 +644,17 @@ void superSerial()
     m.memWrite(0xC0AB, 0x1E);                                 // 9600 8N1
     m.memWrite(0xC0AA, 0x09);                                 // DTR on, receiver IRQ on (IRD clear)
     assert(ssc->startListening(6502));                        // a peer connects
+    {
+        // The session's unplug arrives behind an unread connect IRQ. Both
+        // samples must reach the guest even though neither pin is saved live.
+        const auto pending = capture(*source);
+        auto cold = machine(SystemProfile::AppleIIe);
+        requireLoad(*cold, pending);
+        assert(encode(capture(*cold)) == encode(pending));
+        assert((cold->memory().memRead(0xC0A9) & 0xE0) == 0x80);
+        assert((cold->memory().memRead(0xC0A9) & 0xE0) == 0xE0);
+        assert((cold->memory().memRead(0xC0A9) & 0xE0) == 0x60);
+    }
     (void)m.memRead(0xC0A9);                                  // status: acknowledges the DCD edge
     const uint8_t abc[] = { 'A', 'B', 'C' };
     ssc->deliverRxBytes(abc, 3);
@@ -596,6 +669,7 @@ void superSerial()
     assert(rec.state.size() == 19);
     assert(rec.state[17] == 1 && rec.state[18] == 'B');       // the RDR's byte, not the ring
     assert((rec.state[13] & 0x03) == 0x03);                   // the unplug's DCD|DSR edge
+    assert((rec.state[13] & 0xE0) == 0);                      // no older sample, legacy SSC1 encoding
     assert(ssc->clientConnected() && ssc->isListening());     // the capture changed nothing live
 
     auto target = machine(SystemProfile::AppleIIe);
@@ -611,6 +685,25 @@ void superSerial()
     assert(t.memRead(0xC0A8) == 'B');
     assert(!(t.memRead(0xC0A9) & 0x08));                      // C was on the wire
     assert(restored->txQueueDepth() == 0);                    // X went out on the pulled cable
+    {
+        // A pending line IRQ on a stable cable needs no extra bits. On
+        // loading it the levels must still be held across the next edge.
+        SuperSerialCard from(2), to(2);
+        for (auto* card : {&from, &to}) card->setCable(SuperSerialCard::Cable::NullModem);
+        from.deviceSelectWrite(0xA, 0x09);  // DTR on, IRD clear
+        from.setCable(SuperSerialCard::Cable::PrinterOffline);
+        to.setCable(SuperSerialCard::Cable::PrinterOffline);
+        std::vector<uint8_t> legacy, roundTrip;
+        from.appendSessionState(legacy);
+        assert(legacy.size() == 17 && legacy[13] == 3);
+        assert(to.loadSessionState(legacy.data(), legacy.size()));
+        to.appendSessionState(roundTrip);
+        assert(legacy == roundTrip);
+        to.setCable(SuperSerialCard::Cable::NullModem);
+        assert((to.deviceSelectRead(9) & 0xE0) == 0xE0);
+        assert((to.deviceSelectRead(9) & 0xE0) == 0x80);
+        assert((to.deviceSelectRead(9) & 0xE0) == 0);
+    }
 
     // Refusals.
     auto bad = saved; bad.slots[2].state.pop_back();

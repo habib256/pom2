@@ -212,6 +212,32 @@ void testPowerOnDefaults()
     std::printf("  power-on defaults OK\n");
 }
 
+// [B] DS271F2 Table 12 and §§4.4.16-17. Selecting an interface
+// and detecting a link are separate. Check the word through the card.
+void testLineSelection()
+{
+    pom2::UthernetCard card(3);
+    constexpr uint16_t lineSt = 0x0134;
+    writePpWord(card, kPpCcLineCtl, 0x02D3);  // auto, RX and TX
+    assert(readPpWord(card, lineSt) == 0x0114 && "no 10BT partner selects AUI");
+    card.setBackend(std::make_unique<pom2::LoopbackNetworkBackend>());
+    assert(readPpWord(card, lineSt) == 0x1294);
+    writePpWord(card, kPpCcLineCtl, 0x03D3);  // AUIonly has priority
+    assert(readPpWord(card, lineSt) == 0x0114);
+    writePpWord(card, kPpCcLineCtl, 0x02D3);
+    setPpPointer(card, lineSt);
+    assert(card.deviceSelectRead(kPpDataLo) == 0x94);
+    card.setBackend(std::make_unique<pom2::NullNetworkBackend>());
+    assert(card.deviceSelectRead(kPpDataHi) == 0x12 && "finish the word latched before unplug");
+    assert(readPpWord(card, lineSt) == 0x0114);
+    for (uint16_t ctl : {0x0053, 0x0093, 0x00D3}) {
+        writePpWord(card, kPpCcLineCtl, ctl);
+        assert(readPpWord(card, lineSt) == 0x0214 && "10BT selected, link failed");
+    }
+    writePpWord(card, kPpCcSelfCtl, 0x0055);  // RESET
+    assert(readPpWord(card, lineSt) == 0x0014);
+}
+
 void testPacketPagePointer()
 {
     pom2::UthernetCard card(3);
@@ -879,13 +905,21 @@ void testHashFilteredRxEventFormat()
     assert(readPpWord(card, kPpSeRxEvent) ==
            static_cast<uint16_t>(0x0304 | (54 << 10)));
 
-    writePpWord(card, kPpCcRxCtl, 0x0145);  // RxOKA + IAHashA
     const auto unicast = makeFrame(individual, kOurMac, 64, 0x42);
-    raw->transmit(unicast.data(), static_cast<int>(unicast.size()));
-    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
-    assert(card.chip().queuedFrames() == 1);
-    assert(readPpWord(card, kPpSeRxEvent) ==
-           static_cast<uint16_t>(0x0344 | (34 << 10)));
+    // [B] DS271F2 pp. 55, 85, 88. Use the documented filter-change
+    // sequence after reception but before reading the completed frame.
+    for (bool enabled : {true, false}) {
+        writePpWord(card, kPpCcRxCtl, enabled ? 0x0145 : 0x0185);
+        raw->transmit(unicast.data(), static_cast<int>(unicast.size()));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+        assert(card.chip().queuedFrames() == 1);
+        writePpWord(card, kPpCcLineCtl, 0x0093);  // SerRxON off
+        writePpWord(card, kPpCcRxCtl, enabled ? 0x0185 : 0x0145);
+        enableTxRx(card);
+        const uint16_t expected = (34 << 10) | (enabled ? 0x0344 : 0x0304);
+        assert(readPpWord(card, kPpSeRxEvent) == expected);
+        assert(readPpWord(card, 0x0400) == expected); // RxStatus
+    }
 
     // A runt that passes the same address filter uses the ordinary error
     // status word; the alternate hash-index format requires RxOK.
@@ -1752,13 +1786,15 @@ void testOwnAddressThroughTheHashFilter()
         enableTxRx(card);
         for (uint16_t a = 0x0150; a < 0x0158; a = static_cast<uint16_t>(a + 2))
             writePpWord(card, a, matches ? 0xFFFF : 0x0000);
-        writePpWord(card, kPpCcRxCtl, 0x0545);      // RxOKA, IndividualA, IAHashA
         const auto f = makeFrame(kOurMac, kOurMac, 64, 0x11);
-        raw->transmit(f.data(), static_cast<int>(f.size()));
-        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
-        const uint16_t ev = readPpWord(card, kPpSeRxEvent);
-        if (matches) assert((ev & 0x03FF) == 0x0344);   // Hashed, RxOK, IAHash
-        else         assert(ev == 0x0504);              // IndividualAdr, RxOK
+        for (const bool enabled : {true, false}) {
+            writePpWord(card, kPpCcRxCtl, enabled ? 0x0545 : 0x0505);
+            raw->transmit(f.data(), static_cast<int>(f.size()));
+            card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+            const uint16_t ev = readPpWord(card, kPpSeRxEvent);
+            if (matches) assert((ev & 0x03FF) == (enabled ? 0x0344 : 0x0304));
+            else         assert(ev == 0x0504);  // IndividualAdr, RxOK
+        }
     }
     std::printf("  own address through the hash filter OK\n");
 }
@@ -1898,6 +1934,7 @@ int main()
 {
     std::printf("Uthernet I / CS8900A smoke test\n");
     testPowerOnDefaults();
+    testLineSelection();
     testPacketPagePointer();
     testPacketPagePointerResets();
     testRegisterSelfAddress();

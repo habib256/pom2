@@ -537,10 +537,10 @@ public:
     /// MAME `a2ssc.cpp:50 @ mame0289` `take_c800() const override { return true; }` — the
     /// real SSC's 2 KB EPROM answers /IOSTB, so the card claims the window
     /// even without the dump, when `expansionRomRead` serves $FF.
-    /// POM2 retains the first owner during a conflict.
     /// [B] Apple II Miscellaneous TN #3 documents simultaneous drivers when
     /// software omits the release before entering the SSC Pascal firmware.
     bool    takesC800() const override { return true; }
+    C800Driver c800Driver() const override { return C800Driver::SuperSerial; }
     /// [B] SSC manual p. 46 (page image): "The latch is set by an access to the $Csxx
     /// space, and is reset by access to the $CFxx space or by a reset" — the
     /// LS279 at 1B decodes the page, not the one address $CFFF. That is also
@@ -692,6 +692,13 @@ private:
     static constexpr uint8_t IRQ_DSR  = 0x02;
     static constexpr uint8_t IRQ_RDRF = 0x04;
     static constexpr uint8_t IRQ_TDRE = 0x08;
+
+    // Both modem levels at the first unacknowledged line IRQ, under bufferMtx.
+    // Bit 7 distinguishes a captured pair of zeroes from an older SSC1 record.
+    static constexpr uint8_t kLineSampleValid = 0x80;
+    uint8_t heldLineStatus_ = 0;
+    static uint8_t lineStatusBits(InputLines pins)
+    { return (pins.dcd ? 0 : SR_DCD) | (pins.dsr ? 0 : SR_DSR); }
 
     // ACIA register state.
     uint8_t cmdReg     = 0x00;

@@ -250,7 +250,7 @@ std::unique_ptr<SlotPeripheral> prepareAdditionalSessionCard(const SessionArchiv
         }
         for (int i = 0; i < 2; ++i) {
             const size_t p = 6 + i * Via6522::kSnapshotBytes;
-            if (word(r.state, p + 9) > 65537 || word(r.state, p + 17) > 65537) {
+            if (!Via6522::snapshotCountersInRange(r.state.data() + p, 0)) {
                 error = "invalid session Phasor timer"; return {};
             }
         }

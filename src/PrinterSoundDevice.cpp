@@ -25,9 +25,12 @@
 // Printers", USENIX Security 2010 (usenix.org/event/sec10/tech/full_papers/
 // Backes.pdf), measured an Epson LQ-300+II (24 needles), not an ImageWriter,
 // found "most interesting features occur above 20 kHz" (§ 1.1) and gives no
-// ~1 kHz figure; "JSPE" was not found. So the band is [F], with the grain
-// durations, Q, peaks and spacing (no source in web-a2e either). Settled
-// by: a spectrum of a recorded ImageWriter II (roms/printer_samples/).
+// ~1 kHz figure. No matching JSPE study was identified.
+// [A] Scott Lawrence's ImageWriter II recordings @ e7c6df53, decoded
+// mono: 900–1000 Hz holds under 0.1% of the energy of all three print
+// loops (docs/audits/sources-research-2026-12-28/printer_spectrum.py).
+// [F] The individual grains still need isolated strikes and feeds recorded
+// at known distances. A carriage loop mixes several mechanisms.
 // [A] Backes et al. § 1.1 and Fig. 3, measured on that other printer: "there
 // is a correlation between the number of needles and the intensity of the
 // acoustic emanation" — what `strike(pins)` scales by.

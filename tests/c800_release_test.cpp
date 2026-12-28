@@ -30,6 +30,7 @@
 #include "GrapplerCard.h"
 #include "GrapplerClassicCard.h"
 #include "LironCard.h"
+#include "Memory.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SuperSerialCard.h"
@@ -92,11 +93,78 @@ std::vector<uint8_t> readRom(const char* path)
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), {});
 }
 
+// [A] @retro-mike's II+, MAME #15619, INTC8ROM_2p (mem-15619-7.jpg).
+// Pin the actual bytes from the matrix rather than deriving expected
+// values from the same emulated ROMs that feed the two drivers.
+void testSerialLironConflict()
+{
+    auto serial = std::make_unique<SuperSerialCard>(1);
+    auto liron = std::make_unique<pom2::LironCard>(5);
+    if (!liron->romLoaded() || !serial->loadFirmware(readRom("roms/ssc_341-0065-a.bin"))) {
+        std::printf("  [SKIP] SSC / Liron conflict requires both ROMs\n");
+        return;
+    }
+    Memory mem;
+    auto& bus = mem.slotBus();
+    bus.plug(1, std::move(serial));
+    bus.plug(5, std::move(liron));
+    const auto reads = [&](uint8_t second) {
+        return mem.memRead(0xC800) == 0x20 && mem.memRead(0xC801) == second;
+    };
+    mem.memRead(0xC100);
+    expect(reads(0x9B), "SSC alone drives 20 9B");
+    std::vector<uint8_t> single;
+    mem.appendSnapshotState(single);
+    mem.memRead(0xCFFF);
+    mem.memRead(0xC500);
+    expect(reads(0xEE), "Liron alone drives 20 EE");
+
+    for (bool serialFirst : {true, false}) {
+        mem.memWrite(0xCFFF, 0);
+        mem.memRead(serialFirst ? 0xC100 : 0xC500);
+        mem.memRead(serialFirst ? 0xC500 : 0xC100);
+        expect(mem.peekCpuView(0xC801) == 0x8A && reads(0x8A),
+               "both orders give 20 8A to the debugger and CPU");
+        const uint8_t patch = 0xAA;
+        expect(!mem.patchDebugRom(0xC801, &patch, 1, mem.debugBank(0xC801)),
+               "a mixed byte cannot be patched as one card's ROM");
+        std::vector<uint8_t> both;
+        mem.appendSnapshotState(both);
+        uint32_t banks = 0;
+        expect(mem.loadSnapshotState(single.data(), single.size(), &banks) && reads(0x9B),
+               "an older one-owner record clears the second latch");
+        expect(mem.loadSnapshotState(both.data(), both.size(), &banks) && reads(0x8A),
+               "restore preserves both enables");
+        (void)mem.peekCpuView(0xCF00);
+        expect(reads(0x8A), "a debugger peek leaves both enables alone");
+        if (serialFirst) mem.memRead(0xCF00);
+        else             mem.memWrite(0xCF00, 0);
+        expect(bus.getActiveExpansionSlot() == 5 && reads(0xEE),
+               "$CF00 releases just the SSC in either position");
+        mem.memWrite(0xC100, 0);
+        expect(reads(0x8A), "a slot-page write reselects the SSC");
+        mem.memRead(0xCFFE);
+        expect(bus.getActiveExpansionSlot() == -1 && bus.otherExpansionSlot() == -1,
+               "$CFFE releases both cards");
+    }
+    mem.memRead(0xC500);
+    mem.memRead(0xC100);
+    bus.reset(false);
+    expect(bus.getActiveExpansionSlot() == -1 && bus.otherExpansionSlot() == -1,
+           "slot RESET clears both enables");
+    bus.slotRomRead(0xC100);
+    bus.slotRomRead(0xC500);
+    bus.unplug(1);
+    expect(bus.getActiveExpansionSlot() == 5 && reads(0xEE),
+           "unplugging the first card leaves the second selected");
+}
+
 }  // namespace
 
 int main()
 {
     std::printf("== $C800 release decode, card by card ==\n");
+    testSerialLironConflict();
 
     PlainRomCard        plain;
     SuperSerialCard     ssc(2);

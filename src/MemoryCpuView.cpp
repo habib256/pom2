@@ -194,13 +194,8 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
         if (const SlotPeripheral* p = slots.peripheral((addr >> 8) & 0x07);
             p && p->peekSlotRom(static_cast<uint8_t>(addr & 0xFF), out))
             return out;
-    } else if (addr <= 0xCFFE) {
-        const int active = slots.getActiveExpansionSlot();
-        if (active >= 1 && active <= 7)
-            if (const SlotPeripheral* p = slots.peripheral(active);
-                p && p->peekExpansionRom(static_cast<uint16_t>(addr - 0xC800), out))
-                return out;
-    }
+    } else if (addr <= 0xCFFE && slots.peekExpansionRom(static_cast<uint16_t>(addr - 0xC800), out))
+        return out;
     return mem[addr];
 }
 
@@ -348,6 +343,8 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
             return {B::Io};
         return {B::Rom, iicProfile_ ? iicProfile_->debugRomBank() : uint8_t{0}};
     }
+    // A mixed bus byte cannot be patched as one card's firmware.
+    if (addr >= 0xC800 && slots.otherExpansionSlot() >= 1) return {B::Io};
     const int slot = addr < 0xC800 ? (addr >> 8) & 7 : slots.getActiveExpansionSlot();
     return slot >= 1 && slot <= 7 ? B{B::Slot,static_cast<uint8_t>(slot)} : B{B::Io};
 }

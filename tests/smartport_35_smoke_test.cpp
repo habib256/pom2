@@ -115,6 +115,43 @@ void testImageRefusesWrongSize()
     std::printf("  ok: Disk35Image refuses non-800K payload\n");
 }
 
+// [A] robertrico/a2m2053_controller @ 9eb1d0f7, M1 STATUS captures,
+// 2026-10-10. Preserve the probe's order (CA2,CA1,CA0,SEL) and present
+// the four pins to POM2, rather than translating the expected answers.
+void testSony35CapturedSenseLines()
+{
+    const auto path = makeRaw800k(0x42);
+    pom2::Disk35Image img;
+    pom2::Sony35Drive drv;
+    const auto checkStatus = [&](uint16_t observed) {
+        uint16_t status = 0;
+        for (unsigned pin = 0; pin < 16; ++pin) {
+            drv.ssW((pin & 1) != 0);
+            drv.seekPhaseW(static_cast<uint8_t>(pin >> 1)); // LSTRB low
+            if (drv.senseR()) status |= static_cast<uint16_t>(1u << pin);
+        }
+        // Address 7, stopped /TACH, rested at either level on this unit.
+        // POM2 returns zero. Check all fifteen stable levels.
+        assert(((status ^ observed) & 0xFF7F) == 0);
+    };
+    checkStatus(0xB016);                         // empty, /TK0 low
+    assert(img.loadFile(path));
+    drv.setImage(&img);
+    drv.notifyMediaChange();
+    // Both loaded captures have /TK0 high. Set up that position without
+    // assuming insertion itself moves the head or tells us its cylinder.
+    drv.ssW(false);
+    drv.seekPhaseW(1);
+    drv.seekPhaseW(9);
+    assert(drv.track() == 1);
+    img.setWriteBackEnabled(true);
+    checkStatus(0xB03C);                         // writable
+    img.setWriteBackEnabled(false);
+    checkStatus(0xB0B4);                         // protected
+    fs::remove(path);
+    std::printf("  ok: Sony 800K — 15 stable sense lines in each of three M1 captures\n");
+}
+
 void testSony35SenseEmptySlot()
 {
     // MAME mac_floppy register map: bit 3 of the register address is the
@@ -386,6 +423,19 @@ void testGcrEncoderShape()
     std::printf("  ok: Sony GCR encoder lays 12× D5 AA 96 + 12× D5 AA AD on track 0\n");
 }
 
+static void stepOut(pom2::Sony35Drive& drv, int track, uint64_t at = 0)
+{
+    auto strobe = [&](uint8_t reg) {
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07), at);
+        drv.seekPhaseW(static_cast<uint8_t>((reg & 0x07) | 0x08), at);
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07), at);
+    };
+    drv.ssW(false);                     // side 0 first: HDSEL is register bit 3
+    strobe(0x0);                        // DirNext — toward track 79
+    for (int guard = 0; drv.track() < track && guard < 100; ++guard) strobe(0x1);
+    assert(drv.track() == track);
+}
+
 void testGcrEncoderZones()
 {
     // Walk through all 5 zones; each zone has 16 tracks and one
@@ -406,51 +456,53 @@ void testGcrEncoderZones()
         { 48, 55954,  9 }, { 64, 49789,  8 },
     };
 
+    // [B] Apple 699-0452-A sheets 17, 20. /TACH is SEL=1, CA=3.
+    // 60 pulses per revolution with nominally equal periods, including
+    // the period straddling the revolution boundary.
+    uint64_t now = 5000;
+    auto tach = [&] {
+        drv.ssW(true);
+        drv.seekPhaseW(3, now);
+        return drv.senseR(now);
+    };
+    assert(!tach());
+    drv.ssW(false);
+    drv.seekPhaseW(2, now);
+    drv.seekPhaseW(0xA, now);        // MotorOn, deliberately away from cycle 0
+    drv.seekPhaseW(2, now);
+    now += drv.cyclesPerRev() / 240;   // away from an edge for the step checks
     for (const auto& z : kZones) {
-        // Step the drive head to the target track using the same
-        // direction/step commands the //c+ firmware would issue.
-        // Start at track 0 (reset state), direction = inward (toward
-        // higher tracks), then strobe step for each tick.
-        drv.setSel(false);
-        drv.seekPhaseW(0x00);                  // CA0..CA2 = 0 (reg 0)
-        drv.seekPhaseW(0x08);                  // LSTRB rising → direction inward?
-        // MAME line 2: write reg 0x0 sets direction inward (decrement).
-        // To go OUTWARD (higher track number) we need register 0x6:
-        //   CA0=0, CA1=1, CA2=1 → reg 0x6. Hmm, but reg 0x6 in our
-        //   table is "TACH/(reserved)" on write. Direction-out is
-        //   reg 0x7 in some Apple docs; we use reg 0x0=inward (toward
-        //   0) and reg 0x7 (set outward) — but our strobeWriteRegister
-        //   only handles 0x0 (= inward). Cheap: bypass via setter.
-        // For this test, just inject the target track directly.
-        while (drv.track() != z.track) {
-            // Force step direction via internal API — the regression
-            // is on the encoder, not the step direction encoding.
-            // We poke `track_` indirectly by repeatedly issuing
-            // direction=in (reg 0x0) then step (reg 0x1), which our
-            // current strobeWriteRegister only decrements. Workaround:
-            // start at track 79 if we need to step inward.
-            (void)0;
-            break;
-        }
-        // Simpler: re-create the drive in a deterministic state by
-        // stepping outward using a custom reset that leaves us at the
-        // wanted track. Easiest: just check zone 0 above (we already
-        // did) and skip zone-specific track number stepping in this
-        // smoke. Instead, validate that cellsPerRev() responds to a
-        // synthetic track change.
-    }
-
-    // Synthetic check: walk the static table directly using the
-    // exposed cellsPerRev/sectorsForTrack APIs without needing to
-    // physically step the head — the encoder is keyed on `track_`
-    // which we cannot trivially mutate from outside, but the static
-    // table itself is what the encoder consults.
-    for (const auto& z : kZones) {
+        const bool before = tach();
+        stepOut(drv, z.track, now);
+        assert(drv.cellsPerRev() == z.cells);
         assert(pom2::Disk35Image::sectorsForTrack(z.track) == z.sectors);
+        const auto cells = dumpTrackCells(drv);
+        assert(countMarker(cells, 0xD5AA96u, 24) == z.sectors);
+        assert(countMarker(cells, 0xD5AAADu, 24) == z.sectors);
+        bool prev = tach();
+        assert(prev == before && "a zone step must not jump to another tach phase");
+        const int64_t rev = drv.cyclesPerRev();
+        int edges = 0;
+        int64_t last = 0;
+        for (int64_t dt = 1; dt <= 2 * rev; ++dt) {
+            const bool high = drv.senseR(now + dt);
+            if (high && !prev) {
+                if (edges > 0) {
+                    const auto gap = dt - last;
+                    assert(gap == rev / 60 || gap == (rev + 59) / 60);
+                }
+                last = dt;
+                ++edges;
+            }
+            prev = high;
+            if (dt == rev) assert(edges == 60);
+        }
+        assert(edges == 120);
+        now += 2 * rev;
     }
 
     fs::remove(p);
-    std::printf("  ok: Sony zone schedule matches MAME ap_dsk35.cpp\n");
+    std::printf("  ok: Sony GCR and 60 evenly spaced tach pulses in all five zones\n");
 }
 
 // The track a block image is synthesised as takes its sector order and
@@ -483,19 +535,6 @@ static std::vector<AddressField> addressFields(const std::vector<uint8_t>& cells
         out.push_back({v[0] | ((v[2] & 1) << 6), v[1], (v[2] & 0x20) ? 1 : 0, v[3]});
     }
     return out;
-}
-
-static void stepOut(pom2::Sony35Drive& drv, int track)
-{
-    auto strobe = [&](uint8_t reg) {
-        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07));
-        drv.seekPhaseW(static_cast<uint8_t>((reg & 0x07) | 0x08));
-        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07));
-    };
-    drv.ssW(false);                     // side 0 first: HDSEL is register bit 3
-    strobe(0x0);                        // DirNext — toward track 79
-    for (int guard = 0; drv.track() < track && guard < 100; ++guard) strobe(0x1);
-    assert(drv.track() == track);
 }
 
 void testGcrInterleaveAndFormatByte()
@@ -623,6 +662,9 @@ void testRevolutionAnchorBelongsToTheDisk()
     pom2::Sony35Drive old;
     old.setImage(&img);
     assert(old.loadSnapshotState(v1.data(), v1.size()));
+    old.ssW(true);
+    old.seekPhaseW(3, 4000);
+    (void)old.senseR(4000);  // polling /TACH must leave the IWM's seed available
     assert(!old.hasRevolutionAnchor() && old.revolutionAnchor(4242) == 4242);
 
     strobe(0x6, 2'000'000);                             // MotorOff: the disk coasts down
@@ -660,6 +702,11 @@ void testRevolutionAnchorBelongsToTheDisk()
         pom2::Sony35Drive back2;
         back2.setImage(&img);
         assert(back2.loadSnapshotState(neg.data(), neg.size()) && back2.revolutionAnchor(99) == a);
+        back2.ssW(true);
+        back2.seekPhaseW(3, 1);
+        const auto turn = back2.cyclesPerRev();
+        assert(!back2.senseR(turn + a - 1));
+        assert(back2.senseR(turn + a));
     }
 
     // A write aimed with one anchor lands with it, whatever the anchor does
@@ -1068,6 +1115,7 @@ int main()
     std::printf("\n[SmartPort 3.5\" Phase 1 smoke]\n");
     testImageLoadRaw();
     testImageRefusesWrongSize();
+    testSony35CapturedSenseLines();
     testSony35SenseEmptySlot();
     testSony35SenseWithDisk();
     testSony35MotorStrobe();

@@ -20,6 +20,7 @@
 #include "Block512Backing.h"
 #include "FloppySoundSink.h"
 #include "IWMDevice.h"
+#include "IWMDriveTimer.h"
 #include "Logger.h"
 #include "M6502.h"
 #include "Utf8Path.h"
@@ -1551,11 +1552,18 @@ void DiskIICard::driveSeesPhases()
     seekPhaseW(mask);
 }
 
+// A Disk II has an RC delay in seconds. The IWM counts the bus crystal.
+int DiskIICard::motorOffCycles() const
+{
+    return iwmHost_ ? pom2::iwmDisableCycles(iwmMode)
+                    : static_cast<int>(kMotorOffSeconds * motorClock_.busHz() + 0.5);
+}
+
 // MAME `wozfdc_device::control(offset)`, ported. POM2's own additions are
 // marked where they are: the F9334 phase latch inline (phaseOn[i] +
 // seekPhaseW on the 4-bit mask), the burst committed before a step, the live
 // phases at enable and select (driveSeesPhases), the 556/IWM coast length
-// (motorOffCycles, iwmTimerOff), the pre-write record (notePreWriteTrack)
+// (motorOffCycles), the pre-write record (notePreWriteTrack)
 // and endWriteBurst.
 void DiskIICard::control(int offset)
 {
@@ -1579,9 +1587,9 @@ void DiskIICard::control(int offset)
     switch (offset) {
         case 0x8:
             if (active == MODE_ACTIVE) {
-                motorOffDelay = motorOffCycles();   // the 556 1.136 s, the IWM 1.172 s
+                motorOffDelay = motorOffCycles();
                 active = MODE_DELAY;
-                if (iwmTimerOff()) stopSpindle();   // IWM mode bit 2: no timer
+                if (!motorOffDelay) stopSpindle();   // IWM mode bit 2: no timer
             }
             break;
         case 0x9:
@@ -1741,8 +1749,8 @@ void DiskIICard::switchAccess(uint8_t low4)
                 // keeps turning — and the countdown in advanceCycles() stops
                 // the drive (and fires the spin-down sound) when it expires.
                 if (motorOn && motorOffDelay <= 0) {
-                    motorOffDelay = motorOffCycles();   // the 556 1.136 s, the IWM 1.172 s
-                    if (iwmTimerOff()) stopSpindle();   // IWM mode bit 2: no timer
+                    motorOffDelay = motorOffCycles();
+                    if (!motorOffDelay) stopSpindle();   // IWM mode bit 2: no timer
                 }
                 break;
             case 0x9:
@@ -2000,7 +2008,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // applies the rule (`IWMDevice::controlAccess`); this shadow did not
         // (audit `docs/audits/parite-iwm-2026-11-01.md`, constat 1), so the
         // first $FF sync byte of a 5.25" write on a //c landed in `iwmMode`,
-        // arming mode bit 2 (`iwmTimerOff()`) and killing the 1.17 s motor
+        // arming mode bit 2 and killing the long motor
         // coast until the next IWM reset.
         // `spinning()` is this class's `m_active`: true through MODE_DELAY,
         // false once `stopSpindle()` has run. Real wozfdc has no mode

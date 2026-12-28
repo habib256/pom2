@@ -1125,6 +1125,11 @@ ROMs, CPU, memory and supported cards; unsupported devices are refused. Restored
 save a new session or use automatic resume to retain them. Their original
 files are not overwritten by a restore. See [resumable sessions](session-format.md).
 
+Use the same or a newer build to reopen sessions. An older build may
+reject a saved serial interrupt or Ethernet register state, lose one
+of two cards selected at `$C800`, or resume a 6522 timer incorrectly
+during a reload. Keep the original file when moving between versions.
+
 Disk saves and external devices have their own history: rewind cannot undo a
 write already saved to disk or an action performed by a connected FujiNet.
 
@@ -1251,6 +1256,11 @@ The rate follows the font the program uses (draft 250, standard 180, NLQ 45
 characters a second, half in bold); **Print speed** can make it instant or
 slower. The line under the window's buttons says what the printer is doing,
 or why it takes nothing (switched off, deselected, the Error light).
+
+On the Epson FX-80 and RX-80, the same pin skips a column after firing
+in high-speed double-density and quadruple-density graphics. For adjacent
+dots at 120 dpi, use `ESC L` (mode 1). `ESC Y` (mode 2) uses the same
+resolution but leaves gaps in a solid horizontal line.
 
 Like the real printer, an `ESC c` from a program moves no paper: a short
 printout with no form feed stays on the platen, and the next job prints
@@ -1605,9 +1615,12 @@ For card keys, firmware details and implementation notes, see
   Disk Controller Card); in POM2 it is the //c+'s Sony drives. A Liron bay
   with no disk is no drive: the guest numbers only the bays holding a disk,
   in bay order, when it boots — one disk in bay 5 is unit 1, S5,D1, and boots.
-  A disk put into an empty bay is seen at the next boot (a drive plugged into
-  a running chain is not seen either); a disk taken out keeps its unit,
-  offline, until then. The panels keep showing bay numbers.
+  A disk put into an empty bay is seen at the next scan. A disk taken
+  out keeps its unit offline until then. Ctrl-Reset alone keeps the
+  assigned numbers. Reboot to scan the bays again. The panels keep
+  showing bay numbers.
+  With a Super Serial Card and a Liron installed, access `$CFFF` before
+  selecting the other card's ROM. Otherwise both can drive `$C800`.
 - **Compatibility:** some protected games require older II/II+ hardware.
   Mouse positioning can drift in A2DeskTop / MGTK. Use the issue tracker for
   reproducible problems, including the image format and selected profile.

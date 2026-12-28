@@ -68,10 +68,12 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 constexpr int kInternalDivider[16] = {
     1, 2304, 1536, 1048, 856, 768, 384, 192, 96, 64, 48, 32, 24, 16, 12, 6
 };
-// [B] Schematic 050-0093-A sheet 4/5 (page image): the ORIGINAL //c board clocks
-// both 6551s with 14M / 8 (74LS161 UC7, pin 12) = 1.7898 MHz, 2.9 % slower, its
-// 1.8432 MHz crystal "optional"; the later boards have the crystal (2nd ed. TRM
-// pp. 410, 415, page images). Not modelled: TODO.md.
+// [B] //c schematic 050-0093-A sheet 4/5: 14M / 8 (74LS161 UC7, pin 12)
+// gives 1.7898 MHz on NTSC, 2.9% slower. POM2 uses the oscillator variant
+// (2nd ed. TRM pp. 410, 415). [A] The photographed 820-0115-B has the
+// divider footprint populated, 820-0115-C and 820-0180-A examples carry
+// 1.8432 MHz cans. A ROM swap cannot identify the clock. See the photos
+// in docs/audits/sources-research-2026-12-28/decisions.md, IIc serial clocks.
 constexpr double kSscXtalHz = 1843200.0;
 
 // Command bits 3-2. [B] Rockwell R6551, Controller Products Databook 1987
@@ -587,13 +589,11 @@ void SuperSerialCard::onTransportConnected()
         irqState_ &= static_cast<uint8_t>(~IRQ_RDRF);
         irqLineDirty_.store(true, std::memory_order_release);
     }
-    connected = true;
     onConnectionEdge(true);
 }
 
 void SuperSerialCard::onTransportDisconnected()
 {
-    connected = false;
     onConnectionEdge(false);
 }
 
@@ -823,7 +823,10 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     cmdReg = v;
     const bool prevDtr = dtrAsserted_;
     dtrAsserted_ = (v & 0x01) != 0;
-    if (!dtrAsserted_) dsrHeld_ = false;
+    if (!dtrAsserted_ && dsrHeld_) {
+        dsrHeld_ = false;
+        heldLineStatus_ &= ~SR_DSR;  // drop the //c keyboard strobe too
+    }
     rxIrqEnable_ = !((v >> 1) & 1) && dtrAsserted_;
     const int txCtl = (v >> 2) & 0x3;
     const bool txIrqEnable = kTxIrqEnableByCmd[txCtl] && dtrAsserted_;
@@ -947,6 +950,8 @@ void SuperSerialCard::applyProgrammedReset()
 void SuperSerialCard::onConnectionEdge(bool nowConnected)
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
+    // STATUS must not observe the new pins between the change and its IRQ.
+    connected = nowConnected;
     if (prevConnected_ == nowConnected) return;
     prevConnected_ = nowConnected;
     if (const uint8_t sources = connectionEdgeSourcesLocked(nowConnected))
@@ -1005,6 +1010,11 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
 
 void SuperSerialCard::raiseIrqSource(uint8_t mask)
 {
+    // [B] R6551 (1987) p. 2-114 and W65C51N (2024) p. 10. Either
+    // interrupting edge freezes BOTH levels until the next STATUS read.
+    constexpr uint8_t modem = IRQ_DCD | IRQ_DSR;
+    if ((mask & modem) && !(irqState_ & modem))
+        heldLineStatus_ = lineStatusBits(inputLinesLocked());
     // Worker-thread path (RX arrival, connection edge). Update the source
     // bits atomically but DON'T touch the CPU IRQ line here — assertIrq()
     // mutates non-atomic SlotPeripheral state and must run on the CPU
@@ -1246,10 +1256,6 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // reads STATUS before RDR — so the check runs here, where the
                 // answer is still able to reach it.
                 evaluateRxFraming();
-                // The levels are live, but for port 2's key strobe. [B] R6551, 1987
-                // databook p. 2-114 (page image): after a DCD/DSR change they are
-                // held until this read, then a later change interrupts again. Not
-                // modelled for a cable's lines, which do not pulse.
                 const InputLines lines = inputLinesLocked();
                 // TCP buffers TX, so the transmitter is empty the moment a
                 // byte lands — unless CTS is inactive, which parks the byte
@@ -1285,18 +1291,26 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // reaches the spool. deviceAttached() is what the pins
                 // answer to: a telnet peer OR a tapped printer, unless the
                 // cable says otherwise (setCable).
-                if (!lines.dcd) s |= SR_DCD;
-                if (!lines.dsr) s |= SR_DSR;
+                const bool pending = (irqState_ & (IRQ_DCD | IRQ_DSR)) != 0;
+                const uint8_t shown = pending
+                    ? heldLineStatus_ & (SR_DCD | SR_DSR) : lineStatusBits(lines);
+                s |= shown;
                 if (irqState_ != 0) s |= SR_IRQ;
                 // [D] MAME `mos6551.cpp:291-295 @ mame0289`: status read clears
                 // `m_irq_state` and re-evaluates the line. Without this,
                 // every IRQ-driven driver (ProTERM, MODEM.MGR, GS/OS
                 // SerialPort) spins forever waiting for the ACK.
                 clearIrqSource(0xFF);
-                if (dsrHeld_) {       // the strobe is over: DSR is back, a change too
-                    dsrHeld_ = false;
-                    raiseIrqSource(IRQ_DSR);
-                    pushIrqLine();
+                if (pending && lineEdgeInterruptsLocked()) {
+                    // A key that arrived behind a carrier IRQ must first be
+                    // seen before its trailing edge can be acknowledged.
+                    if (dsrHeld_ && (shown & SR_DSR)) dsrHeld_ = false;
+                    const uint8_t changed = shown ^ lineStatusBits(inputLinesLocked());
+                    if (changed) {
+                        raiseIrqSource(((changed & SR_DCD) ? IRQ_DCD : 0) |
+                                       ((changed & SR_DSR) ? IRQ_DSR : 0));
+                        pushIrqLine();
+                    }
                 }
                 return s;
             }
@@ -1785,7 +1799,9 @@ void SuperSerialCard::appendSnapshotStateLocked(std::vector<uint8_t>& out) const
     out.push_back(wordLength_);
     out.push_back(extraStop_ ? 1 : 0);
     out.push_back(baudIndex_);
-    out.push_back(static_cast<uint8_t>(irqState_.load() | (dsrHeld_ ? kSnapDsrHeld : 0)));
+    const uint8_t irq = irqState_.load();
+    const uint8_t sample = (irq & (IRQ_DCD | IRQ_DSR)) ? kLineSampleValid | heldLineStatus_ : 0;
+    out.push_back(static_cast<uint8_t>(irq | sample | (dsrHeld_ ? kSnapDsrHeld : 0)));
     // Appended 2026-09-17: the receive latch. A re-read of RDR with an empty
     // ring returns it, so a rewind kept the LIVE session's last byte.
     out.push_back(rdrLatch_);
@@ -1830,6 +1846,10 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // clear named bits, and `irqState_ != 0` is what drives SR_IRQ and the
     // slot's IRQ line) — a stuck spurious bit holds the CPU interrupt down.
     dsrHeld_ = builtInPort_ && slot == 2 && (data[p] & kSnapDsrHeld) != 0;
+    // Older SSC1 blobs and a session's synthetic hang-up supply only the
+    // line IRQ. Seed its levels from the restored wiring before another edge.
+    heldLineStatus_ = (data[p] & kLineSampleValid)
+        ? data[p] & (kLineSampleValid | SR_DCD | SR_DSR) : lineStatusBits(inputLinesLocked());
     irqState_.store(static_cast<uint8_t>(
         data[p++] & (IRQ_DCD | IRQ_DSR | IRQ_RDRF | IRQ_TDRE)));
     irqLineDirty_.store(true);   // CPU thread re-drives the line

@@ -55,6 +55,7 @@
 #include <string>
 #include <vector>
 #include "TestTempPath.h"
+#include "MouseLateService.h"
 
 namespace {
 
@@ -983,6 +984,8 @@ void test_motion_latches()
     move(3);
     r.idle(18000);
     assert(r.card->slotIrqAsserted());
+    r.call(0x13, 0);
+    pom2test::checkLateMouseService(*r.card, r.mem, r.cpu, [&](uint8_t off) { r.call(off, 0); });
 }
 
 // CLEARMOUSE zeroes the position only. [C] 341-0269 $51B-$52B leaves the

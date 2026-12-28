@@ -21,13 +21,14 @@
 // ─── The hardware ────────────────────────────────────────────────────────
 //
 // Up to 1 MB of RAM that the 6502 cannot address directly: it is reached
-// through a 24-bit address latch and a data port in the card's $C0nX window
+// through a three-byte interface to a 20-bit pointer and a data port
+// in the card's $C0nX window
 // ([D] MAME `read_c0nx` / `write_c0nx`, a2memexp.cpp:166-232 @ mame0289):
 //
 //   $C0n0  address bits 0-7    write: set that byte of THE pointer (one
 //                              register — no separate latch, SlinkyCard.cpp)
 //   $C0n1  address bits 8-15   write: idem
-//   $C0n2  address bits 16-23  write: idem. READS back with the high nibble
+//   $C0n2  address bits 16-19  in D0-D3. READS back with the high nibble
 //                              forced to 1 (MAME `m_bankhior = 0xF0` for the
 //                              Apple card, :129), after a reset too.
 //   $C0n3  data port           read or write RAM[ptr & $FFFFF], then ptr++,
@@ -146,10 +147,11 @@ private:
 
     int slot_;
     std::array<uint8_t, 16> regs_{};
-    // TN Memory Expansion #1: "RESET turn[s] off the Memory Expansion Card
-    // registers until an access to the $Cn00 space" (the gate array's way
-    // of saving pins; "the boot scan hits $Cn00 anyway"). Not in MAME's
-    // a2memexp. A card built outside a machine has seen no reset: on.
+    // [B] Apple Memory Expansion Card TN #1 (Developer CD vol. 2,
+    // Sep 1989, p. 371): RESET disables the registers until an access
+    // to the $Cn00 page, normally during the boot scan. [F] Read the
+    // pointer after reselecting a reset card to check what it retained.
+    // A card built outside a machine has seen no reset: on.
     bool regsEnabled_ = true;
     uint32_t liveptr_ = 0;   // THE 20-bit address register (+ carry above)
     std::vector<uint8_t> ram_;

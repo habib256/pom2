@@ -209,6 +209,10 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
             if (irqWindowStack_[i]) owed |= static_cast<uint8_t>(1u << i);
         sect.push_back(irqWindowDepth_);
         sect.push_back(owed);
+        // Optional suffix, only during an SSC / Liron conflict. The older
+        // single-owner state stays byte-identical and loads with no peer.
+        if (slots.otherExpansionSlot() >= 1)
+            sect.push_back(static_cast<uint8_t>(slots.otherExpansionSlot()));
         putU32(static_cast<uint32_t>(sect.size()));
         putBytes(sect.data(), sect.size());
     }
@@ -486,7 +490,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
             // The $C800 expansion-window owner (see appendSnapshotState).
             // Validated inside SlotBus: a blob naming an empty slot or a
             // card that does not drive /IOSTB restores as unclaimed.
-            if (k >= 10) slots.restoreExpansionOwner(static_cast<int>(p[9]));
+            if (k >= 10) slots.restoreExpansionOwner(p[9], k >= 86 ? int(p[85]) : -1);
             iicExpansionAwake_ = k >= 11 ? (iicProfile_ && p[10] != 0)  // older: 4c always awake
                 : (iicProfile_ && slots.peripheralForIicRomPage(4) != nullptr);
             if (k >= 11 + 3 * 8 + 4 * 2) {

@@ -49,8 +49,10 @@
 // delivers MIDI IN in bursts, not at 31 250 baud, so up to kMaxQueued characters
 // wait here and OVRN is set only past that. Settled by: pacing MIDI IN.
 //
-// CTS and DCD are taken as wired active (low), as on the Passport card
-// ([F] no schematic; Yamaha's board ties pins 23 and 24 together, [A] photo).
+// [B] Passport MH-02 manual p. 34 (page image): MIDI uses neither CTS
+// nor DCD. POM2 holds both active so the ACIA can transfer data.
+// [F] Verify the levels at pins 23 and 24 on a Passport board. [A] A
+// photo of Yamaha's board shows them tied together.
 //
 // Time is the owner's: `tick` takes bus ticks, `setTiming` says how many bus
 // ticks one transmit clock cycle lasts. Characters that finish leaving are
