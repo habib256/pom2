@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DiskCommander_ImGui.h"
+#include "DiskBuilder.h"
+#include "DiskCatalog.h"
 #include "DiskFileImport.h"
 #include "FlatVolume.h"
 #include "ProDOSDiskFs.h"
@@ -36,10 +38,11 @@ std::string get(const fs::path& path)
 // a person would use on the first file there.
 struct HostPane {
     std::string folder;
+    std::string saveAs;            // what the Save dialog answers
     pom2::DiskCommander_ImGui window;
 
     explicit HostPane(const fs::path& path, const std::string& image = {})
-        : folder(path.string()), window(host(folder))
+        : folder(path.string()), window(host(folder, saveAs))
     {
         window.open(image);        // read off the UI thread (CatalogOpenJob.h)
         for (int i = 0; i < (image.empty() ? 2 : 40); ++i) {
@@ -49,9 +52,14 @@ struct HostPane {
         key(ImGuiKey_Tab);         // the restored folder is the other pane
         key(ImGuiKey_Home);        // the first file
     }
-    static pom2::DiskCommanderHost host(const std::string& folder)
+    static pom2::DiskCommanderHost host(const std::string& folder, const std::string& save)
     {
         pom2::DiskCommanderHost h;
+        h.choose = [&save](pom2::DiskCommanderHost::Dialog, const std::string&, const std::string&,
+                           const std::string&, std::string& path) {
+            path = save;
+            return save.empty() ? pom2::DiskCommanderHost::Choice::Cancelled : pom2::DiskCommanderHost::Choice::Selected;
+        };
         h.readFavorite = [folder](int slot) { return slot == 11 ? folder : std::string{}; };
         h.saveFavorite = [](int, const std::string&) {};
         h.commit = [](const pom2::DiskFileImport& pending, bool replace, std::string& error) {
@@ -93,9 +101,9 @@ struct HostPane {
         frame();
     }
     // Sweeps the dialog until the pointer is over the item, then clicks it.
-    bool click(const char* label)
+    bool click(const char* label, ImGuiWindow* w = nullptr)
     {
-        auto* w = dialog();
+        if (!w) w = dialog();
         if (!w) return false;
         const auto id = w->GetID(label);
         for (float y = w->Pos.y + 4; y < w->Pos.y + w->Size.y; y += 8)
@@ -106,6 +114,28 @@ struct HostPane {
                 clickAt({x, y});
                 return true;
             }
+        return false;
+    }
+    // An entry of the Tools menu, in one of its submenus.
+    bool tool(const char* menu, const char* item)
+    {
+        const auto window = [](const char* part) -> ImGuiWindow* {
+            for (auto* w : ImGui::GetCurrentContext()->Windows)
+                if (w->Active && std::strstr(w->Name, part)) return w;
+            return nullptr;
+        };
+        auto* main = window("Disk Commander");
+        if (!main || !click("Tools", main)) return failed("Tools");
+        auto* tools = window("##Popup");
+        if (!tools || !click(menu, tools)) return failed(menu);
+        auto* entries = window("###Menu_00");
+        return (entries && click(item, entries)) || failed(item);
+    }
+    static bool failed(const char* what)
+    {
+        std::fprintf(stderr, "no menu entry: %s\n", what);
+        for (auto* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active) std::fprintf(stderr, "   window %s\n", w->Name);
         return false;
     }
     bool type(const char* text)
@@ -175,6 +205,115 @@ bool lineEndings()
         edit("a\nb\r\nc\rd\r\ne", "a\nc\nd\ne") == "a\nc\rd\r\ne" &&
         edit("a\r\r\nb", "a\n\nb") == "a\r\r\nb";
     if (!ok) std::fprintf(stderr, "restoreLineEndings\n");
+    return ok;
+}
+
+// A partition is edited in place, and the panel stays in it.
+bool partitions(const fs::path& dir)
+{
+    using namespace pom2;
+    put(dir / "NOTE.TXT", "ONE\nTWO\n");
+    const auto image = dir.parent_path() / "parts.hdv";
+    bool ok = true;
+    std::string error;
+    // Within what is read whole, and past it (a sparse file).
+    for (const std::uintmax_t size : {std::uintmax_t{2} << 20, std::uintmax_t{70} << 20}) {
+        std::vector<uint8_t> disk(256 * 512);
+        disk[0] = 0xCA; disk[1] = 0xCC; disk[0x0C] = 2;   // MicroDrive
+        disk[0x21] = 1; disk[0x24] = 0x20; disk[0x25] = 4;  // at 256 and 1056
+        disk[0x40] = disk[0x44] = 0x20; disk[0x41] = disk[0x45] = 3;   // 800 blocks each
+        for (const char* name : {"ONE", "TWO"}) {
+            const auto volume = prodosfs::ProDOSDisk::format(800, name, error);
+            disk.insert(disk.end(), volume.begin(), volume.end());
+        }
+        put(image, std::string(disk.begin(), disk.end()));
+        fs::resize_file(image, size);
+        const auto files = [&](const std::string& partition) {
+            DiskCatalog outer, inner;
+            std::vector<uint8_t> bytes;
+            std::string all, name;
+            if (!outer.open(image.string(), error)) return error;
+            for (const auto& f : outer.files())
+                if (f.path == partition && outer.readForOpening(f, bytes, name, error) &&
+                    inner.openNested(std::move(bytes), name, error))
+                    for (const auto& g : inner.files()) all += g.path + ";";
+            return all;
+        };
+        const auto step = [&](bool done, const char* what, const std::string& one, const std::string& two) {
+            if (done && files("1 ONE") == one && files("2 TWO") == two && fs::file_size(image) == size) return true;
+            std::fprintf(stderr, "partition, %s: %s| %s %s\n", what, files("1 ONE").c_str(), files("2 TWO").c_str(), error.c_str());
+            return ok = false;
+        };
+        HostPane pane(dir, image.string());
+        pane.title = "Copy files";
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_End);
+        pane.key(ImGuiKey_Enter);      // into "2 TWO"
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_Home);
+        const auto copy = [&] {
+            pane.key(ImGuiKey_F5);
+            const bool done = pane.click("Copy and verify");
+            for (int i = 0; i < 4; ++i) pane.frame();
+            return done;
+        };
+        if (!step(copy(), "copy", "", "NOTE;")) continue;
+        pane.title = "Disk tools";
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_Home);
+        pane.key(ImGuiKey_F8);
+        if (!step(pane.click("Confirm these entries") && pane.click("Delete selected"), "delete", "", "")) continue;
+        step(pane.tool("File operations", "Undo image write") && pane.click("Restore previous image"), "undo", "", "NOTE;");
+    }
+    fs::remove(image);
+    return ok;
+}
+
+// The Tools menu on a DOS 3.3 disk, and the new empty disks.
+bool diskTools(const fs::path& dir)
+{
+    using namespace pom2;
+    const auto image = dir.parent_path() / "tools.dsk", out = dir.parent_path() / "out.dsk";
+    std::string error;
+    dos33fs::Dos33Disk disk;
+    if (!disk.open(diskbuild::blankDos33(), dos33fs::SectorOrder::Dos, error) ||
+        !disk.writeFile("GONE", dos33fs::FileType::Binary, {1, 2, 3}, 0x300, error) ||
+        !disk.writeFile("KEPT", dos33fs::FileType::Binary, {4, 5, 6}, 0x300, error) ||
+        !disk.removeFile("GONE", error)) return false;
+    auto bytes = disk.image();
+    bytes[17 * 4096 + 0x38 + 30 * 4] &= 0x7F;   // track 30 sector 15 used by nothing
+    put(image, std::string(bytes.begin(), bytes.end()));
+    const auto before = get(image);
+    bool ok = true;
+    const auto step = [&](bool done, const char* what) {
+        if (!done) { ok = false; std::fprintf(stderr, "Tools: %s\n", what); }
+        fs::remove(out);
+    };
+    {
+        HostPane pane(dir, image.string());
+        pane.saveAs = out.string();
+        pane.key(ImGuiKey_Tab);
+        pane.key(ImGuiKey_Home);
+        step(pane.tool("Volume", "Repair a copy") && pane.click("Also free the sectors claimed by nothing") &&
+             pane.click("Export repaired .dsk") && get(out) == std::string(disk.image().begin(), disk.image().end()), "repair");
+        pane.click("Close");
+        step(pane.tool("Volume", "Sector viewer") && pane.click("Save edited .dsk") && get(out) == before, "sector viewer");
+        pane.click("Close");
+        step(pane.tool("Volume", "Recover deleted") && pane.dialog(), "deleted files");
+        pane.click("Close");
+        step(pane.tool("Images", "Allocation map") && pane.click("Export allocation report"), "map");
+        pane.saveAs = (dir.parent_path() / "map.txt").string();
+        step(pane.click("Export allocation report") &&
+             get(pane.saveAs).find("track $1E sector $0F  marked used, claimed by no file") != std::string::npos, "map report");
+        fs::remove(pane.saveAs);
+        pane.click("Close");
+        pane.saveAs = (dir.parent_path() / "new.po").string();
+        step(pane.tool("Volume", "New image") && pane.click("Save new data disk") && get(pane.saveAs).size() == 143360, "new disk");
+        fs::remove(pane.saveAs);
+        pane.click("Close");
+    }
+    if (get(image) != before) { ok = false; std::fprintf(stderr, "Tools: the disk changed\n"); }
+    fs::remove(image);
     return ok;
 }
 
@@ -493,6 +632,8 @@ int main()
     fs::create_directory(folder);
     ok = editorKeepsTextAndEndings(folder) && ok;
     ok = flatDisks(folder) && ok;
+    ok = partitions(folder) && ok;
+    ok = diskTools(folder) && ok;
     ok = readOnlyDisk(folder) && ok;
     ok = deletedAgain(folder) && ok;
     ok = sortOrder(folder) && ok;

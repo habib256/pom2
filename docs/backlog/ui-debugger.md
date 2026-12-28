@@ -535,7 +535,7 @@ a different non-normal speed to verify that the shortcut recalls the latest one.
 
 ## UI-029 — Apple II file viewers and host formats in Disk Commander
 
-**State** Navigation and file previews implemented. Since 2026-12-18: archives (ShrinkIt, Binary II, AppleSingle, BinSCII) and disks found inside a catalog open in place; AY tunes (PT3, YM, VGM; since 2026-12-28 MB1, Electric Duet and TurboSound on two chips) play through the AY Keyboard; previews save as PNG, text or CSV. Since 2026-12-28 CP/M and Pascal disks are edited in place. Left: a ShrinkIt archive with a squeezed thread to check against. See the format inventory for verified examples, fidelity limits and remaining qualifications.
+**State** Navigation and file previews implemented. Since 2026-12-18: archives (ShrinkIt, Binary II, AppleSingle, BinSCII) and disks found inside a catalog open in place; AY tunes (PT3, YM, VGM; since 2026-12-28 MB1, Electric Duet and TurboSound on two chips) play through the AY Keyboard; previews save as PNG, text or CSV. Since 2026-12-28 CP/M and Pascal disks and the ProDOS partitions of a hard disk are edited in place, and the DOS 3.3 disks have the map, repair and recovery tools ProDOS had. Left: a ShrinkIt archive with a squeezed thread to check against. See the format inventory for verified examples, fidelity limits and remaining qualifications.
 
 Use the existing **Disk Commander** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
 [A2FileCmd 1.0 manual](https://github.com/habib256/tool4pom2/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)

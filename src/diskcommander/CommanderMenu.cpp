@@ -58,6 +58,7 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
     const bool selected=s.catalogSelection_>=0;
     const bool file=s.readableSelection();
     const bool pro=s.catalog_.proDisk()!=nullptr;
+    const bool dos=s.catalog_.dosDisk()!=nullptr && !s.catalog_.missingSectors();
     const bool writable=s.writableImage() && commit;
     const bool flat=s.flatWritable() && commit;
     if (plain && ImGui::IsKeyPressed(ImGuiKey_M,false)) s.markDifferences(t);
@@ -114,7 +115,7 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
         item("Convert image",blockImage(s.catalog_));
         item("Compare blocks",blockImage(s.catalog_) && blockImage(t.catalog_));
         item("Duplicate image",!s.host() && s.catalogParents_.empty() && s.catalog_.viewCount());
-        item("Allocation map",pro);
+        item("Allocation map",pro || dos);
         item("Add to CP/M or Pascal copy",!s.selection().empty() && (t.catalog_.cpmDisk() ||
              (t.catalog_.legacyDisk() && t.catalog_.legacyDisk()->format=="Pascal")));
         ImGui::EndMenu();
@@ -215,10 +216,11 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
         item("Verify",!s.host());
         item("Rename volume",pro && writable);
         item("Directory order",pro && writable);
-        item("Block viewer",pro);
+        item(dos ? "Sector viewer" : "Block viewer",pro || dos);
         item("Copy boot blocks",pro && t.catalog_.proDisk());
-        item("Repair a copy",pro);
-        item("Recover deleted",pro);
+        item("Repair a copy",pro || dos);
+        item("Recover deleted",pro || dos);
+        item("Krunch",flat && s.catalog_.legacyDisk());
         item("Rescue files",!s.host() && t.host());
         ImGui::EndMenu();
     }

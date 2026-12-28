@@ -802,13 +802,15 @@ and sector and have none, SSG's games and Nibbles Away II's disks among them.
 
 A hard disk image that holds several volumes (Apple SCSI, MicroDrive, FocusDrive or
 CFFA) lists its partitions: press **Enter** on one to open it. Macintosh HFS partitions
-are listed but not read. A `.zip` or `.gz` file opens too, directly on the disk when it
+are listed but not read. A partition is edited like any ProDOS disk, with undo; each write
+makes a copy of the whole image first, so it needs that much free room beside it (4 GB at
+most), and the disk must not be in a drive. A `.zip`, `.7z` or `.gz` file opens too, directly on the disk when it
 holds only one.
 
 Some damaged or unusual disks open to read only, and an amber line says why: an image a
 few bytes short or long, a DOS disk whose table of contents has non-standard values, or a
 hybrid disk with one damaged catalog. To edit such a disk, copy its files to a new image.
-Partitions and disks inside archives are read only as well.
+Disks inside archives are read only as well.
 
 ### Disk Commander
 
@@ -921,8 +923,9 @@ HGR or 16 KiB DHGR pages (AUX then MAIN) to Paint or the Sprite Editor.
 logical blocks to PO, 2MG and, for 140 KiB disks, DO or DSK. Flush pending
 writes first. Conversion omits track timing and container metadata. Use
 **Duplicate image** to preserve these. **Compare blocks** compares 512-byte
-blocks, including boot and free space. **Allocation map** shows ProDOS block
-owners and offers a report and a separate copy with free blocks zeroed.
+blocks, including boot and free space. **Allocation map** shows what each ProDOS
+block or DOS 3.3 sector holds, with a report; for ProDOS it also offers a separate copy
+with free blocks zeroed.
 
 **CP/M and Apple Pascal** disks are edited in place like DOS 3.3 ones: F4, F5, F6,
 Shift+F6, F8 and **New text file**, with the same undo. Neither has directories.
@@ -933,8 +936,8 @@ Shift+F6, F8 and **New text file**, with the same undo. Neither has directories.
   disk whose sector order is uncertain are refused. The last file cannot be
   deleted, since only its files tell a CP/M disk (except in a `.cpm` image).
 - Pascal: 77 files at most, names of 15 characters. A file needs one free piece
-  of the disk, whose size the copy window shows: **K(runch** in the Pascal Filer
-  joins the free space.
+  of the disk, whose size the copy window shows. **Tools → Volume → Krunch**
+  joins the free space, as K(runch in the Pascal Filer does.
 - A text file (`.TXT`, `.ASM`, a ProDOS or DOS TXT...) becomes the target's own text:
   CR LF and ^Z on CP/M, a `.TEXT` file on Pascal. One that is not plain ASCII is
   stored byte for byte, as any other file is.
@@ -943,7 +946,8 @@ For an image that cannot be written (WOZ, nibble), **Add to CP/M or Pascal copy*
 in **Tools → Images** produces a new PO with the selected files added. SmallDOS (Wilderness) is read-only. Extraction
 keeps sector padding because the catalog lacks an exact byte length.
 
-**Tools → Volume** creates data disks and verifies files. To create a
+**Tools → Volume** creates empty data disks (ProDOS, DOS 3.3, CP/M or Apple
+Pascal) and verifies files. To create a
 ProDOS startup disk, open a working template containing PRODOS and
 BASIC.SYSTEM and choose **New image**. Enable the option to copy both files
 and the loader. Choose PO or 2MG. **Format image** erases the entire selected
@@ -956,7 +960,19 @@ unclaimed blocks all produce separate `.po` files. Recovery exports possible
 deleted files with free block chains. Previously reused blocks may contain
 unrelated data. A file marked *doubtful* can be read in two ways (ProDOS 1.3
 and later rearrange a deleted file's index) or shares blocks with another
-deleted file: export it and check it. **Rescue files** extracts readable entries to the opposite
+deleted file: export it and check it.
+
+On a DOS 3.3 disk the same menu recovers, repairs and shows sectors:
+
+- **Recover deleted** lists the files DOS deleted, and saves one as a host file. A file
+  whose sectors were used again is shown as lost.
+- **Repair a copy** compares the map of free sectors with the files, and saves a `.dsk`
+  with the map corrected. A file whose sectors are marked free would be written over by
+  DOS: that is always put right. Freeing the sectors no file claims is a separate choice,
+  because some programs keep data there.
+- **Sector viewer** shows a sector by track and number, and saves a patched copy.
+
+On every disk, **Rescue files** extracts readable entries to the opposite
 host folder and records skipped files in `RESCUE.LOG`.
 
 The viewer supports text, BASIC and assembler sources, AppleWorks and other

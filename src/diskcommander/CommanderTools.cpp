@@ -1,6 +1,7 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "CommanderState.h"
 #include "CommanderFormats.h"
+#include "CommanderDialogParts.h"
 #include "LineEndings.h"
 #include "BlockVolumeMap.h"
 #include <fstream>
@@ -9,6 +10,7 @@
 #include "AtomicFileReplace.h"
 #include "Disassembler6502.h"
 #include "DiskBuilder.h"
+#include "FlatVolume.h"
 #include "HostFileTag.h"
 #include "diskcommander/CommanderMediaGuard.h"
 #include "Utf8Path.h"
@@ -25,6 +27,8 @@ namespace fs = std::filesystem;
 namespace {
 using commander::upper;
 using commander::criterion;
+using commander::exportBytes;
+using commander::hexInput;
 
 std::string hexWord(unsigned n)
 {
@@ -41,37 +45,6 @@ std::string checksum(const std::vector<uint8_t>& bytes)
         for (int n=0;n<8;++n) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
     }
     return hexWord((~crc)>>16)+hexWord((~crc)&65535);
-}
-
-bool exportBytes(const DiskCommanderHost& services,const std::string& name,const std::vector<uint8_t>& bytes,std::string& message)
-{
-    std::string path;
-    if (services.pick(DiskCommanderHost::Dialog::Save, "Save new file", {},name,path)!=DiskCommanderHost::Choice::Selected) return false;
-    std::error_code ec;
-    const auto suffix=upper(utf8(fsPath(name).extension()));
-    if ((suffix==".PO" || suffix==".DSK" || suffix==".DO" || suffix==".2MG" || suffix==".WOZ" || suffix==".NIB") && upper(utf8(fsPath(path).extension()))!=suffix) {
-        message="Keep the "+suffix+" extension for this disk layout.";
-        return false;
-    }
-    if (!writeFileAtomic(fsPath(path),bytes.data(),bytes.size(),ec,false)) {
-        message="Use a new name. "+ec.message();return false;
-    }
-    const auto saved=stampMediaFile(path,true);
-    if (!saved.known || saved.size!=bytes.size() || saved.hash!=hashMediaBytes(bytes.data(),bytes.size())) {
-        message="Could not verify "+path;return false;
-    }
-    message="Saved "+path;
-    return true;
-}
-
-bool hexInput(const char* label,int& value,int size=4)
-{
-    ImGui::SetNextItemWidth(ImGui::GetFontSize()*6);
-    auto n=uint32_t(value);
-    const bool changed=ImGui::InputScalar(label,ImGuiDataType_U32,&n,nullptr,nullptr,
-        size==2?"%02X":"%04X",ImGuiInputTextFlags_CharsHexadecimal);
-    if (changed) value=int(std::min(n,size==2?255u:65535u));
-    return changed;
 }
 
 std::string listing(const std::vector<uint8_t>& data,int address,bool cmos)
@@ -228,7 +201,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             init(dos || s.catalog_.cpmDisk() ? f.path : f.path.substr(f.path.rfind('/')+1));
             d.type=f.type;d.aux=f.aux;d.access=f.access;d.date=f.modified;d.time=f.modificationTime;
         }
-        if (d.kind=="Verify" || d.kind=="Repair a copy") {
+        if (dos && isDosTool(d.kind)) startDosTool(s,*dos);
+        else if (d.kind=="Verify" || d.kind=="Repair a copy") {
             if (pro) {
                 std::vector<uint32_t> lost;
                 if (pro->audit(lost,d.message,&d.lines)) {
@@ -250,6 +224,11 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     ++checked;
                 }
                 d.text=std::to_string(checked)+" entries checked, "+std::to_string(bad)+" unreadable.";
+                if (dos && !s.catalog_.missingSectors()) {
+                    const dos33fs::DiskSurvey survey(*dos);
+                    d.lines.insert(d.lines.end(),survey.problems.begin(),survey.problems.end());
+                    d.text+=" "+std::to_string(survey.unclaimed)+" sectors marked used but claimed by nothing.";
+                }
             }
         }
         if (d.kind=="Edit" || d.kind=="Load or run" || d.kind=="CRC32" ||
@@ -316,12 +295,11 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
     auto changed=[&](bool ok) {
         if (ok) {
             done=true;
-            std::error_code ec;
-            if (!s.host() && !t.host() && t.catalogParents_.empty() &&
-                fs::equivalent(fsPath(s.catalogPath_),fsPath(t.catalogPath_),ec)) t.refresh();
+            if (s.sameFile(t) && (t.catalogParents_.empty() || t.catalog_.place())) t.refresh();
         } else d.message=s.catalogError_.empty()?"Operation refused":s.catalogError_;
     };
-    if (d.kind=="Undo image write" && !diskHistory_.empty()) {
+    if (dos && isDosTool(d.kind)) renderDosTool(s,*dos,width);
+    else if (d.kind=="Undo image write" && !diskHistory_.empty()) {
         const auto& undo=diskHistory_.back();
         ImGui::TextWrapped("Restore the previous image of %s? A cross-disk move has two history entries. Host files are unchanged.",undo.imagePath.c_str());
         if (ImGui::Button("Restore previous image") && commit) {
@@ -916,7 +894,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             return volume && volume->renameVolume(d.input.data(),error);
         }));
     } else if (d.kind=="Format image") {
-        ImGui::TextWrapped("Erase every file including locked entries on %s and create an empty data disk in the same format.",s.catalogPath_.c_str());
+        ImGui::TextWrapped("Erase every file including locked entries on %s and create an empty data disk in the same format.",s.catalogParents_.empty()?s.catalogPath_.c_str():s.catalogLocation_.c_str());
         if (pro) ImGui::InputTextWithHint("##volume","New volume name",d.extra.data(),d.extra.size());
         input("Type ERASE to confirm");
         ImGui::BeginDisabled(!writable || std::string(d.input.data())!="ERASE" ||
@@ -933,20 +911,34 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             return disk->open(std::move(bytes),order,error);
         }));
         ImGui::EndDisabled();
+    } else if (d.kind=="Krunch") {
+        ImGui::TextWrapped("Move the files of this Pascal disk together, so that the free blocks are in one piece. A Pascal file needs one piece.");
+        if (const auto volume=s.flatVolume()) ImGui::TextWrapped("%s",volume->room().c_str());
+        if (ImGui::Button("Krunch this disk"))
+            changed(s.mutateFlat(commit,[](FlatVolume& volume,std::string& error) { return volume.krunch(error); }));
     } else if (d.kind=="New image") {
-        ImGui::Checkbox("DOS 3.3 · 140 KB",&d.hex);
-        if (!d.hex) {
+        ImGui::Combo("Format",&d.choice,"ProDOS\0DOS 3.3, 140 KB\0CP/M, 140 KB\0Apple Pascal\0");
+        enum { ProDOS, Dos, Cpm, Pascal };
+        if (d.choice==Pascal) {
+            input("Pascal volume name, 1 to 7 characters");
+            ImGui::Checkbox("800 KB instead of 140 KB",&d.basic);
+        }
+        if (d.choice==Cpm) ImGui::TextWrapped("A data disk, without the CP/M system.");
+        if (d.choice==ProDOS) {
             input("ProDOS volume name");ImGui::InputInt("Blocks",&d.offset);
             ImGui::Checkbox("2MG container",&d.cmos);
             if (pro) ImGui::Checkbox("Copy boot blocks, PRODOS and BASIC.SYSTEM from this disk",&d.highBit);
         }
         if (ImGui::Button("Save new data disk")) {
             d.message.clear();
-            auto image=d.hex?diskbuild::blankDos33():prodosfs::ProDOSDisk::format(uint32_t(d.offset),d.input.data(),d.message);
-            if (!image.empty() && !d.hex && d.highBit && pro &&
+            const bool prodos=d.choice==ProDOS;
+            auto image=d.choice==Dos ? diskbuild::blankDos33() : d.choice==Cpm ? FlatVolume::blankCpm() :
+                d.choice==Pascal ? FlatVolume::blankPascal(d.basic?1600:280,d.input.data(),d.message) :
+                prodosfs::ProDOSDisk::format(uint32_t(d.offset),d.input.data(),d.message);
+            if (!image.empty() && prodos && d.highBit && pro &&
                 !commander::installSystem(*pro,image,d.message)) image.clear();
-            if (!image.empty() && !d.hex && d.cmos) exportBytes(services,"DATA.2mg",commander::twoImg(image),d.message);
-            else if (!image.empty()) exportBytes(services,d.hex?"DATA.dsk":"DATA.po",image,d.message);
+            if (!image.empty() && prodos && d.cmos) exportBytes(services,"DATA.2mg",commander::twoImg(image),d.message);
+            else if (!image.empty()) exportBytes(services,prodos || d.choice==Pascal?"DATA.po":"DATA.dsk",image,d.message);
         }
     } else if (d.kind=="Block viewer" && pro) {
         if (ImGui::InputInt("Block",&d.offset)) {

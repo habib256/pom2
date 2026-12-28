@@ -165,6 +165,24 @@ std::string FlatVolume::room() const
            " more files at most. Text files become Pascal .TEXT files.";
 }
 
+bool FlatVolume::krunch(std::string& error)
+{
+    auto* disk = std::get_if<LegacyCatalog>(&disk_);
+    if (!disk) { error = "Only a Pascal disk needs it: CP/M files take any free block"; return false; }
+    const auto room = disk->pascalRoom();
+    if (room.blocks == room.largest) { error = "The free blocks are already in one piece"; return false; }
+    return disk->krunchPascal(error);
+}
+
+// A CP/M directory entry that starts with $E5 is free (CpmDiskFs.h), and a disk
+// that is $E5 throughout reads the same in every sector order.
+std::vector<uint8_t> FlatVolume::blankCpm() { return std::vector<uint8_t>(cpmfs::kImageBytes, 0xE5); }
+
+std::vector<uint8_t> FlatVolume::blankPascal(unsigned blocks, const std::string& name, std::string& error)
+{
+    return LegacyCatalog::blankPascal(blocks, name, pascalToday(), error);
+}
+
 bool FlatVolume::place(Source source, std::vector<uint8_t>& data, std::string& path, uint8_t& kind,
                        std::string& error) const
 {

@@ -14,9 +14,14 @@
 #include <ctime>
 #include <fstream>
 #include <set>
+#include <utility>
 
 namespace pom2 {
 namespace {
+
+// A write into a partition copies the whole file: beyond this, the wait and
+// the room it takes are no longer those of saving a file.
+constexpr std::uintmax_t kMaxPartitioned = std::uintmax_t{4} << 30;
 
 std::string folded(std::string value)
 {
@@ -149,7 +154,9 @@ bool DiskFileImport::supports(const std::string& path)
 bool DiskFileImport::prepare(const std::string& path, const std::string& filesystem,
                              const std::string& directory, const std::string& hostFile, std::string& error)
 {
+    const auto within = place;
     *this = {};
+    place = within;
     ImportedFile file;
     if (!fromHost(path, hostFile, file, error)) return false;
     std::vector<ImportedFile> files;
@@ -293,17 +300,22 @@ bool DiskFileImport::prepareChange(const std::string& path, const std::string& f
                                     const std::string& directory, std::vector<ImportedFile> files,
                                     std::string& error, bool nativeText, const std::string& newDirectory, const Edit& edit)
 {
+    const auto within = place;
     *this = {};
+    place = within;
     error.clear();
     if (!supports(path) || (filesystem != "DOS" && filesystem != "ProDOS")) {
         error = "Import requires a DOS 3.3 or ProDOS sector or block image";
         return false;
     }
+    if (within && filesystem != "ProDOS") { error = "Only a ProDOS partition can be written"; return false; }
     DiskFileImport pending;
+    pending.place = within;
     std::vector<uint8_t> source;
-    if (!pending.openTarget(path, source, error)) return false;
+    if (!(within ? pending.openPlace(path, source, error) : pending.openTarget(path, source, error))) return false;
     auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (within) ext = ".po";   // a partition is in block order whatever the file's name says
     if (files.empty() && newDirectory.empty() && !edit) { error = "Select a file first"; return false; }
     std::set<std::string> names;
     for (auto& file : files) {
@@ -337,6 +349,115 @@ bool DiskFileImport::prepareChange(const std::string& path, const std::string& f
     return true;
 }
 
+bool DiskFileImport::openPlace(const std::string& path, std::vector<uint8_t>& source, std::string& error)
+{
+    std::error_code ec;
+    const auto target = std::filesystem::canonical(fsPath(path), ec);
+    if (ec) { error = "Cannot find the disk image: " + ec.message(); return false; }
+    const auto targetPath = utf8(target);
+    if (mediaFileIsReadOnly(targetPath)) { error = "The disk image is read-only"; return false; }
+    imagePath = path;
+    target_ = target;
+    original = stampMediaFile(targetPath, false);
+    if (original.known && original.size > kMaxPartitioned) {
+        error = "Writing into a partition is limited to disk images of 4 GB";
+        return false;
+    }
+    std::ifstream in(target, std::ios::binary);
+    source.resize(place->bytes);
+    if (!original.known || !in.seekg(std::streamoff(place->at)) ||
+        !in.read(reinterpret_cast<char*>(source.data()), std::streamsize(source.size()))) {
+        error = "The disk image could not be read";
+        return false;
+    }
+    return true;
+}
+
+bool DiskFileImport::placeHolds(const std::string& path, const VolumePlace& place, const std::vector<uint8_t>& bytes)
+{
+    std::ifstream in(fsPath(path), std::ios::binary);
+    std::vector<uint8_t> now(place.bytes);
+    return in.seekg(std::streamoff(place.at)) &&
+           in.read(reinterpret_cast<char*>(now.data()), std::streamsize(now.size())) && now == bytes;
+}
+
+bool DiskFileImport::saved() const
+{
+    if (place) return placeHolds(imagePath, *place, image);
+    const auto actual = stampMediaFile(imagePath, true);
+    return actual.known && actual.hash == hashMediaBytes(image.data(), image.size());
+}
+
+DiskFileImport DiskFileImport::inverse() const
+{
+    auto undo = *this;
+    std::swap(undo.image, undo.previous);
+    // A partition is recognised by its own bytes, `previous`.
+    if (!place) {
+        undo.previous.clear();
+        undo.original = stampMediaFile(imagePath, image.data(), image.size());
+    }
+    undo.replacesFile = false;
+    return undo;
+}
+
+// The file's current bytes with the partition's replaced, in `temp`. Another
+// partition may have changed since: only this one has to be as it was.
+bool DiskFileImport::commitPlace(const std::filesystem::path& temp, std::string& error) const
+{
+    const auto targetPath = utf8(target_);
+    const auto before = stampMediaFile(targetPath, false);
+    if (!before.known || image.size() != place->bytes || previous.size() != place->bytes ||
+        before.size < place->at + place->bytes) {
+        error = "The disk image changed. Refresh before editing.";
+        return false;
+    }
+    std::error_code ec;
+    const auto room = std::filesystem::space(target_.parent_path(), ec);
+    if (!ec && room.available < before.size) {
+        error = "Writing into a partition needs a copy of the disk image: " +
+                std::to_string((before.size >> 20) + 1) + " MB free beside it";
+        return false;
+    }
+    std::ifstream in(target_, std::ios::binary);
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    std::vector<uint8_t> chunk(std::size_t{1} << 20);
+    for (std::uint64_t at = 0; at < before.size;) {
+        const auto n = std::size_t(std::min<std::uint64_t>(chunk.size(), before.size - at));
+        if (!in.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(n))) {
+            error = "The disk image could not be read";
+            return false;
+        }
+        const auto from = std::max(at, place->at), to = std::min(at + n, place->at + place->bytes);
+        if (from < to) {
+            const auto held = chunk.begin() + std::ptrdiff_t(from - at);
+            const auto length = std::ptrdiff_t(to - from), skip = std::ptrdiff_t(from - place->at);
+            if (!std::equal(held, held + length, previous.begin() + skip)) {
+                error = "The disk image changed. Refresh before editing.";
+                return false;
+            }
+            std::copy_n(image.begin() + skip, length, held);
+        }
+        if (!out.write(reinterpret_cast<const char*>(chunk.data()), std::streamsize(n))) break;
+        at += n;
+    }
+    in.close();    // Windows does not replace a file that is open
+    out.close();
+    if (!out || std::filesystem::file_size(temp, ec) != before.size || ec || !placeHolds(utf8(temp), *place, image)) {
+        error = "Updated image failed readback";
+        return false;
+    }
+    const MediaCommitLock lock(mediaPathKey(targetPath));
+    if (std::filesystem::canonical(fsPath(imagePath), ec) != target_ || ec)
+        error = "The disk image path changed. Choose the file again.";
+    else if (mediaFileIsReadOnly(targetPath)) error = "The disk image is read-only";
+    else if (!stampMediaFile(targetPath, false).sameTimeAndSize(before))
+        error = "The disk image changed. Refresh before editing.";
+    else if (replaceMediaFileAtomic(temp, target_, ec)) { error.clear(); return true; }
+    else error = "Could not replace the disk image: " + ec.message();
+    return false;
+}
+
 bool DiskFileImport::commit(bool replace, std::string& error) const
 {
     if (image.empty() || !original.known) {
@@ -353,6 +474,11 @@ bool DiskFileImport::commit(bool replace, std::string& error) const
     if (!prepareTempPath(temp, ec)) {
         error = ec.message();
         return false;
+    }
+    if (place) {
+        const bool ok = commitPlace(temp, error);
+        if (!ok) std::filesystem::remove(temp, ec);
+        return ok;
     }
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));

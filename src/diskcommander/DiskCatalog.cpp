@@ -103,12 +103,30 @@ bool DiskCatalog::supportsPath(const std::string& path)
            // Archives: ShrinkIt (and its Binary II and GS/OS wrappers), Binary II, AppleSingle, BinSCII.
            ext == ".shk" || ext == ".sdk" || ext == ".bxy" || ext == ".sea" || ext == ".bny" ||
            ext == ".bqy" || ext == ".as" || ext == ".bsc" || ext == ".bsq" ||
-           ext == ".zip" || ext == ".gz";
+           ext == ".zip" || ext == ".gz" || ext == ".7z";
 }
 
 bool DiskCatalog::openNested(std::vector<uint8_t> bytes, const std::string& name, std::string& error)
 {
-    return openBytes(std::move(bytes), name, error);
+    if (!openBytes(std::move(bytes), name, error)) return false;
+    // Not a host file's own bytes: nothing here can be written back.
+    if (std::exchange(place_, std::nullopt)) readOnly_ = true;
+    for (auto& view : views_)
+        if (auto* disk = std::get_if<PartitionedDisk>(&view.disk)) disk->home.reset();
+    return true;
+}
+
+bool DiskCatalog::isAt(const File& partition, const VolumePlace& place) const
+{
+    const auto* disk = views_.size() == 1 ? std::get_if<PartitionedDisk>(&views_[0].disk) : nullptr;
+    return disk && disk->place(partition.ordinal, place.bytes) == place;
+}
+
+void DiskCatalog::placeInside(const File& partition, DiskCatalog& inner) const
+{
+    const auto* disk = views_.size() == 1 ? std::get_if<PartitionedDisk>(&views_[0].disk) : nullptr;
+    const auto* blocks = inner.readOnly_ || !inner.proDisk() ? nullptr : inner.prodosBlocks();
+    if (disk && blocks) inner.place_ = disk->place(partition.ordinal, blocks->size());
 }
 
 std::string DiskCatalog::freeSpace(size_t index) const
@@ -119,6 +137,12 @@ std::string DiskCatalog::freeSpace(size_t index) const
         return std::to_string(pro->freeBlocks()) + " blocks free";
     if (const auto* dos = std::get_if<dos33fs::Dos33Disk>(&disk))
         return std::to_string(dos->freeSectors()) + " sectors free";
+    if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&disk)) return std::to_string(cpm->freeBlocks()) + " KB free";
+    if (const auto* flat = std::get_if<LegacyCatalog>(&disk); flat && flat->format == "Pascal") {
+        const auto room = flat->pascalRoom();
+        return std::to_string(room.blocks) + " blocks free" +
+               (room.largest < room.blocks ? ", " + std::to_string(room.largest) + " in one piece" : "");
+    }
     return {};
 }
 
@@ -201,8 +225,10 @@ bool DiskCatalog::open(const std::string& path, std::string& error, const std::a
         if (in.read(reinterpret_cast<char*>(head.data()), head.size()) && std::equal(head.begin(), head.begin() + 4, "2IMG")) {
             const auto le32 = [&](int at) { return head[at] | head[at+1] << 8 | head[at+2] << 16 | uint32_t(head[at+3]) << 24; };
             disk.offset = le32(0x18);
+            if (!(head[0x13] & 0x80)) disk.home = disk.offset;   // [B] 2IMG flags, bit 31: locked
             if (le32(0x1C)) end = std::min<std::uint64_t>(end, disk.offset + le32(0x1C));
         }
+        else disk.home = 0;
         if (disk.open(end)) return openPartitions(std::move(disk), path, error, 0, kExpandBudget);
     }
     if (ec || size == 0 || size > (64u << 20)) {
@@ -226,6 +252,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
 {
     if (depth > 4) { error = "Archives nested too deep: " + path; return false; }
     DiskCatalog candidate;
+    bool ownBytes = depth == 0 && !decoded;   // the host file's, not converted
     auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     // A MacBinary wrapper, stripped as the drive's loader does (DiskImage::
@@ -238,7 +265,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             std::vector<uint8_t> data(image.begin() + static_cast<std::ptrdiff_t>(fork),
                                       image.begin() + static_cast<std::ptrdiff_t>(fork + length));
             // A ShrinkIt archive downloaded on a Mac often keeps its wrapper too.
-            if (diskSize(length) || ArchiveCatalog::looksLikeArchive(data)) image = std::move(data);
+            if (diskSize(length) || ArchiveCatalog::looksLikeArchive(data)) { image = std::move(data); ownBytes = false; }
         }
     }
     // An archive is tried before the filesystems — but BinSCII (`text`) only
@@ -254,10 +281,10 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             // One it cannot read is listed as a record instead, to be extracted.
             // The record is copied, as it is listed if it does not open: what
             // the levels below may expand to shrinks by its size.
-            // So is a zip or a gzip file of one disk image, by its name.
+            // So is a zip, gzip or 7z file of one disk image, by its name.
             const auto found = std::find_if(archive.members.begin(), archive.members.end(),
                                             [](const ArchiveCatalog::Member& m) { return !m.directory; });
-            const bool hostArchive = archive.format == "Zip" || archive.format == "Gzip";
+            const bool hostArchive = archive.format == "Zip" || archive.format == "Gzip" || archive.format == "7z";
             if (files == 1 && found->readable && found->data.size() < budget &&
                 (hostArchive ? supportsPath(found->path) : found->disk && archive.members.size() == 1)) {
                 const auto& record = *found;
@@ -338,6 +365,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         if (!diskcopy42::unwrap(image, blocks, error)) return false;
         image = std::move(blocks);
         ext = ".po";
+        ownBytes = false;
     }
     const bool woz = decoded || ext == ".woz" || (image.size() >= 4 &&
         (std::equal(image.begin(), image.begin()+4, "WOZ1") ||
@@ -383,6 +411,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             return true;
         };
         if (PartitionTable::find(reader, image.size() / 512, disk.table)) {
+            if (ownBytes && !container.locked) disk.home = wrapped ? container.dataOffset : 0;
             disk.memory = std::make_shared<const std::vector<uint8_t>>(std::move(image));
             return openPartitions(std::move(disk), path, error, depth, budget);
         }
@@ -515,8 +544,11 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
                     files.back().note = e.overwritten ? "CP/M does not see this file and has written over part of it."
                                                       : "CP/M does not see this file.";
             }
-            // An uninitialized track full of zeros also resembles an empty directory.
-            if (!files.empty() || ext == ".cpm")
+            // An uninitialized track full of zeros also resembles an empty
+            // directory; a disk of $E5 throughout is a new CP/M one
+            // (FlatVolume::blankCpm).
+            if (!files.empty() || ext == ".cpm" ||
+                (candidate.views_.empty() && std::all_of(image.begin(), image.end(), [](uint8_t b) { return b == 0xE5; })))
                 add("CPM", "CP/M", std::move(cpm), std::move(files));
         }
     }
@@ -589,9 +621,11 @@ bool DiskCatalog::openPartitions(PartitionedDisk disk, const std::string& path, 
         std::vector<uint8_t> blocks;
         if (disk.volume(0, blocks, error) && blocks.size() < budget) {
             const auto left = budget - blocks.size();
+            const auto place = disk.place(0, blocks.size());
             if (openBytes(std::move(blocks), parts[0].name + ".po", error, depth + 1, left)) {
                 volume_ += " in " + leaf + suffix;
-                readOnly_ = true;
+                if (place && !readOnly_ && proDisk()) place_ = place;
+                else readOnly_ = true;
                 return true;
             }
         }

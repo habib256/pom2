@@ -1568,6 +1568,7 @@ set(POM2_MACHINE_SOURCES
 
 set(POM2_MEDIA_HEADERS
     src/ZipMember.h
+    src/SevenZipArchive.h
     src/SectorFields.h
     src/DisketteFile.h
     src/NewDiskette.h
@@ -1590,6 +1591,7 @@ set(POM2_MEDIA_HEADERS
 
 set(POM2_MEDIA_SOURCES
     src/ZipMember.cpp
+    src/SevenZipArchive.cpp
     src/TrackstarImage.cpp
     src/A2rFlux.cpp
     src/NewDiskette.cpp
@@ -1797,7 +1799,6 @@ set(POM2_RUNTIME_SOURCES
     src/PrinterSoundDevice.cpp
     src/RomFetch.cpp
     src/RomImport.cpp
-    src/SevenZipArchive.cpp
     src/RewindBuffer.cpp
     src/SlirpNetworkBackend.cpp
     src/BuiltinNatBackend.cpp
@@ -1953,7 +1954,6 @@ set(HEADERS
     src/RomFetch.h
     src/RomImport.h
     src/ProfileSwitch.h
-    src/SevenZipArchive.h
     src/ExchangeMedia.h
     src/A2rFlux.h
     src/CassetteRecords.h
@@ -3384,6 +3384,7 @@ add_executable(pom2_disk
     src/diskcommander/ArchiveCatalog.cpp
     src/diskcommander/PartitionTable.cpp
     src/ZipMember.cpp
+    src/SevenZipArchive.cpp
     src/NuFxArchive.cpp
     src/Squeeze.cpp
     src/BinaryII.cpp
@@ -3414,6 +3415,7 @@ add_executable(pom2_disk
     src/ProDOSHostNameMap.cpp
 )
 target_include_directories(pom2_disk PRIVATE ${POM2_SRC_DIR})
+target_link_libraries(pom2_disk PRIVATE pom2_lzma)   # SevenZipArchive.cpp
 endif()
 
 # ─── pom2_burst_predict ───────────────────────────────────────────────────

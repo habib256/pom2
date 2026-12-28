@@ -16,7 +16,8 @@ namespace pom2 {
 class FlatVolume {
 public:
     explicit FlatVolume(cpmfs::CpmDisk disk) : disk_(std::move(disk)) {}
-    explicit FlatVolume(LegacyCatalog pascal) : disk_(std::move(pascal)) {}
+    // Not named "pascal": windows.h makes that word a macro.
+    explicit FlatVolume(LegacyCatalog volume) : disk_(std::move(volume)) {}
 
     /// Why this volume takes no write; empty when it does.
     static std::string refusal(const cpmfs::CpmDisk&);
@@ -31,7 +32,6 @@ public:
     bool empty() const;
     /// What is free, for the copy dialog.
     std::string room() const;
-
     /// Where a file comes from, which says what its bytes are.
     struct Source {
         std::string leaf;
@@ -54,6 +54,13 @@ public:
     bool remove(const std::string& path, std::string& error);
     /// CP/M: "NAME.EXT" keeps the user area, "4/NAME.EXT" changes it.
     bool rename(const std::string& path, const std::string& name, std::string& error);
+
+    /// Pascal: all the free blocks in one piece (LegacyCatalog::krunchPascal).
+    bool krunch(std::string& error);
+
+    /// New empty disks, in ProDOS block order: CP/M 2.2 (140 KB) and Pascal.
+    static std::vector<uint8_t> blankCpm();
+    static std::vector<uint8_t> blankPascal(unsigned blocks, const std::string& name, std::string& error);
 
 private:
     std::variant<cpmfs::CpmDisk, LegacyCatalog> disk_;

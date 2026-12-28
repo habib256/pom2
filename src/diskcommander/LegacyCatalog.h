@@ -35,6 +35,12 @@ struct LegacyCatalog {
     static bool pascalName(std::string& name);
     struct PascalRoom { unsigned blocks = 0, largest = 0, entries = 0; };
     PascalRoom pascalRoom() const;
+    /// Moves every file down so that all the free blocks are in one piece, at
+    /// the end, as the Pascal Filer's K(runch does.
+    bool krunchPascal(std::string& error);
+    /// An empty volume of `blocks` blocks, without boot code; `name` is 1 to 7
+    /// characters. Empty with `error` when the name does not fit.
+    static std::vector<uint8_t> blankPascal(unsigned blocks, std::string name, uint16_t date, std::string& error);
     /// A new data file (writePascal, never replacing, undated).
     bool appendPascal(std::string name, const std::vector<uint8_t>& bytes, std::string& error);
     bool pascalVolume(const std::vector<uint8_t>& blocks);

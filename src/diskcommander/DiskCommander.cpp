@@ -111,7 +111,9 @@ void DiskCommander_ImGui::State::CatalogPane::refresh()
     if (host()) { openHost(hostPath_); return; }
     const auto dir = catalogDirectory_;
     const auto path = catalogPath_;
+    const auto partition = catalogParents_.empty() ? std::nullopt : catalog_.place();
     openCatalogNow(path);
+    if (partition) reopenPartition(*partition);
     if (!dir.empty() && std::any_of(entries().begin(), entries().end(), [&](const auto& file) {
             return file.directory && file.path + "/" == dir;
         })) {
@@ -123,6 +125,7 @@ void DiskCommander_ImGui::State::CatalogPane::refresh()
 void DiskCommander_ImGui::State::CatalogPane::reload()
 {
     if (host()) { openHost(hostPath_); return; }
+    if (!catalogParents_.empty() && catalog_.place()) { refresh(); return; }
     AfterOpen after;
     after.directory = catalogParents_.empty() ? catalogDirectory_ : std::string();
     after.view = catalogParents_.empty() ? catalogView_ : -1;
@@ -168,7 +171,7 @@ static bool cpmImagePath(const std::string& path)
 
 bool DiskCommander_ImGui::State::CatalogPane::writableImage() const
 {
-    return catalogParents_.empty() && !catalog_.readOnly() && !catalog_.missingSectors() &&
+    return (catalogParents_.empty() || catalog_.place()) && !catalog_.readOnly() && !catalog_.missingSectors() &&
         DiskFileImport::supports(catalogPath_) &&
         catalog_.viewCount() == 1 && (catalog_.viewName(0) == "DOS" || catalog_.viewName(0) == "ProDOS");
 }
@@ -178,7 +181,7 @@ bool DiskCommander_ImGui::State::CatalogPane::flatWritable() const
     if (host() || !catalogParents_.empty() || catalog_.readOnly() || catalog_.missingSectors() ||
         (!DiskFileImport::supports(catalogPath_) && !cpmImagePath(catalogPath_))) return false;
     if (const auto* cpm = catalog_.cpmDisk()) return FlatVolume::refusal(*cpm).empty();
-    if (const auto* pascal = catalog_.legacyDisk()) return FlatVolume::refusal(*pascal).empty();
+    if (const auto* flat = catalog_.legacyDisk()) return FlatVolume::refusal(*flat).empty();
     return false;
 }
 
@@ -216,6 +219,7 @@ void DiskCommander_ImGui::State::CatalogPane::createDirectory(const std::string&
             catalogError_ = "Choose a writable ProDOS volume";
             return;
         }
+        pending.place = catalog_.place();
         if (!pending.prepareDirectory(catalogPath_, catalogDirectory_, name, catalogError_) ||
             !commitImport(pending, false, catalogError_)) return;
         notice = catalogError_;
@@ -548,7 +552,7 @@ void DiskCommander_ImGui::State::CatalogPane::renderPane(bool active, bool keybo
     const auto& io = ImGui::GetIO();
     if (ImGui::Button("Refresh") || (keyboard && (io.KeyCtrl || io.KeySuper) && !io.KeyAlt && !io.KeyShift &&
         ImGui::IsKeyPressed(ImGuiKey_R, false))) reload();
-    if (!catalogParents_.empty()) ImGui::SetItemTooltip("Return to the outer image and reload it");
+    if (!catalogParents_.empty() && !catalog_.place()) ImGui::SetItemTooltip("Return to the outer image and reload it");
     if (!host() && ImGui::GetContentRegionAvail().x > ImGui::GetFontSize()*8) ImGui::SameLine();
     if (!host()) renderCatalogImport(commitImport);
     const auto path = location();
@@ -590,14 +594,11 @@ void DiskCommander_ImGui::State::renderCatalog()
     if (save) commitImport=[&](const DiskFileImport& pending,bool replace,std::string& error) {
         if (!save(pending,replace,error)) return false;
         if (undoing_ || pending.previous.empty()) return true;
-        auto undo=pending;
-        undo.image=std::move(undo.previous);
-        undo.original=stampMediaFile(pending.imagePath,pending.image.data(),pending.image.size());
-        undo.replacesFile=false;
-        size_t used=undo.image.size();
-        for (const auto& past:diskHistory_) used+=past.image.size();
+        auto undo=pending.inverse();
+        size_t used=undo.image.size()+undo.previous.size();
+        for (const auto& past:diskHistory_) used+=past.image.size()+past.previous.size();
         while (!diskHistory_.empty() && (used>(64u<<20) || diskHistory_.size()>=8)) {
-            used-=diskHistory_.front().image.size();
+            used-=diskHistory_.front().image.size()+diskHistory_.front().previous.size();
             diskHistory_.erase(diskHistory_.begin());
         }
         diskHistory_.push_back(std::move(undo));

@@ -5,6 +5,7 @@
 #include "DiskCatalog.h"
 #include "CatalogOpenJob.h"
 #include "DiskFileImport.h"
+#include "DosDiskTools.h"
 #include "FlatVolume.h"
 #include "AnimationPlayback.h"
 #include "DiskFilePreview.h"
@@ -133,6 +134,9 @@ struct DiskCommander_ImGui::State {
         bool copyTo(CatalogPane& target, const CommitCatalogImport&, Transfer&);
         bool stage(DiskFileImport&, const DiskFileImport::Edit&);
         bool mutate(const CommitCatalogImport&, const DiskFileImport::Edit&);
+        bool sameFile(const CatalogPane&) const;
+        bool sameVolume(const CatalogPane&) const;
+        bool unchangedSinceOpen() const;
         std::vector<int> treeSelection() const;
         bool removeSelected(const CommitCatalogImport&);
         void jump(const std::string& path);
@@ -158,6 +162,8 @@ struct DiskCommander_ImGui::State {
         bool catalogFileOpenable(int index) const;
         bool catalogContentOpenable_ = false;
         void closeNestedCatalog();
+        /// After the disk was read again: back into the partition that was open.
+        void reopenPartition(const VolumePlace&);
         void renderCatalogLocation();
         // Save as a host format (CommanderExport.cpp).
         void renderCatalogSaveAs();
@@ -217,6 +223,8 @@ struct DiskCommander_ImGui::State {
         std::vector<std::string> lines;
         std::vector<uint8_t> bytes;
         std::vector<prodosfs::DeletedFile> seeds;
+        dos33fs::DiskSurvey survey;                  // of a DOS disk (CommanderDosTools.cpp)
+        std::vector<dos33fs::DeletedFile> deleted;
         std::vector<char> editor;
         std::array<char,256> extra{};
         std::vector<int> indices;
@@ -229,6 +237,9 @@ struct DiskCommander_ImGui::State {
     } dialog_;
     void renderCommanderTools(CatalogPane&, CatalogPane&, bool keys, const CommitCatalogImport&);
     void renderCommanderDialog(CatalogPane&, CatalogPane&, const CommitCatalogImport&);
+    static bool isDosTool(const std::string& kind);
+    void startDosTool(const CatalogPane&, const dos33fs::Dos33Disk&);
+    void renderDosTool(const CatalogPane&, const dos33fs::Dos33Disk&, float width);
     void renderTransfer(CatalogPane&, CatalogPane&, const CommitCatalogImport&);
     std::vector<DiskCatalog::Difference> differences_;
     bool catalogFocusRequested_ = false;

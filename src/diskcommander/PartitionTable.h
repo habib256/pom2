@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,7 @@ namespace pom2 {
 //   FocusDrive            block 0, names in blocks 1 and 2, up to 30
 //   CFFA                  no map at all: a volume every 32 MB
 //
-// Reading only. Each partition is one entry of a catalog (PartitionedDisk),
+// Each partition is one entry of a catalog (PartitionedDisk),
 // opened like a disk image inside another; none is kept in memory, so the size
 // of the whole disk does not matter.
 struct PartitionTable {
@@ -35,15 +36,27 @@ struct PartitionTable {
     static bool find(const Reader& read, uint64_t totalBlocks, PartitionTable& out);
 };
 
+/// A volume's bytes inside a host file.
+struct VolumePlace {
+    uint64_t at = 0;
+    std::size_t bytes = 0;
+    bool operator==(const VolumePlace& o) const { return at == o.at && bytes == o.bytes; }
+};
+
 struct PartitionedDisk {
     PartitionTable table;
     std::string file;                                    // read there on demand...
     std::shared_ptr<const std::vector<uint8_t>> memory;  // ...or here
     uint64_t offset = 0;                                 // of block 0 (a 2IMG header)
+    // Block 0 in the host file, when the disk is that file's own bytes and may
+    // be written: not one unpacked from an archive, nor a locked 2IMG.
+    std::optional<uint64_t> home;
 
     bool open(uint64_t bytes);   // finds the partitions: `file` or `memory` set
     bool read(uint64_t at, std::size_t bytes, uint8_t* out) const;
     bool volume(std::size_t index, std::vector<uint8_t>& blocks, std::string& error) const;
+    /// Where volume() read those `bytes` in the host file.
+    std::optional<VolumePlace> place(std::size_t index, std::size_t bytes) const;
 };
 
 } // namespace pom2

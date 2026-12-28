@@ -10,6 +10,26 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — Disk Commander writes into partitions, repairs DOS disks, makes CP/M and Pascal ones
+
+- **The ProDOS partitions of a hard disk are edited in place**, with undo. The image is
+  copied with the change in it and then swapped, so a disk of hundreds of megabytes is
+  never left half written. Refused: a disk in a drive, a locked 2IMG, more than 4 GB.
+- **DOS 3.3 gets the tools ProDOS had**: recover a deleted file, a map of the sectors, a
+  sector viewer, and a repair of the free-sector map on a copy. On the 999 DOS disks of
+  a collection, 23 had sectors of a file marked free, which DOS would write over.
+- **New image** makes empty CP/M and Apple Pascal disks. A disk of $E5 throughout is
+  now recognised as an empty CP/M one, whatever its name.
+- **Krunch** puts the free blocks of a Pascal disk in one piece. The panel shows the room
+  left on CP/M and Pascal disks.
+- **`.7z`** archives open like zips.
+
+Pitfall: two partitions of one image share a path, so "is it the same disk?" is asked of
+the path and the place (`CatalogPane::sameVolume`).
+
+Pinned by `disk_file_import`, `disk_catalog_media` and the portable
+`diskcommander_smoke`. No image written by a real hard disk card was tried.
+
 ## 2026-12-28 — Disk Commander opens partitioned hard disks, zips and odd disks
 
 - **Hard disks of several volumes**: Apple's partition map (SCSI cards), MicroDrive,

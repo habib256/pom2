@@ -6,6 +6,7 @@
 #include "BinaryII.h"
 #include "HostFileTag.h"
 #include "NuFxArchive.h"
+#include "SevenZipArchive.h"
 #include "ZipMember.h"
 
 #include <algorithm>
@@ -193,11 +194,42 @@ bool zipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::M
     return true;
 }
 
+// A solid block is decoded whole, once for the members read one after the other.
+bool sevenZipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::Member>& members,
+                     std::string& error, std::size_t budget)
+{
+    SevenZipArchive archive;
+    if (!archive.open(bytes, error, budget)) return false;
+    for (std::size_t i = 0; i < archive.entries().size(); ++i) {
+        const auto& e = archive.entries()[i];
+        if (e.name.rfind("__MACOSX/", 0) == 0 || leafName(e.name) == ".DS_Store") continue;
+        ArchiveCatalog::Member m;
+        m.path = cleanPath(e.name);
+        if (m.path.empty()) m.path = "(no name)";
+        m.directory = e.directory;
+        if (m.directory) m.type = 0x0F;
+        else {
+            hostType(m);
+            std::string why;
+            if (e.size > budget) why = "too large with the files before it";
+            else m.readable = archive.extract(i, m.data, why, budget);
+            if (!why.empty() || !m.readable) {
+                m.readable = false;
+                m.data.clear();
+                m.note = "Listed only: " + why + ".";
+            }
+            budget -= std::min(budget, m.data.size());
+        }
+        members.push_back(std::move(m));
+    }
+    return true;
+}
+
 } // namespace
 
 bool ArchiveCatalog::looksLikeArchive(const std::vector<uint8_t>& bytes)
 {
-    return looksLikeZip(bytes) || looksLikeGzip(bytes) || nufx::looksLikeNuFx(bytes) || binary2::looksLikeBinaryII(bytes.data(), bytes.size()) ||
+    return looksLikeZip(bytes) || looksLikeGzip(bytes) || isSevenZip(bytes) || nufx::looksLikeNuFx(bytes) || binary2::looksLikeBinaryII(bytes.data(), bytes.size()) ||
            applesingle::looksLikeAppleSingle(bytes.data(), bytes.size()) || binscii::looksLikeBinSCII(bytes);
 }
 
@@ -306,6 +338,12 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
             return false;
         }
         result.format = "Zip";
+    } else if (isSevenZip(bytes)) {
+        if (!sevenZipMembers(bytes, result.members, error, maxBytes)) {
+            error = "7z archive: " + error;
+            return false;
+        }
+        result.format = "7z";
     } else if (looksLikeGzip(bytes)) {
         Member m;
         std::string inner;

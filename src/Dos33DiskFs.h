@@ -70,6 +70,7 @@ struct FileInfo {
 
 class Dos33Disk
 {
+    friend struct DiskSurvey;   // diskcommander/DosDiskTools.h: map, repair, deleted files
 public:
     /// False (with `error`) unless the image is 143 360 bytes and its VTOC
     /// reads as a 35-track, 16-sector DOS 3.3 volume. `order` is the
@@ -86,6 +87,8 @@ public:
     bool orderOverridden() const { return orderOverridden_; }
     const std::vector<uint8_t>& image() const { return image_; }
     int volume() const;
+    int tracks() const { return tracks_; }
+    int sectors() const { return sectors_; }
     int freeSectors() const;
 
     std::vector<FileInfo> list() const;
