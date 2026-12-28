@@ -60,8 +60,12 @@ public:
     /// What a filesystem of this catalog says before any write: a CP/M
     /// directory that reads the same in two sector orders (CpmDisk::
     /// ambiguityNote), whose writes are refused, or files CP/M does not see
-    /// (strandedNote). Empty when nothing is said.
+    /// (strandedNote); and the sectors of a nibble or WOZ image that could not
+    /// be read. Empty when nothing is said.
     std::string warning() const;
+    /// Sectors of a nibble, WOZ or MOOF image that did not verify. The files that
+    /// need one are listed and not readable; the disk has no whole image.
+    std::size_t missingSectors() const { return missing_; }
     size_t viewCount() const { return views_.size(); }
     const std::string& viewName(size_t index) const { return views_[index].format; }
     bool usesDosTypes(const File& file) const {
@@ -90,8 +94,14 @@ private:
     /// `budget`: the bytes the archives met on the way down may still
     /// expand to, all levels together (a chain of one-disk .sdk archives
     /// used to hold 64 MiB a level, five levels deep).
+    /// `decoded`: the image is a disk's sectors read from a nibble, WOZ or
+    /// MOOF image, in the order `ext` stands for; `present`: which verified.
+    struct Decoded { std::vector<bool> present; std::string ext; };
     bool openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth = 0,
-                   std::size_t budget = kExpandBudget);
+                   std::size_t budget = kExpandBudget, const Decoded* decoded = nullptr);
+    /// The same with some sectors missing: what does not depend on them.
+    bool openIncomplete(std::vector<uint8_t> image, const Decoded& decoded, const std::string& path,
+                        std::string& error);
     static constexpr std::size_t kExpandBudget = std::size_t{64} << 20;
     using Disk = std::variant<prodosfs::ProDOSDisk, dos33fs::Dos33Disk, cpmfs::CpmDisk, LegacyCatalog,
                               ArchiveCatalog>;
@@ -103,6 +113,7 @@ private:
     std::vector<View> views_;
     std::string volume_;
     std::vector<File> files_;
+    std::size_t sectors_ = 0, missing_ = 0;   // of a nibble, WOZ or MOOF image
     bool opened_ = false;
 };
 

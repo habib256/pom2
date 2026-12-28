@@ -675,5 +675,7 @@ imagewriter_paper
 imagewriter_soak
 imagewriter_ui
 disk_archive
+disk_catalog_formats
+disk_catalog_media
 commander_media_guard
 rebuilt_disk_watch

@@ -11,7 +11,10 @@ set(readers
     Squeeze.cpp BinaryII.cpp BinSCII.cpp NuFxArchive.cpp AppleSingle.cpp
     DiskCopy42.cpp CpmDiskFs.cpp Dos33DiskFs.cpp ProDOSImageFile.cpp ProDOSDiskFs.cpp
     DiskBuilder.cpp DiskImage.cpp DiskImageWozFlux.cpp DiskImage_WriteBack.cpp
-    DiskImage_Catalog.cpp ZipMember.cpp ZlibStream.cpp BlockVolumeMap.cpp
+    DiskImage_Catalog.cpp Disk35Image.cpp Disk35Image_Bitstream.cpp Disk35Image_Session.cpp
+    Sony35Gcr.cpp Block512Backing.cpp Block512Backing_WriteBack.cpp ProDOSVolume.cpp
+    ProDOSHostNameMap.cpp
+    A2rFlux.cpp TrackstarImage.cpp ZipMember.cpp ZlibStream.cpp BlockVolumeMap.cpp
     HostFileImport.cpp HostFileTag.cpp Disassembler6502.cpp
     ApplesoftListing.cpp ApplesoftTokenizer.cpp IntegerBasicListing.cpp
     aykeys/AyRegisterStream.cpp aykeys/AyTuneLoader.cpp aykeys/LhaArchive.cpp

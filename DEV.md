@@ -19205,8 +19205,29 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   after the latest. A field without DE AA where RWTS looks for it is non-standard and
   ends at the next D5 AA (a custom format with shorter fields behind the
   same marks, the fastloader demo's, keeps its marks); only a field with
-  DOS's layout can be damaged. Pinned by `disk_format_map` (the 31/32 sync
-  edge included); `disk_inspector_ui_probe --surface PATH` renders one
+  DOS's layout can be damaged. **RW18** (Broderbund, six 768-byte sectors
+  a track behind D5 9D) is recognised by its whole address field: still
+  orange, but named with its track and sector, and damaged if its checksum
+  fails ([C] measured on nine woz-a-day disks, layout in `DiskFormatMap.h`).
+  DOS sectors behind other marks and the 10-sector 4-and-4 disks (SSG, Nibbles
+  Away II) are named the same way, found by `gcr::findSectors`
+  (`SectorFields.h`): an address field that checks and names its track, then a
+  data field whose XOR is 0, the pair of marks being believed when it announces
+  at least half the track's sectors. Disk Commander reads its NIB and WOZ
+  catalogs through the same function (`DiskImage_Catalog.cpp`), over two
+  revolutions laid end to end: until 2026-12-28 it cut the track at the first
+  FF FF, which 6-and-2 data holds too, and lost a sector and with it the disk.
+  A disk whose track 0 holds its own 6-and-2 table is decoded with it. With
+  sectors missing, `DiskCatalog::openIncomplete` opens the disk twice, the
+  holes filled with $00 then $FF: what differs is unreadable, and a catalog that
+  differs is refused. Of the 2 245 5.25" woz-a-day images, 1 481 open (372
+  before). Not handled: formats particular to one title, and disks whose data
+  checksum does not start from 0. Pinned by `disk_catalog_formats`.
+  A 3.5" capture (WOZ type 2, MOOF) goes through `captureBlocks35`
+  (`diskcommander/CaptureBlocks.cpp`): `Disk35Image` decodes it, and
+  `decodeTrackSectors` says which blocks verified, so `openIncomplete` works in
+  blocks there. A2R and Trackstar images become a WOZ first. Pinned by `disk_catalog_media`.
+  Pinned by `disk_format_map` (the 31/32 sync edge included); `disk_inspector_ui_probe --surface PATH` renders one
   image.
 - **3.5" surface, both sides at once** (owner, 2026-12-02): side 0 left,
   side 1 right, each with its own surface, trail and caption; one above the

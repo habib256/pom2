@@ -1,5 +1,8 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "DiskCatalog.h"
+#include "A2rFlux.h"
+#include "CaptureBlocks.h"
+#include "TrackstarImage.h"
 #include "DiskImage.h"
 #include "DiskCopy42.h"
 #include "MacBinary.h"
@@ -60,6 +63,13 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
             auto& f = files.back();
             f.blocks = entry.blocksUsed;
             f.storage = entry.storageType;
+            // [B] ProDOS 8 Technical Note #25: storage type $5 is a GS/OS file
+            // of two forks, which ProDOS 8 does not open.
+            if (f.readable && !f.directory && (f.storage < 1 || f.storage > 3)) {
+                f.readable = false;
+                f.note = f.storage == 5 ? "A GS/OS file with two forks: ProDOS 8 cannot read it."
+                                        : "Not a standard ProDOS file.";
+            }
             f.created = entry.createDate;
             f.creationTime = entry.createTime;
             f.modified = entry.modDate;
@@ -78,6 +88,8 @@ std::string cpmPath(const cpmfs::FileInfo& file)
 {
     return std::to_string(file.user) + (file.stranded ? "-unseen/" : "/") + file.name;
 }
+
+constexpr std::size_t kTenSectorDisk = 35 * 10 * 256;
 }
 
 bool DiskCatalog::supportsPath(const std::string& path)
@@ -87,6 +99,7 @@ bool DiskCatalog::supportsPath(const std::string& path)
     return ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
            ext == ".image" || ext == ".2mg" || ext == ".2img" || ext == ".img" ||
            ext == ".nib" || ext == ".nb2" || ext == ".dc" || ext == ".dc42" || ext == ".cpm" || ext == ".d13" || ext == ".woz" ||
+           ext == ".moof" || ext == ".a2r" || ext == ".app" ||
            // Archives: ShrinkIt (and its Binary II and GS/OS wrappers), Binary II, AppleSingle, BinSCII.
            ext == ".shk" || ext == ".sdk" || ext == ".bxy" || ext == ".sea" || ext == ".bny" ||
            ext == ".bqy" || ext == ".as" || ext == ".bsc" || ext == ".bsq";
@@ -99,7 +112,7 @@ bool DiskCatalog::openNested(std::vector<uint8_t> bytes, const std::string& name
 
 std::string DiskCatalog::freeSpace(size_t index) const
 {
-    if (index >= views_.size()) return {};
+    if (index >= views_.size() || missing_) return {};   // the free map may be what is missing
     const auto& disk = views_[index].disk;
     if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&disk))
         return std::to_string(pro->freeBlocks()) + " blocks free";
@@ -111,6 +124,9 @@ std::string DiskCatalog::freeSpace(size_t index) const
 std::string DiskCatalog::warning() const
 {
     std::string said;
+    if (missing_)
+        said = std::to_string(missing_) + " of " + std::to_string(sectors_) +
+               " sectors could not be read: the files that need one are listed as unreadable.";
     for (const auto& view : views_)
         if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view.disk))
             for (const auto& note : {cpm->ambiguityNote(), cpm->strandedNote()})
@@ -191,7 +207,7 @@ bool DiskCatalog::open(const std::string& path, std::string& error, const std::a
 }
 
 bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth,
-                            std::size_t budget)
+                            std::size_t budget, const Decoded* decoded)
 {
     if (depth > 4) { error = "Archives nested too deep: " + path; return false; }
     DiskCatalog candidate;
@@ -200,7 +216,8 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     // A MacBinary wrapper, stripped as the drive's loader does (DiskImage::
     // detectFormat): only when it reveals a disk and the file is not one.
     const auto diskSize = [](std::size_t n) { return n == 143360 || n == 116480 || n == 819200; };
-    if (const auto fork = macbinary::dataForkOffset(image.data(), image.size()); fork && !diskSize(image.size())) {
+    if (const auto fork = decoded ? 0 : macbinary::dataForkOffset(image.data(), image.size());
+        fork && !diskSize(image.size())) {
         const auto length = macbinary::dataForkLength(image.data(), image.size());
         if (length <= image.size() - fork) {
             std::vector<uint8_t> data(image.begin() + static_cast<std::ptrdiff_t>(fork),
@@ -275,29 +292,59 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         }
         return false;
     };
-    if (openArchive(false)) return true;
-    if (!error.empty()) return false;
+    if (!decoded) {
+        if (openArchive(false)) return true;
+        if (!error.empty()) return false;
+    }
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
     std::vector<bool> present;
-    if (ext == ".dc" || ext == ".dc42" || diskcopy42::hasDiskCopy42Header(image)) {
+    std::string layout;   // what a stock DOS could not read of a nibble or WOZ image
+    // Captures and track dumps the drives take through a conversion
+    // (ExchangeMedia.h): the WOZ they make is read here.
+    if (!decoded && (ext == ".app" || a2r::looksLikeA2r(image))) {
+        std::vector<uint8_t> converted;
+        std::string note;
+        if (!(ext == ".app" ? trackstar::toWoz(image, converted, note, error)
+                            : a2r::toWoz(image, converted, note, error))) return false;
+        image = std::move(converted);
+        ext = ".woz";
+    }
+    if (decoded) {
+        present = decoded->present;
+        ext = decoded->ext;
+    } else if (ext == ".dc" || ext == ".dc42" || diskcopy42::hasDiskCopy42Header(image)) {
         if (!diskcopy42::unwrap(image, blocks, error)) return false;
         image = std::move(blocks);
         ext = ".po";
     }
-    const bool woz = ext == ".woz" || (image.size() >= 4 &&
+    const bool woz = decoded || ext == ".woz" || (image.size() >= 4 &&
         (std::equal(image.begin(), image.begin()+4, "WOZ1") ||
          std::equal(image.begin(), image.begin()+4, "WOZ2")));
     const bool nibbleContainer = image.size() >= 16 &&
         std::equal(image.begin(), image.begin() + 4, "2IMG") &&
         image[12] == 2 && image[13] == 0 && image[14] == 0 && image[15] == 0;
     const bool nibbleImage = ext == ".nib" || ext == ".nb2" || nibbleContainer;
-    if (woz || nibbleImage) {
+    const bool capture35 = !decoded && isCapture35(image);
+    if (capture35 || (!decoded && (woz || nibbleImage))) {
         std::vector<uint8_t> sectors;
-        if (!DiskImage::catalogSectors(std::move(image), path, nibbleImage, sectors, present, error)) return false;
+        if (capture35 ? !captureBlocks35(std::move(image), sectors, present, error)
+                      : !DiskImage::catalogSectors(std::move(image), path, nibbleImage, sectors, present, error, &layout))
+            return false;
+        ext = capture35 ? ".po" : ".do";
+        if (sectors.size() == kTenSectorDisk) {
+            // SSG's and Nibbles Away II's disks hold no directory.
+            error = "No readable filesystem in " + path + " (" + layout + ", 10 sectors a track, no catalog)";
+            return false;
+        }
+        if (std::count(present.begin(), present.end(), false)) {
+            if (!openIncomplete(std::move(sectors), {present, ext}, path, error)) return false;
+            if (!layout.empty()) volume_ += ", " + layout;
+            return true;
+        }
         image = std::move(sectors);
-        ext = ".do";
     }
+    // No catalog to look for on these: their sectors, as they are.
     if (!prodosfs::readImageFile(image, ext, container, blocks, error)) return false;
     const bool wrapped = container.kind == prodosfs::ImageFile::Kind::TwoImg;
     if (wrapped) {
@@ -324,9 +371,9 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         const auto& entries = std::get<LegacyCatalog>(view.disk).entries;
         for (std::size_t i = 0; i < entries.size(); ++i) view.byName.try_emplace(entries[i].name, i);
     };
-    const bool complete = std::find(present.begin(), present.end(), false) == present.end();
+    // With sectors missing, openIncomplete compares two of these.
     bool partitions = false;
-    if (complete) {
+    {
         prodosfs::ProDOSDisk pro;
         LegacyCatalog pascalVol;
         bool hasPro = pro.open(blocks, error, true), hasPascal = pascalVol.pascalVolume(blocks);
@@ -426,15 +473,15 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     LegacyCatalog rdos;
     if (ext == ".po" && image.size() == 143360)
         image = prodosfs::blockOrderToDosOrder(image);
-    if (rdos.rdos(image, present)) addLegacy(std::move(rdos));
-    if (complete && candidate.views_.empty()) {
+    if (image.size() <= 143360 && rdos.rdos(image, present)) addLegacy(std::move(rdos));
+    if (candidate.views_.empty()) {
         LegacyCatalog special;
         if (special.smallDos(image) || special.gutenberg(image) || special.infocom(image))
             addLegacy(std::move(special));
     }
     if (candidate.views_.empty()) {
         error.clear();
-        if (openArchive(true)) return true;
+        if (!decoded && openArchive(true)) return true;
         if (!error.empty()) return false;
         error = "No readable filesystem in " + path;
         return false;
@@ -467,8 +514,54 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     }
     for (size_t i = 0; i < files.size(); ++i) files[i].ordinal = uint32_t(i);
     std::sort(files.begin(), files.end(), byPath);
+    if (!layout.empty()) candidate.volume_ += ", " + layout;
     candidate.opened_ = true;
     *this = std::move(candidate);
+    error.clear();
+    return true;
+}
+
+// A track that was never formatted, or one bad sector, must not hide the rest
+// of a disk, and nothing here may show made-up bytes. So the disk is opened
+// twice, the missing sectors filled with $00 and with $FF: a catalog that lists
+// the same names both times does not depend on them, and neither does a file
+// that reads the same.
+bool DiskCatalog::openIncomplete(std::vector<uint8_t> image, const Decoded& decoded,
+                                 const std::string& path, std::string& error)
+{
+    const auto& present = decoded.present;
+    const std::size_t unitBytes = image.size() / present.size();
+    const auto fill = [&](uint8_t value) {
+        for (std::size_t unit = 0; unit < present.size(); ++unit)
+            if (!present[unit])
+                std::fill_n(image.begin() + static_cast<std::ptrdiff_t>(unit * unitBytes), unitBytes, value);
+        return image;
+    };
+    DiskCatalog zeros, ones;
+    if (!zeros.openBytes(fill(0x00), path, error, 0, kExpandBudget, &decoded)) return false;
+    std::string second;
+    if (!ones.openBytes(fill(0xFF), path, second, 0, kExpandBudget, &decoded) ||
+        !std::equal(zeros.views_.begin(), zeros.views_.end(), ones.views_.begin(), ones.views_.end(),
+                    [](const View& a, const View& b) { return a.format == b.format; }) ||
+        !std::equal(zeros.files_.begin(), zeros.files_.end(), ones.files_.begin(), ones.files_.end(),
+                    [](const File& a, const File& b) { return a.path == b.path && a.directory == b.directory; })) {
+        error = "The catalog of this disk is on a sector that could not be read";
+        return false;
+    }
+    for (std::size_t i = 0; i < zeros.files_.size(); ++i) {
+        auto& file = zeros.files_[i];
+        const auto& other = ones.files_[i];
+        if (file.directory || (!file.readable && !other.readable)) continue;
+        std::vector<uint8_t> a, b;
+        std::string why;
+        if (file.readable && other.readable && file.size == other.size && file.aux == other.aux &&
+            zeros.read(file.path, a, why) && ones.read(file.path, b, why) && a == b) continue;
+        file.readable = false;
+        file.note = "Needs a sector that could not be read.";
+    }
+    zeros.sectors_ = present.size();
+    zeros.missing_ = static_cast<std::size_t>(std::count(present.begin(), present.end(), false));
+    *this = std::move(zeros);
     error.clear();
     return true;
 }
@@ -530,6 +623,7 @@ bool DiskCatalog::readDosRecords(const File& file,std::vector<uint8_t>& bytes,st
 
 const std::vector<uint8_t>* DiskCatalog::prodosBlocks() const
 {
+    if (missing_) return nullptr;
     for (const auto& v : views_)
         if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&v.disk)) return &pro->image();
     return nullptr;

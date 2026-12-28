@@ -6,6 +6,7 @@ if(_dc_dir STREQUAL "")
 endif()
 set(DISKCOMMANDER_CATALOG_SOURCES
     ${_dc_dir}/DiskCatalog.cpp
+    ${_dc_dir}/CaptureBlocks.cpp
     ${_dc_dir}/LegacyCatalog.cpp
     ${_dc_dir}/ArchiveCatalog.cpp
 )

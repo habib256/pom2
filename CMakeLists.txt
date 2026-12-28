@@ -1561,6 +1561,7 @@ set(POM2_MACHINE_SOURCES
 )
 
 set(POM2_MEDIA_HEADERS
+    src/SectorFields.h
     src/DisketteFile.h
     src/NewDiskette.h
     src/DiskSlotClass.h
@@ -1581,6 +1582,8 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
+    src/TrackstarImage.cpp
+    src/A2rFlux.cpp
     src/NewDiskette.cpp
     src/DiskCopy42.cpp
     ${DISKCOMMANDER_CATALOG_SOURCES}
@@ -1741,8 +1744,6 @@ set(POM2_RUNTIME_SOURCES
     src/MediaRequest.cpp
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
-    src/A2rFlux.cpp
-    src/TrackstarImage.cpp
     src/Apple2Display.cpp
     src/TextScreenCapture.cpp
     src/Apple2Display_ChatMauve.cpp
@@ -1962,6 +1963,7 @@ set(HEADERS
     src/DiskIIBootRom13.h
     src/DiskIICard.h
     src/DiskImage.h
+    src/SectorFields.h
     src/SmartPortHub.h
     src/Sony35Drive.h
     src/EchoPlusCard.h
@@ -3391,6 +3393,17 @@ add_executable(pom2_disk
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
     src/DiskImage_Catalog.cpp
+    src/diskcommander/CaptureBlocks.cpp
+    src/Disk35Image.cpp
+    src/Disk35Image_Bitstream.cpp
+    src/Disk35Image_Session.cpp
+    src/Sony35Gcr.cpp
+    src/Block512Backing.cpp
+    src/Block512Backing_WriteBack.cpp
+    src/A2rFlux.cpp
+    src/ProDOSVolume.cpp
+    src/HostFileTag.cpp
+    src/ProDOSHostNameMap.cpp
 )
 target_include_directories(pom2_disk PRIVATE ${POM2_SRC_DIR})
 endif()

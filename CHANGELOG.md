@@ -10,6 +10,45 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — Disk Commander reads every kind of disk medium POM2 mounts
+
+- **3.5-inch captures**: WOZ and MOOF, 400K, 800K and 1.44M, through the drive's
+  own decoder. Of the 588 such WOZ of the woz-a-day collection, 556 open; all
+  were refused before.
+- **A2R** captures of 5.25-inch disks and Trackstar **`.app`** dumps.
+- A disk with no catalog POM2 knows (*DIX*, a game that loads itself by sector) is
+  still refused, and the message says why.
+- A track stored as flux lost sectors when the disk was written a little slow or
+  fast: it was cut at a fixed rate instead of at its transitions.
+- GS/OS files with two forks were listed as readable and failed when opened; they
+  now say why they cannot be read.
+
+Pinned by `disk_catalog_media`.
+
+## 2026-12-28 — Disk Commander reads far more WOZ and nibble images
+
+- **A disk was refused for one sector lost by POM2 itself.** Reading a WOZ, the
+  Commander cut each track at its first FF FF, taking it for sync; sector data
+  holds that pair too, and the sector it fell in was lost. *Apple Pascal 1.1* and
+  *Battle Chess* now open.
+- **Altered sector marks** (16 and 13 sectors) and **disks with their own
+  nibble table** (*Bolo*, *Gertrude's Puzzles*) are read, checksums verified.
+- **A disk with unreadable sectors** opens if its catalog is whole. The files
+  that need one of those sectors are listed as unreadable.
+- **SSG's games** (*Reach for the Stars*, *Carriers at War*) and **Nibbles Away II's
+  disks** have ten sectors a track and no catalog: refused, their format named.
+- The Disk Inspector names these sectors too, in orange.
+
+Of 2 245 original 5.25-inch disks (woz-a-day), 1 481 now open, against 372, and
+none that opened before is lost (`disk_catalog_formats`, `disk_format_map`).
+
+## 2026-12-28 — Disk Inspector: Broderbund's RW18 format
+
+Hovering an RW18 track (*Prince of Persia*, *Airheart*, *Tetris*...) now names
+each field with its track and sector, where it said "not a DOS 3.3 field". The
+format stays orange, since DOS 3.3 cannot read it; a sector whose checksum fails
+is red. Checked on nine original disks, 1 817 sectors (`disk_format_map`).
+
 ## 2026-12-28 — Mountain Computer MusicSystem
 
 The sixteen-voice digital synthesizer of 1980, two cards in two consecutive
