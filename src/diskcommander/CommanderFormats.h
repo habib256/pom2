@@ -33,6 +33,7 @@ inline Bytes twoImg(const Bytes& blocks,bool locked=false)
 // Use the order actually recognized by the catalog, including mislabeled disks.
 inline Bytes blocksOf(const DiskCatalog& cat)
 {
+    if (cat.missingSectors()) return {};
     if (auto* p=cat.proDisk()) return p->image();
     if (auto* d=cat.dosDisk(); d && d->image().size()==143360)
         return d->order()==dos33fs::SectorOrder::Dos ? prodosfs::dosOrderToBlockOrder(d->image()) : d->image();

@@ -18,6 +18,11 @@
 //     an orphan (96 CPU cycles to the first read, the latch's hold, the
 //     0-6 cycles RDADR's polling adds: no byte boundary falls inside them
 //     on a DOS-formatted track);
+//   - an RW18 track: six sectors named with their fields, still orange; a
+//     changed data byte → Damaged; a field naming another track says so; the
+//     same marks before anything else are not taken for one;
+//   - sixteen DOS sectors behind other marks are named, five are not (they
+//     could be chance); so are ten 4-and-4 sectors in SSG's layout;
 //   - transitions 4 cells apart → Invalid; no transitions → NoFlux;
 //   - the raster paints a non-standard slice in the orange scale.
 
@@ -27,6 +32,7 @@
 #include "DiskSurfaceMap.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -155,11 +161,120 @@ void splices()
     expect(seen, "a long run of $E7 shows");
 }
 
+// An RW18 track (the layout is in DiskFormatMap.h), with its sector 4 altered.
+enum class Alter { Nothing, DataByte, Track, Check, Sector };
+std::vector<FormatSlice> rw18Track(int trk, Alter alter)
+{
+    std::vector<int> events;
+    int cell = 0;
+    const auto byte = [&](uint8_t v, int zeros = 0) {
+        for (int b = 7; b >= 0; --b, ++cell) if ((v >> b) & 1) events.push_back(cell * 8 + 4);
+        cell += zeros;
+    };
+    static const uint8_t code[8] = {0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6};   // 0..7
+    for (int i = 0; i < 40; ++i) byte(0xFF, 2);
+    for (int s = 0; s < 6; ++s) {
+        const Alter a = s == 4 ? alter : Alter::Nothing;
+        const int t = trk + (a == Alter::Track ? 1 : 0), sec = a == Alter::Sector ? 6 : s;
+        byte(0xD5); byte(0x9D);
+        byte(code[t]); byte(code[sec]); byte(code[t ^ sec ^ (a == Alter::Check ? 1 : 0)]); byte(0xAA);
+        byte(0xFF); byte(0xFF); byte(0xA6);          // an ID byte that is a 6-and-2 nibble
+        int sum = 0;
+        for (int k = 0; k < 1024; ++k) { const int v = (k * 5 + s) & 7; sum ^= v; byte(code[a == Alter::DataByte && k == 500 ? v ^ 1 : v]); }
+        byte(code[sum]); byte(0xD4);
+        for (int i = 0; i < 4; ++i) byte(0xFF, 2);
+    }
+    return classifyTrack(events, cell * 8, trk, bins);
+}
+
+void rw18()
+{
+    const auto fields = [](const std::vector<FormatSlice>& s, FieldPart f, FormatWhy why) {
+        std::set<int> sectors;
+        for (const auto& x : s) if (x.rw18 && x.part == f && x.why == why) sectors.insert(x.sector);
+        return sectors;
+    };
+    const std::set<int> six{0, 1, 2, 3, 4, 5}, five{0, 1, 2, 3, 5};
+    auto s = rw18Track(3, Alter::Nothing);
+    expect(fields(s, FieldPart::Data, FormatWhy::Rw18) == six, "six RW18 data fields are named");
+    expect(fields(s, FieldPart::Address, FormatWhy::Rw18) == six, "and their address fields");
+    bool orange = true, unknown = false;
+    for (const auto& x : s) {
+        if (x.rw18) orange = orange && x.kind == Format::NonStandard;
+        unknown = unknown || x.why == FormatWhy::Unknown;
+    }
+    expect(orange, "RW18 stays non-standard: DOS 3.3 cannot read it");
+    expect(!unknown, "nothing on an RW18 track is left unknown");
+
+    s = rw18Track(3, Alter::DataByte);
+    expect(fields(s, FieldPart::Data, FormatWhy::Checksum) == std::set<int>{4}, "a changed RW18 byte fails its checksum");
+    expect(count(s, Format::Damaged, FormatWhy::Checksum, false) > 0, "and is drawn damaged");
+    expect(fields(s, FieldPart::Data, FormatWhy::Rw18) == five, "the other five stay good");
+
+    s = rw18Track(3, Alter::Track);
+    expect(!fields(s, FieldPart::Address, FormatWhy::WrongTrack).empty(), "an RW18 field naming another track says so");
+    for (const Alter a : {Alter::Check, Alter::Sector}) {
+        s = rw18Track(3, a);
+        expect(fields(s, FieldPart::Data, FormatWhy::Rw18) == five, "the marks alone do not make an RW18 sector");
+        expect(count(s, Format::NonStandard, FormatWhy::Unknown, false) > 0, "what follows them is unknown");
+    }
+}
+
+// DOS's sectors behind other marks, and a 10-sector 4-and-4 track.
+void otherSectors(DiskImage& img)
+{
+    const auto named = [](const std::vector<FormatSlice>& s, FieldPart part, FormatWhy why) {
+        std::set<int> sectors;
+        for (const auto& x : s) if (x.part == part && x.why == why && x.kind == Format::NonStandard) sectors.insert(x.sector);
+        return sectors;
+    };
+    const auto remark = [&](int t, int fields, const std::array<uint8_t, 3>& address, const std::array<uint8_t, 3>& data) {
+        for (int k = 0; k < fields; ++k) {
+            const int a = findField(img, t, 0x96), d = findField(img, t, 0xAD);
+            for (int i = 0; i < 3; ++i) {
+                img.writeNibbleAt(t, a + i, address[std::size_t(i)]);
+                img.writeNibbleAt(t, d + i, data[std::size_t(i)]);
+            }
+        }
+    };
+    remark(24, 16, {0xAA, 0xD5, 0xAD}, {0xD5, 0x96, 0xAA});
+    auto s = track(img, 24);
+    expect(named(s, FieldPart::Address, FormatWhy::AlteredMarks).size() == 16, "sixteen sectors behind other marks are named");
+    expect(named(s, FieldPart::Data, FormatWhy::AlteredMarks).size() == 16, "and their data fields");
+    expect(count(s, Format::NonStandard, FormatWhy::Unknown, false) == 0, "nothing of them is left unknown");
+    // Fewer than half the track: the marks may be chance, nothing is named.
+    remark(26, 5, {0xAA, 0xD5, 0xAD}, {0xD5, 0x96, 0xAA});
+    s = track(img, 26);
+    expect(named(s, FieldPart::Data, FormatWhy::AlteredMarks).empty(), "five sectors do not vouch for unknown marks");
+
+    // SSG's layout (SectorFields.h): D5 AA B5, D5 AA AD, 4-and-4 data.
+    std::vector<int> events;
+    int cell = 0;
+    const auto byte = [&](uint8_t v, int zeros = 0) {
+        for (int b = 7; b >= 0; --b, ++cell) if ((v >> b) & 1) events.push_back(cell * 8 + 4);
+        cell += zeros;
+    };
+    const auto pair = [&](int v) { byte(uint8_t((v >> 1) | 0xAA)); byte(uint8_t(v | 0xAA)); };
+    for (int sec = 0; sec < 10; ++sec) {
+        for (int i = 0; i < 20; ++i) byte(0xFF, 2);
+        byte(0xD5); byte(0xAA); byte(0xB5); pair(0); pair(7); pair(sec); pair(7 ^ sec); byte(0xDE); byte(0xAA); byte(0xEB);
+        for (int i = 0; i < 6; ++i) byte(0xFF, 2);
+        byte(0xD5); byte(0xAA); byte(0xAD);
+        int sum = 0;
+        for (int k = 0; k < 256; ++k) { const int v = (k * 7 + sec) & 0xFF; sum ^= v; pair(v); }
+        pair(sum); byte(0xDE); byte(0xAA); byte(0xEB);
+    }
+    s = classifyTrack(events, cell * 8, 7, bins);
+    expect(named(s, FieldPart::Data, FormatWhy::FourAndFour).size() == 10, "ten 4-and-4 data fields are named");
+    expect(count(s, Format::Damaged) == 0, "and none is called damaged");
+}
+
 }  // namespace
 
 int main()
 {
     splices();
+    rw18();
     // ── 16 sectors ───────────────────────────────────────────────────────
     const auto path16 = writeImage("pom2_format_map.dsk", 143360);
     DiskImage img;
@@ -261,6 +376,8 @@ int main()
         const auto blue = densityColor(20);
         expect(q[0] == blue[0] && q[1] == blue[1] && q[2] == blue[2], "without formats, the density scale");
     }
+
+    otherSectors(img);
 
     // ── 13 sectors ───────────────────────────────────────────────────────
     const auto path13 = writeImage("pom2_format_map.d13", DiskImage::kBytesPerImage13);

@@ -3123,12 +3123,106 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CaptureBlocks.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/HostFileTag.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
 )
 target_include_directories(test_disk_archive PRIVATE ${CMAKE_SOURCE_DIR}/src)
 find_package(Threads REQUIRED)   # CatalogOpenJob reads on a thread
 target_link_libraries(test_disk_archive PRIVATE Threads::Threads)
 add_test(NAME disk_archive COMMAND test_disk_archive WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(disk_archive PROPERTIES TIMEOUT 30)
+
+# ─── Disk Commander: nibble and WOZ images a stock DOS would not read whole ─
+# Tracks that start inside a sector, altered marks, a disk's own nibble table,
+# a missing track, and the 10-sector 4-and-4 disks (SectorFields.h).
+add_executable(test_disk_catalog_formats
+    disk_catalog_formats_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
+    ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
+    ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/WozRecover.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CaptureBlocks.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/HostFileTag.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
+)
+target_include_directories(test_disk_catalog_formats PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME disk_catalog_formats COMMAND test_disk_catalog_formats)
+set_tests_properties(disk_catalog_formats PROPERTIES TIMEOUT 60)
+
+# The same for every other medium: 3.5" captures, hard disks, track dumps, and
+# disks with no filesystem.
+add_executable(test_disk_catalog_media
+    disk_catalog_media_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
+    ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
+    ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/WozRecover.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CaptureBlocks.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
+    ${CMAKE_SOURCE_DIR}/src/Block512Backing_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/HostFileTag.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
+)
+target_include_directories(test_disk_catalog_media PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME disk_catalog_media COMMAND test_disk_catalog_media)
+set_tests_properties(disk_catalog_media PROPERTIES TIMEOUT 240)
 
 # ─── What a host file becomes on an Apple volume (HostFileImport.h) ───────
 # One decision for pom2_dos33 and pom2_prodos: an AppleSingle wrapper states
@@ -13156,6 +13250,9 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspector_BlockMap.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CaptureBlocks.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp

@@ -76,6 +76,25 @@
 //       reference is unstable and your read interface can't do it anyway";
 //       ZEROs in a row that read reliably: "Two." The 3.3 sequencer itself
 //       "will handle more than two" (p. 9-32).
+//
+// Some formats RWTS does not take are named instead of left unknown. DOS's own
+// sectors behind other marks, and the 10-sector 4-and-4 layouts of SSG and
+// Nibbles Away II, are found by what they hold (SectorFields.h, with their
+// sources). A disk with its own 6-and-2 table is not named: a track alone does
+// not say which table it is. And RW18, the 18-sector routine of Roland Gustafsson that Broderbund's titles load. It
+// stays NonStandard (orange), with its track and sector; Damaged if its data
+// field is whole but its checksum fails.
+//   [C] Measured on the woz-a-day images (4am), not read in a document: nine of
+//       the local set hold it, 1 817 sectors (Airheart, Prince of Persia and its
+//       demo, Tetris, The Last Ninja, Wings of Fury, Where in the USA is Carmen
+//       Sandiego, Bank Street Writer III and Plus). Six sectors a track:
+//       D5 9D, then track, sector and check as one 6-and-2 nibble each, their XOR 0,
+//       then AA; FF FF; an ID byte (A4, A9, 9C, A6 or 96 by title); 1 024
+//       6-and-2 nibbles (768 bytes); a nibble making their XOR 0; D4.
+//   [D] Casso Rw18Format.h @ 01dbe292 reads the same layout, but says the ID
+//       byte is never a 6-and-2 nibble: A6 and 96 are.
+//   [F] Whether RW18 itself insists on the FF FF. Settled by: disassembling its
+//       reader at $D000 in one of these titles.
 
 #ifndef POM2_DISK_FORMAT_MAP_H
 #define POM2_DISK_FORMAT_MAP_H
@@ -102,7 +121,13 @@ enum class FormatWhy : uint8_t {
     BadSector,    // a sector number beyond the format's
     Orphan,       // a data field no standard address field leads to
     Unknown,      // bytes that are none of the fields above
+    Rw18,         // a field of Broderbund's RW18
+    AlteredMarks, // a DOS sector announced by other bytes than DOS's
+    FourAndFour,  // a 10-sector layout with 4-and-4 data (SSG, Nibbles Away II)
 };
+
+/// The part of a named non-DOS sector a slice belongs to.
+enum class FieldPart : uint8_t { None, Address, Data };
 
 struct FormatSlice {
     Format kind = Format::NoFlux;
@@ -110,6 +135,8 @@ struct FormatSlice {
     int8_t sector = -1;      // a field's sector, when it has one
     uint8_t track = 0xFF;    // what an address field names
     bool sector13 = false;   // a 13-sector (5-and-3) field
+    FieldPart part = FieldPart::None;
+    bool rw18 = false;       // of an RW18 sector
 };
 
 bool isStandard(Format f);

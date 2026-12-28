@@ -57,10 +57,11 @@ std::string formatTip(const surface::FormatSlice& f)
 {
     using surface::Format;
     std::string tip = std::string("\n") + surface::formatLabel(f);
-    if (f.kind == Format::Address && f.track != 0xFF)
+    const bool address = f.kind == Format::Address || f.part == surface::FieldPart::Address;
+    if (address && f.track != 0xFF)
         tip += ", track " + std::to_string(f.track);
     if (f.sector >= 0)
-        tip += std::string(f.kind == Format::Address ? " " : ", ") + "sector " + std::to_string(f.sector);
+        tip += std::string(address ? " " : ", ") + "sector " + std::to_string(f.sector);
     if (f.sector13) tip += " (13-sector)";
     if (const char* why = surface::formatWhyLabel(f.why); *why) tip += std::string(": ") + why;
     return tip;

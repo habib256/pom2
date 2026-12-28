@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "DiskFormatMap.h"
+#include "SectorFields.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,44 +11,6 @@
 
 namespace pom2::surface {
 namespace {
-
-// [C] DOS 3.3 RWTS's write-translate table, $BA29 (System Master 680-0210-A,
-// T0 S4 offset $29): the 64 bytes of 6-and-2. The same as DiskImage.cpp's
-// kGcrTable, which writes the sector images this map reads.
-constexpr uint8_t kSixAndTwo[64] = {
-    0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6,
-    0xA7, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB2, 0xB3,
-    0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA, 0xBB, 0xBC,
-    0xBD, 0xBE, 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3,
-    0xD6, 0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE,
-    0xDF, 0xE5, 0xE6, 0xE7, 0xE9, 0xEA, 0xEB, 0xEC,
-    0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6,
-    0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF,
-};
-// [C] The 13-sector boot PROM's table, as DiskImage.cpp's kTranslate5
-// (checked there against disk2_13.rom run from $Cn00).
-constexpr uint8_t kFiveAndThree[32] = {
-    0xAB, 0xAD, 0xAE, 0xAF, 0xB5, 0xB6, 0xB7, 0xBA,
-    0xBB, 0xBD, 0xBE, 0xBF, 0xD6, 0xD7, 0xDA, 0xDB,
-    0xDD, 0xDE, 0xDF, 0xEA, 0xEB, 0xED, 0xEE, 0xEF,
-    0xF5, 0xF6, 0xF7, 0xFA, 0xFB, 0xFD, 0xFE, 0xFF,
-};
-
-struct Tables {
-    std::array<uint8_t, 256> six{}, five{};
-    Tables()
-    {
-        six.fill(0xFF);
-        five.fill(0xFF);
-        for (uint8_t v = 0; v < 64; ++v) six[kSixAndTwo[v]] = v;
-        for (uint8_t v = 0; v < 32; ++v) five[kFiveAndThree[v]] = v;
-    }
-};
-const Tables& tables()
-{
-    static const Tables t;
-    return t;
-}
 
 constexpr int kCell = 8;              // LSS cycles in a 4 µs bit cell
 constexpr int kAddressNibbles = 14;   // D5 AA 96, 8 × 4-and-4, DE AA xx
@@ -63,6 +26,12 @@ constexpr int kHoldSync = 2 * 16;
 // How late after the AA's last cell RDADR's polling loop can read it: one
 // turn of its LDA $C08C,X / BPL (7 CPU cycles) — see .h.
 constexpr int kPollSpread = 2 * 7;
+// RW18 (see .h): the address field, then FF FF, the ID byte, the data, its
+// checksum nibble and D4.
+constexpr int kRw18Address = 6;
+constexpr int kRw18Lead = 3;
+constexpr int kRw18Data = 1024;
+constexpr int kRw18Sectors = 6;
 constexpr int kStrayGap = 3;          // stray bytes still counted as gap
 // A sync byte read out of step. After a splice the shift register frames up
 // to four 10-cell sync bytes wrong (9F E7 F9 FE), seven 9-cell ones, before
@@ -138,12 +107,10 @@ struct Label {
     int8_t sector = -1;
     uint8_t track = 0xFF;
     bool sector13 = false;
+    FieldPart part = FieldPart::None;
+    bool rw18 = false;
     bool claimed = false;
 };
-
-// Both bytes of a 4-and-4 pair carry the clock bits $AA (DiskImage.cpp write4and4).
-bool fourAndFour(uint8_t a, uint8_t b) { return (a & 0xAA) == 0xAA && (b & 0xAA) == 0xAA; }
-uint8_t decode44(uint8_t a, uint8_t b) { return static_cast<uint8_t>(((a << 1) & 0xAA) | (b & 0x55)); }
 
 void claim(std::vector<Label>& labels, std::size_t from, std::size_t count, const Label& l)
 {
@@ -167,9 +134,83 @@ std::size_t claimUpToMark(std::vector<Label>& labels, const std::vector<Nibble>&
     return k;
 }
 
-std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
+// An RW18 sector whose D5 9D is at `i`: labels it and returns how many bytes
+// it took, 0 if those bytes are not one. The two marks alone turn up in other
+// formats, so the whole address field has to hold.
+std::size_t readRw18(std::vector<Label>& labels, const std::vector<Nibble>& n,
+                     std::size_t i, int physicalTrack)
 {
-    const auto& t = tables();
+    const auto& six = gcr::kSixInverse;
+    const auto v = [&](std::size_t k) { return k < n.size() ? n[k].value : uint8_t(0); };
+    const uint8_t track = six[v(i + 2)], sector = six[v(i + 3)], check = six[v(i + 4)];
+    if (track == 0xFF || sector == 0xFF || check == 0xFF || (track ^ sector ^ check) != 0 ||
+        sector >= kRw18Sectors || v(i + 5) != 0xAA)
+        return 0;
+    Label l;
+    l.why = track == physicalTrack ? FormatWhy::Rw18 : FormatWhy::WrongTrack;
+    l.track = track;
+    l.sector = static_cast<int8_t>(sector);
+    l.part = FieldPart::Address;
+    l.rw18 = true;
+    claim(labels, i, kRw18Address, l);
+
+    // The data field, if its D4 is where it should be.
+    const std::size_t data = i + kRw18Address + kRw18Lead;
+    if (v(data - 3) != 0xFF || v(data - 2) != 0xFF || v(data + kRw18Data + 1) != 0xD4)
+        return kRw18Address;
+    bool nibbles = true;
+    uint8_t sum = 0;
+    for (std::size_t k = 0; k <= kRw18Data; ++k) {
+        const uint8_t x = six[v(data + k)];
+        nibbles = nibbles && x != 0xFF;
+        sum = static_cast<uint8_t>(sum ^ x);
+    }
+    l.part = FieldPart::Data;
+    if (!nibbles) { l.kind = Format::Damaged; l.why = FormatWhy::BadNibble; }
+    else if (sum) { l.kind = Format::Damaged; l.why = FormatWhy::Checksum; }
+    constexpr std::size_t length = kRw18Lead + kRw18Data + 2;
+    claim(labels, i + kRw18Address, length, l);
+    return kRw18Address + length;
+}
+
+// The sectors DOS 3.3 and 3.2 do not see: DOS's own behind other marks, and
+// the 10-sector 4-and-4 ones (SectorFields.h). The first two revolutions one
+// after the other, so both ends of the middle one are named. A field RWTS does
+// read keeps its label.
+void nameOtherSectors(std::vector<Label>& labels, const std::vector<Nibble>& n, int physicalTrack, int period)
+{
+    std::vector<uint8_t> values;
+    values.reserve(n.size());
+    for (const auto& b : n) values.push_back(b.value);
+    std::size_t from = 0;
+    for (int rev = 1; rev <= 2; ++rev) {
+        std::size_t to = from;
+        while (to < n.size() && n[to].start < rev * period) ++to;
+        for (const auto& f : gcr::findSectors(values, from, to, physicalTrack)) {
+            if (f.dos) continue;
+            Label l;
+            const bool four = f.encoding == gcr::Encoding::FourAndFour;
+            l.why = four ? FormatWhy::FourAndFour : FormatWhy::AlteredMarks;
+            l.sector = static_cast<int8_t>(f.sector);
+            l.track = static_cast<uint8_t>(physicalTrack);
+            l.sector13 = f.encoding == gcr::Encoding::FiveAndThree;
+            const auto name = [&](std::size_t mark, std::size_t count, FieldPart part) {
+                l.part = part;
+                for (std::size_t k = mark; k < std::min(labels.size(), mark + count); ++k)
+                    if (!labels[k].claimed || !isStandard(labels[k].kind)) claim(labels, k, 1, l);
+            };
+            name(f.address - 3, kAddressNibbles, FieldPart::Address);
+            // Nibbles Away II has no checksum pair.
+            const std::size_t nibbles = gcr::dataNibbles(f.encoding) -
+                                        (f.addressMark == gcr::kNibblesAwayAddress ? 2 : 0);
+            name(f.data - 3, 3 + nibbles + 3, FieldPart::Data);
+        }
+        from = to;
+    }
+}
+
+std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack, int period)
+{
     const std::size_t size = n.size();
     std::vector<Label> labels(size);
     const auto v = [&](std::size_t i) { return i < size ? n[i].value : uint8_t(0); };
@@ -178,6 +219,9 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
     bool addrOk = false, addr13 = false;
     int8_t addrSector = -1;
     for (std::size_t i = 0; i + 2 < size;) {
+        if (v(i) == 0xD5 && v(i + 1) == 0x9D) {
+            if (const std::size_t took = readRw18(labels, n, i, physicalTrack)) { addrOk = false; i += took; continue; }
+        }
         if (v(i) != 0xD5 || v(i + 1) != 0xAA) { ++i; continue; }
         const uint8_t mark = v(i + 2);
         if (mark == 0x96 || mark == 0xB5) {
@@ -188,8 +232,8 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
             uint8_t f[4];
             for (int k = 0; k < 4; ++k) {
                 const uint8_t a = v(i + 3 + 2 * k), b = v(i + 4 + 2 * k);
-                pairs = pairs && fourAndFour(a, b);
-                f[k] = decode44(a, b);
+                pairs = pairs && gcr::clocked(a) && gcr::clocked(b);
+                f[k] = gcr::decode44(a, b);
             }
             l.track = f[1];
             l.sector = static_cast<int8_t>(f[2]);
@@ -224,7 +268,7 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
             }
             const bool is13 = led ? addr13 : false;
             const int count = is13 ? 410 : 342;
-            const auto& table = is13 ? t.five : t.six;
+            const auto& table = is13 ? gcr::kFiveInverse : gcr::kSixInverse;
             Label l;
             l.sector13 = is13;
             l.sector = led ? addrSector : -1;
@@ -252,6 +296,8 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
         }
         ++i;
     }
+
+    nameOtherSectors(labels, n, physicalTrack, period);
 
     // What is left: sync bytes, a write's few stray bytes, or something else.
     for (std::size_t i = 0; i < size;) {
@@ -291,7 +337,7 @@ std::vector<FormatSlice> classifyTrack(const std::vector<int>& events, int perio
     std::vector<FormatSlice> slices(static_cast<std::size_t>(std::max(0, bins)));
     if (bins <= 0 || period <= 0 || events.empty()) return slices;
     const auto bytes = shiftBytes(events, period);
-    const auto labels = readFields(bytes, physicalTrack);
+    const auto labels = readFields(bytes, physicalTrack, period);
 
     // Each slice takes the kind that covers most of its cells in the middle
     // revolution; its tooltip details come from the longest such byte.
@@ -322,7 +368,7 @@ std::vector<FormatSlice> classifyTrack(const std::vector<int>& events, int perio
             if (weight[s][k] && (pick < 0 || weight[s][k] > weight[s][pick])) pick = k;
         if (pick < 0) continue;
         const auto& l = labels[static_cast<std::size_t>(bestAt[s][pick])];
-        slices[s] = {l.kind, l.why, l.sector, l.track, l.sector13};
+        slices[s] = {l.kind, l.why, l.sector, l.track, l.sector13, l.part, l.rw18};
     }
     return slices;
 }
@@ -337,6 +383,9 @@ const char* formatWhyLabel(FormatWhy why)
     case FormatWhy::BadSector:  return "sector number out of range";
     case FormatWhy::Orphan:     return "no address field leads to it";
     case FormatWhy::Unknown:    return "not a DOS 3.3 field";
+    case FormatWhy::Rw18:       return "Broderbund's format, not DOS 3.3";
+    case FormatWhy::AlteredMarks: return "a DOS sector behind other marks";
+    case FormatWhy::FourAndFour:  return "4-and-4 data, 10 sectors a track, not DOS 3.3";
     case FormatWhy::None:       break;
     }
     return "";
@@ -344,6 +393,10 @@ const char* formatWhyLabel(FormatWhy why)
 
 const char* formatLabel(const FormatSlice& slice)
 {
+    if (slice.rw18 && slice.part == FieldPart::Data)
+        return slice.kind == Format::Damaged ? "damaged RW18 data field" : "RW18 data field";
+    if (slice.part == FieldPart::Address) return slice.rw18 ? "RW18 address field" : "address field";
+    if (slice.part == FieldPart::Data) return "data field";
     switch (slice.kind) {
     case Format::NoFlux:      return "no flux";
     case Format::Sync:        return "sync";

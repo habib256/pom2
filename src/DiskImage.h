@@ -545,9 +545,13 @@ public:
 
     /// Decode whole tracks for read-only catalog access. For raw or 2IMG
     /// nibble images use the detected payload. The mask marks verified sectors.
+    /// 35 tracks of 16 sectors in DOS order, or of 13 or 10 in address-field
+    /// order. `layout` names what a stock DOS could not read (SectorFields.h):
+    /// "SSG", "Nibbles Away II", "4-and-4 sectors", "own nibble table",
+    /// "altered sector marks".
     static bool catalogSectors(std::vector<uint8_t> image, const std::string& path, bool nibbleImage,
                                std::vector<uint8_t>& sectors, std::vector<bool>& present,
-                               std::string& error);
+                               std::string& error, std::string* layout = nullptr);
 
     /// True when every sector of `track` decodes from the nibble buffer —
     /// the test a sector image's save puts a dirty track to (rule 2 of

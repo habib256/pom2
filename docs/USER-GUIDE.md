@@ -372,7 +372,10 @@ turn starts at the top and runs clockwise. Hover over a ring to read its
 track, angle and number of flux transitions in that slice. The colour scale
 runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
 (the default on a 5.25-inch disk), what DOS 3.3 could not read is drawn in orange
-(non-standard) or red (damaged); hover it to see why. Untick **Color** for
+(non-standard) or red (damaged); hover it to see why. The fields of Broderbund's
+RW18 format (*Prince of Persia*, *Airheart*), DOS sectors behind altered marks and
+the 10-sector disks of SSG and Nibbles Away II are named there, with their
+track and sector. Untick **Color** for
 grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
@@ -784,6 +787,18 @@ DOS 3.2, DOS 3.3, the 800K UniDOS, AmDOS and OzDOS pairs, CP/M, Apple
 Pascal, SSI's RDOS, Gutenberg, Infocom story disks and Wilderness'
 SmallDOS. On a hybrid disk, the filesystem name prefixes
 each path. CP/M paths include the user number, for example `0/HELLO.TXT`.
+
+A nibble or WOZ image is read even where DOS itself could not: sectors
+behind altered marks, and disks with their own nibble table. The volume
+name then says so. When some sectors cannot be read (a track never formatted,
+a protected area), an amber line gives their number and the files that need
+one are listed as unreadable. Nothing is ever written to these images from Disk Commander.
+
+Every kind of disk medium POM2 mounts is read: 5¼-inch, 3½-inch (400 KiB, 800 KiB and
+1.44 MB, raw, 2IMG, DiskCopy 4.2, WOZ or MOOF) and hard disks, as well as A2R
+captures of 5¼-inch disks and Trackstar `.app` dumps. A disk with no catalog POM2 knows does not
+open, and the message says so: many demos and games load themselves by track
+and sector and have none, SSG's games and Nibbles Away II's disks among them.
 
 ### Disk Commander
 
