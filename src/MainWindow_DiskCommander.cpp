@@ -83,6 +83,10 @@ bool commitCatalogImport(EmulationController& controller, const pom2::DiskFileIm
         }
         return pending.commit(replace, error);
     }
+    if (pending.place) {
+        error = "Eject this disk before writing into one of its partitions";
+        return false;
+    }
     std::error_code ec;
     const auto selectedImage = std::filesystem::canonical(pom2::fsPath(path), ec);
     if (ec || std::filesystem::canonical(pom2::fsPath(match->second), ec) != selectedImage || ec) {

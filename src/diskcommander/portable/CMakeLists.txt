@@ -1,7 +1,8 @@
 # Build the embedded window without the POM2 application or emulation core.
 cmake_minimum_required(VERSION 3.16)
-project(DiskCommander LANGUAGES CXX)
+project(DiskCommander LANGUAGES C CXX)
 include(../Sources.cmake)
+include(../../../cmake/Pom2Lzma.cmake)   # the 7z decoder
 set(src "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 set(DISKCOMMANDER_IMGUI_DIR "${src}/../imgui" CACHE PATH "Dear ImGui source directory")
 
@@ -14,7 +15,7 @@ set(readers
     DiskImage_Catalog.cpp Disk35Image.cpp Disk35Image_Bitstream.cpp Disk35Image_Session.cpp
     Sony35Gcr.cpp Block512Backing.cpp Block512Backing_WriteBack.cpp ProDOSVolume.cpp
     ProDOSHostNameMap.cpp
-    A2rFlux.cpp TrackstarImage.cpp ZipMember.cpp ZlibStream.cpp BlockVolumeMap.cpp
+    A2rFlux.cpp TrackstarImage.cpp ZipMember.cpp SevenZipArchive.cpp ZlibStream.cpp BlockVolumeMap.cpp
     HostFileImport.cpp HostFileTag.cpp Disassembler6502.cpp
     ApplesoftListing.cpp ApplesoftTokenizer.cpp IntegerBasicListing.cpp
     aykeys/AyRegisterStream.cpp aykeys/AyTuneLoader.cpp aykeys/LhaArchive.cpp
@@ -29,7 +30,7 @@ target_compile_definitions(diskcommander PRIVATE DISKCOMMANDER_NO_GUEST_CPU)
 target_include_directories(diskcommander PUBLIC .. "${src}" PRIVATE "${src}/hgrpaint")
 # A catalog is read and decoded on a thread of its own (CatalogOpenJob.h).
 find_package(Threads REQUIRED)
-target_link_libraries(diskcommander PUBLIC Threads::Threads)
+target_link_libraries(diskcommander PUBLIC Threads::Threads PRIVATE pom2_lzma)
 
 if(TARGET imgui)
     target_link_libraries(diskcommander PUBLIC imgui)

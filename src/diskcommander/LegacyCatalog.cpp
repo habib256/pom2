@@ -230,6 +230,58 @@ bool LegacyCatalog::renamePascal(const std::string& name, std::string newName, s
     return true;
 }
 
+bool LegacyCatalog::krunchPascal(std::string& error)
+{
+    if (format != "Pascal" || data.size() < 3072) { error = "Not a Pascal volume"; return false; }
+    auto copy = data;
+    size_t to = 6, end = 6;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (!entries[i].readable) { error = "The Pascal directory has a damaged entry"; return false; }
+        auto* e = pascalEntry(copy, i);
+        const size_t first = word(e), next = word(e+2);
+        // Down only, in the order of the disk: no file is written over.
+        if (first < end || next <= first || next > data.size()/512) {
+            error = "The files of this Pascal disk overlap or are out of order";
+            return false;
+        }
+        std::copy(data.begin() + first*512, data.begin() + next*512, copy.begin() + to*512);
+        putWord(e, to);
+        to += next - first;
+        putWord(e+2, to);
+        end = next;
+    }
+    LegacyCatalog checked;
+    bool same = checked.pascalVolume(copy) && checked.entries.size() == entries.size();
+    for (size_t i = 0; same && i < entries.size(); ++i) {
+        const auto& a = entries[i];
+        const auto& b = checked.entries[i];
+        same = b.readable && a.name == b.name && a.type == b.type && a.length == b.length &&
+            std::equal(data.begin() + a.offset, data.begin() + a.offset + a.length, checked.data.begin() + b.offset);
+    }
+    if (!same) { error = "Pascal verification failed"; return false; }
+    *this = std::move(checked);
+    return true;
+}
+
+// [B] Apple II Pascal 1.3 manual p. IV-15: the volume entry of the directory,
+// blocks 2 to 5; the files start at block 6.
+std::vector<uint8_t> LegacyCatalog::blankPascal(unsigned blocks, std::string name, uint16_t date, std::string& error)
+{
+    if (!pascalName(name) || name.size() > 7) {
+        error = "A Pascal volume name is 1 to 7 characters, without : $ , = ? [ ] #";
+        return {};
+    }
+    if (blocks < 7 || blocks > 32767) { error = "Invalid Pascal volume size"; return {}; }
+    std::vector<uint8_t> image(size_t(blocks) * 512, 0);
+    auto* v = image.data() + 1024;
+    putWord(v+2, 6);
+    v[6] = uint8_t(name.size());
+    std::copy(name.begin(), name.end(), v+7);
+    putWord(v+14, blocks);
+    putWord(v+20, date);
+    return image;
+}
+
 bool LegacyCatalog::appendPascal(std::string name, const std::vector<uint8_t>& bytes, std::string& error)
 {
     return writePascal(std::move(name), kPascalData, bytes, false, 0, error);

@@ -25,6 +25,7 @@
 #include "Utf8Path.h"
 #include "Woz35Fixture.h"
 #include "diskcommander/CommanderFormats.h"
+#include "SevenZipFixtures.h"
 #include "diskcommander/DiskCatalog.h"
 
 #include <algorithm>
@@ -312,7 +313,8 @@ void hardDisks()
         place(disk, 64, part);
         for (const bool wrapped : {false, true}) {
             const auto c = opened(save(wrapped ? "scsi.2mg" : "scsi.hdv", wrapped ? pom2::commander::twoImg(disk) : disk));
-            expect(c.proDisk() && c.readOnly() && reads(c, "BIG", bigFile()), "one Apple partition is the disk");
+            expect(c.proDisk() && !c.readOnly() && c.place() && c.place()->at == 64 * 512 + (wrapped ? 64u : 0u) &&
+                   c.place()->bytes == part.size() && reads(c, "BIG", bigFile()), "one Apple partition is the disk");
         }
     }
     {   // Two, a Macintosh volume that is only listed, and one past the end.
@@ -326,6 +328,16 @@ void hardDisks()
         expect(c.files().size() == 4 && c.readOnly() && c.viewName(0) == "Partitions", "four partitions listed");
         expectPartition(c, "1 MEDIA", "Apple map");
         expectPartition(c, "3 MEDIA", "Apple map");
+        // Where it may be written back; nowhere once the disk is a copy.
+        pom2::DiskCatalog three, nested, inner;
+        std::string error;
+        const auto* file = find(c, "3 MEDIA");
+        expect(file && three.openNested(part, "3 MEDIA.po", error) && !three.place(), "opened from a list");
+        c.placeInside(*file, three);
+        expect(three.place() && three.place()->at == 964 * 512 && c.isAt(*file, *three.place()), "with its place");
+        expect(nested.openNested(disk, "apple.hdv", error) && inner.openNested(part, "3 MEDIA.po", error), "a disk in a disk");
+        nested.placeInside(*find(nested, "3 MEDIA"), inner);
+        expect(!inner.place() && nested.readOnly(), "has no place in a host file");
         const auto* mac = find(c, "2 Mac");
         const auto* lost = find(c, "4 Lost");
         expect(mac && !mac->readable && mac->note.find("HFS") != std::string::npos, "the HFS volume says what it is");
@@ -545,6 +557,23 @@ void hostArchives()
         const auto c = opened(save("bad.zip", zip({{"A.po", disk}}, true)));
         const auto* a = find(c, "A.po");
         expect(a && !a->readable && !a->note.empty(), "a member that fails its CRC is only listed");
+    }
+    for (const auto* archive : {&pom2test::kSevenZipLzma, &pom2test::kSevenZipLzma2, &pom2test::kSevenZipPpmd}) {
+        const auto c = opened(save("game.7z", *archive));
+        const auto* text = find(c, "GAME/README.TXT");
+        const auto* folder = find(c, "GAME");
+        expect(c.viewName(0) == "7z" && c.files().size() == 4 && folder && folder->directory && text && text->type == 4 &&
+               reads(c, "GAME/README.TXT", {'h', 'e', 'l', 'l', 'o'}) &&
+               reads(c, "GAME/Side B.dsk", pom2test::sevenZipFixtureDisk('B')), "a 7z is listed and read");
+    }
+    {
+        const auto c = opened(save("bzip2.7z", pom2test::kSevenZipBzip2));
+        const auto* side = find(c, "GAME/Side A.dsk");
+        expect(side && !side->readable && !side->note.empty(), "a 7z method that is not read is only listed");
+    }
+    {   // An empty CP/M disk, as New image makes it, whatever its name says.
+        const auto c = opened(save("empty.dsk", Bytes(143360, 0xE5)));
+        expect(c.cpmDisk() && c.files().empty() && c.freeSpace(0) == "126 KB free", "a new CP/M disk: " + c.freeSpace(0));
     }
     auto cut = gzip(disk);
     cut.resize(cut.size() / 2);

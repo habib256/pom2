@@ -7,8 +7,10 @@
 #include "diskcommander/DiskFileImport.h"
 #include "diskcommander/CommanderFormats.h"
 #include "diskcommander/FlatVolume.h"
+#include "diskcommander/DosDiskTools.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -28,6 +30,187 @@ static Bytes get(const fs::path& path)
 {
     std::ifstream in(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// New empty disks, and the free blocks of a Pascal disk put in one piece.
+static bool newFlatDisks(const fs::path& temp)
+{
+    using namespace pom2;
+    std::string error;
+    const auto test = [&](bool ok, const char* description) {
+        if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());
+        return ok;
+    };
+    {   // The first file settles the sector order: the disk opens again, and is written again.
+        const auto path = temp / "new.dsk";
+        put(path, FlatVolume::blankCpm());
+        for (int i = 0; i < 3; ++i) {
+            cpmfs::CpmDisk disk;
+            if (!test(disk.open(get(path), cpmfs::SectorOrder::Dos, error) && int(disk.list().size()) == i &&
+                      FlatVolume::refusal(disk).empty(), "New CP/M disk")) return false;
+            FlatVolume volume(disk);
+            const auto before = volume.blocks();
+            DiskFileImport pending;
+            if (!test(volume.write("0/F" + std::to_string(i) + ".COM", 0, Bytes(100, 1), error) &&
+                      pending.stageBlocks(utf8(path), before, volume.blocks(), volume.order(), error) &&
+                      pending.commit(false, error), "First CP/M files")) return false;
+        }
+    }
+    if (!test(FlatVolume::blankPascal(280, "TOOLONGNAME", error).empty() && !error.empty(), "Pascal volume name")) return false;
+    for (const unsigned blocks : {280u, 1600u}) {
+        LegacyCatalog disk;
+        const auto image = LegacyCatalog::blankPascal(blocks, "work", 0x1234, error);
+        if (!test(disk.pascalVolume(image) && disk.volume == "WORK" && disk.entries.empty() &&
+                  disk.pascalRoom().blocks == blocks - 6 && image[1024 + 20] == 0x34, "New Pascal disk")) return false;
+        const auto fill = [](int n) { Bytes b(std::size_t(700 + n * 600), uint8_t(n + 1)); return b; };
+        for (int i = 0; i < 6; ++i)
+            if (!test(disk.appendPascal("F" + std::to_string(i), fill(i), error), "Pascal files")) return false;
+        if (!test(disk.removePascal("F0", error) && disk.removePascal("F3", error), "Pascal holes")) return false;
+        const auto room = disk.pascalRoom();
+        FlatVolume volume(disk);
+        LegacyCatalog after;
+        if (!test(room.largest < room.blocks && volume.krunch(error) && after.pascalVolume(volume.blocks()) &&
+                  after.pascalRoom().largest == room.blocks && after.pascalRoom().blocks == room.blocks &&
+                  after.entries.size() == 4 && !volume.krunch(error), "Krunch")) return false;
+        for (const auto& e : after.entries)
+            if (!test(Bytes(after.data.begin() + e.offset, after.data.begin() + e.offset + e.length) ==
+                      fill(e.name[1] - '0'), "Krunched file")) return false;
+    }
+    return true;
+}
+
+// The map, the repair and the deleted files of a DOS 3.3 disk (DosDiskTools.h).
+static bool dosTools()
+{
+    using namespace pom2::dos33fs;
+    std::string error;
+    const auto test = [&](bool ok, const char* description) {
+        if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());
+        return ok;
+    };
+    const auto vtoc = [](Bytes& image, int track, int sector) -> uint8_t& {
+        return image[17 * 4096 + 0x38 + std::size_t(track) * 4 + (sector < 8 ? 1 : 0)];
+    };
+    Dos33Disk disk;
+    if (!test(disk.open(pom2::diskbuild::blankDos33(), SectorOrder::Dos, error) &&
+              disk.writeFile("ONE", FileType::Binary, Bytes(1000, 1), 0x2000, error) &&
+              disk.writeFile("TWO", FileType::Text, Bytes(600, 0xC1), 0, error) &&
+              disk.writeFile("THIRTY LETTERS MAKE A NAME ABC", FileType::Binary, Bytes(300, 3), 0x300, error), "DOS files")) return false;
+    const DiskSurvey clean(disk);
+    if (!test(clean.complete && clean.problems.empty() && !clean.exposed && !clean.unclaimed && clean.files.size() == 3 &&
+              clean.sectorsOf(0) == 5, "A sound DOS disk")) return false;
+
+    // Deleted, then recovered; once its sectors are used again, no more.
+    Bytes raw;
+    auto deleted = disk;
+    if (!test(deleted.removeFile("ONE", error) && deleted.removeFile("THIRTY LETTERS MAKE A NAME ABC", error), "Delete")) return false;
+    auto files = DiskSurvey::deletedFiles(deleted);
+    if (!test(files.size() == 2 && files[0].info.name == "ONE" && !files[0].reused && !files[0].doubtful && files[0].found == 5 &&
+              files[1].info.name == "THIRTY LETTERS MAKE A NAME AB" &&
+              DiskSurvey::readDeleted(deleted, files[0], raw, error) &&
+              Dos33Disk::payload(files[0].info.type, raw) == Bytes(1000, 1), "Recover a deleted DOS file")) return false;
+    auto reused = deleted;
+    if (!test(reused.writeFile("NEW", FileType::Binary, Bytes(200, 9), 0, error), "Write again")) return false;
+    // DOS takes the entry of the first deleted file, and its sectors.
+    files = DiskSurvey::deletedFiles(reused);
+    if (!test(files.size() == 1 && !files[0].reused, "The other deleted file stays")) return false;
+    if (!test(reused.writeFile("MORE", FileType::Binary, Bytes(20000, 9), 0, error) &&
+              DiskSurvey::deletedFiles(reused).empty(), "No entry left")) return false;
+    {   // The entry stays, the sectors go to a file written over it.
+        auto image = deleted.image();
+        Dos33Disk other;
+        const auto first = DiskSurvey::deletedFiles(deleted)[0];
+        vtoc(image, first.track, first.sector) &= uint8_t(~(1u << (first.sector & 7)));
+        if (!test(other.open(image, SectorOrder::Dos, error), "Reused sectors")) return false;
+        const auto now = DiskSurvey::deletedFiles(other);
+        if (!test(now.size() == 2 && now[0].reused && !now[1].reused && !DiskSurvey::readDeleted(other, now[0], raw, error),
+                  "A reused sector loses the file")) return false;
+    }
+
+    // A map out of step: a file's sector marked free, and one marked used for nothing.
+    auto image = disk.image();
+    const auto at = std::size_t(std::find(clean.use.begin(), clean.use.end(), DiskSurvey::Use::Data) - clean.use.begin());
+    vtoc(image, int(at) / 16, int(at) % 16) |= uint8_t(1u << (at % 8));
+    vtoc(image, 30, 5) &= uint8_t(~(1u << 5));
+    for (const bool prodosOrder : {false, true}) {
+        Dos33Disk bad;
+        const auto bytes = prodosOrder ? pom2::prodosfs::dosOrderToBlockOrder(image) : image;
+        if (!test(bad.open(bytes, prodosOrder ? SectorOrder::Prodos : SectorOrder::Dos, error), "Damaged map")) return false;
+        const DiskSurvey found(bad);
+        if (!test(found.exposed == 1 && found.unclaimed == 1 && found.problems.size() == 1 && found.complete &&
+                  DiskSurvey::dosOrder(bad) == image, "What is wrong with the map")) return false;
+        auto partly = bad;
+        if (!test(DiskSurvey::repairMap(partly, false, error) && DiskSurvey(partly).unclaimed == 1 &&
+                  !DiskSurvey(partly).exposed, "Repair what is in danger only")) return false;
+        if (!test(DiskSurvey::repairMap(bad, true, error) && DiskSurvey::dosOrder(bad) == disk.image(),
+                  "Repair gives the sound disk back")) return false;
+    }
+    {   // A damaged file: nothing may be freed.
+        const auto list = std::size_t(std::find(clean.use.begin(), clean.use.end(), DiskSurvey::Use::List) - clean.use.begin());
+        image[list * 256 + 0x0E] = 99;
+        Dos33Disk bad;
+        if (!test(bad.open(image, SectorOrder::Dos, error), "Damaged list")) return false;
+        const auto before = bad.image();
+        if (!test(!DiskSurvey(bad).complete && !DiskSurvey::repairMap(bad, true, error) && bad.image() == before &&
+                  DiskSurvey::repairMap(bad, false, error), "A damaged file keeps its sectors")) return false;
+    }
+    return true;
+}
+
+// Writing into one partition of a disk (DiskFileImport::place).
+static bool partitionWrites(const fs::path& temp)
+{
+    using namespace pom2;
+    using prodosfs::ProDOSDisk;
+    std::string error;
+    const auto test = [&](bool ok, const char* description) {
+        if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());
+        return ok;
+    };
+    const auto one = ProDOSDisk::format(800, "ONE", error), two = ProDOSDisk::format(800, "TWO", error);
+    const auto path = temp / "parts.hdv";
+    Bytes disk(100 * 512, 0x5A);
+    disk.insert(disk.end(), one.begin(), one.end());
+    disk.insert(disk.end(), 77 * 512, 0xA5);
+    disk.insert(disk.end(), two.begin(), two.end());
+    disk.insert(disk.end(), 333, 0x77);
+    put(path, disk);
+    const VolumePlace first{100 * 512, one.size()}, second{977 * 512, two.size()};
+    const auto write = [](const char* name) {
+        return [name](ProDOSDisk* pro, dos33fs::Dos33Disk*, std::string& why) {
+            return pro && pro->writeFile(name, 6, 0x2000, Bytes(5000, 7), why);
+        };
+    };
+    const auto holds = [&](const VolumePlace& place, const char* name) {
+        const auto now = get(path);
+        ProDOSDisk volume;
+        Bytes data;
+        prodosfs::Entry info;
+        std::string why;
+        return volume.open(Bytes(now.begin() + long(place.at), now.begin() + long(place.at + place.bytes)), why) &&
+               volume.readFile(name, data, &info, why) && data == Bytes(5000, 7);
+    };
+    DiskFileImport a, b;
+    a.place = first;
+    b.place = second;
+    if (!test(a.stage(utf8(path), "ProDOS", write("A"), error) && b.stage(utf8(path), "ProDOS", write("B"), error) &&
+              get(path) == disk && a.image.size() == one.size(), "Staged in memory only")) return false;
+    // Each only asks that its own partition is as it was.
+    if (!test(a.commit(false, error) && a.saved() && holds(first, "A") && b.commit(false, error) && b.saved() &&
+              holds(second, "B") && holds(first, "A"), "Two partitions written")) return false;
+    const auto written = get(path);
+    if (!test(written.size() == disk.size() && std::equal(written.begin(), written.begin() + long(first.at), disk.begin()) &&
+              std::equal(written.begin() + 900 * 512, written.begin() + long(second.at), disk.begin() + 900 * 512) &&
+              std::equal(written.end() - 333, written.end(), disk.end() - 333), "Nothing written outside")) return false;
+    if (!test(!a.commit(false, error) && get(path) == written, "A partition that changed is not written over")) return false;
+    // Undone in the other order: each finds its own bytes.
+    if (!test(a.inverse().commit(false, error) && b.inverse().commit(false, error) && get(path) == disk, "Undone")) return false;
+    DiskFileImport past;
+    past.place = VolumePlace{second.at + 100 * 512, second.bytes};
+    if (!test(!past.stage(utf8(path), "ProDOS", write("C"), error) && get(path) == disk, "Past the end")) return false;
+    for (const auto& left : fs::directory_iterator(temp))
+        if (!test(utf8(left.path()).find(".pom2tmp") == std::string::npos, "A temporary file is left")) return false;
+    return true;
 }
 
 // CP/M and Pascal volumes edited in their image file (FlatVolume.h and
@@ -200,6 +383,7 @@ int main()
         ~Cleanup() { std::error_code ec; fs::remove_all(temp, ec); }
     } cleanup{temp};
     if (!flatVolumes(temp)) return 1;
+    if (!newFlatDisks(temp) || !dosTools() || !partitionWrites(temp)) return 1;
     std::string error;
     const auto test = [&](bool ok, const char* description) {
         if (!ok) std::fprintf(stderr, "%s: %s\n", description, error.c_str());

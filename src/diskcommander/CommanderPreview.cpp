@@ -575,6 +575,7 @@ void DiskCommander_ImGui::State::CatalogPane::prepareCatalogImport(const std::st
 {
     catalogError_.clear();
     catalogImport_ = {};
+    catalogImport_.place = catalog_.place();
     if (!catalogImport_.prepare(catalogPath_, catalog_.viewName(0), catalogDirectory_,
                                 hostFile, catalogError_)) return;
     if (catalogImport_.replacesFile) ImGui::OpenPopup("Replace file##catalog");
@@ -589,7 +590,10 @@ void DiskCommander_ImGui::State::CatalogPane::finishCatalogImport(bool replace, 
     const auto notice = std::exchange(catalogError_, {});
 
     DiskCatalog refreshed;
-    if (!refreshed.open(catalogPath_, catalogError_)) {
+    if (!catalogParents_.empty()) {
+        refresh();
+        refreshed = catalog_;
+    } else if (!refreshed.open(catalogPath_, catalogError_)) {
         catalogError_ = "Imported " + pending.guestPath + ". " + catalogError_;
         return;
     }
@@ -609,7 +613,8 @@ void DiskCommander_ImGui::State::CatalogPane::finishCatalogImport(bool replace, 
 
 void DiskCommander_ImGui::State::CatalogPane::renderCatalogImport(const CommitCatalogImport& commitImport)
 {
-    // Into the image itself only: a disk or archive opened inside it is a copy.
+    // Into the image itself or one of its partitions: a disk or archive opened
+    // inside it is a copy.
     const bool supported = commitImport && writableImage();
     constexpr const char* enterPath = "Import file##catalog";
     std::string path;

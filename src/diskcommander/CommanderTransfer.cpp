@@ -68,6 +68,7 @@ bool occupied(const fs::path& path)
 bool DiskCommander_ImGui::State::CatalogPane::stage(DiskFileImport& pending, const DiskFileImport::Edit& edit)
 {
     if (!writableImage()) { catalogError_ = "Select a writable DOS 3.3 or ProDOS image"; return false; }
+    pending.place = catalog_.place();
     return pending.stage(catalogPath_, catalog_.viewName(0), [&](auto* pro, auto* dos, std::string& error) {
         const auto* original = catalog_.prodosBlocks();
         if ((pro && (!original || pro->image() != *original)) ||
@@ -105,8 +106,7 @@ bool DiskCommander_ImGui::State::CatalogPane::mutateFlat(const CommitCatalogImpo
 bool DiskCommander_ImGui::State::CatalogPane::finishMutation(const CommitCatalogImport& commit, const DiskFileImport& pending)
 {
     if (!commit(pending,false,catalogError_)) return false;
-    const auto actual = stampMediaFile(catalogPath_,true);
-    if (!actual.known || actual.hash != hashMediaBytes(pending.image.data(),pending.image.size())) {
+    if (!pending.saved()) {
         catalogError_ = "Saved image failed verification. Refresh the panel.";
         return false;
     }
@@ -114,6 +114,26 @@ bool DiskCommander_ImGui::State::CatalogPane::finishMutation(const CommitCatalog
     refresh();
     if (catalogError_.empty()) catalogError_ = notice;
     return true;
+}
+
+bool DiskCommander_ImGui::State::CatalogPane::sameFile(const CatalogPane& other) const
+{
+    std::error_code ec;
+    return !host() && !other.host() && fs::equivalent(fsPath(catalogPath_),fsPath(other.catalogPath_),ec);
+}
+
+// Two partitions of one disk are two volumes.
+bool DiskCommander_ImGui::State::CatalogPane::sameVolume(const CatalogPane& other) const
+{
+    return sameFile(other) && catalog_.place() == other.catalog_.place();
+}
+
+bool DiskCommander_ImGui::State::CatalogPane::unchangedSinceOpen() const
+{
+    if (catalog_.place())
+        return catalog_.prodosBlocks() &&
+            DiskFileImport::placeHolds(catalogPath_,*catalog_.place(),*catalog_.prodosBlocks());
+    return matchesMediaVersion(stampMediaFile(catalogPath_,true),openedVersion_);
 }
 
 std::vector<int> DiskCommander_ImGui::State::CatalogPane::treeSelection() const
@@ -192,7 +212,7 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
     if (plan.chosen.empty()) { error="Select files first"; return plan; }
     const auto roots = selection();
     std::error_code ec;
-    const bool same = !host() && !target.host() && fs::equivalent(fsPath(catalogPath_),fsPath(target.catalogPath_),ec);
+    const bool same = sameVolume(target);
     if (same && catalogDirectory_ == target.catalogDirectory_) { error="Both panels show the same directory"; return plan; }
     const auto flat = target.host() ? nullptr : target.flatVolume();
     if (!target.host() && !flat && !target.writableImage()) { error="Read-only destination"; return plan; }
@@ -391,7 +411,7 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
     if (!plan.error.empty() || plan.items.empty()) return false;
     catalogError_.clear();
     std::error_code ec;
-    const bool same=!target.host() && !host() && fs::equivalent(fsPath(catalogPath_),fsPath(target.catalogPath_),ec);
+    const bool same=sameVolume(target);
     const auto skip=[&](const Item& i){return i.exists && !i.meta.directory && (i.skip || !plan.overwrite);};
     const bool moving=plan.moving && std::none_of(plan.items.begin(),plan.items.end(),skip);
     if (plan.moving && !moving) {catalogError_="Resolve all conflicts before moving";return false;}
@@ -481,8 +501,7 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
         };
         if (!batch(plan.pro.get(),plan.dos.get(),catalogError_)) return false;
         if (end<plan.items.size()) return true;
-        if (!host() && catalogParents_.empty() && (writableImage() || flatWritable()) && !same &&
-            !matchesMediaVersion(stampMediaFile(catalogPath_,true),openedVersion_)) {
+        if (!host() && (writableImage() || flatWritable()) && !same && !unchangedSinceOpen()) {
             catalogError_="Source changed. Refresh before copying.";
             return false;
         }
@@ -561,7 +580,7 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
             refresh();
         } else if (!removeSelected(commit)) {catalogError_="Copied and verified. Source retained. "+catalogError_;return false;}
     }
-    if (same) refresh();
+    if (sameFile(target)) refresh();
     marks_.clear();
     catalogError_=moving ? "Move verified" : "Copy verified";
     return true;

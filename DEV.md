@@ -19243,8 +19243,16 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   The same mechanism opens a 140 or 800 KB image cut short (`openOddSize`: what
   is missing counts as unread). A hard disk of several volumes is a catalog of
   partitions (`diskcommander/PartitionTable.cpp`), each read from the file when
-  opened; above 64 MiB only such a disk opens. `Dos33Disk::openUnusual` takes a
+  opened; above 64 MiB only such a disk opens. A ProDOS partition of a host file
+  (raw or an unlocked 2IMG, not one out of an archive) has a `VolumePlace`, and is
+  written there: `DiskFileImport::place` stages the partition's bytes alone, and the
+  commit streams a copy of the file with them changed, checks that they were what
+  the panel showed, then renames it into place. The stamp of the whole file is not
+  asked for: another partition may have changed. A mounted disk is refused. `Dos33Disk::openUnusual` takes a
   DOS disk whose VTOC `open` refuses, tried after every other filesystem.
+  The DOS 3.3 tools (`diskcommander/DosDiskTools.h`) compare the VTOC's map with
+  what the catalog reaches; they only ever change a copy. Pinned by
+  `disk_file_import`, over the window by the portable `diskcommander_smoke`.
   `DiskCatalog::readOnly` marks all of these, damaged hybrids and disks out of
   an archive included, and is what the panel's write commands check.
   Pinned by `disk_format_map` (the 31/32 sync edge included); `disk_inspector_ui_probe --surface PATH` renders one

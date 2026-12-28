@@ -226,4 +226,10 @@ bool PartitionedDisk::volume(std::size_t index, std::vector<uint8_t>& blocks, st
     return true;
 }
 
+std::optional<VolumePlace> PartitionedDisk::place(std::size_t index, std::size_t bytes) const
+{
+    if (!home || index >= table.partitions.size() || !table.partitions[index].prodos) return std::nullopt;
+    return VolumePlace{*home + table.partitions[index].start * kBlock, bytes};
+}
+
 } // namespace pom2

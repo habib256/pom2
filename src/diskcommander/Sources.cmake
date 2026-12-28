@@ -19,6 +19,9 @@ set(DISKCOMMANDER_FRONTEND_SOURCES
     ${_dc_dir}/CommanderTransfer.cpp
     ${_dc_dir}/CommanderMenu.cpp
     ${_dc_dir}/CommanderTools.cpp
+    ${_dc_dir}/CommanderDosTools.cpp
+    ${_dc_dir}/CommanderDialogParts.cpp
+    ${_dc_dir}/DosDiskTools.cpp
     ${_dc_dir}/CommanderNested.cpp
     ${_dc_dir}/CommanderExport.cpp
     ${_dc_dir}/PreviewExport.cpp

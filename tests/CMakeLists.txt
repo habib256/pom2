@@ -3023,6 +3023,7 @@ add_executable(test_disk_file_import
     disk_file_import_test.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskFileImport.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/FlatVolume.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DosDiskTools.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
@@ -3105,6 +3106,7 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
+    ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PreviewExport.cpp
@@ -3142,6 +3144,7 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
 )
 target_include_directories(test_disk_archive PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_disk_archive PRIVATE pom2_lzma)
 find_package(Threads REQUIRED)   # CatalogOpenJob reads on a thread
 target_link_libraries(test_disk_archive PRIVATE Threads::Threads)
 add_test(NAME disk_archive COMMAND test_disk_archive WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -3159,6 +3162,7 @@ add_executable(test_disk_catalog_formats
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
+    ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
@@ -3187,6 +3191,7 @@ add_executable(test_disk_catalog_formats
     ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
 )
 target_include_directories(test_disk_catalog_formats PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_disk_catalog_formats PRIVATE pom2_lzma)
 add_test(NAME disk_catalog_formats COMMAND test_disk_catalog_formats)
 set_tests_properties(disk_catalog_formats PROPERTIES TIMEOUT 60)
 
@@ -3201,6 +3206,7 @@ add_executable(test_disk_catalog_media
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
+    ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
@@ -3229,6 +3235,7 @@ add_executable(test_disk_catalog_media
     ${CMAKE_SOURCE_DIR}/src/ProDOSHostNameMap.cpp
 )
 target_include_directories(test_disk_catalog_media PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_disk_catalog_media PRIVATE pom2_lzma)
 add_test(NAME disk_catalog_media COMMAND test_disk_catalog_media)
 set_tests_properties(disk_catalog_media PROPERTIES TIMEOUT 240)
 
@@ -13266,6 +13273,7 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcommander/PartitionTable.cpp
+    ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
@@ -13298,7 +13306,7 @@ target_compile_definitions(disk_inspector_ui_probe PRIVATE GLFW_INCLUDE_NONE)
 if(APPLE)
     target_compile_definitions(disk_inspector_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
 endif()
-target_link_libraries(disk_inspector_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+target_link_libraries(disk_inspector_ui_probe PRIVATE pom2_core_test pom2_lzma ${GLFW_TARGET} ${OPENGL_LIBRARIES})
 endif()
 
 # crt_settings_ui_probe — the CRT Settings window (CrtSettings_ImGui) drawn

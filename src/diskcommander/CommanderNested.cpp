@@ -1,7 +1,8 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 // Disk Commander: a disk image or an archive found in the catalog, opened in
 // place of the catalog it was found in, and the way back out. Nothing is
-// extracted to the host: the inner catalog reads the bytes the outer one
+// extracted to the host, and only a partition is written back (DiskCatalog::
+// place): the inner catalog reads the bytes the outer one
 // read, and the outer one waits in catalogParents_ until Up comes back to it.
 #include "CommanderState.h"
 
@@ -37,6 +38,7 @@ void DiskCommander_ImGui::State::CatalogPane::openNestedCatalog(int index)
         catalogError_ = "Cannot open " + file.path + ": " + error;
         return;
     }
+    if (catalogParents_.empty()) catalog_.placeInside(file, inner);
     const std::string outer = catalogLocation_.empty() ? mediaDisplayName(catalogPath_) : catalogLocation_;
     // The preview may hold a reader of this catalog (a film's companions).
     selectCatalogFile(-1);
@@ -76,6 +78,15 @@ void DiskCommander_ImGui::State::CatalogPane::closeNestedCatalog()
     selectCatalogFile(level.selection);
 }
 
+void DiskCommander_ImGui::State::CatalogPane::reopenPartition(const VolumePlace& place)
+{
+    for (std::size_t i = 0; i < catalog_.files().size(); ++i) {
+        if (!catalog_.isAt(catalog_.files()[i], place)) continue;
+        openNestedCatalog(int(i));
+        return;
+    }
+}
+
 void DiskCommander_ImGui::State::CatalogPane::renderCatalogLocation()
 {
     if (catalogParents_.empty()) return;
@@ -87,7 +98,7 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogLocation()
     }
     ImGui::SetItemTooltip("Back to %s", back.c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled("Opened from the catalog of %s, read only", back.c_str());
+    ImGui::TextDisabled(catalog_.place() ? "A partition of %s" : "Opened from the catalog of %s, read only", back.c_str());
 }
 
 } // namespace pom2

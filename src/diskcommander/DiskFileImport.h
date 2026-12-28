@@ -6,12 +6,18 @@
 #include "ProDOSDiskFs.h"
 #include "Dos33DiskFs.h"
 #include "CpmDiskFs.h"
+#include "PartitionTable.h"
 #include <functional>
 #include <optional>
 
 namespace pom2 {
 
 struct DiskFileImport {
+    /// Set before staging: the volume is this part of the file, a ProDOS
+    /// partition. `image` and `previous` are then those bytes alone, and the
+    /// commit writes a copy of the file with them changed, then puts it in
+    /// place, so that a disk larger than memory is never half written.
+    std::optional<VolumePlace> place;
     std::string imagePath;
     std::string guestPath;
     std::string note;
@@ -42,6 +48,12 @@ struct DiskFileImport {
                      const std::vector<uint8_t>& after, std::optional<cpmfs::SectorOrder> order,
                      std::string& error);
     bool commit(bool replace, std::string& error) const;
+    /// What undoes a committed change.
+    DiskFileImport inverse() const;
+    /// The file now holds what was committed.
+    bool saved() const;
+    /// The bytes at `place` in the file are `bytes`.
+    static bool placeHolds(const std::string& path, const VolumePlace& place, const std::vector<uint8_t>& bytes);
 
 private:
     /// The file, checked for writing and stamped: `source`, imagePath,
@@ -50,6 +62,8 @@ private:
     bool prepareChange(const std::string& path, const std::string& filesystem,
                        const std::string& directory, std::vector<ImportedFile> files,
                        std::string& error, bool nativeText, const std::string& newDirectory, const Edit& edit = {});
+    bool openPlace(const std::string& path, std::vector<uint8_t>& source, std::string& error);
+    bool commitPlace(const std::filesystem::path& temp, std::string& error) const;
     std::filesystem::path target_;
 };
 

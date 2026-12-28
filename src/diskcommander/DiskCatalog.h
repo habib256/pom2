@@ -68,8 +68,15 @@ public:
     /// need one are listed and not readable; the disk has no whole image.
     std::size_t missingSectors() const { return missing_; }
     /// Files that read, on something no write may go back to: a volume found in
-    /// a damaged or odd-sized image, or inside an archive or a partition.
+    /// a damaged or odd-sized image, inside an archive, a list of partitions.
     bool readOnly() const { return readOnly_; }
+    /// Where this volume lies in the host file, when it is one partition of a
+    /// disk there: writes go to those bytes and to nothing else.
+    const std::optional<VolumePlace>& place() const { return place_; }
+    /// The same for a partition of this catalog, once read into `inner`
+    /// (openNested), which may then be written.
+    bool isAt(const File& partition, const VolumePlace& place) const;
+    void placeInside(const File& partition, DiskCatalog& inner) const;
     size_t viewCount() const { return views_.size(); }
     const std::string& viewName(size_t index) const { return views_[index].format; }
     bool usesDosTypes(const File& file) const {
@@ -124,6 +131,7 @@ private:
     std::string volume_;
     std::vector<File> files_;
     std::size_t sectors_ = 0, missing_ = 0;   // of a nibble, WOZ or MOOF image
+    std::optional<VolumePlace> place_;
     std::string note_;                        // for warning()
     bool readOnly_ = false;
     bool opened_ = false;
