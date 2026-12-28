@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace pom2 {
@@ -285,9 +286,14 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
     bool done=d.kind.empty();
     ImGui::TextUnformatted(d.kind.c_str());
     ImGui::PushTextWrapPos(width);
-    ImGui::TextDisabled("%s",d.original.empty()?s.location().c_str():d.original.c_str());
+    // A tool on the whole disk names the disk, not the file that is selected.
+    static const std::set<std::string> kWholeDisk{"Allocation map","Block viewer","Sector viewer","Compare blocks",
+        "Convert image","Duplicate image","New image","Format image","Verify","Rename volume","Directory order",
+        "Copy boot blocks","Repair a copy","Recover deleted","Krunch","Rescue files","Undo image write"};
+    ImGui::TextDisabled("%s",d.original.empty()||kWholeDisk.count(d.kind)?s.location().c_str():d.original.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Separator();
+    ImGui::Dummy({width,0});    // else a dialog of wrapped text alone is a thin column
     const auto input=[&](const char* hint){
         ImGui::SetNextItemWidth(width);
         return ImGui::InputTextWithHint("##value",hint,d.input.data(),d.input.size(),ImGuiInputTextFlags_EnterReturnsTrue);
@@ -913,7 +919,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
         ImGui::EndDisabled();
     } else if (d.kind=="Krunch") {
         ImGui::TextWrapped("Move the files of this Pascal disk together, so that the free blocks are in one piece. A Pascal file needs one piece.");
-        if (const auto volume=s.flatVolume()) ImGui::TextWrapped("%s",volume->room().c_str());
+        ImGui::TextWrapped("%s",s.catalog_.freeSpace(size_t(std::max(0,s.catalogView_))).c_str());
         if (ImGui::Button("Krunch this disk"))
             changed(s.mutateFlat(commit,[](FlatVolume& volume,std::string& error) { return volume.krunch(error); }));
     } else if (d.kind=="New image") {

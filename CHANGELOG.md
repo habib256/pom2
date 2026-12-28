@@ -27,8 +27,18 @@ marker and the previous one.
 Pitfall: two partitions of one image share a path, so "is it the same disk?" is asked of
 the path and the place (`CatalogPane::sameVolume`).
 
+- A file a Pascal program named with a character the Filer reserves (*PR#1*) keeps its
+  name when it is copied to another Pascal disk, and can be edited.
+
 Pinned by `disk_file_import`, `disk_catalog_media` and the portable
-`diskcommander_smoke`. No image written by a real hard disk card was tried.
+`diskcommander_smoke`. Tried on copies of a MicroDrive/Turbo card's image and of an Apple
+CD of 1989 (Apple partition map): a file copied into a partition changed nothing outside
+it, undo gave back the same bytes, and ProDOS booted from both volumes and read the file
+(the volume alone for the MicroDrive, which POM2 has no card for; the start of the CD,
+once PRODOS and BASIC.SYSTEM were copied into it). FocusDrive and CFFA
+images were not tried. The CP/M and
+Pascal disks were tried under CP/M 2.20 (SoftCard) and Apple Pascal 1.1 in POM2: a disk
+edited here and one made anew, both booted, listed, read and written by the guest.
 
 ## 2026-12-28 — Disk Commander opens partitioned hard disks, zips and odd disks
 
