@@ -753,6 +753,8 @@ set(SOURCES
     src/SlinkyCard.cpp
     src/SamCard.cpp
     src/AlfMusicCard.cpp
+    src/MountainMusicSystem.cpp
+    src/MusicSystemAudio.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp
@@ -950,6 +952,8 @@ set(POM2_DEVICES_SOURCES
     src/SlinkyCard.cpp
     src/SamCard.cpp
     src/AlfMusicCard.cpp
+    src/MountainMusicSystem.cpp
+    src/MusicSystemAudio.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp
@@ -2063,6 +2067,8 @@ set(HEADERS
     src/CpuSocketAccelerator.h
     src/SamCard.h
     src/AlfMusicCard.h
+    src/MountainMusicSystem.h
+    src/MusicSystemAudio.h
     src/Sn76489.h
     src/Sn76489Synth.h
     src/StockTimeline.h
@@ -2781,6 +2787,8 @@ set(POM2_CORE_SOURCES
     src/SlinkyCard.cpp
     src/SamCard.cpp
     src/AlfMusicCard.cpp
+    src/MountainMusicSystem.cpp
+    src/MusicSystemAudio.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp

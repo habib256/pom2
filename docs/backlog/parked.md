@@ -48,11 +48,11 @@ an explicit request before scheduling.
     2026-10-31 as catalog `ultraterm`, `VidexUltratermCard`).
     *(Was: the clearest functional hole — a II/II+ had no 80 columns at
     all; the card that made word processors and CP/M usable on a II+.)*
-  - **Mountain Computer Music System** (`a2mcms`) — the real blind spot for
-    an emulator that already has Mockingboard A/C, Sound II, Phasor, SSI263
-    and a stereo bus. 16 digital voices, the Apple II's first polyphonic
-    synth, and an architecture with nothing in common with the AYs. Plays
-    straight to the project's strength.
+  - ✅ **Mountain Computer Music System** (`a2mcms`) — **done 2026-12-28**,
+    catalog keys `mcms1` and `mcms2` in consecutive slots, from the card's
+    manual where MAME differs → [DEV § MusicSystem](../../DEV.md#mountain-computer-musicsystem-mountainmusicsystem-musicsystemaudio).
+    Left: the light pen, and the alphaSyntauri keyboard card that would make
+    its software playable.
   - **E-Z Color Graphics Interface** (`ezcgi`) — a **TMS9918 in an Apple II
     slot**: hardware sprites on a machine that has none. Re-ranked after
     looking at POM1: the expensive part is already written there, and better

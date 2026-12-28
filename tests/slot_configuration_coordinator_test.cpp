@@ -63,6 +63,7 @@
 #include "SlinkyCard.h"
 #include "SamCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "UthernetCard.h"
@@ -279,6 +280,8 @@ int main()
     expectLiveKey(std::make_unique<pom2::SamCard>(3, pom2::SamCard::Variant::MegaAudio),
                   "megaaudio_sam");
     expectLiveKey(std::make_unique<pom2::AlfMusicCard>(3), "alf");
+    expectLiveKey(std::make_unique<pom2::MusicSystemCard1>(), "mcms1");
+    expectLiveKey(std::make_unique<pom2::MusicSystemCard2>(), "mcms2");
     expectLiveKey(std::make_unique<pom2::PorteParoleCard>(4), "porteparole");
     expectLiveKey(std::make_unique<pom2::PassportMidiCard>(2), "passportmidi");
     expectLiveKey(std::make_unique<pom2::scsi::AppleScsiCard>(

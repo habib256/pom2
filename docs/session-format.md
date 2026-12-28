@@ -667,7 +667,8 @@ CP/M Card, 36 Applicard, 37 Premium SoftCard //e, 38 Workstation Card,
 39 Liron, 40 DAN ][ and 41 CCS 7710 joined the same day, and so did 42
 Uthernet I, 43 Uthernet II and 44 FujiNet, numbered explicitly after them.
 45 is the A.L.F. Apple Music II (2026-11-29) and 46 the Apple SCSI Rev C
-(2026-12-11).
+(2026-12-11). 47 and 48 are the two Mountain Computer MusicSystem cards
+(2026-12-28).
 New kinds
 are appended, never renumbered; an older reader's kind bound refuses them
 with that message before any record is decoded, so the version stays 7.
@@ -711,6 +712,13 @@ and the noise control up to `$F` / `$7`) and the register a data byte would
 go to (0-7), 56 bytes, refused whole if any field is out of range. The chips'
 counters and noise register are audio-side state, as the AY's are, and run on
 after a load. A build older than either refuses the record.
+Kinds 47 and 48 (2026-12-28) are the MusicSystem's card 1 and card 2, both
+with an empty identity. Card 2's state is empty. Card 1's is `MCMS` + version 1
++ for each of the sixteen oscillators its frequency and pointer (u16
+little-endian), waveform page and amplitude + the overall volume, the random
+number, DMA on, interrupts on, the cycles left to the second enable, the
+interrupt and fetch phases (u16 each), the next oscillator and the two partial
+sums (i32): 120 bytes, refused whole if any field is out of range.
 The Mockingboard 4c on a //c's internal connector is kind 2 with an empty
 identity (`00 01` with the held-byte readback): its one-6522 wiring is
 derived from the profile and slot.

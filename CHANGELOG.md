@@ -10,6 +10,20 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — Mountain Computer MusicSystem
+
+The sixteen-voice digital synthesizer of 1980, two cards in two consecutive
+slots: in Slot Configuration, card 1, then card 2 in the next slot.
+
+- Its own Music Player finds it and plays its songs in stereo.
+- The Apple runs at half speed while it plays, as the card's manual says: the
+  card takes every other memory cycle.
+- No light pen. The alphaSyntauri software starts, but its music keyboard is a
+  separate card that POM2 does not have.
+- Written from the manual where MAME differs: left and right, the start
+  sequence, the half speed (DEV § Mountain Computer MusicSystem).
+- A session saved with it needs this version or later.
+
 ## 2026-12-28 — Breakpoints follow their labels across a restart
 
 Asked by a user: addresses move at nearly every build, so a breakpoint

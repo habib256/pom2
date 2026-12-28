@@ -82,7 +82,8 @@ int main()
                           Alias{"mockingboard_i", "mockingboard"},
                           Alias{"mockingboard_c", "mockingboard"},
                           Alias{"echoplus", "ssi263"},
-                          Alias{"echoplus_tms", "tms5220"}}) {
+                          Alias{"echoplus_tms", "tms5220"},
+                          Alias{"mcms1", "mcms"}, Alias{"mcms2", "mcms"}}) {
         const auto* e = pom2::abstractionEntryForCardKey(a.key);
         CHECK(e && std::strcmp(e->id, a.id) == 0,
               "'%s' should resolve to '%s', got '%s'", a.key, a.id,

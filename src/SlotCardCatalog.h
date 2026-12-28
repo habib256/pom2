@@ -239,6 +239,12 @@ inline constexpr CardType kCardTypes[] = {
     // PSGs, nine voices, no ROM; the third card a MEGA Audio emulates.
     // AlfMusicCard.h, [D] MAME a2alfam2.cpp:89-102 @ mame0289.
     { "alf",          "A.L.F. Apple Music II (3x SN76489)" },
+    // Mountain Computer MusicSystem (1980): sixteen wavetable oscillators
+    // that fetch their samples from the Apple's RAM by DMA. TWO cards in
+    // consecutive slots, the analog one below: a key each, as [D] MAME's
+    // mcms1 / mcms2, since each fills a slot. MountainMusicSystem.h.
+    { "mcms1",        "MusicSystem card 1 (Mountain Computer, card 2 goes next)" },
+    { "mcms2",        "MusicSystem card 2 (Mountain Computer, right after card 1)" },
     // Ediciel "Porte Parole" (Matra & Hachette, 1983) — French text-to-speech
     // on an MEA8000: data / status at $C0n0, command at $C0n1, no ROM (the
     // driver is on its disks), slot 4 by default. PorteParoleCard.h.

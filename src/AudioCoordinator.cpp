@@ -22,6 +22,7 @@
 #include "EchoPlusTMS5220Card.h"
 #include "SamCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "EmulationController.h"
 #include "FloppySoundDevice.h"
@@ -76,6 +77,7 @@ bool visitMixerCard(SlotPeripheral* card, Visit visit)
     if (auto* sam = dynamic_cast<SamCard*>(card)) return visit(*sam, Kind::Sam, 0.7f);
     if (auto* pp = dynamic_cast<PorteParoleCard*>(card)) return visit(*pp, Kind::PorteParole, 0.7f);
     if (auto* alf = dynamic_cast<AlfMusicCard*>(card)) return visit(*alf, Kind::Alf, 0.5f);
+    if (auto* mcms = dynamic_cast<MusicSystemCard1*>(card)) return visit(*mcms, Kind::MusicSystem, 1.0f);
     return false;
 }
 
@@ -89,6 +91,7 @@ const char* settingsStem(AudioCoordinator::CardKind kind)
         case AudioCoordinator::CardKind::Sam: return "sam";
         case AudioCoordinator::CardKind::PorteParole: return "porteparole";
         case AudioCoordinator::CardKind::Alf: return "alf";
+        case AudioCoordinator::CardKind::MusicSystem: return "musicsystem";
     }
     return "audio_card";
 }

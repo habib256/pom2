@@ -225,3 +225,5 @@ src/memoryviewer/MemoryViewerPolicy.cpp
 src/memoryviewer/MemoryViewer_ImGui.cpp
 src/pom2_headless.cpp
 src/textpaint/TextArt.cpp
+src/MountainMusicSystem.cpp
+src/MusicSystemAudio.cpp

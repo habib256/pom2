@@ -77,6 +77,7 @@
 #include "SlinkyCard.h"
 #include "SamCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "card_replay_witness_cases.h"
@@ -178,6 +179,7 @@ int failures = 0;
 const std::map<std::string, const char*> kStateless = {
     {"FourPlayCard",    "four joysticks read live from the host; no latch"},
     {"SamCard",         "an 8-bit DAC; its stamped output is dropped on a time jump (onTimeJump)"},
+    {"MusicSystemCard2", "the far end of a cable: every register it carries is MusicSystemCard1's"},
     {"PrinterCard",     "synthetic printer; what it printed is irreversible, nothing latched"},
     {"WorkstationCard", "bare, with no firmware nothing runs; Workstation+ROM carries state"},
 };
@@ -1179,6 +1181,8 @@ int main()
         { "SlinkyCard",        [] { return std::unique_ptr<SlotPeripheral>(new SlinkyCard(4)); } },
         { "SamCard",           [] { return std::unique_ptr<SlotPeripheral>(new SamCard(4)); } },
         { "SamMegaAudio",      [] { return std::unique_ptr<SlotPeripheral>(new SamCard(4, SamCard::Variant::MegaAudio)); } },
+        { "MusicSystemCard1",  [] { return std::unique_ptr<SlotPeripheral>(new pom2::MusicSystemCard1()); } },
+        { "MusicSystemCard2",  [] { return std::unique_ptr<SlotPeripheral>(new pom2::MusicSystemCard2()); } },
         { "AlfMusicCard",      [] { return std::unique_ptr<SlotPeripheral>(new pom2::AlfMusicCard(4)); } },
         { "PorteParole",       [] { return std::unique_ptr<SlotPeripheral>(new PorteParoleCard(4)); } },
         { "PassportMidi",      [] { return std::unique_ptr<SlotPeripheral>(new pom2::PassportMidiCard(2)); } },
@@ -1259,7 +1263,7 @@ int main()
         {"snesmax", "SnesMaxCard"},
         {"transwarp", "TranswarpCard"},
         {"slinky", "SlinkyCard"}, {"sam", "SamCard"}, {"megaaudio_sam", "SamMegaAudio"},
-        {"alf", "AlfMusicCard"},
+        {"alf", "AlfMusicCard"}, {"mcms1", "MusicSystemCard1"}, {"mcms2", "MusicSystemCard2"},
         {"porteparole", "PorteParole"}, {"passportmidi", "PassportMidi"},
         {"grappler1", "GrapplerClassic"}, {"pic", "AppleParallel"},
         {"videoterm", "VidexVideoterm"}, {"vidhd", "VidHD"},
