@@ -385,7 +385,7 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
             r.setCyclesPerFrame = kSpeed4x;
         if (ImGui::Selectable(ICON_FA_GAUGE_HIGH " 8× whole machine", snap.cyclesPerFrame == kSpeed8x))
             r.setCyclesPerFrame = kSpeed8x;
-        if (ImGui::Selectable(ICON_FA_BOLT       " MAX (uncapped)",
+        if (ImGui::Selectable(ICON_FA_BOLT       " MAX (uncapped, no sound)",
                               snap.cyclesPerFrame == kSpeedMax))
             r.setCyclesPerFrame = kSpeedMax;
         // Slow motion, to watch an effect being drawn (SlowMotion.h).
@@ -404,6 +404,7 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
         ImGui::SetTooltip("Speed of the whole machine — CPU, cards, drives, printer and sound\n"
                           "together; the program cannot tell. An accelerator (Zip Chip,\n"
                           "FASTChip, TransWarp) is the other thing: the 6502 alone.\n"
+                          "MAX runs as fast as this computer can, without sound.\n"
                           "F4 switches between 1× and the last non-normal speed.");
     // The machine's own clock, when it is not the stock one or the machine
     // has an accelerator on board: "1×" is the pacing, and a //c Plus at "1×"

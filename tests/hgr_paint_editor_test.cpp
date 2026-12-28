@@ -43,6 +43,8 @@
 //      a mirrored or turned clip keeps its hue (testTurnedClip); Shift draws
 //      a square on screen in every mode and at the edges (testShiftSquare);
 //      the size the status bar gives (testSizeText).
+//   8. The magnifier (testMagnifier): two panes, the click that moves the
+//      canvas, the bar and its limits, a narrow window, the session.
 
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintEditor.h"
@@ -52,6 +54,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -77,7 +80,19 @@ struct HgrPaintEditorTestAccess {
         e.fitToWindow = false;
         e.zoomIdx = 5;                 // 8x: a 2240 x 1536 canvas
     }
-    static void canvas(E& e) { e.renderCanvas(); }
+    static void canvas(E& e) { e.renderCanvasArea(); }
+    static void magnifier(E& e, bool on) { e.setMagnifier(on); }
+    static bool overview(const E& e) { return e.overviewShown_; }
+    static float scale(const E& e) { return e.canvasScale; }
+    static bool fitted(const E& e) { return e.fitToWindow; }
+    static float viewW(const E& e) { return e.canvasViewW; }
+    static float viewH(const E& e) { return e.canvasViewH; }
+    // The page point in the middle of the canvas.
+    static ImVec2 middle(const E& e)
+    {
+        return ImVec2((e.canvasScrollX + e.canvasViewW * 0.5f) / e.canvasScale,
+                      (e.canvasScrollY + e.canvasViewH * 0.5f) / e.canvasScale);
+    }
     static float scrollX(const E& e) { return e.canvasScrollX; }
     static int pasteX(const E& e) { return e.pasteX; }
     static void redo(E& e) { e.doRedo(); }
@@ -233,17 +248,100 @@ void testWhitePen()
     }
 }
 
-void frame(hgrpaint::HgrPaintEditor& e, ImVec2 mouse)
+void frame(hgrpaint::HgrPaintEditor& e, ImVec2 mouse, ImVec2 size = ImVec2(600, 400))
 {
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(mouse.x, mouse.y);
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2(600, 400));
+    ImGui::SetNextWindowSize(size);
     ImGui::Begin("paint", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
     TA::canvas(e);
     ImGui::End();
     ImGui::Render();
+}
+
+// The magnifier: the zoomed canvas and the whole page, side by side or one
+// above the other; a click on the page moves the canvas and draws nothing.
+void testMagnifier()
+{
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1000, 900);
+    io.DeltaTime = 1.0f / 60.0f;
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+    unsigned char* pixels; int w, h;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+
+    const ImVec2 wide(1000, 500), tall(400, 800), away(990, 5);
+    hgrpaint::HgrPaintEditor e(nullptr);
+    const auto page = TA::shadow(e);
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 2.0f; };
+    for (int i = 0; i < 3; ++i) frame(e, away, wide);
+    if (TA::overview(e) || !TA::fitted(e)) fail("the magnifier is on by default");
+    TA::magnifier(e, true);
+    for (int i = 0; i < 4; ++i) frame(e, away, wide);
+    if (!TA::overview(e) || TA::scale(e) != 8.0f) fail("the magnifier does not open at 8x");
+    if (!near(TA::middle(e).x, 140.0f) || !near(TA::middle(e).y, 96.0f))
+        fail("the magnifier does not open on the middle of what was visible");
+    if (!near(TA::viewW(e), std::floor((984.0f - 6.0f) * 0.6f))) fail("the canvas does not take its share");
+
+    // The page is on the right, at 1x in the 391 points left: a point of it.
+    const float paneX = 8.0f + TA::viewW(e) + 6.0f, paneW = 992.0f - paneX;
+    const ImVec2 target(paneX + std::floor((paneW - 280.0f) * 0.5f) + 200.0f,
+                        8.0f + std::floor((484.0f - 192.0f) * 0.5f) + 60.0f);
+    frame(e, target, wide);
+    io.AddMouseButtonEvent(0, true);
+    for (int i = 0; i < 3; ++i) frame(e, target, wide);
+    io.AddMouseButtonEvent(0, false);
+    for (int i = 0; i < 3; ++i) frame(e, target, wide);
+    if (!near(TA::middle(e).x, 200.0f) || !near(TA::middle(e).y, 60.0f))
+        fail("a click on the whole page does not bring the canvas there");
+    if (TA::shadow(e) != page) fail("a click on the whole page drew on it");
+
+    // The bar: dragged left, then far past its limit.
+    const ImVec2 bar(8.0f + TA::viewW(e) + 3.0f, 250);
+    frame(e, bar, wide);
+    io.AddMouseButtonEvent(0, true);
+    frame(e, bar, wide);
+    for (int i = 0; i < 3; ++i) frame(e, ImVec2(400, 250), wide);
+    if (!near(TA::viewW(e), 389.0f)) fail("the bar does not follow the pointer: " + std::to_string(TA::viewW(e)));
+    for (int i = 0; i < 3; ++i) frame(e, ImVec2(2, 250), wide);
+    io.AddMouseButtonEvent(0, false);
+    for (int i = 0; i < 2; ++i) frame(e, away, wide);
+    if (!near(TA::viewW(e), 978.0f * 0.25f)) fail("the bar can close a pane");
+    if (TA::shadow(e) != page) fail("dragging the bar drew on the page");
+
+    // The session keeps both; a damaged share is put right.
+    auto s = e.session();
+    if (!s.magnifier || std::fabs(s.magnifierSplit - 0.25f) > 1e-6f) fail("the session loses the magnifier");
+    s.magnifierSplit = 7.0f;
+    hgrpaint::HgrPaintEditor back(nullptr);
+    back.restoreSession(s);
+    if (!back.session().magnifier || back.session().magnifierSplit != 0.8f) fail("the session is not restored");
+
+    // No width for two: the page goes under. No height either: the canvas alone.
+    for (int i = 0; i < 3; ++i) frame(e, away, tall);
+    if (!TA::overview(e) || !near(TA::viewW(e), 384.0f) || !(TA::viewH(e) < 400.0f))
+        fail("a narrow window does not put the page under the canvas");
+    for (int i = 0; i < 3; ++i) frame(e, away, ImVec2(300, 160));
+    if (TA::overview(e) || !near(TA::viewW(e), 284.0f)) fail("a tiny window is cut in two");
+
+    TA::magnifier(e, false);
+    for (int i = 0; i < 3; ++i) frame(e, away, wide);
+    if (TA::overview(e) || !TA::fitted(e)) fail("closing the magnifier does not go back to Fit");
+
+    // Opened where there is no room for two views: still on the middle.
+    hgrpaint::HgrPaintEditor small(nullptr);
+    const ImVec2 tiny(300, 160);
+    for (int i = 0; i < 3; ++i) frame(small, away, tiny);
+    const ImVec2 was = TA::middle(small);
+    TA::magnifier(small, true);
+    for (int i = 0; i < 4; ++i) frame(small, away, tiny);
+    if (TA::overview(small) || !near(TA::middle(small).x, 140.0f) || !near(TA::middle(small).y, was.y))
+        fail("the magnifier opened in a small window is not on the middle of what was visible");
+    ImGui::DestroyContext();
 }
 
 void testPasteEdgeScroll()
@@ -1111,6 +1209,7 @@ int main()
 {
     testWhitePen();
     testPasteEdgeScroll();
+    testMagnifier();
     testDefaultIsTheOldOutput();
     testBrushMatchesFill();
     testMirroredMixIsAnchored();

@@ -732,6 +732,7 @@ set(SOURCES
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintEditor_Text.cpp
+    src/hgrpaint/HgrPaintEditor_Magnifier.cpp
     src/hgrpaint/HgrPaintEditor_Pattern.cpp
     src/hgrpaint/HgrPaintEditor_Font.cpp
     src/hgrpaint/FontLibrary.cpp
@@ -1473,6 +1474,7 @@ set(POM2_FRONTEND_SOURCES
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintEditor_Text.cpp
+    src/hgrpaint/HgrPaintEditor_Magnifier.cpp
     src/hgrpaint/HgrPaintEditor_Pattern.cpp
     src/hgrpaint/HgrPaintEditor_Font.cpp
     src/hgrpaint/FontLibrary.cpp

@@ -55,7 +55,16 @@ void EmulationController::setBaseBudgetLocked(int budget, int frame)
         lastNonNormalFrame_ = frame;
     }
     baseCyclesPerFrame_.store(budget);
+    muteUnpacedSound(frame);
     if (!turboActive_.load()) cyclesPerFrame.store(budget);
+}
+
+// No sound at MAX, nor past the ceiling that is handled as MAX (HostPacing.h):
+// the sources cannot follow and each would play torn pieces (a user's request
+// and the owner's decision, 2026-12-28). The guest cannot tell.
+void EmulationController::muteUnpacedSound(int frame)
+{
+    if (audioDev) audioDev->setMachineMuted(pom2::budgetIsUnpaced(baseCyclesPerFrame_.load(), frame));
 }
 
 // Same derivation as setVideoStandard, times what the ACCELERATOR CARD

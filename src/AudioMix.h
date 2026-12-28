@@ -63,6 +63,7 @@ struct MixBusState {
     std::vector<float> tmpL, tmpR;      ///< per-source scratch, grown once
     float    masterGainRamp   = 0.0f;
     bool     masterGainPrimed = false;
+    float    machineGainRamp  = 1.0f;   ///< 0 once MixParams::machineMuted
     float    traceLastL = 0.0f, traceLastR = 0.0f;
     uint32_t traceJumps = 0, traceFrames = 0;
     std::atomic<float> peakL{0.0f};
@@ -75,6 +76,11 @@ struct MixParams {
     float    masterGain = 1.0f;   ///< already resolved: muted ? 0 : volume
     bool     mono       = false;
     bool     suspended  = false;
+    /// The machine's sources are silent but still called, so that they go on
+    /// consuming what the CPU queues; the host's own tools
+    /// (playsWhileCpuStopped) are heard. Speed MAX: what a source could play
+    /// there is torn into pieces by its backlog rule.
+    bool     machineMuted = false;
     uint32_t sampleRate = 44100;
 };
 
@@ -92,6 +98,23 @@ inline void mixSourcesInto(float* output, int frameCount,
         st.tmpL.resize(static_cast<size_t>(frameCount));
         st.tmpR.resize(static_cast<size_t>(frameCount));
     }
+
+    // The machine's own gain, ramped over 5 ms like the master's below.
+    const float machineTarget = p.machineMuted ? 0.0f : 1.0f;
+    const float machineFrom   = st.machineGainRamp;
+    const float machineStep   = (p.machineMuted ? -1.0f : 1.0f) /
+        (0.005f * static_cast<float>(p.sampleRate > 0 ? p.sampleRate : 44100));
+    const bool  machineScaled = machineFrom != 1.0f || p.machineMuted;
+    if (machineScaled)
+        st.machineGainRamp = std::clamp(machineFrom + machineStep * static_cast<float>(frameCount), 0.0f, 1.0f);
+    const auto applyMachineGain = [&](std::vector<float>& side) {
+        if (machineFrom == machineTarget) {        // here only at 0: silence
+            std::fill_n(side.begin(), frameCount, 0.0f);
+            return;
+        }
+        for (int i = 0; i < frameCount; ++i)
+            side[i] *= std::clamp(machineFrom + machineStep * static_cast<float>(i + 1), 0.0f, 1.0f);
+    };
 
     bool mixedSource = false;
     for (AudioSource* src : sources) {
@@ -131,8 +154,13 @@ inline void mixSourcesInto(float* output, int frameCount,
         // catches a channel that only feeds one speaker.
         float srcPeak = 0.0f;
 
-        if (src->fillAudioBufferStereo(st.tmpL.data(), st.tmpR.data(),
-                                       frameCount)) {
+        const bool stereo = src->fillAudioBufferStereo(st.tmpL.data(), st.tmpR.data(), frameCount);
+        if (!stereo) src->fillAudioBuffer(st.tmpL.data(), frameCount);
+        if (machineScaled && !src->playsWhileCpuStopped()) {
+            applyMachineGain(st.tmpL);
+            applyMachineGain(st.tmpR);
+        }
+        if (stereo) {
             // Native stereo: the source owns its placement (Mockingboard
             // AY1/AY2, Phasor AY pairs), so `pan` is deliberately NOT
             // applied here.
@@ -147,7 +175,6 @@ inline void mixSourcesInto(float* output, int frameCount,
                 output[2 * i + 1] += r;
             }
         } else {
-            src->fillAudioBuffer(st.tmpL.data(), frameCount);
             // Balance law, NOT constant power: centre is unity on both
             // channels. Constant power would have put every existing
             // mono source 3 dB down the day the bus went stereo, which

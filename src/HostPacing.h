@@ -48,7 +48,8 @@
 // and under MAX (or past kHostPacingSoundCeiling) the two clocks are ONE number, so k is exactly 1.0 and
 // every source is bit for bit what it was: MAX is uncapped, k is unknown
 // there, and each source plays at x1 and drops what the host cannot play in
-// time (its own backlog rule). The disk turbo never reaches the clocks at
+// time (its own backlog rule). Those pieces are not heard: the mix silences
+// the machine there (AudioDevice::setMachineMuted, 2026-12-28). The disk turbo never reaches the clocks at
 // all (applyAcceleratorClock reads the speed menu's base budget, not the
 // turbo's override): under it k stays the speed menu's, and each source
 // drops the excess the same way. Those two are the audible departures from

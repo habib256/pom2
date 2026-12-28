@@ -232,6 +232,16 @@ void hgrpaint::HgrPaintEditor::renderTopBar()
     if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_PLUS, "Zoom in (+, wheel, pinch)"))
         zoomStep(+1);
     if (flowButton(row, ICON_FA_EXPAND, "Fit the page to the window (it then follows the window)")) wantFit = true;
+    {
+        const char* label = ICON_FA_TABLE_COLUMNS " Magnifier";
+        const bool on = magnifier_;    // the click changes it before the pop
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (flowButton(row, label,
+                       "Two views: the page zoomed, where you draw, and the whole page beside it.\n"
+                       "Click the whole page to move the zoomed view; drag the bar between them."))
+            setMagnifier(!on);
+        if (on) ImGui::PopStyleColor();
+    }
 
     // View menu + help.
     const char* viewLabel = ICON_FA_SLIDERS " View";
@@ -718,7 +728,7 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
         ImGui::BeginChild("hgrcanvasside", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
         if (baseAddr() != oldBase || logicalW() != oldWidth || oldGr != grMode)
             refreshShadow(memory, aux);
-        renderCanvas();
+        renderCanvasArea();
         ImGui::EndChild();
     }
     ImGui::EndChild();

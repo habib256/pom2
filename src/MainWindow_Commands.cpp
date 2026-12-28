@@ -171,7 +171,7 @@ void MainWindow::renderCommandPalette()
         add("speed.4x", "Machine", "Speed 4x — whole machine", "", true, cur == vt.cyclesPerFrame * 4);
         add("speed.8x", "Machine", "Speed 8x — whole machine", "", true, cur == vt.cyclesPerFrame * 8);
         char buf[64];
-        add("speed.max", "Machine", "Speed MAX (uncapped)", "", true,
+        add("speed.max", "Machine", "Speed MAX (uncapped, no sound)", "", true,
             cur == 1'000'000);
         for (const pom2::SlowSpeed& slow : pom2::kSlowSpeeds) {
             std::snprintf(buf, sizeof buf, "Speed %s (slow motion)", slow.label);

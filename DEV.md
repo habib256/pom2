@@ -18728,6 +18728,15 @@ POM2's side is `Pom2HgrPaintHost`:
   LUT pipelines; against the NTSC table the overlay outlined every coloured
   pixel — pinned by `dhgr_paint_model` § 3b).
 
+- **Magnifier** *(2026-12-28)* — `HgrPaintEditor_Magnifier.cpp`:
+  `renderCanvasArea` splits the canvas area between `renderCanvas` (unchanged,
+  the only view that takes a tool) and the page at a whole number of points a
+  dot, below 1x when it does not fit. Both show the one texture uploaded this
+  frame. `pageOverview` draws the frame and moves the canvas; the Navigator
+  uses it too and hides while the magnifier shows. Side by side from 40 em of
+  width, else stacked, else the canvas alone. Settings `hgr_paint_magnifier`,
+  `hgr_paint_magnifier_split` (percent). Pinned by `hgr_paint_editor`
+  (testMagnifier); pictures from `paint_ui_probe` (`b2_magnifier`).
 - **Window layout** *(2026-11-28)* — page row + toolbar (file, undo / redo
   / clear, zoom, a **View** menu with grid, seams, NTSC colour and its
   pipeline), side panel (tools, the current
@@ -21471,7 +21480,14 @@ place where what one hears departs from the law (the guest still cannot
 tell: its time bases are cycles): it plays at the pitch of k and drops what
 the host cannot play in time (the speaker purges past its lead, the AY cursors re-anchor when starved,
 the Porte Parole and the Echo+ trim to 50 ms, the S.A.M. and A.L.F. snap
-forward past two leads). Quality at the ends: for k > 1 a host sample spans
+forward past two leads). Under MAX and past x16 the machine is silent since
+2026-12-28 (a user's request, the owner's decision: torn pieces are no use):
+`muteUnpacedSound` sets `AudioDevice::setMachineMuted`, and the mix law
+(`AudioMix.h`) scales the machine's sources to 0 over 5 ms while still calling
+them, so their queues keep draining and leaving MAX starts clean. The AY
+Keyboard and the SFX preview stay audible, the user's own mute is untouched,
+a WAV recording holds the silence. Pinned by `audio_mix_law` and
+`device_clock_fanout`. Quality at the ends: for k > 1 a host sample spans
 k times the emulated time, and every source integrates it (the AYs' and
 SN76489s' box over their ticks, the DACs' box over the cycles, the speaker's
 oversampled sinc; the SSI263 recorded/native voices, the TMS5220 and the

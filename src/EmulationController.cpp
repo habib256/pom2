@@ -55,6 +55,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // fast-forwards emulated time; interpreting it as a 60 MHz oscillator
     // makes the Disk II boot ROM miss every nibble on its fixed bus clock.
     // Custom 2x/4x CPU-frequency settings retain their existing clock model.
+    muteUnpacedSound(vt.cyclesPerFrame);
     const int requestedBase = baseCyclesPerFrame_.load();
     const int base = pom2::budgetIsUnpaced(requestedBase, vt.cyclesPerFrame) ? vt.cyclesPerFrame : requestedBase;
     const double hz = static_cast<double>(vt.cpuClockHz) *
