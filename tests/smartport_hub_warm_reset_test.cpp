@@ -116,17 +116,21 @@ void enablePresets(pom2::Disk35Image& img)
     iwm.write(0x09, 0); at(4);
     check(!di.isMotorOn(), "enabling a Sony started its motor");
 
-    // Timer on (mode $00): /ENBL stays low 2^23 FCLK after $C0E8 ([B] IWM
-    // spec rev 19 p. 8), and the motor with it.
+    // [A] Rev B /ENBL intervals, Applefritter #111007. Check the
+    // motor at the Sony end of the hub, including the last enabled cycle.
     iwm.write(0x08, 0); at(4);                          // disable (timer off)
-    iwm.write(0x0D, 0); iwm.write(0x0F, 0x00); at(4);   // mode $00
-    iwm.write(0x0C, 0); iwm.write(0x0E, 0);
-    iwm.write(0x09, 0); at(4);                          // enable
-    cmd(0x2);
-    iwm.write(0x08, 0); at(4);                          // MODE_DELAY
-    check(di.isMotorOn(), "the 1 s timer: /ENBL is still low, the motor must turn");
-    at(8388608 / 7 + 16);
-    check(!di.isMotorOn(), "the timer ran out and the motor still turns");
+    for (uint8_t mode : {0x00, 0x01}) {
+        iwm.write(0x0D, 0); iwm.write(0x0F, mode); at(4);
+        iwm.write(0x0C, 0); iwm.write(0x0E, 0);
+        iwm.write(0x09, 0); at(4);
+        cmd(0x2);
+        check(di.isMotorOn(), "MotorOn before timed disable");
+        iwm.write(0x08, 0);
+        at(mode ? 580 : 1'188'973);
+        check(di.isMotorOn(), "the motor stopped before /ENBL rose");
+        at(1);
+        check(!di.isMotorOn(), "the timer ran out and the motor still turns");
+    }
 }
 
 // A disabled drive follows the address lines but takes no command ([B] ERS

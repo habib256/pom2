@@ -49,12 +49,14 @@
 
 #include <cassert>
 #include <cstdio>
+#include <fstream>
+#include <string>
 #include <vector>
 
 using pom2::Via6522;
 
 namespace {
-constexpr uint8_t ORA = 0x1, T1CL = 0x4, T1CH = 0x5, T1LL = 0x6;
+constexpr uint8_t ORA = 0x1, T1CL = 0x4, T1CH = 0x5, T1LL = 0x6, T1LH = 0x7;
 constexpr uint8_t T2CL = 0x8, T2CH = 0x9, ACR = 0xB, PCR = 0xC, ORANH = 0xF;
 constexpr uint8_t IFR_CA2 = 0x01;
 constexpr uint8_t IFR_CA1 = 0x02;
@@ -255,8 +257,198 @@ void testIfrBit7RisesWithTheFlag()
     }
 }
 
-int main()
+// VICE testprogs/VIC20/viavarious at r46553. The reference files contain
+// a 2-byte load address then 256 samples per row. The original programs
+// refer to the VIC-20's port addresses. Here we exercise the VIA directly.
+void testVicTimerTraces(const char* directory)
 {
+    // Optional raw comparison for the evidence audit. Ordinary CTest runs
+    // use the transition indices below and need no external files.
+    const auto reference = [directory](int file) {
+        std::ifstream input;
+        if (directory) {
+            const auto path = std::string(directory) + "/vic-via" + std::to_string(file) + "ref.bin";
+            input.open(path, std::ios::binary);
+            assert(input && input.get() == 0 && input.get() == 0x20);
+        }
+        return input;
+    };
+    // [A] gpz checked via10..13 against a VIC-20. The only transitions
+    // in the continuous PB7 rows of all four dumps are at these samples.
+    constexpr int changes[] = {18,36,55,73,92,110,129,147,165,184,202,221,239};
+    for (int file = 10; file <= 13; ++file) {
+        auto raw = reference(file);
+        for (int row = 0; row < 8; ++row) {
+            Via6522 v;
+            v.write(Via6522::VIA_DDRB, file & 1 ? 0x80 : 0);
+            v.write(Via6522::VIA_ORB, file >= 12 ? 0x80 : 0);
+            v.write(T1CL, 0);
+            v.write(T1CH, 0);
+            v.advance(32);  // let the initial one-shot expire
+            v.write(row & 1 ? T1CH : T1CL, 1);
+            v.advance(6);
+            v.write(ACR, (row & 2 ? 0x80 : 0) | (row & 4 ? 0x40 : 0));
+            v.advance(6);
+            uint8_t expected = (file == 11 && !(row & 2)) ? 0x7F : 0xFF;
+            for (int i = 0; i < 256; ++i) {
+                if (row == 3 && i == 18) expected = 0x7F;
+                if (row == 7)
+                    for (int edge : changes) if (edge == i) expected ^= 0x80;
+                const auto pb = v.read(Via6522::VIA_ORB);
+                assert(pb == expected);
+                if (directory) assert(raw.get() == pb);
+                v.advance(14);
+            }
+        }
+    }
+
+    // [D] via20 and via21 reference runs. Both start T2 high at 1.
+    // Only the latter starts T1, and its flags are acknowledged too.
+    // The sample indices are from the files, independent of the model.
+    struct Row { uint8_t t1, t2, flagAt; };
+    constexpr Row rows[] = {
+        {0x13,0x14,3}, {0x14,0x15,3}, {0x15,0x16,3}, {0x17,0x18,3},
+        {0x18,0x19,3}, {0x28,0x01,0}, {0x38,0x02,1}, {0x48,0x03,1},
+        {0x50,0x04,1}, {0x51,0x04,1}, {0x52,0x04,1}, {0x53,0x17,3}
+    };
+    for (bool startT1 : {false, true}) {
+        auto raw = reference(startT1 ? 21 : 20);
+        for (const auto& r : rows) {
+            Via6522 v;
+            v.write(PCR, 0xEE);
+            v.write(ACR, 0x50);
+            v.write(startT1 ? T1CL : T1LL, r.t1);
+            v.write(T2CL, r.t2);
+            v.write(startT1 ? T1CH : T1LH, 0);
+            v.advance(6);
+            v.write(T2CH, 1);
+            v.advance(6);
+            for (int i = 0; i < 256; ++i) {
+                const uint8_t flags = v.read(Via6522::VIA_IFR);
+                assert(bool(flags & IFR_T2) == (i == r.flagAt));
+                if (directory) assert(raw.get() == flags);
+                v.advance(4);
+                v.write(Via6522::VIA_IFR, flags);
+                v.advance(14);
+            }
+        }
+    }
+}
+
+void testT2LowReload()
+{
+    const auto snapshot = [](const Via6522& v) {
+        std::vector<uint8_t> bytes;
+        v.appendSnapshot(bytes);
+        assert(bytes.size() == Via6522::kSnapshotBytes);
+        assert(Via6522::snapshotCountersInRange(bytes.data(), 0));
+        return bytes;
+    };
+    for (uint8_t mode : {0x04, 0x10, 0x14}) {
+        for (int low : {0, 1, 0x14, 0xFE, 0xFF}) {
+            for (int high : {0, 1, 0xFF}) {
+                Via6522 v;
+                v.write(ACR, mode);
+                v.write(Via6522::VIA_IER, 0x80 | IFR_T2);
+                v.write(T2CL, static_cast<uint8_t>(low));
+                v.write(T2CH, static_cast<uint8_t>(high));
+                const int period = low + 2;
+                const int limit = (high + 1) * period;
+                Via6522 bulk;
+                bulk.loadSnapshot(snapshot(v).data());
+                for (int t = 1; t <= limit; ++t) {
+                    v.advance(1);
+                    assert(v.counterReadback(true, true) == uint8_t(high - t / period));
+                    const int phase = t % period;
+                    assert(v.counterReadback(true, false) == (phase ? low + 1 - phase : 0xFF));
+                    assert(bool(v.ifr & IFR_T2) == (t == limit));
+                    assert(!v.irqOut());
+                }
+                bulk.advance(limit);
+                assert(snapshot(v) == snapshot(bulk));
+                Via6522 resumed;
+                resumed.loadSnapshot(snapshot(v).data());
+                assert(!resumed.irqOut());
+                resumed.advance(1);
+                assert(resumed.irqOut() && resumed.read(T2CL) == low);
+                assert(!resumed.irqOut());
+                resumed.advance(period * 256 * 3);
+                assert(!(resumed.ifr & IFR_T2));  // still disarmed
+                assert(resumed.read(T2CL) == low && resumed.read(T2CH) == 0xFF);
+            }
+        }
+    }
+
+    // Rewrite the latch during a low-byte count, restore at the borrow,
+    // then change clock source. The next reload sees the new latch.
+    Via6522 v;
+    v.write(ACR, 0x10);
+    v.write(T2CL, 5);
+    v.write(T2CH, 1);
+    v.advance(3);
+    v.write(T2CL, 12);
+    v.advance(4);
+    assert(v.read(T2CH) == 0 && v.read(T2CL) == 0xFF);
+    auto saved = snapshot(v);
+    Via6522 resumed;
+    resumed.loadSnapshot(saved.data());
+    resumed.advance(1);
+    assert(resumed.read(T2CL) == 12);
+    v.write(ACR, 0);
+    v.advance(1);
+    assert(v.read(T2CL) == 0xFE);
+    saved[21] |= 0x80;
+    assert(!Via6522::snapshotCountersInRange(saved.data(), 0));
+}
+
+// Optional audit of the arithmetic shortcut against the counter equation
+// for every pair of latch bytes. This checks implementation consistency,
+// independently of the six VIC-20 reference files above.
+void sweepT2Latches()
+{
+    size_t checks = 0;
+    std::vector<uint8_t> data;
+    for (uint8_t mode : {0x04, 0x10, 0x14}) {
+        for (int word = 0; word <= 0xFFFF; ++word) {
+            const int high = word >> 8, low = word & 255;
+            const int period = low + 2, edge = (high + 1) * period;
+            Via6522 base;
+            base.write(ACR, mode);
+            base.write(Via6522::VIA_IER, 0x80 | IFR_T2);
+            base.write(T2CL, static_cast<uint8_t>(low));
+            base.write(T2CH, static_cast<uint8_t>(high));
+            const auto check = [&](const Via6522& v, int t) {
+                const int phase = t % period;
+                assert(v.counterReadback(true, true) == uint8_t(high - t / period));
+                assert(v.counterReadback(true, false) == (phase ? low + 1 - phase : 0xFF));
+                assert(bool(v.ifr & IFR_T2) == (t >= edge));
+                assert(v.irqOut() == (t > edge));
+                ++checks;
+            };
+            for (int t : {1, period, period + 1, edge - 1, edge, edge + 1,
+                          edge + period * 256, 1'234'567}) {
+                auto v = base;
+                v.advance(t);
+                check(v, t);
+                data.clear();
+                v.appendSnapshot(data);
+                assert(Via6522::snapshotCountersInRange(data.data(), 0));
+                Via6522 resumed;
+                resumed.loadSnapshot(data.data());
+                check(resumed, t);
+                resumed.advance(1);
+                check(resumed, t + 1);
+            }
+        }
+    }
+    std::printf("OK T2 latch sweep (%zu counter and IRQ checks)\n", checks);
+}
+
+int main(int argc, char** argv)
+{
+    testVicTimerTraces(argc > 1 ? argv[1] : nullptr);
+    testT2LowReload();
+    if (argc > 1) sweepT2Latches();
     {
         Via6522 via;
         constexpr uint8_t ier = 0x0E;

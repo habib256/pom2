@@ -1,10 +1,30 @@
 # Hardware evidence collected on 28 December 2026
 
-The most useful new result is a **measured IWM motor timeout with LATCH set**.
-A second result gives POM2 a repeatable Disk II regression. The changes here
-affect documentation and tests only. No timing constants or device behaviour changed.
+POM2 now uses the [rev B IWM timers](#drive-enable-after-motor-off). The
+[second pass](supplement.md) adds 112 items and documents the SSC/Liron
+collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions](decisions.md)
+cover Sony tach pulses, CS8900A link and receive status, 6551 interrupts, the IIc
+keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II
+recordings, the W5100, the MOS 6522 timers and the IIc serial clocks.
+The combined [source list](sources.tsv) contains **265 files** across
+ten topics. See [Using the catalogue](#using-the-catalogue) for offline search.
 
-The [source list](sources.tsv) covers 107 local copies across ten topics.
+The latest additions include 11 [Sony controller records](decisions.md#sony-sense-lines),
+13 [IIc serial sources](decisions.md#iic-serial-clocks) and 22
+[VIA references](decisions.md#6522-shift-clock-and-pb7) with six
+binary reference traces. After downloading the collection,
+pass its directory to `test_via_t2_timing` to check the raw samples.
+The [reproduction commands](decisions.md#reproducing-the-checks) also run
+the measurement script on the three bundled ImageWriter II recordings.
+
+## First pass
+
+The most useful new result is a **measured IWM motor timeout with LATCH set**.
+A second result gives POM2 a repeatable Disk II regression. The initial
+collection changed documentation and tests. The table below includes the
+subsequent changes to both IWM paths.
+
+The first pass covered 107 local copies across ten topics.
 It includes 65 PDFs, 16 images and 26 text snapshots. Sixteen of the snapshots
 cover 430 Applefritter posts. This is a selection of public material, including
 both pages of the IWM thread. Some other threads are partial. Alternate scans,
@@ -46,9 +66,17 @@ at 7,159,090 Hz. The fixture did not measure floppy spindle coast time.
 
 | Mode | [B] Published design | [A] Reported result | POM2 |
 |---|---|---|---|
-| MOTIM clear, LATCH clear | 8,388,608 ± 100 FCLK | [Post 46](https://www.applefritter.com/content/iwm-reverse-engineering#comment-109195) gives 8,322,817 or 8,322,818 after power-up and reset with no other activity. [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives 8,322,815 in a mode comparison. About 1.163 s, outside the stated tolerance. | Both paths use the nominal 1.172 s. |
-| MOTIM clear, LATCH set | Patent gives 0.5 ms. Specification leaves the count open. | [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives **4,063 FCLK**, about 568 µs. LATCH (bit 0) selects it independently of ASYNC (bit 1). | `kLatchDisableDelayCycles` in `IWMDevice.cpp` uses 500 µs. The 5.25-inch path in `DiskIICard::motorOffCycles` still uses the long delay. |
+| MOTIM clear, LATCH clear | 8,388,608 ± 100 FCLK | [Post 46](https://www.applefritter.com/content/iwm-reverse-engineering#comment-109195) gives 8,322,817 or 8,322,818 after power-up and reset with no other activity. [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives 8,322,815 in a mode comparison. About 1.163 s, outside the stated tolerance. | Both paths now use 1,188,974 stock cycles. This replaces the nominal 1.172 s. |
+| MOTIM clear, LATCH set | Patent gives 0.5 ms. Specification leaves the count open. | [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives **4,063 FCLK**, about 568 µs. LATCH (bit 0) selects it independently of ASYNC (bit 1). | Both paths now use 581 stock cycles. Previously the IWM used 500 µs and the 5.25-inch shadow used the long delay. |
 | MOTIM set | Bit 2 disables the timer. | Post 74 reports the bypass in both cases. | Both paths bypass it. |
+
+[The shared timer](../../../src/IWMDriveTimer.h) uses the post 74 counts.
+Seven FCLK periods elapse per stock cycle. Rounding up gives the first
+observable cycle at or after expiry. All three reported long counts lead
+to the same cycle. The [direct IWM](../../../tests/iwm_device_smoke_test.cpp)
+and [5.25-inch tests](../../../tests/diskii_motor_coast_test.cpp) check
+the boundaries for modes `$00`–`$07`. A Disk II controller without an IWM
+retains its analogue 556 delay.
 
 **Next measurement [F].** Record L4 clear, FCLK, /ENBL1 and /ENBL2, with
 mode bytes `$00` through `$07`, first after reset, then after a known read
@@ -88,6 +116,9 @@ an IWM, establish a floating WPT value after the timer expires, or cover
 
 ## Sony 800K
 
+[The tachometer check](decisions.md#sony-800k-tachometer) now covers all
+five speed zones, including the end of each revolution.
+
 [B] The Bitsavers filename starts with `669`. The [drawing title block](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/669-0452-A_800K_Double-Sided_ERS_Sep86.pdf#page=1)
 reads **699-0452-A**. [Sheets 17, 19 and 20](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/669-0452-A_800K_Double-Sided_ERS_Sep86.pdf#page=17)
 support the drive-present and two-sided signals, /WRTPRT low for an empty or
@@ -112,7 +143,7 @@ maxima as typical values would misrepresent the evidence.
 | `M6502.h` | [A] [j3356, post 3](https://www.applefritter.com/content/apple-iie-transwarp-problem#comment-87407) removed an R65C02P4 from a TransWarp. This corroborates the v1.4 board photo cited in the source. | Revision unspecified. The post does not test opcodes. |
 | `MockingboardCard::resetCard` | [B] [Arnold's schematic](https://wiki.reactivemicro.com/images/4/4a/Mockingboard_Schematic_Arnold.pdf) shows D1/D2 between RST and PB2 on U1/U4 pin 21. The [2019 kit guide](https://wiki.reactivemicro.com/images/2/24/Mockingboard_Assembly_Guide_2019.pdf) pp. 1, 5 identifies the 1N4148s. | Clone only. The December 1983 CALL-A.P.P.L.E. article was unavailable. Check original Sweet Micro revisions separately. |
 | `CffaCard::deviceSelectRead/Write` | [B] [CFFA Manual 2.11, Table 9 pp. 38–39](https://dreher.net/projects/CFforAppleII/downloads/CFFA_Manual_2.11.pdf#page=38). Read low at `$C0n8` then latched high at `$C0n0`. Write high first and commit with low. | Undriven bytes during masked reads remain [F]. |
-| `Cs8900aDevice.cpp` | [B] [DS271F2, Table 13](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=42) pp. 42–43 and Table 18 p. 75 locate the frame buffers and I/O words. Figs. 16 and 18, pp. 49 and 76, give the event and PacketPage pointer fields. | Word auto-increment does not settle a lone byte access. |
+| `Cs8900aDevice.cpp` | [B] [DS271F2, Table 12](decisions.md#cs8900a-interface-selection) resolves interface selection. [Table 13](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=42) pp. 42–43 and Table 18 p. 75 locate the frame buffers and I/O words. Figs. 16 and 18, pp. 49 and 76, give the event and PacketPage pointer fields. | The first appearance of 10BT after reset and auto-increment on a lone byte access need hardware checks. |
 | `W5100Device.cpp` | [B] [W5100 v1.2.8](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=37) pp. 24, 34, 36 gives the `$55` allocation defaults and RECV updating `Sn_RX_RSR`. The `Sn_RX_RD` heading says zero and the prose says random. | POM2 starts at zero as in [D] AppleWin `d3c98bae`. [F] Compare reads immediately after reset and after OPEN. |
 
 ## Verification
@@ -150,10 +181,21 @@ To restore missing originals or text snapshots, use the same Scrapling version.
 Omit the filenames for the whole manifest. The fetcher waits at least ten
 seconds between Applefritter requests. It keeps existing copies, reports
 missing or changed files and refuses to substitute different content.
-The local OCR extracts, Markdown navigation and HTML search index are
-specific to this collection and are excluded from the download.
+The full library takes about 2 GB before indexing. The largest scans can
+take several minutes each. Local search extracts are excluded from the download.
 
 ```sh
 uv run --python 3.12 --with 'scrapling[fetchers]==0.5.4' \
   docs/audits/sources-research-2026-12-28/fetch.py --fetch iwm19.pdf disk-phi1.png
+```
+
+Once all originals are in place, rebuild the local Markdown and HTML
+catalogues with the command below. It checks every hash and reuses local
+transcripts. If Poppler's `pdftotext` is available, it also extracts missing
+PDF text layers. Selected pages were transcribed with Tesseract locally.
+Those OCR results are optional and are not recreated by this command.
+Search coverage therefore varies between copies of the library.
+
+```sh
+python3 docs/audits/sources-research-2026-12-28/catalog.py
 ```

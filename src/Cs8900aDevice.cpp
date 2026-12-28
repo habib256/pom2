@@ -408,14 +408,11 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
 
     if (std::memcmp(buffer, mac_.data(), 6) == 0) {
         *correctMac = true;
-        // Even when "individual address" is off, the address may still
-        // pass the hash filter, so don't return early unless it's a match
-        // we're configured to take. With IAHashA on, the hash is asked first:
-        // [B] DS271F2 Table 26 p. 89 (page image) gives an individual address
-        // that passes it the hash form (Hashed, IAHash, the table index).
-        // [F] the form when the LAF matches but IAHashA is clear.
-        if ((recvMac_ || recvPromiscuous_) &&
-            (!recvHashFilter_ || (buffer[0] & 0x01) != 0)) return true;
+        // [B] DS271F2 §5.2.12.1 p. 88 sets Hashed on a LAF match.
+        // §4.4.7 p. 55 gates IAHash separately with IAHashA. Table 26
+        // p. 89 shows both set for an individual hash hit. Apply the
+        // specific bit rule even when IndividualA alone admits the DA.
+        if ((recvMac_ || recvPromiscuous_) && (buffer[0] & 0x01)) return true;
     }
 
     static const uint8_t kBroadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
@@ -444,7 +441,7 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
             *multicast = true;
             return recvMulticast_ || recvPromiscuous_;
         }
-        return recvHashFilter_ || recvPromiscuous_;
+        return recvHashFilter_ || recvPromiscuous_ || (*correctMac && recvMac_);
     }
 
     return recvPromiscuous_ || (*correctMac && recvMac_);
@@ -482,9 +479,9 @@ uint16_t Cs8900aDevice::receiveFrame()
         // Broadcast iff RxOK and BroadcastA (bit B). Table 26 p.89: a
         // multicast hash match has IAHash 0. So promiscuous mode alone sets
         // none of them, and a runt to the IA reads Runt without IndividualAdr.
-        // IndividualA / BroadcastA are the ones in force when the frame
-        // ARRIVED (pumpBackend folds them in); [F] IAHashA is read here, when
-        // the driver takes the frame (the queue has no bit for it).
+        // [B] DS271F2 §§5.2.5–7, 5.2.12.1 pp. 85, 88. The status goes
+        // with the received frame. Reprogramming the filter while it
+        // waits for the host cannot reclassify it.
         // A hashed broadcast keeps the normal form with Hashed set: [B] DS271F4
         // §5.2.13 p. 89, bits F-A = 02h, which is the Broadcast bit.
         if (frame.broadcast && frame.hashed && rxOk) {
@@ -492,7 +489,7 @@ uint16_t Cs8900aDevice::receiveFrame()
         } else if (frame.hashed && rxOk) {
             // Hashed is bit 9, the six-bit table index bits A-F.
             retVal |= 0x0200;
-            if (!frame.multicast && recvHashFilter_) retVal |= 0x0040;
+            if (frame.iaHash) retVal |= 0x0040;
             retVal |= static_cast<uint16_t>((frame.hashIndex & 0x3F) << 10);
         } else {
             retVal |= (rxOk && frame.correctMac) ? 0x0400 : 0;
@@ -579,7 +576,8 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
                             hashed, hashIndex, correctMac && recvMac_,
                             broadcast && recvBroadcast_,
                             multicast,
-                            (ppRead16(kPpCcRxCfg) & 0x0800) != 0 });
+                            (ppRead16(kPpCcRxCfg) & 0x0800) != 0,
+                            hashed && !multicast && !broadcast && recvHashFilter_ });
 }
 
 // [B] DS271F5 §4.4.14 p.61 "RxMISS": a 10-bit counter of frames the receiver
@@ -997,28 +995,26 @@ void Cs8900aDevice::latchInterruptStatusQueue()
 //     reads 0 with AUIonly set, as here (inferred: the sheet does not state
 //     the bit). Not so in Auto-Select, where the 10BASE-T receiver "remains
 //     active" (§ 3.10.4.3).
-// [F] The 10BT / AUI bits with the cable OUT: here $0014 alone (10BT = 0,
-//     AUI = 0) on the 10BASE-T side, AUI alone with AUIonly. Two readings of
-//     DS271F2: (1) § 4.4.17 p. 63 "10BT If set, the CS8900A is using the
-//     10BASE-T interface" and § 3.10.4.3 p. 36 "If valid packets and link
-//     pulses are not detected, the CS8900A selects the AUI" — a real chip in
-//     Auto-Select (LineCTL AutoAUI/10BT) with no link would report AUI = 1,
-//     and in 10BASE-T-only mode with the cable out still 10BT = 1; (2) the
-//     reset value $0014 has 10BT = 0 under the 10BASE-T-only reset
-//     configuration, so the bits may only become valid once SerRxON/SerTxON
-//     are set. Settled by: a LineST read on a real Uthernet with the cable
-//     out after the driver sets LineCTL (IP65 writes $00D3) — the
-//     measurement disk's § 1. [B] AN205 REV2 Q5: the chip "should link
-//     with just power on"; Q24: with AutoAUI/10BT set it sends no link
-//     pulses, so a 10/100 hub never links.
+// [B] DS271F2 Table 12 and §§3.10.4.1-3, 4.4.16-17 (page images,
+// pp. 36, 62-63). AUIonly wins over AutoAUI/10BT. In auto mode the
+// absence of 10BASE-T activity selects AUI. Forced 10BASE-T remains
+// selected even when its transmitter cannot send. LinkOK is separate.
+// [B] AN205 rev. 2 Q5, Q24: link detection can work with just power,
+// but auto mode sends no link pulses. A valid backend represents an
+// already active partner. POM2 does not negotiate with a physical hub.
+// [F] When does 10BT become visible with no link? LineST resets to
+// $0014 despite LineCTL selecting 10BASE-T. Use the first enabled half
+// as the boundary. Read $0134 with no cable before and after writing
+// $0053, $0093 and $00D3 to LineCTL on a card to check that boundary.
 uint16_t Cs8900aDevice::lineStatus() const
 {
     constexpr uint16_t kRegisterId = 0x0014, kLinkOk = 0x0080, kAui = 0x0100,
                        kTenBaseT = 0x0200, kPolarityOk = 0x1000;
-    if ((ppRead16(kPpCcLineCtl) & 0x0100) != 0) return kRegisterId | kAui;
-    const bool cableIn = backend_ != nullptr && backend_->isValid();
-    return cableIn ? static_cast<uint16_t>(kRegisterId | kLinkOk | kTenBaseT | kPolarityOk)
-                   : kRegisterId;
+    const uint16_t ctl = ppRead16(kPpCcLineCtl);
+    const bool cableIn = backend_ && backend_->isValid();
+    if ((ctl & 0x0100) || ((ctl & 0x0200) && !cableIn)) return kRegisterId | kAui;
+    if (cableIn) return kRegisterId | kLinkOk | kTenBaseT | kPolarityOk;
+    return (txEnabled_ || rxEnabled_) ? kRegisterId | kTenBaseT : kRegisterId;
 }
 
 void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)

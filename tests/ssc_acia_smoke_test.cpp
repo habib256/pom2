@@ -740,6 +740,43 @@ void testStatusReadDcdDsr()
     std::printf("  ok: status DCD/DSR mirror connection state\n");
 }
 
+// [B] R6551 p. 2-114 and W65C51N p. 10: both levels at the first
+// interrupt survive until STATUS. A change meanwhile can interrupt again.
+void testLineStatusHeldUntilRead()
+{
+    SuperSerialCard ssc(2);
+    ssc.setInputLinesForTest(true, true, true);
+    ssc.deviceSelectWrite(kCommandAddr, 0x09);
+    ssc.setInputLinesForTest(false, true, true);    // DCD drops
+    ssc.setInputLinesForTest(true, false, false);   // DCD back, DSR and CTS drop
+    std::vector<uint8_t> snap;
+    ssc.appendSnapshotState(snap);
+    for (const bool restore : {false, true}) {
+        if (restore) ssc.loadSnapshotState(snap.data(), snap.size());
+        assert(ssc.deviceSelectRead(kStatusAddr) == (SR_IRQ | SR_DCD));  // CTS is live
+        assert(ssc.slotIrqAsserted());
+        assert(ssc.deviceSelectRead(kStatusAddr) == (SR_IRQ | SR_DSR));
+        assert(!ssc.slotIrqAsserted());
+        assert(ssc.deviceSelectRead(kStatusAddr) == SR_DSR);
+    }
+    // A real transport callback pair between two polls, no pin overrides.
+    SuperSerialCard peer(2);
+    peer.deviceSelectWrite(kCommandAddr, 0x09);
+    peer.onTransportConnected();
+    peer.onTransportDisconnected();
+    assert(peer.deviceSelectRead(kStatusAddr) == (SR_IRQ | SR_TDRE));
+    assert(peer.deviceSelectRead(kStatusAddr) == (SR_IRQ | SR_TDRE | SR_DCD | SR_DSR));
+    assert(peer.deviceSelectRead(kStatusAddr) == (SR_TDRE | SR_DCD | SR_DSR));
+
+    // This is a pair of latched levels, not a queue of transitions.
+    peer.onTransportConnected();
+    peer.onTransportDisconnected();
+    peer.onTransportConnected();
+    assert(peer.deviceSelectRead(kStatusAddr) == (SR_IRQ | SR_TDRE));
+    assert(peer.deviceSelectRead(kStatusAddr) == SR_TDRE);
+    std::printf("  ok: DCD and DSR held through STATUS, CTS stays live\n");
+}
+
 // The cable's modem lines. Default = the modem: with DTR asserted, a peer
 // edge toggles DCD/DSR and interrupts (MAME parity). Tied = a null-modem /
 // USB-serial cable: no bit moves, no interrupt — A2 File Cmd's VDrive
@@ -1471,6 +1508,12 @@ void testIIcKeyStrobe()
     kb.queueKey('B');
     port.advanceCycles(1);
     assert(port.slotIrqAsserted());
+    // [B] IIc TRM pp. 254-255: acknowledging the IOU latch ($C010)
+    // cannot acknowledge the edge already caught by the port 2 ACIA.
+    assert(kb.latchMirror() & 0x80);
+    kb.clearStrobe();
+    port.advanceCycles(1);
+    assert(!(kb.latchMirror() & 0x80) && port.slotIrqAsserted());
     std::vector<uint8_t> held;
     port.appendSnapshotState(held);
     assert(port.deviceSelectRead(kStatusAddr) == (IRQ | DSR | IDLE));
@@ -1493,14 +1536,23 @@ void testIIcKeyStrobe()
     kb.setKeyHeld(65, true);
     kb.queueKey('C');
     port.advanceCycles(1);
-    (void)port.deviceSelectRead(kStatusAddr);
-    (void)port.deviceSelectRead(kStatusAddr);
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | DSR | IDLE));
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | IDLE));
+    assert(!port.slotIrqAsserted() && (kb.latchMirror() & 0x80));
     kb.clearStrobe();
     kb.stampRepeat(0, 17030, 1);
     kb.serviceRepeat(17 * 17030);
     assert((kb.latchMirror() & 0x80) != 0 && "setup: the held key repeated");
     port.advanceCycles(1);
     assert(!port.slotIrqAsserted() && port.deviceSelectRead(kStatusAddr) == IDLE);
+
+    // A key arrives while the carrier change is still unacknowledged.
+    port.setCable(SuperSerialCard::Cable::PrinterOffline);
+    port.keyStrobe();
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | SR_DCD | IDLE));
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | SR_DCD | DSR | IDLE));
+    assert(port.deviceSelectRead(kStatusAddr) == (IRQ | SR_DCD | IDLE));
+    assert(!port.slotIrqAsserted());
 
     // Port 1 and a slot card never hear the keyboard.
     for (const bool builtIn : {true, false}) {
@@ -1558,6 +1610,7 @@ int main()
     testTelnetIacFsm();
     testTelnetTxEscaping();
     testStatusReadDcdDsr();
+    testLineStatusHeldUntilRead();
     testTiedModemLinesSilenceThePeerEdge();
     testRawModeFlag();
     testPascalIdBlock();

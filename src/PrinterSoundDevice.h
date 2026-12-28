@@ -45,12 +45,11 @@
 //
 // ── The model, and why it is grains ───────────────────────────────────────
 //
-// A dot-matrix impact is a short broadband NOISE click, not a tone. [F] The
-// head energy near ~900-1000 Hz with a broad skirt to ~5 kHz is web-a2e's
-// figure: the paper it cites for it (Backes et al., USENIX Security 2010)
-// measured another printer and puts its features above 20 kHz — see the .cpp.
-// Settled by: a spectrum of a recorded ImageWriter II. Every voice here is
-// bandpassed noise with a wide Q — using
+// [A] Scott Lawrence's ImageWriter II print loops (e7c6df53) have over
+// 81% of their decoded mono energy at or above 5 kHz in all three modes.
+// See docs/audits/sources-research-2026-12-28/printer_spectrum.py.
+// [F] The spectrum of one impact needs an isolated recording. Each
+// synthetic voice uses bandpassed noise with a wide Q — using
 // an oscillator instead is what makes a printer emulation "sing" rather than
 // clack.
 //

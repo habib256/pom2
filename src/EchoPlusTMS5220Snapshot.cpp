@@ -175,9 +175,9 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     pom2::Tms5220 speech;
     if (!speech.loadSnapshot(data + r.pos, coreSize)) return;
     r.pos += coreSize;
+    if (!pom2::Via6522::snapshotCountersInRange(data + r.pos, 0)) return;
     pom2::Via6522 via; via.loadSnapshot(data + r.pos, pom2::Via6522::kSnapshotBytes); r.pos += pom2::Via6522::kSnapshotBytes;
     via.t1Pb7 = r.u8() != 0; via.latchA = r.u8();
-    if (via.t1Counter < 0 || via.t1Counter > 65537 || via.t2Counter < 0 || via.t2Counter > 65537) return;
     pom2::Ay3_8910 ay[2];
     for (auto& chip : ay) { chip.loadSnapshot(data + r.pos); r.pos += pom2::Ay3_8910::kSnapshotBytes; }
     Synth synth[2];

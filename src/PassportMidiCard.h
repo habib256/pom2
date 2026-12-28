@@ -22,8 +22,13 @@
 // [B] Passport Designs MH-02 manual §4.1 (p. 20), slot-relative addresses:
 //   $C0n0-$C0n7  the 6840 (RS2..RS0 = A2..A0)
 //   $C0n8-$C0n9  the 6850 (RS = A0: control/status, then data)
-//   $C0nE/$C0nF  drum sync SET/CLEAR. POM2 does not emulate the drum
-//                output and returns zero on reads across $C0nA-$C0nF.
+//   $C0nE/$C0nF  drum sync SET/CLEAR. Printed p. 10 shows software-driven
+//                clock (pin 1) and active-low start/stop pulse (pin 3).
+//                No drum output is emulated. [F] Readback at $C0nA-F is a
+//                zero placeholder. Check on a card with a known bus byte.
+// [B] MH-02 p. 22 labels $15 "Turn off ACIA". Tables 5-7 pp. 31-32
+// and Motorola MC6850 p. 8 (page images) agree that $15 selects /16,
+// 8N1 with both IRQs disabled. The transmitter and receiver keep running.
 // [D] MAME a2midi.cpp @ mame0289 (f34f0250) models the clocks as follows:
 //   the ACIA at 31 250 × 16 = 500 kHz (not followed: kBusTicksPerAciaClock);
 //   the PTM on the bus 1 MHz, internal or "external" — MAME wires all three

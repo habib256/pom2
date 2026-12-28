@@ -110,6 +110,16 @@ void roundtrip(MockingboardCard::Variant variant, bool bitLss)
 {
     auto fixture = std::make_unique<Fixture>(variant, bitLss);
     auto& f = *fixture;
+    {
+        auto state = f.ctrl.lockState();
+        f.mb->setCpu(nullptr);  // advance the card independently of the CPU
+        f.mb->slotRomWrite(0x0B, 0x10);
+        f.mb->slotRomWrite(0x08, 0x14);
+        f.mb->slotRomWrite(0x09, 1);
+        f.mb->advanceCycles(22); // T2L rolled over, reload due next cycle
+        assert(f.mb->peekViaRegister(0, 8) == 0xFF && f.mb->peekViaRegister(0, 9) == 0);
+        f.mb->setCpu(&state.cpu());
+    }
     const Blob original = f.encoded();
     assert(pom2::saveSessionFile(f.ctrl, f.bundle, f.error));
     auto diskTrace = [&]() {
@@ -138,6 +148,10 @@ void roundtrip(MockingboardCard::Variant variant, bool bitLss)
     assert(diskTrace() == expectedTrace);
     {
         auto state = f.ctrl.lockState();
+        f.mb->setCpu(nullptr);
+        f.mb->advanceCycles(1);
+        assert(f.mb->peekViaRegister(0, 8) == 0x14);
+        f.mb->setCpu(&state.cpu());
         assert(f.disk->isDiskLoaded());
         assert(f.disk->driveImage(0).isFileWriteProtected());
         assert(f.disk->getDiskPath() == "(session disk)");

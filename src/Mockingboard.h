@@ -46,6 +46,10 @@
 //   VIA Port B bit 1     → AY BDIR
 //   VIA Port B bit 2     → AY !RESET (active low: PB2=0 zeroes AY regs)
 //
+// [B] Bill Garber, GarberStreet Mockingboard Clone rev. 1 (2004-01-13),
+// sheet 1: PB0, PB1 and PB2 as above. PB2 alone drives each AY reset.
+// T. Arnold's v1.0 clone (2010), sheet 1, adds D1/D2 to the reset paths.
+//
 // (Earlier POM2 had PB0=/RESET and PB2=BC1 — every INACTIVE strobe a
 // music driver emitted between LATCH and WRITE looked like /RESET-
 // asserted and wiped the AY bank, silencing Nox Archaist, Ultima IV
@@ -62,7 +66,10 @@
 //     10  write      (write Port A to the latched register)
 //     11  latch addr (latch Port A as the next register address)
 //
-// IRQ routing. Each VIA's IRQ line (IFR.bit7) is OR'd onto the slot IRQ.
+// IRQ routing. [B] Arnold v1.0, sheet 1: U2 and U5 pin 21 both go to
+// /IRQ, as modelled here. Garber rev. 1 routes U1 pin 21 to /IRQ and
+// U3 pin 21 to /NMI. POM2 does not model that variant. Neither drawing
+// establishes the wiring of an original Sweet Micro Systems board.
 // The Mockingboard music driver convention is to clock VIA #1 timer 1
 // (T1) in continuous mode at the music tick rate (~50 Hz, 25 Hz or some
 // multiple) and update AY registers from the IRQ handler. This makes T1
@@ -82,8 +89,8 @@
 //
 // What's NOT modelled (deliberate, scope-bounded omissions):
 //
-//   * 6522 shift register (SR). No software in the wild uses it on a
-//     Mockingboard.
+//   * 6522 serial data shifts. Selecting T2 as the shift clock affects
+//     its counter and IFR5 (Via6522.h).
 //   * 6522 CA2/CB1/CB2 outputs + handshake/pulse modes. CA1 *input*
 //     edges (Sound II SSI263 A/!R wiring) and the MAME reg-1/ORA
 //     IFR-clear rule ARE modelled — see Via6522::clearPaInt().

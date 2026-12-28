@@ -607,11 +607,17 @@ void MouseCardAppleWin::onWrite()
 //     bit when the mouse moved since the previous tick.
 // [B] AppleMouse II User's Manual App. B p. 46: the interrupt comes "at the
 //     end of the current monitor screen writing cycle".
-// [D] AppleWin's OnMouseEvent raises it at the host event, mid-frame, and
+// [D] AppleWin @ d3c98bae, OnMouseEvent raises it at the host event, mid-frame, and
 //     its button bit is a CHANGE since the last READ; POM2 followed both
 //     until 2026-12-20.
 // [C] $6A4-$6BE samples $5B once, accumulates enabled causes in $5C
 // and clears $5B even when the movement interrupt is masked.
+// [B] Apple Mouse TN #4 (Nov 1988, Developer CD vol. 2, Sep 1989, p. 410)
+// warns that SERVEMOUSE after more than one frame can clear an IRQ with
+// status $00 and carry set. [C] See test_vbl_interrupt_rate for the
+// 341-0269 / 341-0270-C pair. [F] Compare one isolated motion IRQ after
+// one vs. three frames on a card with identified ROMs, recording carry
+// and status without an intervening READMOUSE.
 void MouseCardAppleWin::onMouseEvent(bool vbl)
 {
     if (!vbl) return;

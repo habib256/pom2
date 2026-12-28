@@ -419,15 +419,13 @@ void W5100Device::reset(bool powerCycle)
     setRxSizes(0x55);
     setTxSizes(0x55);
 
-    // PTIMER reads 0 when virtual DNS is available — that is the flag
-    // guest software tests for ([D] AppleWin `Uthernet2.cpp:32-37`, `:1404-1408` @ d3c98bae).
-    setMem(kW5100Ptimer, virtualDns_ ? 0x00 : 0x28);
+    // [B] W5100 v1.2.8 p. 25. The DNS marker only overlays reads.
+    setMem(kW5100Ptimer, 0x28);
 }
 
 void W5100Device::setVirtualDnsEnabled(bool enabled)
 {
     virtualDns_ = enabled;
-    setMem(kW5100Ptimer, virtualDns_ ? 0x00 : 0x28);
 }
 
 uint16_t W5100Device::readNetworkWord(uint16_t a) const
@@ -1745,6 +1743,7 @@ uint8_t W5100Device::readValueAt(uint16_t address)
     address &= kW5100MemMax;
     if (address == kW5100Mr) return modeRegister_;
     if (address == kW5100Ir) return interruptRegister();
+    if (address == kW5100Ptimer && virtualDns_) return 0;
     if (address >= kW5100S0Base && address <= kW5100S3Max)
         return readSocketRegister(address);
     // Common registers, TX/RX buffers and everything else read straight
@@ -1785,6 +1784,7 @@ uint8_t W5100Device::peekValueAt(uint16_t address) const
     address &= kW5100MemMax;        // same mirror as readValueAt
     if (address == kW5100Mr) return modeRegister_;
     if (address == kW5100Ir) return interruptRegister();
+    if (address == kW5100Ptimer && virtualDns_) return 0;
     if (address >= kW5100S0Base && address <= kW5100S3Max) {
         const size_t i = static_cast<size_t>((address >> 8) - 0x04);
         const uint8_t loc = static_cast<uint8_t>(address & 0xFF);
@@ -1980,7 +1980,9 @@ void W5100Device::appendSnapshotState(std::vector<uint8_t>& out) const
 
     out.push_back(modeRegister_);
     putU16(out, dataAddress_);
-    out.push_back(virtualDns_ ? 1 : 0);
+    // A zero in the register file now always comes from a stock write.
+    // Keep its provenance even if the DNS overlay was enabled later.
+    out.push_back(virtualDns_ && mem(kW5100Ptimer) != 0 ? 1 : 0);
 
     // Only the regions the datasheet defines — the reserved holes carry
     // nothing and would just bloat the rewind delta ([B] data sheet v1.2.8 § 2
@@ -2025,14 +2027,9 @@ void W5100Device::loadSnapshotState(const uint8_t* data, std::size_t len)
     std::size_t p = 6;
     modeRegister_ = data[p++];
     dataAddress_  = getU16(data + p); p += 2;
-    // The virtual-DNS flag is READ AND DISCARDED. It is a USER SETTING
-    // (`uthernet2_virtual_dns`, a checkbox in the card's panel), not machine
-    // state: restoring it let a snapshot — including any rewind frame taken
-    // before the user last flipped it — silently re-enable an extension the
-    // user had turned off, or disable one they rely on, with the panel still
-    // showing the old value. The byte stays in the format so old and new
-    // snapshots keep the same length.
-    ++p;
+    // The saved flag identifies what the PTIMER byte meant at capture.
+    // Only the user's live setting controls the extension.
+    const bool savedDns = data[p++] != 0;
 
     std::memcpy(memory_.data(), data + p, kRegionCommon);            p += kRegionCommon;
     std::memcpy(memory_.data() + kW5100S0Base, data + p, kRegionSocket); p += kRegionSocket;
@@ -2044,10 +2041,9 @@ void W5100Device::loadSnapshotState(const uint8_t* data, std::size_t len)
     setRxSizes(memory_[kW5100Rmsr]);
     setTxSizes(memory_[kW5100Tmsr]);
 
-    // PTIMER is the virtual-DNS detection marker, and the setting behind it is
-    // the user's, not the snapshot's (see above) — re-assert it so the byte
-    // the guest reads cannot contradict the checkbox.
-    setMem(kW5100Ptimer, virtualDns_ ? 0x00 : 0x28);
+    // [B] W5100 v1.2.8 p. 25. Preserve a guest-written PTIMER (even
+    // zero) on the stock chip. Only a DNS marker needs translating.
+    if (savedDns && !mem(kW5100Ptimer)) setMem(kW5100Ptimer, 0x28);
 
     for (size_t i = 0; i < kSocketCount; ++i) {
         Socket& s = sockets_[i];

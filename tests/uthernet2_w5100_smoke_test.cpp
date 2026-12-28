@@ -1553,7 +1553,42 @@ void testCommonRegisterWritesStick()
     writeAt(card, pom2::kW5100Ptimer, 0x28);
     assert(readAt(card, pom2::kW5100Ptimer) == 0x00);
 
-    std::printf("  RTR/RCR/IMR writes stick, PTIMER guarded\n");
+    // [B] W5100 v1.2.8 p. 25. With the extension off, both PPP registers
+    // belong to the guest. The example uses 200 * 25 ms = 5 seconds.
+    card.chip().setVirtualDnsEnabled(false);
+    for (uint8_t period : {200, 0}) {
+        writeAt(card, pom2::kW5100Pmagic, 0xA6);
+        writeAt(card, pom2::kW5100Ptimer, period);
+        assert(readAt(card, pom2::kW5100Ptimer) == period);
+        std::vector<uint8_t> blob;
+        card.appendSnapshotState(blob);
+        card.onReset();
+        assert(readAt(card, pom2::kW5100Ptimer) == 0x28);
+        assert(readAt(card, pom2::kW5100Pmagic) == 0);
+        card.loadSnapshotState(blob.data(), blob.size());
+        assert(readAt(card, pom2::kW5100Ptimer) == period);
+        assert(readAt(card, pom2::kW5100Pmagic) == 0xA6);
+        UthernetIICard withDns(3);
+        withDns.loadSnapshotState(blob.data(), blob.size());
+        assert(withDns.chip().virtualDnsEnabled());
+        assert(readAt(withDns, pom2::kW5100Ptimer) == 0);
+        assert(readAt(withDns, pom2::kW5100Pmagic) == 0xA6);
+        std::vector<uint8_t> masked;
+        withDns.appendSnapshotState(masked);
+        withDns.chip().setVirtualDnsEnabled(false);
+        assert(readAt(withDns, pom2::kW5100Ptimer) == period);
+        card.onReset();
+        card.loadSnapshotState(masked.data(), masked.size());
+        assert(readAt(card, pom2::kW5100Ptimer) == period);
+    }
+    // Only the guest write changes. Keep the indirect address the same.
+    std::vector<uint8_t> a, b;
+    writeAt(card, pom2::kW5100Ptimer, 1);
+    card.appendReplayWitness(a);
+    writeAt(card, pom2::kW5100Ptimer, 2);
+    card.appendReplayWitness(b);
+    assert(a != b);
+    std::printf("  RTR/RCR/IMR writes stick, PTIMER and PMAGIC survive rewind\n");
 }
 
 void testSocketDestinationMacAndMssWritesStick()
@@ -1624,6 +1659,7 @@ void testRestoreClearsRingPointersAndKeepsTheDnsSetting()
            2048);
     // The setting survived the load — the blob did not vote on it.
     assert(!restored.chip().virtualDnsEnabled());
+    assert(readAt(restored, pom2::kW5100Ptimer) == 0x28);
 
     std::printf("  CLOSED demotion clears the rings, DNS setting kept\n");
 }

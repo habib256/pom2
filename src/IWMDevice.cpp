@@ -23,7 +23,7 @@
 // Adaptations from MAME:
 //   * `attotime` / `machine().time()` → POM2's CPU cycle counter
 //     (`uint64_t`, advanced by the caller via `tick(nowCycles)`).
-//   * `emu_timer` → POM2 has no timer subsystem, so the 1-emu-second
+//   * `emu_timer` → POM2 has no timer subsystem, so the emulated
 //     drive-disable delay ([D] MAME `iwm.cpp:83-97 @ mame0289 update_timer_tick`)
 //     runs inline from `sync()` when the recorded `delayDeadline_`
 //     is reached. EmulationController pulses `tick()` every video
@@ -61,6 +61,7 @@
 //     TRK +6650, is ignored).
 
 #include "IWMDevice.h"
+#include "IWMDriveTimer.h"
 #include <atomic>
 
 #include <cstdio>
@@ -76,33 +77,6 @@
 #include <cstdio>
 
 namespace {
-
-// [B] Apple IWM spec rev 19 p. 8 and 343-0041-A sheet 10 (page images):
-// after LMotor-On clears, hold the selected enable low for 2^23 +/- 100
-// FCLK with LATCH clear. The count is unspecified with LATCH set, see
-// kLatchDisableDelayCycles below. [A] UncleBernie, Applefritter
-// node 33721, posts #43, #46 and #74 (rev B bench). After power-up and
-// reset with no intervening work he counted 8,322,817 or 8,322,818 FCLK.
-// The later mode comparison gives 8,322,815. Activity can shorten the
-// delay. POM2 retains the specification's nominal value in both paths.
-// [D] MAME `iwm.cpp:238 @ mame0289`: 1 << 23 = 8388608 ticks of the IWM's CLOCK —
-// which on //c-class machines is the 7 MHz bus clock (`A2BUS_7M_CLOCK`,
-// MAME apple2e.cpp IWM instantiation), NOT the CPU clock. 8388608 / 7 M
-// ≈ 1.17 s; POM2 ticks IWM time in CPU cycles, so scale by CPU/7M (= 1/7
-// of the 7M tick count). The previous "1 CPU-second" constant ran the
-// spin-down ~15% short (and its comment claimed the IWM clock was the
-// CPU clock, which POM2's own ÷7 window scaling elsewhere contradicts).
-constexpr uint64_t kDriveDisableDelayCycles =
-    (8388608ull * POM2_CPU_CLOCK_HZ) / (7159090ull);
-
-// [B] US patent 4,742,448 (Sander and Bailey), col. 6 (page image),
-// gives half a millisecond with LATCH (mode bit 0) set.
-// [A] UncleBernie, Applefritter comment 111007 (2025-03-10): 4,063 FCLK
-// on a rev B with LATCH set, about 568 us at 7.15909 MHz. Bit 2 bypassed
-// both timers. POM2 uses the patent's 500 us here. [F] Count on rev A
-// and after I/O. Time /ENBL from L4 clear with modes $00/$01/$02/$03.
-// [D] MAME iwm.cpp:235-239 @ mame0289 counts 2^23 in both cases.
-constexpr uint64_t kLatchDisableDelayCycles = POM2_CPU_CLOCK_HZ / 2000ull;
 
 // One platter revolution at 300 RPM (5.25") expressed in IWM ticks. The
 // 3.5" zones are all faster (394-590 RPM), so this is the longest single
@@ -484,7 +458,8 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
         }
     } else if (active_ == MODE_ACTIVE) {
         flushWrite();
-        if (mode_ & 0x04) {
+        const int delay = iwmDisableCycles(mode_);
+        if (!delay) {
             // Timer mode: drop immediately to idle (MAME line
             // 226-234). `m_floppy->mon_w(true)` is fired here.
             writeClockStop();
@@ -495,7 +470,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             whd_     &= ~0x40;
             notifyMonW(true);
         } else {
-            // Choose the long or short delay from LATCH (constants above).
+            // The rev B counts differ from the MAME deadline (IWMDriveTimer.h).
             // [D] MAME `iwm.cpp:235-239 @ mame0289` schedules an emu_timer for
             // `cycles_to_time(8388608)` and fires `m_devsel_cb`
             // with the current drive number BEFORE the timer
@@ -508,8 +483,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             fireDevsel(static_cast<uint8_t>(
                 (control_ & 0x20) ? 2 : 1));
             active_         = MODE_DELAY;
-            delayDeadline_  = now_ + ((mode_ & 0x01) ? kLatchDisableDelayCycles
-                                                     : kDriveDisableDelayCycles);   // stock time
+            delayDeadline_  = now_ + static_cast<uint64_t>(delay);   // stock time
         }
     }
 

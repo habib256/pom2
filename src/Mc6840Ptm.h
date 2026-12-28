@@ -49,9 +49,11 @@
 // says "no operation". Settled by: a read of $C0n0 on a Passport card.
 //
 // Not modelled, deliberately:
-//   * the outputs O1-O3 — nothing a Passport program can read depends on
-//     them ([F] where the card routes them is unknown; settled by its
-//     schematic);
+//   * [B] Passport MH-02 manual pp. 20, 24, 26 (page images). Timer 3
+//     is reserved in the software map, but the PTM still decodes it.
+//     The documented interface leaves the timer output mode unused.
+//     [F] The actual O1-O3 wiring needs the board schematic or continuity
+//     measurements. Do not infer a drum clock from a PTM timeout.
 //   * gate edges — the gates are held low. [A] photos: /G2 and /G3 are on
 //     VSS on Yamaha's board, /G1 and /G2 on Passport's ([F] its /G3). So continuous and single-shot modes count, and the two
 //     measurement modes (CRX3 = 1), which only count after a gate fall,

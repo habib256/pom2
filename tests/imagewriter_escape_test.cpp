@@ -8,6 +8,7 @@
 #include "ImageWriter.h"
 #include "PrinterCard.h"
 #include "PrinterFeedCursor.h"
+#include "PrinterSoundSink.h"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -309,6 +310,18 @@ void testCItohFormatUnitAndEdits()
     std::string over = "\x1D" "A@";
     for (int i = 0; i < 79; ++i) over += "@@";
     assert(near(line(dmp, over + "A@\x1E\x0C"), 0) && "80 lines: 66 kept, one sheet");
+    // [B] Apple DMP Part I p. 61. The cap counts rows even at 8 lpi.
+    // Paper length stands in for the DMP's SW1-4 in POM2. Check the
+    // stored height directly so a sheet crossing cannot mask a bad cap.
+    for (auto paper : {ImageWriter::PaperSize::Letter, ImageWriter::PaperSize::Legal}) {
+        ImageWriter iw(72, paper);
+        iw.setModel(dmp);
+        const std::string job = "\x1B" "B" + over + "A@\x1E";
+        iw.printBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        const int rows = paper == ImageWriter::PaperSize::Letter ? 66 : 72;
+        assert(near(iw.paperView().formLength, rows / 8.0));
+        assert(iw.currentPageBlank());
+    }
     // [B] ImageWriter I pp. 48, 63, DMP pp. 45, 61, 8510A p. 41: a form is 66
     // lines, whatever a line is. FF after ESC B feeds 66/8 = 8.25 in.
     const std::string b = "\x1B" "B";
@@ -677,6 +690,11 @@ void testMxScriptsAndLaserWriterShadow()
     auto near  = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
     constexpr uint8_t E = 0x1B;
     const M mx = M::EpsonMX80Graftrax, rx = M::EpsonRX80, fx = M::EpsonFX80;
+    // [B] FX-80 manual p. 292 and Graftrax-Plus p. 7-2. The MX cannot
+    // use ESC K or ESC D with the high bit forced on. [F] Ignore the opcode.
+    assert(!run(mx, { E, '>', E, 'K', 1, 0 })->status().inGraphics);
+    assert(run(fx, { E, '>', E, 'K', 1, 0, 1 })->status().inGraphics);
+    assert(near(run(mx, { E, '>', E, 'D', 'A' })->status().headX, ImageWriter::kHomeX + 0.1));
     // ESC H ends a script on the MX alone; ESC T leaves the MX in Double-Strike.
     assert(style(mx, { E, 'S', 0, E, 'H' }) == "normal");
     assert(style(fx, { E, 'S', 0, E, 'H' }) == "superscript" && style(rx, { E, 'S', 0, E, 'H' }) == "superscript");
@@ -760,6 +778,53 @@ void testAppleDmpManual()
     std::printf("  ok: DMP manual: unknown ESC, T00, foreign letters\n");
 }
 
+// [B] FX-80 manual pp. 144, 148 and ESC/P Reference pp. R-67–68.
+// A wire fired in the preceding column cannot fire again in modes 2/3.
+void testEpsonConsecutiveDots()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    struct Strikes final : PrinterSoundSink {
+        std::vector<int> counts;
+        void strike(int pins) override { counts.push_back(pins); }
+        void carriageReturn(double) override {}
+        void paperFeed(double) override {}
+        void power(bool) override {}
+    };
+    constexpr uint8_t E = 0x1B;
+    const Bytes data = {0x81, 0xC1, 0xC1, 0xFF, 0xFF};
+    const Bytes fired = {0x81, 0x40, 0x81, 0x7E, 0x81};
+    auto print = [](M model, const Bytes& command, const Bytes& columns, int dpi, bool limited) {
+        Strikes trace;
+        ImageWriter iw(240, ImageWriter::PaperSize::Letter);
+        iw.setModel(model);
+        iw.setEighthDataBit(true);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        iw.setSoundSink(&trace);
+        iw.printBytes(command.data(), command.size());
+        for (auto c : columns) iw.printBytes(&c, 1);  // split the stream at every column
+        assert(!iw.status().inGraphics);
+        assert(std::fabs(iw.status().headX - ImageWriter::kHomeX - 5.0 / dpi) < 1e-6);
+        const std::vector<int> expected = limited ? std::vector<int>{2,1,2,6,2}
+                                                   : std::vector<int>{2,3,3,8,8};
+        assert(trace.counts == expected);
+        return iw.currentPage().pix;
+    };
+    for (auto m : {M::EpsonFX80, M::EpsonRX80}) {
+        const auto slow = print(m, {E,'L',5,0}, data, 120, false);
+        const auto fast = print(m, {E,'Y',5,0}, data, 120, true);
+        assert(fast != slow);
+        assert(fast == print(m, {E,'L',5,0}, fired, 120, true));
+        assert(fast == print(m, {E,'*',2,5,0}, data, 120, true));
+        assert(print(m, {E,'Z',5,0}, data, 240, true) ==
+               print(m, {E,'*',3,5,0}, fired, 240, true));
+        if (m == M::EpsonFX80) {
+            assert(fast == print(m, {E,'?','K',2,E,'K',5,0}, data, 120, true));
+            assert(slow == print(m, {E,'?','Y',1,E,'Y',5,0}, data, 120, false));
+        }
+    }
+}
+
 // Codes 160-254 on the Epsons: 32-126 in italics, when the card sends bit 7.
 // FX Series vol. 1 (code table), vol. 2 pp. 309-313 and App. B (ESC > = #).
 void testEpsonEighthBit()
@@ -791,7 +856,34 @@ void testEpsonEighthBit()
         assert(pix(m, true, { E, '=', E, '#', 0xC1 }) == italic);
         assert(pix(m, false, { E, '>', E, '#', 'A' }) == plain);
         assert(pix(m, false, { E, '>', E, '@', 'A' }) == plain);
+        // [B] ESC/P 9-pin C-211: ESC = clears the count's high bits
+        // and the top pin of the graphics column. ESC # restores both.
+        const auto oneDot = pix(m, true, { E, 'K', 1, 0, 0x01, 'A' });
+        const auto twoDots = pix(m, true, { E, 'K', 1, 0, 0x81, 'A' });
+        assert(oneDot != twoDots);
+        assert(pix(m, true, { E, '=', E, 'K', 0x81, 0x80, 0x81, 'A' }) == oneDot);
+        assert(pix(m, true, { E, '=', E, '#', E, 'K', 1, 0, 0x81, 'A' }) == twoDots);
     }
+    // [B] FX-80 (1983) p. 77 and ESC/P 9-pin C-213. Both count bytes
+    // also get bit 7, so this is a partial graphics line. Compare the
+    // first column with the same two pins explicitly set.
+    const auto forced = pix(fx, false, { E, '>', E, 'K', 1, 0, 1 });
+    assert(forced == pix(fx, true, { E, 'K', 1, 0, 0x81 }));
+    assert(forced != pix(fx, true, { E, 'K', 1, 0, 1 }));
+    // The effect on an 8-bit parameter is visible independently of dots.
+    auto spacing = [&](M m, uint8_t cmd, uint8_t n) {
+        ImageWriter iw(144);
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        const uint8_t job[] = { E, cmd, E, '3', n };
+        iw.printBytes(job, sizeof job);
+        return iw.status().lineSpacing;
+    };
+    for (M m : { fx, mx }) {
+        assert(std::fabs(spacing(m, '>', 2) - 130.0 / 216) < 1e-6);
+        assert(std::fabs(spacing(m, '=', 130) - 2.0 / 216) < 1e-6);
+    }
+    assert(std::fabs(spacing(rx, '>', 2) - 2.0 / 216) < 1e-6);
     assert(pix(rx, false, { E, '>', 'A' }) == pix(rx, false, { 'A' }) && "not on the RX");
     for (M m : { M::ImageWriterII, M::AppleDMP })
         assert(pix(m, true, { 0xC1 }) == pix(m, true, { 'A' }));
@@ -802,6 +894,7 @@ int main()
 {
     testAppleDmpManual();
     testEpsonEighthBit();
+    testEpsonConsecutiveDots();
     testTabCancelAndPageFloor();
     testEpsonAgainstTheManuals();
     testMxScriptsAndLaserWriterShadow();

@@ -1012,7 +1012,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
     // An ESC I load takes every byte whole (8-bit keys and dots) to CTRL-D.
     if (customLoad_ != CustomLoad::Off) { feedCustomLoad(ch); return; }
 
-    // Bit 7 is masked for text but never for graphics data
+    // The B-6 switch masks bit 7 for text but never for graphics data
     // (imagewriter.cpp:1260-1263) — nor for the Epson / Diablo parsers'
     // BINARY parameters, which are full bytes: masking them turned an FX-80
     // `ESC K 0xE0 0x01` (480 columns) into 352 and printed the rest of the
@@ -1032,6 +1032,14 @@ void ImageWriter::printCharInternal(uint8_t ch)
     if (msb_ != 255 && bitGraph_.remBytes == 0 && !switchByte &&
         epsonNeed_ == 0 && diabloNeed_ == 0)
         ch &= 0x7F;
+
+    // [B] Epson ESC/P Reference (1997), 9-pin pp. C-211 and C-213
+    // (page images): ESC = and ESC > force bit 7 even on graphics.
+    // Apply this before the binary parsers, including both count bytes.
+    // The text and command paths below decode the low seven bits.
+    const bool epsonData = epsonNeed_ || epsonListCmd_ || bitGraph_.remBytes;
+    if (epsonData && epsonHighBit_ != EpsonHighBit::AsSent)
+        ch = static_cast<uint8_t>((ch & 0x7F) | (epsonHighBit_ == EpsonHighBit::On ? 0x80 : 0));
 
     if (bitGraph_.remBytes > 0) { printBitGraph(ch); return; }
     if (processCommandChar(ch))  return;
@@ -1641,6 +1649,11 @@ void ImageWriter::setupBitImage(uint8_t dens, uint32_t numCols)
 
 void ImageWriter::printBitGraph(uint8_t ch)
 {
+    // [B] FX-80 (1983) Fig. 13-1 p. 144, ESC/P Reference R-68. In
+    // these one-byte modes each wire needs one column to retract. Keep
+    // the dots actually fired so a solid row prints on columns 1, 3, 5…
+    // Apply this before the sound sink and both raster paths.
+    if (!bitGraph_.adjacent) ch &= ~bitGraph_.column[0];
     bitGraph_.column[bitGraph_.readBytesColumn++] = ch;
     --bitGraph_.remBytes;
 

@@ -29,7 +29,8 @@
 //
 // NOT modelled (matching the original MB scope) — the complete list:
 //
-//   * SR shift register (reg $A is a plain byte store).
+//   * SR serial data path (reg $A is a byte store). Selecting T2 as
+//     the shift clock does affect the timer and IFR5.
 //   * CA2 / CB1 / CB2: no input pins, no output/handshake/pulse modes,
 //     no IFR.CB1 (0x10) / IFR.CB2 (0x08) / IFR.SR (0x04) sources. Only
 //     CA1 exists, and only as an edge injector.
@@ -121,6 +122,17 @@ struct Via6522
     uint16_t t2Latch    = 0xFFFF;  // {t2lh:t2ll}, set by T2CH write
     int32_t  t2Counter  = 0xFFFF;
     bool     t2Active   = false;   // armed → fires one IRQ on underflow
+    // At low-byte rollover, $FF is visible for a cycle before the
+    // reload. A loaded $FF looks identical but counts down next cycle.
+    enum class T2Phase : uint8_t { Count, Reload, Transfer };
+    T2Phase t2Phase = T2Phase::Count;
+    static bool t2ClocksShift(uint8_t control)
+    {
+        // [B] W65C22 Table 2-10 and §§2.12–13. ACR5 selects PB6 instead
+        // of phi2. POM2 has no external PB6 transitions.
+        const auto mode = control & 0x3C;
+        return mode == 0x04 || mode == 0x10 || mode == 0x14;
+    }
     // IFR / IER store only per-source bits (0..6); bit 7 computed on read.
     uint8_t ifr = 0x00;
     uint8_t ier = 0x00;
@@ -260,6 +272,7 @@ struct Via6522
         }
         t1FireArmed = false;
         t2Active   = false;
+        t2Phase    = T2Phase::Count;
         ifr = 0;
         ifrFresh_ = 0;
         ier = 0;
@@ -292,7 +305,8 @@ struct Via6522
         byteio::putU8(o, t1FireArmed ? 1 : 0);
         byteio::putU8(o, t2ll);     byteio::putU16(o, t2Latch);
         byteio::putU32(o, static_cast<uint32_t>(t2Counter));
-        byteio::putU8(o, t2Active ? 1 : 0);
+        // Byte 21 was 0 or 1. Its upper bits are zero for ordinary T2.
+        byteio::putU8(o, static_cast<uint8_t>((static_cast<unsigned>(t2Phase) << 1) | t2Active));
         // IFR bit 7 is computed on read, so the stored byte's bit 7 is free:
         // it carries "a flag of the last cycle is not on the pin yet"
         // (ifrFresh_). Re-derived from the counters alone, a restore held
@@ -315,6 +329,8 @@ struct Via6522
                                         uint32_t(d[at + 2]) << 16 | uint32_t(d[at + 3]) << 24);
         };
         const int32_t t1 = i32(9), t2 = i32(17);
+        const unsigned phase = d[21] >> 1;
+        if (phase && (!t2ClocksShift(d[4]) || phase > 2 || (d[17] != phase - 1))) return false;
         return t1 >= -t1Extra && t1 <= 65537 && t2 >= 0 && t2 <= 65537;
     }
     /// `size` selects the layout: kSnapshotBytesV1 for a pre-2026-07-30
@@ -329,7 +345,13 @@ struct Via6522
         t1Latch = r.u16(); t1Counter = static_cast<int32_t>(r.u32());
         t1FireArmed = r.u8() != 0;
         t2ll = r.u8(); t2Latch = r.u16(); t2Counter = static_cast<int32_t>(r.u32());
-        t2Active = r.u8() != 0;
+        const auto t2Flags = r.u8();
+        t2Active = (t2Flags & 1) != 0;
+        t2Phase = T2Phase::Count;
+        if (t2ClocksShift(acr)) {
+            if ((t2Flags >> 1) == 1 && !(t2Counter & 0xFF)) t2Phase = T2Phase::Reload;
+            if ((t2Flags >> 1) == 2 && (t2Counter & 0xFF) == 1) t2Phase = T2Phase::Transfer;
+        }
         const uint8_t ifrByte = r.u8();
         ifr = ifrByte & 0x7F; ier = r.u8();
         if (size >= kSnapshotBytes) portAIn = r.u8();
@@ -688,6 +710,9 @@ struct Via6522
             // N+1 (die analysis; VICE; [D] MAME 6522via.cpp:174 @ b4d7ff30e2
             // returns m_t2cl | (m_t2ch << 8)).
             t2Counter  = static_cast<int32_t>(t2Latch) + ((acr & 0x20) ? 1 : 2);
+            // With $FF low, the pre-bias crosses a byte boundary. The
+            // first tick transfers the latch without clocking T2H.
+            t2Phase = t2ClocksShift(acr) && t2ll == 0xFF ? T2Phase::Transfer : T2Phase::Count;
             ifr       &= ~IFR_T2;
             t2Active   = true;
             break;
@@ -715,6 +740,8 @@ struct Via6522
                 if (t2Counter < 0) t2Counter += 0x10000;
             }
             else if ((old & 0x20) && !(v & 0x20)) t2Counter += 1;
+            if (!t2ClocksShift(v)) t2Phase = T2Phase::Count;
+            else if ((old & 0x20) && (t2Counter & 0xFF) == 1) t2Phase = T2Phase::Transfer;
             acr = v;
             if (!(acr & 0x80)) t1Pb7 = true;   // ACR.7 = 0 holds the flip-flop set
             break;
@@ -767,6 +794,47 @@ struct Via6522
     inline void latchPortAOnCa1()
     {
         if (acr & 0x01) latchA = readPortA();
+    }
+
+    // [B] MOS 6522 rev 0, ttlworks & Frank Wolf, 6502.org t=7241
+    // post 93995 §§15a–d. When the SR selects T2, each low-byte borrow
+    // decrements the high byte. Only T2L reloads. A high-byte borrow
+    // sets IFR5 once per T2CH write. [D] VICE viacore.c @ 6dab92f1,
+    // viacore_t2_zero_alarm, and VIC20/viavarious/via20 and via21.
+    inline bool advanceShiftTimer(int cycles)
+    {
+        if (t2Phase != T2Phase::Count) {
+            if (t2Phase == T2Phase::Reload)
+                t2Counter = ((t2Counter - 1) & 0xFF00) + t2ll + 1;
+            else
+                --t2Counter;
+            t2Phase = T2Phase::Count;
+            if (--cycles == 0) return false;
+        }
+        const int visible = (t2Counter - 1) & 0xFFFF;
+        const int first = (visible & 0xFF) + 1;
+        if (cycles < first) {
+            t2Counter = visible + 1 - cycles;
+            return false;
+        }
+        // Collapse whole low-byte periods, including the $FF cycle.
+        const int high = visible >> 8;
+        const int period = t2ll + 2;
+        const int left = cycles - first;
+        const int borrows = 1 + left / period;
+        const int phase = left % period;
+        const int nextHigh = (high - borrows) & 0xFF;
+        if (phase == 0) {
+            t2Counter = ((nextHigh + 1) & 0xFF) << 8;
+            t2Phase = T2Phase::Reload;
+        } else {
+            t2Counter = (nextHigh << 8) + period - phase;
+        }
+        if (!t2Active || borrows <= high) return false;
+        if (left == high * period && !(ifr & IFR_T2)) ifrFresh_ |= IFR_T2;
+        ifr |= IFR_T2;
+        t2Active = false;
+        return true;
     }
 
     // Advance T1 (and T2 in phase-2 mode) by `cycles` phase-0 (bus clock)
@@ -898,7 +966,9 @@ struct Via6522
         // just wraps and keeps counting ([B] Synertek SY6522 p. 3-92 Fig. 18,
         // page image: FFFF, FFFE, FFFD). Rockwell R6522 p. 10 Fig. 18 draws a
         // reload to N, against that sheet's own text ("continue to decrement").
-        if ((acr & 0x20) == 0) {
+        if (t2ClocksShift(acr)) {
+            if (advanceShiftTimer(cycles)) fired = true;
+        } else if ((acr & 0x20) == 0) {
             const int32_t before = t2Counter;
             t2Counter -= cycles;
             if (t2Active && before > 0 && t2Counter <= 0) {

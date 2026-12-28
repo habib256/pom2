@@ -131,13 +131,18 @@ uint16_t ImageWriter::effectiveStyle() const
 // graphics requirement is filled".
 void ImageWriter::setupEpsonBitImage(uint8_t mode, uint32_t columns)
 {
-    // [F] The MX and RX graphics speeds: half the carriage, not looked up.
+    // [F] MX and RX graphics speed: half the draft rate. Time ESC K
+    // and L on each. The 2:1 ratio in the Graftrax-80 changes, p. 21,
+    // is for a different firmware (ESC J is graphics there).
     bitGraph_.ips             = model_ == IwModel::EpsonFX80
                               ? fxGraphicsIps(mode) : modelProfile().draftCps / 20.0;
     const int dotsPerInch     = epsonStarDpi(mode);
     bitGraph_.horizDens       = static_cast<uint16_t>(dotsPerInch);
     bitGraph_.vertDens        = 72;          // 8 of the 9 wires, 1/72 in apart
-    bitGraph_.adjacent        = true;
+    // [B] FX-80 (1983) Table 13-1 p. 148 and ESC/P Reference R-67.
+    // Select by effective mode, including ESC ? reassignments.
+    bitGraph_.adjacent        = mode != 2 && mode != 3;
+    bitGraph_.column[0]       = 0;           // no previous strike in this run
     bitGraph_.bytesColumn     = 1;
     bitGraph_.remBytes        = columns;
     bitGraph_.readBytesColumn = 0;
@@ -150,8 +155,9 @@ void ImageWriter::setupEpsonBitImage(uint8_t mode, uint32_t columns)
 // 2 p. 309: "If you get Italic characters when you RUN this, you are using an
 // 8-bit system"; RX-80 manual ch. 3 and MX Graftrax-Plus ch. 7 the same (text).
 // It takes a card that sends the eighth bit (setEighthDataBit), or ESC >.
-// [F] ESC > on parameters and graphics bytes, left as they came. Settled by:
-// ESC > ESC K 1 0 1 on an FX-80: one dot or two.
+// [B] FX-80 User's Manual (1983) p. 77 (page image): even with ESC >
+// set, the FX recognises ESC codes and accepts 8-bit parameters. Binary
+// bytes are handled by printCharInternal before reaching this parser.
 bool ImageWriter::epsonItalicCode(uint8_t raw) const
 {
     if (!modelHasEscP(kEscPItalics)) return false;
@@ -189,6 +195,16 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         escSeen_  = false;
         escCmd_   = ch;
         epsonCount_ = 0;
+
+        // [B] MX Printer Manual with Graftrax-Plus p. 7-2 (ESC D) and
+        // FX Series vol. 2 p. 292 (MX III, ESC K), page images: these
+        // commands fail with the high bit forced on. [F] Drop the invalid
+        // command like an unknown ESC. Check recovery with a printed suffix.
+        if (model_ == IwModel::EpsonMX80Graftrax && epsonHighBit_ == EpsonHighBit::On &&
+            (ch == 'D' || ch == 'K')) {
+            escCmd_ = 0;
+            return true;
+        }
 
         switch (ch) {
         // No parameters.

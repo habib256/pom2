@@ -159,9 +159,9 @@ void SuperSerialCard::onPlug()
 
 // The //c's keyboard interrupt. [B] 2nd ed. TRM Fig. 11-24 p. 351 and Fig. 11-26
 // p. 355 (page images): the AY-3600-PRO's own strobe, a short pulse per key press,
-// not the latched $C00x bit 7. [B] 1986 TRM App. E p. 340 (OCR): none for
-// auto-repeat; p. 339 (OCR): the strobe's clearing interrupts as well, "the
-// firmware absorbs this interrupt". The status read below gives that second one.
+// independent of the latched $C00x bit 7. [B] IIc TRM figs. 11-16/17
+// pp. 254-255 and App. E pp. 339-340 (page images): no auto-repeat IRQ.
+// The trailing edge interrupts too. The ACIA status read exposes it.
 // [C] The type-ahead of the 16K, 32K and //c Plus ROMs lives on it.
 // [F] The pulse's width, and what the status shows of a pulse with DTR off (here:
 // nothing). Settled by: a scope on pin 17 of the port 2 6551, a poll of $C0A9.

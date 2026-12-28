@@ -39,6 +39,11 @@
 // up the phase reading left off, as the hardware's does.
 //
 // Reading (Q7 low, Q6 low):
+//   [A] By report, lukazi's 24 MHz capture (Applefritter, 2023-06-28,
+//   comment 103442, disk24.png): the original disk's P1-P2 gap is almost
+//   twice P3-P4, yet both represent consecutive ones. The lower trace is
+//   a reconstruction. The exact 4/8-cycle rule below comes from [C] P6
+//   above. The screenshot alone cannot establish the decision threshold.
 //   * A flux pulse marks its bit cell as a 1 and re-times the clock: the bit
 //     is decided 4 LSS cycles (a half cell) after the pulse, and every 8
 //     cycles after that a cell with no pulse is a 0.

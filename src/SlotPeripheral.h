@@ -25,8 +25,8 @@
 //   $C(N)XX          256-byte slot ROM (slots 1-7 only — slot 0 has no
 //                    slot ROM space; $C000-$C0FF is the I/O page).
 //   $C800-$CFFF      2 KB expansion ROM, shared between all slots —
-//                    one slot at a time: the first card with takesC800() whose $CnXX is touched
-//                    keeps it until it releases it.
+//                    the first claimant normally serves it. SlotBus also
+//                    models the measured SSC / Liron overlap.
 //
 // All callbacks are invoked from the CPU thread under EmulationController's
 // stateMutex; cards don't need to lock state for those. Lifecycle hooks
@@ -159,6 +159,12 @@ public:
     /// must NOT steal it from the card that has one. Cards that override
     /// `expansionRomRead` override this too.
     virtual bool takesC800() const { return false; }
+
+    /// [A] @retro-mike's II+ matrix, MAME #15619, INTC8ROM_2p. Only
+    /// these two cards have a measured mixed value in POM2's model.
+    /// Unknown pairs keep the single-owner fallback (SlotBus.h).
+    enum class C800Driver { Other, SuperSerial, Liron };
+    virtual C800Driver c800Driver() const { return C800Driver::Other; }
 
     /// Does an access at `offset` (0-$7FF, from $C800) clear THIS card's
     /// $C800 enable latch? The Apple II convention is one address, $CFFF,

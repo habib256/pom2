@@ -203,14 +203,14 @@ int main()
                "the chip's own blob round-trips");
     }
 
-    // The IWM's drive-disable delay (8388608 ticks of the 7M crystal,
-    // ~1.17 s) is crystal time. Under the 4 MHz it was counted in CPU
+    // The IWM's drive-disable delay (rev B, Applefritter #111007,
+    // ~1.163 s) is crystal time. Under the 4 MHz it was counted in CPU
     // cycles and the drive went idle after ~0.3 s once the slot-6 slow
     // window had lapsed (bug hunt 2026-10-25). A chip left fast, no slow
     // window: the delay must last its stock length in CPU cycles x 3.9.
     {
         pom2::ZipChip fastZip;               // fast, slowUntil = 0
-        constexpr uint64_t kDelayStock = (8388608ull * 1022727ull) / 7159090ull;
+        constexpr uint64_t kDelayStock = 1'188'974;
         const uint64_t kDelayFast = static_cast<uint64_t>(
             static_cast<double>(kDelayStock) * (pom2::ZipChip::kFastHz / 1022727.0));
         auto spinDown = [&](bool stockTime) {

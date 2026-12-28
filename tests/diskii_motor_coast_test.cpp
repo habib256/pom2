@@ -178,11 +178,10 @@ int main()
 
     // 4. No cancel: the drive stops after $C0E8 and the latch freezes. This
     //    hand-built card is an IWM host (the default), so the delay is the
-    //    IWM's: 2^23 ticks of its 7.16 MHz clock, 1.172 s = 1'198'350 cycles
-    //    (MAME iwm.cpp, IWMDevice.cpp). It was a round 1.0 s.
+    //    IWM's: [A] rev B (Applefritter #111007), 1'188'974 stock cycles.
     (void)mem.memRead(0xC0E8);
     raw->advanceCycles(1'150'000);
-    assert(raw->isMotorOn() && "the IWM's coast is 2^23 FCLK, not a round second");
+    assert(raw->isMotorOn() && "the IWM's long delay exceeds one second");
     raw->advanceCycles(60'000);                          // 1.21 M
     assert(!raw->isMotorOn() && "the coast must end");
     {
@@ -202,7 +201,7 @@ int main()
         (void)mem.memRead(0xC0E8);
         raw->advanceCycles(2'000'000);                  // ~0.5 s at 4x
         assert(raw->isMotorOn() && "under 4x the coast ended in CPU time");
-        raw->advanceCycles(2'900'000);                  // past the IWM's 1.172 s of real time
+        raw->advanceCycles(2'900'000);                  // past the IWM's long delay
         assert(!raw->isMotorOn() && "…and it must still end");
         raw->setCpuClock(1022727.0);
     }
@@ -336,10 +335,31 @@ int main()
                 c->deviceSelectRead(0x8);                             // motor-off command
                 assert(c->isMotorOn() &&
                        "mode bit 2 must NOT be armed: the IWM timer still coasts");
-                c->advanceCycles(1'190'000);                          // IWM coast = 1'198'372
-                assert(c->isMotorOn() && "the IWM coasts 1.172 s");
-                c->advanceCycles(20'000);
+                c->advanceCycles(1'188'973);
+                assert(c->isMotorOn());
+                c->advanceCycles(1);
                 assert(!c->isMotorOn() && "and ends there");
+
+                // [A] Rev B, Applefritter #111007. Both 5.25-inch paths
+                // must match the IWM enabled interval, including LATCH.
+                constexpr int delays[] = {1'188'974, 581, 1'188'974, 581, 0, 0, 0, 0};
+                for (uint8_t mode = 0; mode < 8; ++mode) {
+                    c->deviceSelectRead(0xD);
+                    c->deviceSelectWrite(0xF, mode);
+                    c->deviceSelectRead(0xE);
+                    c->deviceSelectRead(0xC);
+                    assert(c->iwmModeRegister() == mode);
+                    c->deviceSelectRead(0x9);
+                    c->advanceCycles(100);
+                    assert(c->isMotorOn());
+                    c->deviceSelectRead(0x8);
+                    if (delays[mode]) {
+                        c->advanceCycles(delays[mode] - 1);
+                        assert(c->isMotorOn());
+                        c->advanceCycles(1);
+                    }
+                    assert(!c->isMotorOn());
+                }
             }
         }
         {   // A Disk II ignores that register: no mode, the 556 still coasts.

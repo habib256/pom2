@@ -176,6 +176,9 @@ int main()
     rig.mem.setCpu(&rig.cpu);
     if (!rig.mem.loadAppleIIRom(rom.c_str())) return 1;
     auto d2 = std::make_unique<DiskIICard>(6);
+    // Same as SlotCardFactory for this II+: a Disk II with a 556.
+    // The standalone default would give CP/M the //c's IWM timer.
+    d2->setIwmHost(false);
     if (!d2->loadBootRom(prom) || !d2->insertDisk(tmp.string())) return 1;
     rig.mem.slotBus().plug(6, std::move(d2));
     auto ssc = std::make_unique<SuperSerialCard>(2);

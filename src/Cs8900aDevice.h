@@ -282,6 +282,8 @@ private:
         bool broadcast = false;    // DA = FF..FF and BroadcastA at arrival
         bool multicast = false;
         bool bufferCrc = false;
+        bool iaHash = false;      // RxEvent bit 6, sampled at acceptance
+        bool hashedUnicast() const { return hashed && !broadcast && !multicast; }
     };
     std::deque<QueuedFrame> frameQueue_;
     /// Bytes held in `frameQueue_` — what kMaxFrameQueueBytes bounds.

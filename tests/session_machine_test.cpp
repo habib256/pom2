@@ -167,10 +167,10 @@ void zipAndExpansions()
     // Reconstructing a stock machine removes the socket accelerator as well.
     source->setZipChipInstalled(false); const auto stock = capture(*source);
     requireLoad(*target, stock); assert(!target->zipChipInstalled());
-    // A malformed timer must fail before the current topology is detached.
-    auto bad = session; bad.slots[1].state[18] = 0x7F;
-    std::string error; assert(!reconstructSession(*target, bad, error));
-    assert(!target->zipChipInstalled());
+    for (int offset : {18, 6 + 21}) {  // invalid T1 count or T2 reload in default mode
+        auto bad = session; bad.slots[1].state[offset] = offset == 18 ? 0x7F : 2;
+        std::string error; assert(!reconstructSession(*target, bad, error) && !target->zipChipInstalled());
+    }
 }
 // A ][+ with a Zip Chip (ZipChip.h § Machines): the rebuilt machine runs it,
 // fast, on the chip's 65C02, its own CPU still NMOS. No format change: the

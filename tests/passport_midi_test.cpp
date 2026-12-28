@@ -295,7 +295,26 @@ void testCardOnABus()
     card->onReset();
     assert(card->ptm().control(0) & 1);
     assert(card->acia().control() == 0x15);
-    // Unused registers read 0.
+    // [B] MH-02 pp. 22, 31-32 and MC6850 p. 8. $13 resets, $11
+    // selects 8N2, $15 selects 8N1 without turning off data transfer.
+    card->deviceSelectWrite(8, 0x13);
+    assert(card->deviceSelectRead(8) == 0);
+    card->deviceSelectWrite(8, 0x11);
+    assert(card->acia().frameTicks() == 352);
+    card->deviceSelectWrite(8, 0x15);
+    assert(card->acia().frameTicks() == 320);
+    card->receiveMidi(0x55);
+    assert(card->deviceSelectRead(8) == 0x03); // RDRF, TDRE, no IRQ
+    // [B] MH-02 pp. 20, 24, 28. Timer 3 remains addressable, with
+    // one shared MSB latch. Drum SET/CLEAR cannot overwrite its count.
+    card->deviceSelectWrite(2, 0x12);
+    card->deviceSelectWrite(7, 0x34);
+    card->deviceSelectWrite(0xE, 0xFF);
+    card->deviceSelectWrite(0xF, 0x00);
+    assert(card->ptm().latch(2) == 0x1234);
+    assert(card->deviceSelectRead(6) == 0x12 && card->deviceSelectRead(7) == 0x34);
+    assert(card->deviceSelectRead(9) == 0x55);
+    // [F] Current readback only.
     assert(card->deviceSelectRead(0xA) == 0 && card->deviceSelectRead(0xF) == 0);
     std::printf("  ok: card on a bus: a 6502 sends a Note On 320 bus ticks a byte, OR'd IRQ, reset\n");
 }

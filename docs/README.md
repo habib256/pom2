@@ -46,7 +46,8 @@ backlog requires current verification before being treated as an open defect.
 | Evidence | How to read it |
 |---|---|
 | [Parity dashboard](audits/emulation-parity.md) | Current implementation boundaries with dated reference grades |
-| [Hardware sources, 28 December](audits/sources-research-2026-12-28/README.md) | Applefritter measurements, primary documents, Disk II regression and a reproducible source catalogue |
+| [Hardware sources, 28 December](audits/sources-research-2026-12-28/README.md) · [Second pass](audits/sources-research-2026-12-28/supplement.md) | IWM rev B timing, SSC/Liron at `$C800`, Disk II, mouse and printer regressions, offline search |
+| [Hardware decisions, 28 December](audits/sources-research-2026-12-28/decisions.md) | Sony /TACH, Ethernet status and PTIMER, 6522 timers, 6551 and keyboard interrupts, Liron unit numbers, Epson dots, Passport MIDI, ImageWriter II recordings |
 | [Non-IIgs implementation report](audits/non-iigs-parity-2026-10-17.md) | Implemented work, remaining contracts and separate dated validation runs |
 | [Extension-card review](audits/extension-cards-2026-10-17.md) | Card contracts; later capability corrections are marked explicitly |
 | [Software corpus](test_corpus.md) | Manual/integration targets, configurations and observed milestones |

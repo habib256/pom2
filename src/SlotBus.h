@@ -20,23 +20,30 @@
 //   $C080-$C0FF   16-byte device-select per slot (slot N = $C080+N*16).
 //   $C100-$C7FF   256-byte slot ROM (slots 1-7). An access by a slot whose
 //                 card TAKES $C800 (SlotPeripheral::takesC800) also claims
-//                 the shared expansion window below, if nobody holds it yet.
-//   $C800-$CFFE   2 KB expansion ROM, routed to the slot that claimed it.
+//                 the shared expansion window below.
+//   $C800-$CFFE   2 KB expansion ROM, routed to the selected card(s).
 //   $CFFF         Special "disable expansion ROM" switch — read or write
 //                 releases the claim, so the next $CnXX can take it. The
 //                 owner may let go on more than that one address
 //                 (SlotPeripheral::releasesC800At): the Super Serial Card
 //                 does on all of $CFxx, as its manual says.
 //
-// **$C800 ownership is FIRST-one-wins, and only a populated slot claims.**
+// **POM2 keeps the first claimant except for the SSC / Liron pair.**
 // [D] MAME `apple2e.cpp:2921-2938` @ mame0289 (`read_slot_rom`) / `:2940-2975`
 // (`write_slot_rom`) claim only under `m_slotdevice[slotnum] != nullptr &&
 // m_cnxx_slot == CNXX_UNCLAIMED && take_c800()`, and `c800_r` (`:3088-3106`)
-// releases at offset $7FF. On real hardware each card latches its own
-// $C800 enable off its I/O SELECT and only the $CFFF deselect clears them,
-// so a second card touching its $CnXX cannot steal the window — it starts
-// a bus fight, which MAME resolves as first-one-wins. POM2 used to latch
-// last-one-wins AND to latch on empty slots.
+// releases at offset $7FF. First-one-wins is a deterministic model.
+// [B] Apple II Miscellaneous TN #3 (Nov 1988, Developer CD vol. 2,
+// Sep 1989, p. 385) describes a real conflict: the Super Serial Card's
+// Pascal entry points can leave another card (e.g. UniDisk 3.5 controller)
+// driving $C800 because they skip the $CFFF release. Neither wins that case.
+// [C] SSC 341-0065-A, BASIC path at $Cn1B (file offset $71B): STA $CFFF.
+// [A] By report, @retro-mike's II+ (MAME PR #15619, INTC8ROM_2p photo,
+// mem-15619-7.jpg): SSC in slot 1 and Liron in slot 5 read 20 9B and
+// 20 EE separately, 20 8A together in either order. The latter matches
+// a bitwise AND for this pair. Other pairs on that screen differ.
+// [F] The AND over the rest of the overlapping ROM is an inference.
+// Dump both ROMs singly and together on the same board to check it.
 //
 // **Empty slots read the FLOATING BUS, not $FF.** [D] Every MAME READ
 // handler — `read_slot_rom` (`:2937`), `c800_r` (`:3105`), `c080_r`
@@ -221,9 +228,11 @@ public:
     /// $CFFF read/write semantics: clears the active expansion slot.
     /// Exposed so callers (e.g. the Memory dispatcher) can short-circuit
     /// without going through the regular expansionRomRead path.
-    void deactivateExpansion() { activeExpansionSlot = -1; }
+    void deactivateExpansion() { activeExpansionSlot = otherExpansionSlot_ = -1; }
     uint64_t cardGeneration(int slot) const { return generations_.at(slot); }
     int  getActiveExpansionSlot() const { return activeExpansionSlot; }
+    int  otherExpansionSlot() const { return otherExpansionSlot_; }
+    bool peekExpansionRom(uint16_t offset, uint8_t& out) const;
 
     /// Snapshot / rewind restore of the $C800 window owner (Memory's MEX
     /// blob carries it — it is the slot-side partner of `intC8Rom`). `slot`
@@ -231,11 +240,15 @@ public:
     /// a blob naming an empty slot, or a card that does not drive /IOSTB,
     /// restores as unclaimed rather than pointing `expansionRomRead` at a
     /// card that cannot serve the window.
-    void restoreExpansionOwner(int slot) {
+    void restoreExpansionOwner(int slot, int other = -1) {
+        otherExpansionSlot_ = -1;
         activeExpansionSlot =
             (slot >= 1 && slot <= 7 && slots[static_cast<size_t>(slot)] &&
              slots[static_cast<size_t>(slot)]->takesC800())
                 ? slot : -1;
+        if (activeExpansionSlot >= 1 && other >= 1 && other <= 7 &&
+            slots[other] && slots[other]->takesC800())
+            claimExpansion(other);
     }
 
     /// CPU pacing — forwarded from Memory::advanceCycles().
@@ -423,12 +436,12 @@ private:
     /// owner's wider decode, releasesC800At), by a power cycle or a RESET the
     /// owner's latch obeys (reset()), and by plug()/unplug()/clear() of the
     /// holder. MAME `apple2e.cpp:214` @ mame0289 (`CNXX_UNCLAIMED`) +
-    /// `:2928-2932`. The callers do the gating so `claimExpansion` stays the
-    /// one place the first-one-wins rule lives.
+    /// `:2928-2932`. The SSC / Liron exception keeps both enables until
+    /// each card's own release decode fires.
     int activeExpansionSlot = -1;
-    void claimExpansion(int slot) {
-        if (activeExpansionSlot < 0) activeExpansionSlot = slot;
-    }
+    int otherExpansionSlot_ = -1;
+    void claimExpansion(int slot);
+    void releaseExpansionSlot(int slot);
     /// IRQ routing sink (see `IrqRouter`). Optional — left empty in
     /// tests that don't care, or before Memory wires the CPU.
     IrqRouter irqRouter;

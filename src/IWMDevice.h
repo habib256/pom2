@@ -149,7 +149,7 @@ public:
     /// Refresh the "now" cycle and also run the state machine to that
     /// timestamp. Cheap when the IWM is fully idle (the `!active_`
     /// early-out in `sync` covers it). EmulationController calls this
-    /// once per video frame so the 1-emulated-second drive-disable
+    /// once per video frame so the drive-disable
     /// timer drain fires even when the //c+ alt firmware stops
     /// poking $C0Ex between disk operations.
     /// `cpuCycles`: the CPU's counter. The IWM keeps the CRYSTAL's time:
@@ -214,7 +214,7 @@ public:
 
     /// Stock-clock cycles in a CPU span (Memory::stockCyclesBetween): fewer
     /// than the span above the stock clock, more below it. The drive-disable
-    /// delay is 8388608 ticks of the 7M crystal; under the //c+ 4 MHz it was
+    /// delay follows the 7M crystal (IWMDriveTimer.h). At 4 MHz it was
     /// counted in CPU cycles and ran out about 4x early once the slot-6 slow
     /// window lapsed. Unset = no accelerator. The span is truncated to whole
     /// cycles, call by call, with no remainder kept: a tick every few CPU
@@ -353,7 +353,7 @@ private:
     uint32_t q3Clock_       = 0;
     bool     q3ClockActive_ = false;
 
-    // Drive-disable delay deadline (CPU cycle). [D] MAME schedules an
+    // Drive-disable deadline (stock cycle, IWMDriveTimer.h). [D] MAME schedules an
     // `emu_timer` for `cycles_to_time(8388608)` when the motor enable
     // bit drops in non-timer mode (`iwm.cpp:235-239 @ mame0289`); the timer's
     // expiry runs `update_timer_tick` (iwm.cpp:83-97 @ mame0289) which:

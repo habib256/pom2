@@ -121,6 +121,7 @@ bool w5100SessionStatus(uint8_t status)
     }
 }
 constexpr uint8_t kW5100SnIrDefined = 0x1F;   // SEND_OK..CON, [B] data sheet v1.2.8 pp. 28-29
+constexpr size_t kSessionPtimer = 7 + kW5100Ptimer;  // magic, MR, indirect address
 
 // ── CS8900A ─────────────────────────────────────────────────────────────────
 // The rewind blob's v2 length (Cs8900aDevice.cpp, loadSnapshotState:
@@ -136,7 +137,10 @@ constexpr size_t kCs8900aBlobV2Bytes =
 
 void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 {
-    const uint8_t magic[4] = { 'W', '5', 'S', 1 };
+    // W5S 1 used zero as the virtual DNS marker. Only a guest-written
+    // zero needs the second encoding. All other records keep version 1.
+    const uint8_t version = mem(kW5100Ptimer) == 0 ? 2 : 1;
+    const uint8_t magic[4] = { 'W', '5', 'S', version };
     out.insert(out.end(), magic, magic + 4);
     out.push_back(modeRegister_);
     byteio::putU16(out, dataAddress_);
@@ -159,7 +163,8 @@ void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 
 bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
 {
-    if (!data || len != kSessionStateBytes || std::memcmp(data, "W5S\x01", 4) != 0) return false;
+    if (!data || len != kSessionStateBytes || std::memcmp(data, "W5S", 3) != 0) return false;
+    if (data[3] != 1 && (data[3] != 2 || data[kSessionPtimer] != 0)) return false;
     const uint8_t mode = data[4];
     // MR bit 7 is the soft reset: it resets the chip and is never stored.
     if (mode & kW5100MrRst) return false;
@@ -182,6 +187,7 @@ bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
     constexpr size_t kSocketRegs = kW5100S3Max + 1 - kW5100S0Base;
     constexpr size_t kBuffers = kW5100MemSize - kW5100TxBase;
     std::memcpy(memory_.data(), data + p, kCommon);                   p += kCommon;
+    if (data[3] == 1 && !mem(kW5100Ptimer)) setMem(kW5100Ptimer, 0x28);
     std::memcpy(memory_.data() + kW5100S0Base, data + p, kSocketRegs); p += kSocketRegs;
     std::memcpy(memory_.data() + kW5100TxBase, data + p, kBuffers);    p += kBuffers;
     // Geometry is derived from the registers just restored, as on a rewind.
@@ -249,9 +255,12 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
     byteio::putU16(out, static_cast<uint16_t>(frameQueue_.size()));
     for (const QueuedFrame& f : frameQueue_) {
         byteio::putU16(out, static_cast<uint16_t>(f.bytes.size()));
+        // Legacy C8S used the saved RxCTL. Only a queued unicast hash
+        // hit spanning an IAHashA change needs an override.
+        const bool flip = f.hashedUnicast() && f.iaHash != recvHashFilter_;
         out.push_back(static_cast<uint8_t>((f.hashed ? 0x01 : 0) | (f.correctMac ? 0x02 : 0) |
                                            (f.broadcast ? 0x04 : 0) | (f.multicast ? 0x08 : 0) |
-                                           (f.bufferCrc ? 0x10 : 0)));
+                                           (f.bufferCrc ? 0x10 : 0) | (flip ? 0x20 : 0)));
         out.push_back(static_cast<uint8_t>(f.hashIndex));
         out.insert(out.end(), f.bytes.begin(), f.bytes.end());
     }
@@ -279,7 +288,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         p += 4;
         // Each a frame the backend could have handed over, all of them within
         // the chip's buffer memory (pumpBackend's own bounds).
-        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & ~0x1F) || hash > 0x3F ||
+        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & ~0x3F) || hash > 0x3F ||
             len - p < n || (bytes += n) > kMaxFrameQueueBytes)
             return false;
         QueuedFrame f;
@@ -289,6 +298,8 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         f.broadcast  = (flags & 0x04) != 0;
         f.multicast  = (flags & 0x08) != 0;
         f.bufferCrc  = (flags & 0x10) != 0;
+        f.iaHash     = (flags & 0x20) != 0;  // relative to RxCTL until the chip is loaded
+        if (f.iaHash && (!f.hashedUnicast() || n < 6 || (f.bytes[0] & 1))) return false;
         f.hashIndex = hash;
         frames.push_back(std::move(f));
         p += n;
@@ -305,6 +316,8 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         recvPromiscuous_ != ((rx & 0x0080) != 0) || recvHashFilter_ != ((rx & 0x0040) != 0) ||
         (isq && rxState_ == 0))
         return false;
+    for (auto& f : frames)
+        if (f.hashedUnicast()) f.iaHash = f.iaHash != recvHashFilter_;
     frameQueue_ = std::move(frames);
     queueBytes_ = bytes;
     isqStagedFrame_ = isq != 0;
@@ -364,9 +377,10 @@ bool FujiNetCard::loadSessionState(const uint8_t* data, std::size_t len)
 // edge a telnet hang-up or a VSDrive host going away already raises), with
 // its DCD/DSR and TDRE interrupt sources per the cable, the tied lines and
 // the printer tap — connectionEdgeSourcesLocked, the one rule for both. The
-// status register's DCD/DSR after the load are then computed as always from
-// the cable with no peer ([B] SSC manual p. 48; docs/printer-detection.md
-// § 5), and come back when the transport reconnects. [B] WDC W65C51N data
+// live DCD/DSR after the load follow the cable with no peer. An interrupt
+// already holding the previous pair gets read first ([B] W65C51N p. 10).
+// For pin levels see the SSC manual p. 48 and docs/printer-detection.md
+// § 5. [B] WDC W65C51N data
 // sheet (March 18, 2024), introduction: the receive shift register moves
 // each word into the RDR, "thus providing one byte of data buffering". So a
 // byte waiting in RDR is the chip's and is kept; what POM2's host ring held
@@ -381,6 +395,12 @@ void SuperSerialCard::appendSessionState(std::vector<uint8_t>& out) const
     // Byte 13 is the IRQ source mask (appendSnapshotStateLocked's layout).
     if (prevConnected_)
         out[start + 13] = static_cast<uint8_t>(out[start + 13] | connectionEdgeSourcesLocked(false));
+    else if (heldLineStatus_ == lineStatusBits(inputLinesLocked())) {
+        // Keep ordinary sessions byte-compatible when the levels are
+        // implicit. An explicit sample from a loaded record keeps bit 7
+        // so the session validator can reproduce its bytes exactly.
+        out[start + 13] &= ~(kLineSampleValid | SR_DCD | SR_DSR);
+    }
     if (!rxBuf.empty()) {
         out.push_back(1);
         out.push_back(rxBuf.front());
@@ -477,6 +497,9 @@ std::unique_ptr<SlotPeripheral> prepareNetSessionCard(const SessionArchive::Slot
         if (ok && r.state[8] == 2) canonical[8] = 2;
     } else if (auto* u2 = dynamic_cast<UthernetIICard*>(card.get())) {
         if ((ok = u2->loadSessionState(r.state.data(), r.state.size()))) u2->appendSessionState(canonical);
+        // The legacy DNS marker decodes to the stock reset value.
+        if (ok && r.state[3] == 1 && !r.state[kSessionPtimer] && canonical[kSessionPtimer] == 0x28)
+            canonical[kSessionPtimer] = 0;
     } else if (auto* fn = dynamic_cast<FujiNetCard*>(card.get())) {
         if ((ok = fn->loadSessionState(r.state.data(), r.state.size()))) fn->appendSessionState(canonical);
     }
@@ -547,10 +570,6 @@ bool applyNetSessionCard(SlotPeripheral* live, SlotPeripheral* prepared)
         if (!source) return false;
         source->appendSessionState(state);
         (void)u2->loadSessionState(state.data(), state.size());
-        // PTIMER is the virtual-DNS marker and the extension is the user's
-        // setting, not the session's: as the rewind loader does, the byte the
-        // guest reads may not contradict the live card's switch.
-        u2->chip().setVirtualDnsEnabled(u2->chip().virtualDnsEnabled());
         return true;
     }
     if (auto* fn = dynamic_cast<FujiNetCard*>(live)) {

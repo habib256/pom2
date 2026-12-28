@@ -90,8 +90,11 @@ dropping its cards and disks.
   load every mouse takes the counters the host last sent as its baseline, so
   the next host motion moves the cursor by exactly that motion, and the
   button the host holds now. The parallel cards keep their latches, ACK and
-  IRQ state, ROM bank and DIP switches; the `$C800` owner travels in the core
-  as for every card. The printer and its paper are the host's: nothing
+  IRQ state, ROM bank and DIP switches. The core records the first `$C800`
+  slot at offset 9 in the memory section holding `intC8Rom`. When the SSC
+  and Liron both drive the window, offset 85 holds the second slot.
+  A shorter record restores one owner. An older build can lose the second
+  selection. The printer and its paper are the host's: nothing
   printed is replayed, and a restored card prints onto the printer as the
   host has it. A card holding a byte its printer has not taken refuses the
   capture until the printer takes it.
@@ -775,11 +778,28 @@ the 17-byte `SSC1` blob, then — since 2026-11-29, only while a received byte
 waits in the RDR — `01` and that byte (19 bytes; a build older than it refuses
 those with "invalid session serial register state"). See [The cable is
 unplugged](#the-cable-is-unplugged-kinds-42-44-serial-kind-7).
+
+Since 2026-12-28, byte 13 of `SSC1` can preserve the pair of modem levels
+held by a pending line interrupt. Bits 0–3 remain the four IRQ sources,
+bit 4 the IIc keyboard strobe. With bit 7 set, bits 5–6 give DCD and DSR
+in STATUS polarity, even when both are zero. Otherwise the loader takes
+the levels from the restored wiring. Ordinary sessions with implicit levels
+keep the earlier encoding. Older session validators reject records carrying
+an explicit pair because they mask those bits and compare the result
+byte for byte. The record length stays 17 or 19 bytes.
+
 CRC detects damage, not intentional forgery. The loader still validates all
 lengths, type/firmware matches and nested state after checksum verification.
 Disk II timelines and VIA counters receive semantic bounds as well, so an
 otherwise canonical blob cannot request an unbounded clock catch-up or
 overflow a signed timer on the next advance.
+
+In the 25-byte 6522 record, byte 21 keeps T2 armed in bit 0. Bits 2–1
+encode the next T2 clock when the shift register uses T2. Value 0 counts,
+1 reloads the low latch after a borrow and 2 completes the initial transfer
+over a byte boundary. The last two require a stored counter low byte of
+0 and 1 respectively. Old records use only bit 0. Older readers cannot
+reproduce a save made on either of those transitional cycles.
 
 Disk II state contains its existing runtime blob followed by two embedded
 media blobs. Bit 3 of the blob's sequencer byte (since 2026-12-12: the CPU has
@@ -1270,10 +1290,25 @@ accelerator is doing at the time (see "The clock a load starts at").
 
 | Kind | Identity | State | At the load |
 |---|---|---|---|
-| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098` v3, 4194 bytes, its last byte the ISQ staged-frame flag; a session saved before 2026-12-22 holds `A098` v2, 4193 bytes, then that flag — the same bytes, the version aside, and it still loads), frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
-| 43 Uthernet II | 1 | `W5S` 1, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
+| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098` v3, 4194 bytes, its last byte the ISQ staged-frame flag; a session saved before 2026-12-22 holds `A098` v2, 4193 bytes, then that flag — the same bytes, the version aside, and it still loads), frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC, IAHash override), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
+| 43 Uthernet II | 1 | `W5S` 1 or 2, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
 | 44 FujiNet | 1 | `FNS` 1 | Every call answers $28 "no device" — the dropped-link answer — until a transport reconnects and enumerates; the built-in N:'s channel is closed. |
-| 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap; DCD/DSR then read from the cable with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |
+| 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap. An earlier unread DCD/DSR sample appears first, followed by the levels with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |
+
+In `C8S` frame flags, bit 5 (`0x20`) inverts the saved RxCTL.IAHashA
+for this frame only. It is valid only on a hashed unicast with a complete
+destination address. POM2 sets it when the enable changed between receipt
+and save. Old files have this bit clear and use the saved register as
+before. Older readers reject a record containing the override. The record
+size is unchanged.
+
+In `W5S` 1 the PTIMER byte at `$0028` doubled as the virtual DNS marker.
+There is no way to distinguish a programmed zero in an old file from
+that marker. Both recover the stock default `$28`. New sessions store
+the underlying register. Only an explicit zero uses `W5S` 2, the same
+layout with version byte 2. Readers reject version 2 with nonzero PTIMER.
+Older readers reject version 2. The DNS preference remains the host's.
+Enabling it masks the timer with zero until the host turns it off again.
 
 The loader requires the exact form, the statuses above (MACRAW on socket 0
 only), Sn_IR bits 0-4, MR bit 7 clear, RX cursors inside the ring RMSR

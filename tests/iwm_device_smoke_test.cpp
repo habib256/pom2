@@ -461,27 +461,28 @@ void testAsyncHandshakeWithoutLatch()
 }
 
 // ─── The drive-disable timer with the latch bit set ───────────────────────
-// [B] US 4,742,448 col. 6 (page image): one second "if LATCH is reset", "a
-// one-half millisecond timer ... if LATCH is set". One source, no exact count.
+// [A] UncleBernie, Applefritter #111007, rev B. Round the two measured
+// FCLK counts up to the first observable bus cycle. ASYNC is independent.
 void testLatchModeDisableDelay()
 {
-    struct Row { uint8_t mode; uint64_t on, off; };
-    static const Row rows[] = {          // still enabled at `on`, off at `off`
-        { 0x00, 1'000'000, 1'300'000 }, { 0x02, 1'000'000, 1'300'000 },
-        { 0x01, 400, 700 }, { 0x03, 400, 700 } };
-    for (const Row& row : rows) {
+    constexpr uint64_t delays[] = {1'188'974, 581, 1'188'974, 581, 0, 0, 0, 0};
+    for (uint8_t mode = 0; mode < 8; ++mode) {
         IWMDevice iwm;
-        setMode(iwm, row.mode);
+        setMode(iwm, mode);
         iwm.tick(100);
         iwm.write(0x9, 0);
         iwm.tick(200);
+        assert(iwm.status() & 0x20);
         iwm.write(0x8, 0);
-        iwm.tick(200 + row.on);
-        assert((iwm.status() & 0x20) && "the enable stays low while the timer runs");
-        iwm.tick(200 + row.off);
+        if (delays[mode]) {
+            iwm.tick(200 + delays[mode] - 1);
+            assert((iwm.status() & 0x20) && "the enable stays low while the timer runs");
+            iwm.tick(200 + delays[mode]);
+        }
         assert(!(iwm.status() & 0x20) && "the timer has run out");
+        assert(iwm.isIdle());
     }
-    std::printf("  ok: the disable timer is 1 s, half a millisecond with the latch bit\n");
+    std::printf("  ok: rev B drive-enable deadlines in modes 0 through 7\n");
 }
 
 // ─── L7 while the timer still holds the enable low ────────────────────────
@@ -764,9 +765,9 @@ void testCrystalTimeBelowStock()
     mixed.tick(3000);
     assert(mixed.emuCycles() == 2500);
 
-    // The drive-disable delay (8388608 ticks of the 7M crystal) ends at its
+    // The rev B drive-disable delay (Applefritter #111007) ends at its
     // crystal length: 2/3 of it in CPU cycles here, not all of it.
-    constexpr uint64_t kDelayStock = (8388608ull * 1022727ull) / 7159090ull;
+    constexpr uint64_t kDelayStock = 1'188'974;
     IWMDevice drive;
     drive.setStockSpan([](uint64_t a, uint64_t b) { return (b - a) * 3 / 2; });
     drive.tick(1000);

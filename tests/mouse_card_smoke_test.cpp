@@ -63,6 +63,7 @@
 #include <string>
 #include <vector>
 #include "TestTempPath.h"
+#include "MouseLateService.h"
 
 namespace {
 
@@ -432,6 +433,8 @@ void test_vbl_interrupt_rate()
     assert(!m->slotIrqAsserted());
     call(entry(0x14), 0);
     assert(mem.memRead(0x77C) & 0x20);
+
+    pom2test::checkLateMouseService(*m, mem, cpu, [&](uint8_t off) { call(entry(off), 0); });
 }
 
 // INITMOUSE on a ][+ polls PIA PB0 for line 191 (MouseCard::beamOnSyncLine)

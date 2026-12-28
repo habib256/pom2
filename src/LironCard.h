@@ -167,6 +167,7 @@ public:
     /// takes it — [D] MAME `a2bus.h:136` @ mame0289 `take_c800()` defaults to false and
     /// only a card with an expansion ROM overrides it (`a2ssc.cpp:50 @ mame0289` etc.).
     bool takesC800() const override { return true; }
+    C800Driver c800Driver() const override { return C800Driver::Liron; }
     /// The enable latch lets go on $CFFE as well as $CFFF, and RESET clears
     /// it.
     /// [B] The Liron's schematic as reverse-engineered from a board

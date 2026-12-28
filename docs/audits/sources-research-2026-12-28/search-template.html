@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>POM2 · Documentation matérielle</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f7f2;color:#1b332f;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1024px,94%);margin:0 auto;padding:32px 0 56px}
+header{display:flex;justify-content:space-between;border-top:4px solid #154c42;padding:16px 0;align-items:center;gap:8px;flex-wrap:wrap}
+b{font:700 15px ui-monospace,monospace;letter-spacing:1px}h1{font-size:clamp(28px,5vw,45px);letter-spacing:-.04em;margin:12px 0 0}
+a{color:#145948;text-underline-offset:3px}a:hover{color:#a8491e}p{margin:4px 0 19px;color:#51655c}
+section{display:flex;gap:10px;flex-wrap:wrap}input,select,button{background:white;color:inherit;font:inherit;border:1px solid #81948c;border-radius:6px;padding:12px;min-width:0}input{flex:2 1 300px}select{flex:1 1 220px}
+button{cursor:pointer;padding:7px 12px;border-color:#cdd4ce}button:hover{border-color:#145948}button:focus,a:focus,select:focus,input:focus{outline:2px solid #b75a31;outline-offset:2px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 28px;font-size:14px}nav button{background:#edf1ea}
+#count{font-size:15px;margin-bottom:10px;font-weight:600}
+article{border-top:1px solid #c7d2ca;padding:17px 0}article h2{margin:2px 0 4px;font-size:19px;line-height:1.35}
+small{font:13px/1.5 ui-monospace,monospace;color:#4c625a}article div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}article p{margin:7px 0 2px;color:#2d413a;overflow-wrap:anywhere;white-space:pre-wrap}article a{font-size:14px}article h2 a{font-size:inherit}
+mark{background:#ffdf92;color:inherit}details{font-size:15px;margin-top:8px;overflow-wrap:anywhere;white-space:pre-wrap}summary{cursor:pointer;color:#145948}footer{margin-top:24px;padding-top:16px;border-top:3px solid #154c42;color:#526960;font-size:14px}
+details.guide{white-space:normal;margin:0 0 18px;border-left:3px solid #b75a31;padding:4px 14px}
+.guide p{margin:12px 0;max-width:83ch}
+</style>
+<main>
+<header><b>POM2 &nbsp;/&nbsp; APPLE II</b><a href="../../docs/audits/sources-research-2026-12-28/README.md">Rapport sur les grades de vérité ↗</a></header>
+<h1>Documentation matérielle</h1>
+<p>@@COUNTS@@ · 28 décembre 2026</p>
+<details class="guide">
+<summary>Quelles preuves pour les grades de POM2 ?</summary>
+<p><b>[B] 6522.</b> La <a href="w65c22.pdf#page=20">table des modes</a> et les circuits de <a href="via-t2l-control.png">rechargement de T2L</a> et de <a href="via-t2h-control.png">déclenchement d’IFR5</a> expliquent la cadence du temporisateur en mode décalage. POM2 reproduit les lectures de PB7 et des indicateurs de <a href="vic-readme.log">six tests VICE</a>.</p>
+<p><b>[B] Uthernet II.</b> La <a href="w5100.pdf#page=26">fiche WIZnet</a> confirme que PTIMER et PMAGIC sont modifiables. Avec le DNS virtuel désactivé, le retour en arrière rétablit les deux valeurs écrites par le programme.</p>
+<p><b>[B] Epson FX et RX.</b> La <a href="fx80-83.pdf#page=175">figure 13-1</a> et les <a href="escp.pdf#page=298">tables ESC/P</a> montrent pourquoi une aiguille saute une colonne après chaque frappe en modes 2 et 3. Le mode 1 autorise les points consécutifs.</p>
+<p><b>[B] CS8900A.</b> Le <a href="cs8900a.pdf#page=55">registre RxEvent</a> distingue le résultat du <a href="cs8900a.pdf#page=88">filtre</a> du bit IAHash. Le cas de l’adresse propre avec IAHashA désactivé reste à confirmer sur carte.</p>
+<p><b>[B] Passport MIDI.</b> Les <a href="passport.pdf#page=31">tables du manuel</a> et la <a href="mc6850.pdf#page=8">fiche Motorola</a> lèvent le doute sur $15. L’ACIA continue à transférer les octets sans interruption.</p>
+<p><b>[A] Sony 800 Ko.</b> Les relevés du lecteur <a href="a2m2053-empty.log">vide</a>, avec disquette <a href="a2m2053-wp.log">protégée</a> ou <a href="a2m2053-rw.log">inscriptible</a> concordent avec POM2 sur les quinze signaux stables. Au repos, le tachymètre peut rester haut ou bas.</p>
+<p><b>[B] Sony 800 Ko.</b> Les spécifications de <a href="699-0321_800k_double-sided_ers_aug85.pdf#page=19">1985</a> et <a href="669-0452-a_800k_double-sided_ers_sep86.pdf#page=20">1986</a> donnent 60 impulsions par tour. POM2 respecte cette cadence dans les cinq zones de vitesse. Sur la piste 0, le <a href="a2m2053-m2.md">journal M2</a> indique 48,9 % de rapport cyclique. La <a href="a2m2053-tach.png">capture</a> affiche 392,678 Hz. La phase par rapport au disque reste inconnue.</p>
+<p><b>[B] Uthernet I.</b> Le <a href="cs8900a.pdf#page=36">tableau 12</a> et la <a href="cs8900a.pdf#page=63">définition de LineST</a> distinguent le choix de l’interface et la présence du lien. Sans activité 10BASE-T, le mode automatique sélectionne AUI.</p>
+<p><b>[B] Port série.</b> Le <a href="w65c51.pdf#page=10">registre d’état</a> conserve DCD et DSR jusqu’à sa lecture. Sur le IIc, le <a href="iic-tr.pdf#page=282">signal du clavier</a> arrive séparément au port 2 et à l’IOU. La répétition de touche ne produit aucune nouvelle interruption série.</p>
+<p><b>[B/C] Liron.</b> La <a href="a2tn89.pdf#page=515">note SmartPort nº 2</a> précise la portée d’INIT. Dans le test avec la ROM Liron, Ctrl-Reset conserve les numéros si le compteur reste valide. INIT sur l’unité zéro relance la détection de toute la chaîne.</p>
+<p><b>[A] IWM rév. B.</b> Les <a href="iwm-re2.txt">mesures d’UncleBernie, message nº 74</a> donnent 4 063 ou 8 322 815 périodes FCLK selon LATCH. Les deux chemins IWM de POM2 utilisent désormais 581 ou 1 188 974 cycles du bus. MOTIM annule le délai.</p>
+<p><b>[A] Bus des cartes.</b> Sur cet <a href="mem-15619-7.jpg">Apple II+</a>, la Super Serial Card et la Liron donnent ensemble les octets 20 8A dans les deux ordres. POM2 reproduit ces octets avec les deux ROM. Le ET bit à bit sur le reste de la fenêtre reste à vérifier. Voir aussi la <a href="a2tn89.pdf#page=385">note Apple sur le conflit à $C800</a>.</p>
+<p><b>[B/C] Souris.</b> La <a href="a2tn89.pdf#page=410">note Apple nº 4</a> décrit une interruption tardive que SERVEMOUSE peut ignorer. Dans POM2, les ROM 341-0269 et 341-0270-C et l’émulation de haut niveau reconnaissent le mouvement une seule fois, même 60 000 cycles après le début de l’interruption. Le <a href="mouse-man.pdf#page=59">manuel</a> explique le rôle de la retenue.</p>
+<p><b>[B] Epson.</b> Les commandes ESC = et ESC &gt; modifient aussi les paramètres et les octets graphiques. Voir la <a href="escp.pdf#page=220">référence ESC/P</a> et le <a href="fx80-83.pdf#page=108">manuel FX-80</a>.</p>
+<p><b>[B] Mémoire.</b> La <a href="a2tn89.pdf#page=371">note sur la carte mémoire</a> explique comment réactiver les registres après RESET. La valeur du pointeur reste à mesurer sur une carte Apple.</p>
+<p><b>[B] Mockingboard.</b> Comparer la sortie 21 de chaque VIA et le RESET des circuits AY sur les schémas de <a href="mb-a-sch.gif">Garber (2004)</a> et <a href="mb-arnold.pdf">T. Arnold (2010)</a>. Les deux clones ont des câblages différents.</p>
+<p><b>[A] Disk II.</b> La <a href="disk24.png">capture à 24 MHz</a> de lukazi montre le disque original en haut et la reconstruction en bas. Rechercher 103442 pour retrouver son commentaire.</p>
+<p>Les mesures [A] proviennent de tests publiés par des tiers. Les documents techniques [B] et les observations sur les ROM [C] ont une portée différente. <a href="../../docs/audits/sources-research-2026-12-28/supplement.md">Consulter les références et les essais à réaliser ↗</a></p>
+</details>
+<section><input type="search" aria-label="Recherche" id="q" placeholder="Composant, signal ou numéro de message…" autofocus><select aria-label="Thème" id="topic"><option value="">Tous les thèmes</option></select></section>
+<nav><button>4063</button><button>110997</button><button>Sn_RX_RD</button><button>699-0452-A</button><button>PB7</button><button>103442</button><button>ServeMouse</button><button>CLRROM</button><button id="clear">Tout effacer</button></nav>
+<div id="count" role="status"></div><div id="results"></div>
+<button id="more" hidden>Afficher la suite</button>
+<footer>Recherche dans les titres, les messages et les pages transcrites. Certains scans ne sont indexés que par leur titre ou quelques pages. Les documents sont principalement en anglais. Le numéro de page PDF inclut la couverture. Vérifiez les valeurs sur le scan original, car la reconnaissance de texte peut introduire des erreurs. Les liens « Source » ouvrent les sites d’origine.</footer>
+</main>
+<script type="application/json" id="library">@@LIBRARY@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const docs=JSON.parse($('library').textContent)
+const labels={
+ 'Disk II and 5.25-inch drives':'Disk II et lecteurs 5,25 pouces',
+ 'Sony 3.5-inch drives and Liron':'Lecteurs Sony 3,5 pouces et Liron',
+ 'IWM and SWIM':'IWM et SWIM',
+ 'Storage and file formats':'Stockage et formats de fichiers',
+ 'Apple II hardware, memory and input':'Apple II, mémoire et périphériques d’entrée',
+ 'Processors, serial ports and logic':'Processeurs, ports série et logique',
+ 'Video':'Vidéo', 'Sound and MIDI':'Son et MIDI', 'Printers':'Imprimantes', 'Network':'Réseau'
+}
+for(const topic of new Set(docs.map(d=>d[0]))) $('topic').add(new Option(labels[topic]||topic,topic))
+function el(root,tag,text,href){
+ const node=document.createElement(tag)
+ node.textContent=text
+ if(href){node.href=href; node.target='_blank'; node.rel='noopener noreferrer'}
+ root.appendChild(node)
+ return node
+}
+let query='',matches=[],shown=0
+function more(){
+ const stop=Math.min(matches.length,shown+35)
+ while(shown<stop){
+  const [doc,part]=matches[shown++]
+  const [topic,file,title,url]=doc
+  const [label,frag,body]=part||['','','']
+  const card=el($('results'),'article','')
+  const pdf=file.endsWith('.pdf')
+  el(card,'small',[labels[topic]||topic,file.split('.').pop().toUpperCase(),label].filter(Boolean).join('  ·  '))
+  el(el(card,'h2',''),'a',title,file+(pdf?frag:''))
+  const row=el(card,'div','')
+  el(row,'small',file)
+  if(pdf&&doc[4].length)el(row,'a','Texte ('+doc[4].length+' p.)', 'text/'+file.slice(0,-4)+'.txt')
+  el(row,'a','Source ↗',url+frag)
+  if(part){
+    const i=body.toLowerCase().indexOf(query)
+    const p=el(card,'p',(i>92?'…':'')+body.slice(Math.max(0,i-92),i))
+    el(p,'mark',body.slice(i,i+query.length))
+    p.append(body.slice(i+query.length,i+query.length+160)+(body.length>i+query.length+160?'…':''))
+    if(!pdf&&body.length>200){
+      const full=el(card,'details','')
+      el(full,'summary',label.startsWith('#')?'Lire le message en entier':'Lire le texte complet')
+      full.append(body)
+    }
+  }
+ }
+ $('more').hidden=shown>=matches.length
+}
+function search(){
+ query=$('q').value.trim().toLowerCase()
+ const topic=$('topic').value
+ matches=[]; shown=0
+ for(const doc of docs){
+   if(topic&&doc[0]!==topic) continue
+   if(!query||doc.slice(1,3).join(' ').toLowerCase().includes(query))matches.push([doc,null])
+   if(query)for(const part of doc[4])if(part[2].toLowerCase().includes(query))matches.push([doc,part])
+ }
+ $('count').textContent=matches.length+' résultat'+(matches.length===1?'':'s')
+ $('results').replaceChildren()
+ more()
+}
+$('more').onclick=more
+let timer
+$('q').oninput=()=>{clearTimeout(timer);timer=setTimeout(search,120)}
+$('topic').onchange=search
+for(const button of document.querySelectorAll('nav button'))button.onclick=()=>{
+ $('q').value=button.id?'':button.textContent
+ $('topic').value=''
+ search()
+}
+search()
+</script>
+</html>
