@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "FontLibrary.h"
@@ -188,6 +189,7 @@ private:
     HgrColor color = HgrColor::White;
     bool phaseLock_ = false, compareHgr_ = false, simulating_ = false;
     void placeClip(int x, int y);
+    std::pair<int, int> constrainedEnd(int lx, int ly) const;
     void previewHgr(int x, int y, HgrColor ink);
     int brushSize = 1;              // 1..7
     // MacPaint-style 8×8 fill pattern (0 = solid). Tiles in PAGE coordinates,
@@ -655,6 +657,7 @@ private:
     void refreshShadow(const std::vector<uint8_t>& memory,
                       const std::vector<uint8_t>* aux);
     void renderMinimap();       // navigator thumbnail, drawn in the left tool panel
+    std::string sizeText(int lx, int ly) const;
     void renderStatusBar(layout::Flow& row, int lx, int ly, bool hovered);
     void renderFileRow(layout::Flow& row);   // Load · Import · Save · Save PNG
 };

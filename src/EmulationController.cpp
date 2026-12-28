@@ -336,7 +336,7 @@ bool EmulationController::loadTape(const std::string& path)
     CassetteDevice::DecodedTape decoded;
     std::string error;
     const bool ok = CassetteDevice::decodeTapeFile(path, decoded, error);
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     if (!ok) { tape->setLastError(error); return false; }
     endInputJournalLocked(kTapeOperatedByHand);
     return tape->commitDecodedTape(std::move(decoded));
@@ -345,9 +345,9 @@ bool EmulationController::saveTape(const std::string& path)
 {
     // Copy under the lock, write without, deck left ON the bus (a running SAVE keeps toggling).
     CassetteDevice::RecordingCopy rec;
-    { std::lock_guard<std::mutex> lk(stateMtx); rec = tape->copyRecording(); }
+    { std::lock_guard<pom2::StateMutex> lk(stateMtx); rec = tape->copyRecording(); }
     std::string error; const bool ok = CassetteDevice::saveRecording(rec, path, error);
-    std::lock_guard<std::mutex> lk(stateMtx); tape->setLastError(error); return ok;
+    std::lock_guard<pom2::StateMutex> lk(stateMtx); tape->setLastError(error); return ok;
 }
 // The transport verbs below change what the guest reads at $C060. A host
 // input recording holds no cassette event, and its playback starts from a
@@ -361,16 +361,16 @@ void EmulationController::noteTapeOperatedLocked()
 {
     if (tape->hasLoadedTape()) endInputJournalLocked(kTapeOperatedByHand);
 }
-void EmulationController::playTape()         { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->playTape(); }
-void EmulationController::stopTape()         { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->stopTape(); }
-void EmulationController::pauseTape(bool p)  { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->setPlaybackPaused(p); }
-void EmulationController::rewindTape()       { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->rewindTape(); }
-void EmulationController::ejectTape()        { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->ejectTape(); }
-void EmulationController::clearTapeCapture() { std::lock_guard<std::mutex> lk(stateMtx); tape->clearRecordedTape(); }
-void EmulationController::armRecording()     { std::lock_guard<std::mutex> lk(stateMtx); tape->armRecording(); }
+void EmulationController::playTape()         { std::lock_guard<pom2::StateMutex> lk(stateMtx); noteTapeOperatedLocked(); tape->playTape(); }
+void EmulationController::stopTape()         { std::lock_guard<pom2::StateMutex> lk(stateMtx); noteTapeOperatedLocked(); tape->stopTape(); }
+void EmulationController::pauseTape(bool p)  { std::lock_guard<pom2::StateMutex> lk(stateMtx); noteTapeOperatedLocked(); tape->setPlaybackPaused(p); }
+void EmulationController::rewindTape()       { std::lock_guard<pom2::StateMutex> lk(stateMtx); noteTapeOperatedLocked(); tape->rewindTape(); }
+void EmulationController::ejectTape()        { std::lock_guard<pom2::StateMutex> lk(stateMtx); noteTapeOperatedLocked(); tape->ejectTape(); }
+void EmulationController::clearTapeCapture() { std::lock_guard<pom2::StateMutex> lk(stateMtx); tape->clearRecordedTape(); }
+void EmulationController::armRecording()     { std::lock_guard<pom2::StateMutex> lk(stateMtx); tape->armRecording(); }
 void EmulationController::seekTapeRelative(double dt)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     noteTapeOperatedLocked();
     tape->seekRelativeSeconds(dt);
 }
@@ -431,7 +431,7 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
     // pre-commit bytes and was then ejected by the completion (bug hunt
     // 2026-09-17). Let it finish first, unlocked — eject35 does the same.
     const auto ejectPending = [this, idx] {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         const pom2::Sony35Drive* d = &sony35(idx);
         return d && d->isEjectPending();
     };
@@ -450,7 +450,7 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
     bool writeBack = false;
     bool skipRead  = false;
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         pom2::Disk35Image* image = &disk35(idx);
         if (!image) return false;
         writeBack = image->isWriteBackEnabled();
@@ -464,7 +464,7 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
 
     // Phase 2. The outgoing disk's claim is released after the lock.
     pom2::DeferMediaFileReleases deferredReleases;
-    std::unique_lock<std::mutex> lk(stateMtx);
+    std::unique_lock<pom2::StateMutex> lk(stateMtx);
     pom2::Disk35Image*  image = &disk35(idx);
     pom2::Sony35Drive*  drive = &sony35(idx);
     if (!image || !drive) return false;
@@ -545,7 +545,7 @@ void EmulationController::WriteBackQueue::report(
     // mtx_, so taking them in the other order would be the classic inversion.
     // The completion ejects: the claim it drops is released after the lock.
     pom2::DeferMediaFileReleases deferredReleases;
-    std::lock_guard<std::mutex> lk(owner_.stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(owner_.stateMtx);
     item.done(ok, error);
 }
 
@@ -702,7 +702,7 @@ void EmulationController::tickFrame()
     if (m == Mode::Step) {
         const int n = stepsPending.exchange(0);
         if (n > 0) {
-            std::lock_guard<std::mutex> lk(stateMtx);
+            std::lock_guard<pom2::StateMutex> lk(stateMtx);
             for (int i = 0; i < n; ++i) {
                 stepBusMaster();
             }
@@ -760,7 +760,7 @@ void EmulationController::tickFrame()
     }
 #endif
     for (double doneBase = 0.0; doneBase < static_cast<double>(budget); ) {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         if (mode.load() != Mode::Running) break;
         // Read at the slice's start; every change of speed ends a slice
         // where it happens, so this is exact at any pacing
@@ -781,7 +781,7 @@ void EmulationController::tickFrame()
     // frame-boundary hook as the worker loop. Gated on enabled() so a
     // disabled ring costs nothing.
     if (rewind_.enabled()) {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         captureRewindLocked();
     }
 }
@@ -856,7 +856,7 @@ void EmulationController::noteFloppy35Latch(bool inserting)
 bool EmulationController::bootFromSlot(int slot)
 {
     if (slot < 1 || slot > 7) return false;
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     endInputJournalLocked("the machine was booted from a slot");
     pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
     lastBootSlot_.store(0);
@@ -1158,7 +1158,7 @@ bool EmulationController::rewindBeginScrub()
     // only fills while Running — so the machine could not refill it either.
     // Reproducible by holding F6 within one frame of ticking Record on.
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         // Media writes that landed while the machine was STOPPED (a printed
         // page from the UI thread, a block-device flush) only reach the ring
         // at `capture`'s epoch check, which does not run when nothing is
@@ -1172,7 +1172,7 @@ bool EmulationController::rewindBeginScrub()
     // Phase 2: now it is worth stopping the machine.
     setMode(Mode::Stopped);
     waitUntilParked();
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     noteMediaWrite();
     applyPendingRewindCutLocked();
     if (rewind_.empty()) {
@@ -1187,7 +1187,7 @@ bool EmulationController::rewindBeginScrub()
 
 size_t EmulationController::rewindSeek(size_t index)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // A rewind may never CROSS an irreversible write (CLAUDE.md). The ring's
     // capture point cannot see one that lands DURING a scrub, because nothing
     // is capturing while the worker is parked, and `rewindBeginScrub` only
@@ -1209,7 +1209,7 @@ size_t EmulationController::rewindSeek(size_t index)
 
 size_t EmulationController::rewindSeekToCycle(uint64_t cycle)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     noteMediaWrite();   // same mid-scrub epoch check as rewindSeek
     applyPendingRewindCutLocked();
     size_t got = rewind_.indexForCycle(cycle);
@@ -1225,7 +1225,7 @@ size_t EmulationController::rewindSeekToCycle(uint64_t cycle)
 void EmulationController::rewindEndAndResume(size_t index)
 {
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         // Same mid-scrub epoch check as rewindSeek: a write that landed while
         // the user was scrubbing drops the ring here, so "resume here" resumes
         // the LIVE machine instead of rolling it back across the write.
@@ -1531,7 +1531,7 @@ void EmulationController::syncDebugHook()
 
 void EmulationController::setHeatSink(pom2::MemoryHeatSink* sink)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     mem.setHeatSink(sink);
     debugger_->setHeatSink(sink);
     syncDebugHook();
@@ -1562,7 +1562,7 @@ void EmulationController::debugResume()
 void EmulationController::debugStepInstruction()
 {
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         debugResume();
     }
     requestStep(1);
@@ -1572,7 +1572,7 @@ void EmulationController::debugStepOver()
 {
     bool     over     = false;
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         const uint16_t pc = processor.getProgramCounter();
         // $20 = JSR, the only 6502 instruction with a subroutine to step over.
         // Everything else — including JMP, which does not come back — is an
@@ -1610,7 +1610,7 @@ void EmulationController::debugStepOver()
 void EmulationController::debugStepOut()
 {
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         debugger_->setStepOut(processor, mem);
         debugResume();
         syncDebugHook();
@@ -1621,7 +1621,7 @@ void EmulationController::debugStepOut()
 void EmulationController::debugRunToCursor(uint16_t addr, pom2::DebugBank bank)
 {
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         debugger_->setTransient(addr, pom2::Debugger::Reason::RunToCursor, bank);
         debugResume();
         syncDebugHook();
@@ -1681,7 +1681,7 @@ void EmulationController::workerLoop()
     bool hangDumped     = false;
     int  framesConfined = 0;
     auto dumpHang = [&](uint16_t lo, uint16_t hi, bool repeat) {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         std::fprintf(stderr,
             "\n*** POM2 %s — CPU confined to $%04X..$%04X ***\n",
             repeat ? "STILL FROZEN (permanent loop — this is the real freeze)"
@@ -1767,7 +1767,7 @@ void EmulationController::workerLoop()
             // Mark parked so the rewind transport knows no Running frame is
             // in flight and a restore won't be overrun.
             workerParked_.store(true);
-            std::unique_lock<std::mutex> lk(stateMtx);
+            std::unique_lock<pom2::StateMutex> lk(stateMtx);
             wakeCv.wait_for(lk, std::chrono::milliseconds(50),
                 [this]{ return exitRequested.load() ||
                                mode.load() != Mode::Stopped; });
@@ -1786,8 +1786,9 @@ void EmulationController::workerLoop()
             while (queued > 0 &&
                    !(claimed = stepsPending.compare_exchange_weak(queued, queued - 1))) {}
             if (claimed) {
+                stateMtx.letWaiterIn();   // as between two chunks, below
                 {
-                    std::lock_guard<std::mutex> lk(stateMtx);
+                    std::lock_guard<pom2::StateMutex> lk(stateMtx);
                     stepBusMaster();
                     // M6502::step() already calls memory->advanceCycles(cycles)
                     // with the *current instruction's* cycle count — per-step
@@ -1892,7 +1893,11 @@ void EmulationController::workerLoop()
                 interrupted = true;
                 break;
             }
-            std::lock_guard<std::mutex> lk(stateMtx);
+            // Dropping the lock is not enough for the UI to get it: under
+            // MAX this thread never sleeps and took it back first, every
+            // time (StateMutex.h).
+            stateMtx.letWaiterIn();
+            std::lock_guard<pom2::StateMutex> lk(stateMtx);
             // Under the lock: the multiplier is card state the CPU thread
             // writes, and the UI may replug the bus between chunks.
             // Read at the slice's start; every change of speed ends a slice
@@ -1927,7 +1932,7 @@ void EmulationController::workerLoop()
         // lock so a disabled ring costs nothing; held under stateMtx for a
         // consistent view vs. any UI-thread memory write.
         if (rewind_.enabled()) {
-            std::lock_guard<std::mutex> lk(stateMtx);
+            std::lock_guard<pom2::StateMutex> lk(stateMtx);
             captureRewindLocked();
         }
 

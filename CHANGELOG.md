@@ -10,6 +10,30 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-28 — MAX speed no longer freezes the window, 8x, Paint Editor paste and sizes
+
+- **Speed MAX left the window at a few frames a second**, hard even to close. On a host
+  that cannot run 1 000 000 cycles a tick the CPU thread never sleeps, and it took the
+  machine's lock back before the window's thread got it: 0.1 to 0.6 s for each lock, and
+  a frame takes many. The sound was suspected and is not involved: same figures without it. The CPU
+  thread now lets a waiting thread in first (`StateMutex.h`). On a Mockingboard demo:
+  4-6 frames a second before, 50 after, at the same emulated speed.
+- **Speed 8x** in the toolbar, the command palette, `/speed` (`4x` and `8x` presets) and
+  `pom2_headless --speed`.
+- **Paint Editor: a paste replaces what is under it**, black dots included. Blue pasted
+  over orange came out white, the orange dots staying lit between the blue ones. HGR
+  selections are copied dot for dot: an odd distance turns blue into orange, as a byte
+  copy does on the machine. Sprites keep their see-through holes.
+- **Paint Editor: Shift draws a square on screen in DHGR and DLGR too**. It counted
+  points, two dots wide in DHGR: the square came out twice as wide as high, and half as
+  wide in DLGR. Near an edge it shrinks whole instead of being cut on one side.
+- **Paint Editor: the size of what you draw or select** beside the position, and
+  **Square** / **Circle** as the tool's name while Shift is held. `col->`, nearly always
+  equal to x, is gone; *lights x=* appears when the colour lights a neighbouring dot.
+
+Pinned by `ui_worker_contention`, `hgr_paint_editor`, `pacing_invisible` (x8) and
+`ai_control_server_smoke`.
+
 ## 2026-12-28 — Disk Commander writes into partitions, repairs DOS disks, makes CP/M and Pascal ones
 
 - **The ProDOS partitions of a hard disk are edited in place**, with undo. The image is

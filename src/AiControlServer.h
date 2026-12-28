@@ -67,7 +67,7 @@
 //                                with the CPU held between them (ProgramLoad.h);
 //                                no addr = the name's #06AAAA tag.
 //   Printer/slot-log routes and full response shapes are listed in DEV.md.
-//   POST /speed               → body {"cycles_per_frame":N} OR {"preset":"1x|2x|max"}
+//   POST /speed               → body {"cycles_per_frame":N} OR {"preset":"1x|2x|4x|8x|max"}
 //   GET  /screen/text         → JSON Apple text RAM, columns/rows/first_row/page
 //   GET  /screen.ppm          → P6 RGB of the emulated framebuffer at native
 //                             dimensions; no window chrome; 503 without display

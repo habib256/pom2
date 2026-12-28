@@ -55,19 +55,19 @@ namespace {
 
 size_t ringSize(EmulationController& ctrl)
 {
-    std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+    std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
     return ctrl.rewind().size();
 }
 
 uint64_t frameCycle(EmulationController& ctrl, size_t i)
 {
-    std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+    std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
     return ctrl.rewind().infoAt(i).cycle;
 }
 
 uint64_t liveCycle(EmulationController& ctrl)
 {
-    std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+    std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
     return ctrl.memory().getCycleCounter();
 }
 
@@ -184,7 +184,7 @@ int main()
 
     // Install a deterministic JMP-self loop at $0800 and point the CPU at it.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         Memory& mem = ctrl.memory();
         mem.memWrite(0x0800, 0x4C);   // JMP $0800
         mem.memWrite(0x0801, 0x00);
@@ -277,7 +277,7 @@ int main()
     // seek helpers rely on: stamps strictly increasing, end to end.
     assert(waitForFrames(ctrl, bareAt + 6, 4000) && "new timeline did not record");
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         const pom2::RewindBuffer& rb = ctrl.rewind();
         for (size_t i = 1; i < rb.size(); ++i)
             assert(rb.infoAt(i).cycle > rb.infoAt(i - 1).cycle &&
@@ -294,7 +294,7 @@ int main()
     assert(ctrl.rewindBeginScrub());
     assert(ctrl.rewindScrubbing());
     ctrl.stop();
-    { std::lock_guard<std::mutex> lk(ctrl.stateMutex()); ctrl.rewind().clear(); }
+    { std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex()); ctrl.rewind().clear(); }
     ctrl.start();
     assert(!ctrl.rewindScrubbing() && "start() left a scrub flagged live");
     assert(waitForFrames(ctrl, 3, 4000) && "capture did not resume after start()");
@@ -307,7 +307,7 @@ int main()
     {
         EmulationController wasm;
         {
-            std::lock_guard<std::mutex> lk(wasm.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(wasm.stateMutex());
             Memory& mem = wasm.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -333,7 +333,7 @@ int main()
     {
         EmulationController m;
         {
-            std::lock_guard<std::mutex> lk(m.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(m.stateMutex());
             Memory& mem = m.memory();
             const uint8_t loop[] = { 0xAD, 0x20, 0xC0,     // LDA $C020
                                      0x4C, 0x00, 0x08 };   // JMP $0800
@@ -345,11 +345,11 @@ int main()
         for (int i = 0; i < 20; ++i) m.tickFrame();
         m.setMode(EmulationController::Mode::Stopped);
         auto recorded = [&] {
-            std::lock_guard<std::mutex> lk(m.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(m.stateMutex());
             return m.cassette().getRecordedTransitionCount();
         };
         auto markCount = [&](size_t i) {
-            std::lock_guard<std::mutex> lk(m.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(m.stateMutex());
             return size_t(m.rewind().infoAt(i).sideMark & 0xFFFFFFFFu);
         };
         const size_t live = recorded();
@@ -375,7 +375,7 @@ int main()
     {
         EmulationController m;
         {
-            std::lock_guard<std::mutex> lk(m.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(m.stateMutex());
             Memory& mem = m.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -454,7 +454,7 @@ int main()
     {
         EmulationController m;
         {
-            std::lock_guard<std::mutex> lk(m.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(m.stateMutex());
             Memory& mem = m.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -517,7 +517,7 @@ int main()
     {
         EmulationController e;
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             Memory& mem = e.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -549,7 +549,7 @@ int main()
     {
         EmulationController e;
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             Memory& mem = e.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -586,7 +586,7 @@ int main()
     for (const bool panel : {false, true}) {
         EmulationController e;
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             Memory& mem = e.memory();
             mem.memWrite(0x0800, 0x4C);
             mem.memWrite(0x0801, 0x00);
@@ -609,7 +609,7 @@ int main()
         const char* why = nullptr;
         bool canGoBack = false;
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             canGoBack = e.debugCanStepBack(&why);
         }
         if (canGoBack) {
@@ -642,7 +642,7 @@ int main()
         };
         e.setZipChipInstalled(true);
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             Memory& mem = e.memory();
             mem.slotBus().plug(2, std::make_unique<pom2::PassportMidiCard>(2));
             mem.memWrite(0x0800, 0x4C);
@@ -656,13 +656,13 @@ int main()
         std::vector<double> hz;
         const auto tick = [&] {
             e.tickFrame();
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             ran.push_back(capture());
             hz.push_back(e.emulatedCpuClockHz());
         };
         for (int i = 0; i < 4; ++i) tick();
         {
-            std::lock_guard<std::mutex> lk(e.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(e.stateMutex());
             Memory& mem = e.memory();
             for (int i = 0; i < 4; ++i) mem.memWrite(0xC05A, 0x5A);   // unlock
             mem.memWrite(0xC05A, 0x00);                               // disabled: stock speed
@@ -671,7 +671,7 @@ int main()
         assert(hz[1] > 2.0 * hz[7] && "the accelerator did not change speed");
         assert(ringSize(e) == ran.size());
         constexpr size_t kOn = 1;
-        const auto live = [&] { std::lock_guard<std::mutex> lk(e.stateMutex()); return capture(); };
+        const auto live = [&] { std::lock_guard<pom2::StateMutex> lk(e.stateMutex()); return capture(); };
         assert(e.rewindBeginScrub());
         if (verb == 0)      assert(e.rewindSeek(kOn) == kOn);
         else if (verb == 1) assert(e.rewindSeekToCycle(frameCycle(e, kOn)) == kOn);

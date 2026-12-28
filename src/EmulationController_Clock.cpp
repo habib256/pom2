@@ -211,7 +211,7 @@ int EmulationController::chunkCyclesLocked(double remainCpu) const
 void EmulationController::runToCycle(uint64_t target)
 {
     pom2::DeferMediaFileReleases deferredReleases;   // a guest eject's claim (MediaFileLock.h)
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     while (mem.getCycleCounter() < target && mode.load() == Mode::Running) {
         const double mul = chunkMultiplierLocked();
         applyAcceleratorClock(mul);
@@ -223,7 +223,7 @@ void EmulationController::runToCycle(uint64_t target)
 
 void EmulationController::setMachineTimeDevice(pom2::MachineTimeDevice* device)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     timeDevice_ = device;
     if (!device) { mem.slotBus().setPrinterSync({}); return; }
     device->setHostPacing(pom2::hostPacing(cpuClockHz_.load(), machineCpuClockHz_.load()));
@@ -261,7 +261,7 @@ int64_t EmulationController::scaledFrameBudget() const
 // 2026-12-19, closed 12-20).
 bool EmulationController::hangSample(uint16_t& pc)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     pc = processor.getProgramCounter();
     return mem.slotBus().dmaClaimant() != nullptr;
 }
@@ -279,7 +279,7 @@ int64_t EmulationController::alignedTickBudget()
     uint64_t vnow;
     bool hostWork = false;
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         vnow = mem.videoNow();
         for (int s = 0; s < SlotBus::kSlotCount && !hostWork; ++s)
             if (const SlotPeripheral* card = mem.slotBus().peripheral(s))
@@ -307,7 +307,7 @@ int64_t EmulationController::alignedTickBudget()
 void EmulationController::debugRunToBeam(int line, int h)
 {
     {
-        std::lock_guard<std::mutex> lk(stateMtx);
+        std::lock_guard<pom2::StateMutex> lk(stateMtx);
         const VideoTiming& t = pom2VideoTiming(mem.videoStandard());
         const uint64_t perLine  = static_cast<uint64_t>(t.cyclesPerScanline);
         const uint64_t perFrame = perLine * static_cast<uint64_t>(t.scanlinesPerFrame);

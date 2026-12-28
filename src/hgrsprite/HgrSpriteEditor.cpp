@@ -467,7 +467,7 @@ bool HgrSpriteEditor::takePaintStamp(hgrpaint::PaintClip& clip, bool& secondPage
     sendToPaint_ = false;
     secondPage = page2_;
     clip = {};
-    clip.sixteen = dhgrTarget_;
+    clip.sixteen = clip.seeThrough = dhgrTarget_;
     if (dhgrTarget_) {
         clip.w = std::min(wpx(), hgrpaint::kDhgrWidth);
         clip.h = hRows_;

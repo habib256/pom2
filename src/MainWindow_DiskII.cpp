@@ -79,7 +79,7 @@ void MainWindow::renderDiskPanelWindow()
 
         pom2::DiskController_ImGui::DriveSnapshot snap;
         {
-            std::lock_guard<std::mutex> lk(controller->stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
             snap.bootRomLoaded     = card->hasBootRom();
             snap.diskLoaded        = card->isDiskLoaded();
             snap.motorOn           = card->isMotorOn();

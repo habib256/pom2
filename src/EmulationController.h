@@ -39,6 +39,7 @@
 #include "RewindBuffer.h"
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
+#include "StateMutex.h"
 #include "SpeakerDevice.h"
 
 #include <atomic>
@@ -793,7 +794,7 @@ public:
     // Reaching `memory()` / `cpu()` below while holding a bare
     // `stateMutex()` is the old spelling of the first case; prefer
     // `lockState()` in new code so the lock and the access stay welded.
-    std::mutex& stateMutex() { return stateMtx; }
+    pom2::StateMutex& stateMutex() { return stateMtx; }
 
     /// Take the state lock and the state together — see `pom2::StateAccess`
     /// below. `[[nodiscard]]` because discarding the handle locks and unlocks
@@ -1199,8 +1200,8 @@ private:
     void applyPendingRewindCutLocked();   // stateMtx held
     void captureRewindLocked();   // stateMtx held
 
-    std::mutex              stateMtx;
-    std::condition_variable wakeCv;
+    pom2::StateMutex        stateMtx;   // fair to the UI: StateMutex.h
+    std::condition_variable_any wakeCv;
     std::atomic<uint32_t>   machineId_{0};
     std::thread             worker;
 
@@ -1253,7 +1254,7 @@ namespace pom2 {
 ///     st.memory().memWrite(0x300, 0xEA);
 ///     st.cpu().setProgramCounter(0x300);
 ///
-/// **Non-recursive.** `stateMtx` is a plain `std::mutex`, so a second
+/// **Non-recursive.** `stateMtx` wraps a plain `std::mutex`, so a second
 /// `lockState()` on a thread that already holds one deadlocks. A helper that
 /// needs the state but runs from both locked and unlocked callers must NOT
 /// lock for itself — it takes a `const StateAccess&` and lets the caller
@@ -1286,7 +1287,7 @@ private:
     /// card torn down) is released only once the lock is: declared BEFORE
     /// `lk_`, so it is destroyed after it (MediaFileLock.h).
     pom2::DeferMediaFileReleases mediaReleases_;
-    std::unique_lock<std::mutex> lk_;
+    std::unique_lock<pom2::StateMutex> lk_;
 };
 
 /// The controller's machine-rebuild gate (beginMachineRebuild), raised for

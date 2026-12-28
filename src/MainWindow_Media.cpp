@@ -335,7 +335,7 @@ bool MainWindow::flushSlotMedia(std::string& err)
     std::vector<pom2::StorageCoordinator::DeferredFlush> deferred;
     bool ok;
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         ok = storageCoordinator_->flushAll(controller->memory().slotBus(), err,
                                            &deferred);
     }

@@ -66,7 +66,7 @@ bool StorageCoordinator::commitOnboardDisk35(EmulationController& controller,
     // the 800 KB write and its fsyncs happen with it released.
     std::array<Disk35Image::PendingWriteBack, EmulationController::kSony35Drives> pending{};
     {
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
         for (int drive = 0; drive < EmulationController::kSony35Drives; ++drive)
             pending[static_cast<std::size_t>(drive)] = controller.disk35(drive).takeWriteBack();
     }
@@ -77,7 +77,7 @@ bool StorageCoordinator::commitOnboardDisk35(EmulationController& controller,
         const std::uint64_t lineage = capture.lineage;
         std::string commitError, divertedTo;
         const bool ok = Disk35Image::commitWriteBack(std::move(capture), commitError, &divertedTo);
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
         Disk35Image& image = controller.disk35(drive);
         if (ok) {
             // The commit that found the image changed is often this one (a

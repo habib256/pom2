@@ -81,7 +81,7 @@ void MainWindow::saveScreenshot(const std::string& libraryDisk)
     int w = 0, h = 0;
     std::vector<uint32_t> pixels;
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         std::lock_guard<std::mutex> demodLk(display->demodMutex());
         metadata.videoStandard = controller->memory().videoStandard() ==
             VideoStandard::PAL ? "PAL" : "NTSC";

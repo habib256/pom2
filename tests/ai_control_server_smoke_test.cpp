@@ -577,7 +577,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     // Confirm via direct memory inspection that the byte actually landed
     // through Memory::memWrite (RAM at $0300 is unprotected user space).
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(ctrl.memory().data()[0x0300] == 0xAB);
     }
 
@@ -643,7 +643,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
         "Content-Length: 13\r\nContent-Length: 2\r\n\r\n{\"data\":\"00\"}");
     assert(r.status == 400 && contains(r.body, "more than one Content-Length"));
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(ctrl.memory().data()[0x0300] == 0xAB && "…and wrote nothing");
     }
     {
@@ -662,7 +662,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     // the guest's main-bank code could see. `bank=aux` names the other one.
     {
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.memory().setIIEMode(true);
             ctrl.memory().memWrite(0xC005, 0);          // RAMWRT on
             ctrl.memory().auxDataMutable()[0x0300] = 0x11;
@@ -678,7 +678,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
             "GET /mem?addr=0x0300&len=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert(contains(r.body, "\"data\":\"CD\"") && "POST under RAMWRT must still land in main");
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             assert(ctrl.memory().auxData()[0x0300] == 0x11 && "…and leave aux alone");
         }
         const std::string efBody = "{\"data\":\"EF\"}";
@@ -689,7 +689,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
         r = oneShot(kTestPort, efReq);
         assert(r.status == 200 && contains(r.body, "\"bank\":\"aux\""));
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             assert(ctrl.memory().auxData()[0x0300] == 0xEF);
             assert(ctrl.memory().data()[0x0300] == 0xCD);
             ctrl.memory().memWrite(0xC004, 0);          // RAMWRT off again
@@ -1060,17 +1060,17 @@ void testSpeed(EmulationController& ctrl, pom2::AiControlServer& /*srv*/)
     assert(ctrl.getCyclesPerFrame() == 2 * POM2_TIMING_NTSC.cyclesPerFrame);
     rr = postSpeed("{\"cycles_per_frame\":0}");
     assert(rr.status == 400);
+    rr = postSpeed("{\"preset\":\"8x\"}");
+    assert(rr.status == 200 && ctrl.getCyclesPerFrame() == 8 * POM2_TIMING_NTSC.cyclesPerFrame);
     // A valid in-range value is accepted.
     rr = postSpeed("{\"cycles_per_frame\":50000}");
-    assert(rr.status == 200);
-    assert(ctrl.getCyclesPerFrame() == 50000);
+    assert(rr.status == 200 && ctrl.getCyclesPerFrame() == 50000);
 
     // R4-#2: jsonGetString must match the key at an object-key position, not
     // inside another field's VALUE. "label"'s value is the quoted string
     // "cycles_per_frame"; the real numeric field must still be found.
     rr = postSpeed("{\"label\":\"cycles_per_frame\",\"cycles_per_frame\":17045}");
-    assert(rr.status == 200);
-    assert(ctrl.getCyclesPerFrame() == 17045);
+    assert(rr.status == 200 && ctrl.getCyclesPerFrame() == 17045);
 
     std::puts("  speed: OK");
 }
@@ -1497,7 +1497,7 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
     // Plug a Mouse Card in slot 4. No ROMs needed: the endpoint finds it via
     // the SlotBus and calls setHostMouse, which just stores the host position.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.memory().slotBus().plug(4, std::make_unique<MouseCard>(4));
     }
 
@@ -1531,7 +1531,7 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
     // Send the GUI move through the controller, as the real GUI does.
     // The API must continue from that position and keep the held button.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(ctrl.routeHostMouseLocked(100, 34, true) == 1);
     }
     r = postMouse("{\"dx\":1}");

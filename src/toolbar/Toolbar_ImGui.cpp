@@ -342,12 +342,12 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     ImGui::SameLine();
 
     // ── Speed selector ───────────────────────────────────────────────
-    // Combo: 1× / 2× / 4× / MAX. The current speed sticks to whichever
+    // Combo: 1× / 2× / 4× / 8× / MAX. The current speed sticks to whichever
     // bucket the cyclesPerFrame value rounds into; off-bucket values
     // (the user typed a custom speed) read as
     // "custom" with no checkmark. The buckets follow the active video
     // standard (1× = one video frame: 17030 NTSC, 20280 PAL) so "1×" is real
-    // time on both; 2× and 4× pace the WHOLE machine (HostPacing.h).
+    // time on both; 2×, 4× and 8× pace the WHOLE machine (HostPacing.h).
     // 1× is the profile's stock budget. Every profile's is the stock clock
     // now — the //c Plus's 4 MHz is its built-in accelerator (a ZipChip the
     // ROM drives, Esc at reset for 1 MHz), which multiplies on top of this
@@ -356,11 +356,13 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     const int kSpeed1x  = pom2::profileConfig(snap.activeProfile).defaultCyclesPerFrame;
     const int kSpeed2x  = kSpeed1x * 2;
     const int kSpeed4x  = kSpeed1x * 4;
+    const int kSpeed8x  = kSpeed1x * 8;
     static constexpr int kSpeedMax = 1'000'000;
     const char* speedLabel = "Speed";
     if      (snap.cyclesPerFrame == kSpeed1x)  speedLabel = ICON_FA_GAUGE_SIMPLE " 1×";
     else if (snap.cyclesPerFrame == kSpeed2x)  speedLabel = ICON_FA_GAUGE      " 2×";
     else if (snap.cyclesPerFrame == kSpeed4x)  speedLabel = ICON_FA_GAUGE_HIGH " 4×";
+    else if (snap.cyclesPerFrame == kSpeed8x)  speedLabel = ICON_FA_GAUGE_HIGH " 8×";
     else if (snap.cyclesPerFrame == kSpeedMax) speedLabel = ICON_FA_BOLT       " MAX";
     else                                        speedLabel = ICON_FA_GAUGE      " …";
     char slowLabel[32];
@@ -381,6 +383,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
             r.setCyclesPerFrame = kSpeed2x;
         if (ImGui::Selectable(ICON_FA_GAUGE_HIGH " 4× whole machine", snap.cyclesPerFrame == kSpeed4x))
             r.setCyclesPerFrame = kSpeed4x;
+        if (ImGui::Selectable(ICON_FA_GAUGE_HIGH " 8× whole machine", snap.cyclesPerFrame == kSpeed8x))
+            r.setCyclesPerFrame = kSpeed8x;
         if (ImGui::Selectable(ICON_FA_BOLT       " MAX (uncapped)",
                               snap.cyclesPerFrame == kSpeedMax))
             r.setCyclesPerFrame = kSpeedMax;

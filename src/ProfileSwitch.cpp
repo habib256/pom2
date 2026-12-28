@@ -260,7 +260,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     //     machine so a snapshot of the old one is refused.
     controller.setCyclesPerFrame(cfg.defaultCyclesPerFrame);
     {
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller.stateMutex());
         // Under the lock: it writes Memory's VBL event cycle (read on the
         // CPU's hot path), the slot bus's card clock multiplier, every
         // card's clocks and the accelerators' stock clocks. The worker is

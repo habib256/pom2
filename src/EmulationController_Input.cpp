@@ -436,7 +436,7 @@ void EmulationController::releaseHostLevels(Memory& target)
 std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::string& why,
                                                                       std::vector<uint8_t>* session)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     InputJournalState& j = *inputJournal_;
     if (j.mode.load() == kRecording) endInputJournalLocked("stopped by the user");
     std::vector<pom2::TimedInput> out;
@@ -453,7 +453,7 @@ std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::strin
 bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why,
                                                  std::vector<uint8_t> session)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     InputJournalState& j = *inputJournal_;
     // Only into an empty place: nothing started or ended since it was taken.
     if (entries.empty() || j.mode.load() != kOff || inputRecordingWaiting_.load()) return false;

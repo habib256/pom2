@@ -102,7 +102,7 @@ void exercise(int racingWrites, bool all = false)
     }
     live->duringCommit = [&](int round) {
         // A locked commit is a bug, not a timing-dependent test deadlock.
-        std::unique_lock<std::mutex> state(controller.stateMutex(), std::try_to_lock);
+        std::unique_lock<pom2::StateMutex> state(controller.stateMutex(), std::try_to_lock);
         assert(state.owns_lock() && "phase 2 must release the machine lock");
         assert(!live->bayInfo(0).hasUnsavedChanges);
         if (round <= racingWrites) {
@@ -204,7 +204,7 @@ void replaceWhileWriting(Leave how)
     backing()->writeByte(data, 'A');
     int races = 0;
     inject = [&] {
-        std::unique_lock<std::mutex> state(controller.stateMutex(), std::try_to_lock);
+        std::unique_lock<pom2::StateMutex> state(controller.stateMutex(), std::try_to_lock);
         assert(state.owns_lock());
         if (!races++) backing()->writeByte(data + 1, 'B');
         else if (how == Leave::Relentless) backing()->writeByte(data + 2, uint8_t('A' + races));

@@ -169,6 +169,7 @@ void MainWindow::renderCommandPalette()
         add("speed.1x", "Machine", "Speed 1x (real time)", "", true, cur == vt.cyclesPerFrame);
         add("speed.2x", "Machine", "Speed 2x — whole machine", "", true, cur == vt.cyclesPerFrame * 2);
         add("speed.4x", "Machine", "Speed 4x — whole machine", "", true, cur == vt.cyclesPerFrame * 4);
+        add("speed.8x", "Machine", "Speed 8x — whole machine", "", true, cur == vt.cyclesPerFrame * 8);
         char buf[64];
         add("speed.max", "Machine", "Speed MAX (uncapped)", "", true,
             cur == 1'000'000);
@@ -298,6 +299,7 @@ void MainWindow::runCommand(const std::string& id)
         else if (id == "speed.1x")  controller->setCyclesPerFrame(vt.cyclesPerFrame);
         else if (id == "speed.2x")  controller->setCyclesPerFrame(vt.cyclesPerFrame * 2);
         else if (id == "speed.4x")  controller->setCyclesPerFrame(vt.cyclesPerFrame * 4);
+        else if (id == "speed.8x")  controller->setCyclesPerFrame(vt.cyclesPerFrame * 8);
         else if (id == "speed.max") controller->setCyclesPerFrame(1'000'000);
         else for (const pom2::SlowSpeed& slow : pom2::kSlowSpeeds)
             if (id == std::string("speed.slow.") + slow.id)

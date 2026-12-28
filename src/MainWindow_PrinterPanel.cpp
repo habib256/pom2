@@ -204,7 +204,7 @@ void MainWindow::dumpScreenToPrinter()
     int w = 0, h = 0;
     std::vector<uint32_t> px;
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         std::lock_guard<std::mutex> demodLk(display->demodMutex());
         w = display->width();
         h = display->height();

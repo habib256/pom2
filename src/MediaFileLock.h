@@ -565,7 +565,7 @@ struct MediaFileLockRelease {
 /// lock is released:
 ///
 ///     pom2::DeferMediaFileReleases deferred;            // first
-///     std::lock_guard<std::mutex> lk(ctrl.stateMutex()); // then the lock
+///     std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex()); // then the lock
 ///     card.installDisk(drive, std::move(prepared));      // drops the old claim
 ///
 /// Nested ones are no-ops: the outermost releases. Moving one hands the

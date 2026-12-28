@@ -460,6 +460,19 @@ Even a period can fill the page. The em size can reach 16,384 px for tiny
 marks. The sample and grid use at most 128 px. Glyph bitmaps above four
 million pixels (4 MiB) are skipped to keep the editor responsive.
 
+The line under the page gives the position, and beside it the size of the
+line, shape or selection you drag or of the clip you place, such as
+`x= 10 y=120 [w=30 h=20]`. Both count the mode's own points: blocks in GR
+and DLGR. A square on screen is therefore 15 x 30 in DHGR, whose points are
+twice as wide as high. Hold **Shift** for a square or a circle; the tool's name changes to
+**Square** or **Circle**. When a colour cannot light the dot under the
+pointer, *lights x=* names the one it lights.
+
+A pasted selection replaces everything under it, its black dots included.
+On HGR it is copied dot for dot, so pasting it an odd number of columns away
+turns blue into orange and violet into green, as on the Apple II. Move it one
+column with an arrow key to get the colour back.
+
 The Paint Editor's patterns mix two colours. The pencil, the line, the
 shapes and Fill paint the **primary** colour (left-click a swatch) where the
 pattern is set and the **secondary** colour (right-click a swatch) where it
@@ -2172,7 +2185,7 @@ AZERTY they are the top-row keys whatever they print.
 Seen from inside the machine, nothing distinguishes a 2× universe from a
 normal one. Two different things change speed:
 
-- **The speed menu** (2×, 4×, MAX, slow motion from 50 % down to 0.1 %),
+- **The speed menu** (2×, 4×, 8×, MAX, slow motion from 50 % down to 0.1 %),
   `--speed`, `--cpu-max` and **pause** change how fast the *whole* machine
   runs against your clock — the processor, every card, the drives, the
   picture, the cassette, the printer, every sound. The Apple II cannot tell:

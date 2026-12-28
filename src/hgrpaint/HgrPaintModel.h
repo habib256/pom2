@@ -78,6 +78,9 @@ struct PaintClip {
     // A sprite carries a dot mask (non-black px) and one shared palette.
     // Moving by one dot changes artifact colours, never the mask geometry.
     int spritePalette = -1;
+    // Colour 0 leaves the page as it is (a DHGR sprite's holes). A copied
+    // selection replaces everything under it, its black included.
+    bool seeThrough = false;
     std::vector<HgrColor> px;    // HGR logical colours (sixteen == false)
     // Bit 7 of the byte each px came from (readHgrClip), empty = not known. A
     // hue implies its own; white does not, and its fringes depend on it.
@@ -122,6 +125,27 @@ HgrColor colorAt(const uint8_t* page, int x, int y);
 // Copy the clip.w x clip.h dots at (x0,y0), all on the page, into clip.px and
 // clip.pal.
 void readHgrClip(const uint8_t* page, int x0, int y0, PaintClip& clip);
+
+// Put an HGR clip back dot for dot at (x0,y0), what falls off the page left
+// out: every dot under it is replaced, the unlit ones too. The dots keep
+// their columns, so a hue pasted an odd distance away shows as the other hue
+// of its pair (blue / orange, violet / green), as the byte copy of a paint
+// program on the machine does. Bit 7 is shared by seven dots: a byte takes
+// the one most of the clip's lit dots in it came with; a byte the clip lights
+// nothing in takes the clip's when the clip covers it all, else keeps its own.
+// `record` is told each byte changed, with its old value.
+void placeHgrClip(uint8_t* page, const PaintClip& clip, int x0, int y0,
+                  const std::function<void(int off, uint8_t old)>& record);
+
+// The clip's mirrors and its clockwise quarter turn, whatever its mode: a
+// GR / DLGR clip (its own flag, not the mode in use) turns by whole blocks.
+// An HGR selection keeps its hues: a mirror or a turn puts hue dots on the
+// other columns, where they would show the other hue, or white side by side,
+// so they go back to columns of the parity the clip had them on. White dots
+// stay where they land, and a sprite, a dot mask, moves nothing.
+void flipClipH(PaintClip& clip);
+void flipClipV(PaintClip& clip);
+void turnClipCW(PaintClip& clip);
 
 // True if byte column `byteCol` (0..38) at row y starts a "palette seam": it and
 // its right neighbour both have lit pixels but disagree on the shared high bit,

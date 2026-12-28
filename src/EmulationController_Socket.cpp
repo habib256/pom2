@@ -21,7 +21,7 @@
 
 void EmulationController::setZipChipInstalled(bool on)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     endInputJournalLocked("the CPU socket's accelerator was changed by hand");
     zipInstalled_.store(on);
     zipChip_.onReset(0);   // a chip just seated comes up as after a reset
@@ -31,7 +31,7 @@ void EmulationController::setZipChipInstalled(bool on)
 
 void EmulationController::setFastChipInstalled(bool on)
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     endInputJournalLocked("the CPU socket's accelerator was changed by hand");
     fastInstalled_.store(on);
     fastChip_.onReset(0);

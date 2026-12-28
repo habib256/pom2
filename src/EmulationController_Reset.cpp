@@ -97,7 +97,7 @@ void EmulationController::ensureWorkerThread(bool spawnFirst)
 
 void EmulationController::hardReset()
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // A recording keeps it, at this cycle; a playback drives the machine
     // and a reset by hand ends it (EmulationController_Input.cpp).
     noteResetForInputJournalLocked(pom2::InputEvent::Kind::HardReset);
@@ -145,7 +145,7 @@ void EmulationController::hardResetLocked()
 
 void EmulationController::softReset()
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // A recording keeps it, at this cycle; a playback drives the machine
     // and a reset by hand ends it (EmulationController_Input.cpp).
     noteResetForInputJournalLocked(pom2::InputEvent::Kind::SoftReset);
@@ -186,7 +186,7 @@ void EmulationController::softResetLocked()
 
 void EmulationController::coldBoot()
 {
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // A recording keeps it, at this cycle; a playback drives the machine
     // and a reset by hand ends it (EmulationController_Input.cpp).
     noteResetForInputJournalLocked(pom2::InputEvent::Kind::ColdBoot);

@@ -1468,7 +1468,7 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     std::string current;             // what the target drive holds now
     DiskIICard* card = nullptr;
     {
-        std::lock_guard<std::mutex> lk(ctrl_->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl_->stateMutex());
         card = disk6_.load(std::memory_order_acquire);
         if (card) {
             writeBack = card->isWriteBackEnabled();
@@ -1915,10 +1915,10 @@ void AiControlServer::handleSpeed(socket_t fd, const Request& req)
         // never a CPU frequency (the host-pacing law).
         const int base =
             pom2VideoTiming(ctrl_->getVideoStandard()).cyclesPerFrame;
-        if      (preset == "1x")  ctrl_->setCyclesPerFrame(base);
-        else if (preset == "2x")  ctrl_->setCyclesPerFrame(base * 2);
+        if (preset == "1x" || preset == "2x" || preset == "4x" || preset == "8x")
+            ctrl_->setCyclesPerFrame(base * (preset[0] - '0'));
         else if (preset == "max") ctrl_->setCyclesPerFrame(1000000);
-        else { sendJsonError(fd, 400, "supply cycles_per_frame or preset 1x|2x|max"); return; }
+        else { sendJsonError(fd, 400, "supply cycles_per_frame or preset 1x|2x|4x|8x|max"); return; }
     }
     std::ostringstream oss;
     oss << "{\"cycles_per_frame\":" << ctrl_->getCyclesPerFrame() << "}";
