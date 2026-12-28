@@ -246,6 +246,7 @@ void MainWindow::renderAbstractionPanel()
                            "workstation", "grappler1", "pic", "4play", "snesmax",
                            "passportmidi", "alf", "scsi-revc"})
         row(id, plugged(id) ? Live::Active : Live::NotPlugged);
+    row("mcms", plugged("mcms1") && plugged("mcms2") ? Live::Active : Live::NotPlugged);
     row("sam", (plugged("sam") || plugged("megaaudio_sam")) ? Live::Active : Live::NotPlugged);
     // The socket accelerators sit under the CPU, not in a slot.
     row("zipchip",  controller->zipChipInstalled()  ? Live::Active : Live::NotPlugged);

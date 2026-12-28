@@ -56,6 +56,7 @@
 #include "SuperSerialTransport.h"
 #include "SystemProfile.h"
 #include "TranswarpCard.h"
+#include "MountainMusicSystem.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
 #include "Utf8Path.h"
@@ -155,6 +156,10 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             saturn->setMemory(&st.memory());
         } else if (auto* transwarp = dynamic_cast<pom2::TranswarpCard*>(card)) {
             transwarp->setMemory(&st.memory());
+        } else if (auto* music1 = dynamic_cast<pom2::MusicSystemCard1*>(card)) {
+            music1->setMemory(&st.memory());
+        } else if (auto* music2 = dynamic_cast<pom2::MusicSystemCard2*>(card)) {
+            music2->setMemory(&st.memory());
         } else if (auto* ethernet = dynamic_cast<pom2::UthernetCard*>(card)) {
             pom2::configureUthernet(*ethernet, *settings);
         } else if (auto* ethernetII = dynamic_cast<pom2::UthernetIICard*>(card)) {

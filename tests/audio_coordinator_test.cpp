@@ -28,6 +28,7 @@
 #include "EmulationController.h"
 #include "Mockingboard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "SamCard.h"
 #include "PhasorCard.h"
@@ -121,6 +122,7 @@ int main()
               Kind::Sam, 0.7f);
         check(std::make_unique<pom2::PorteParoleCard>(4), Kind::PorteParole, 0.7f);
         check(std::make_unique<pom2::AlfMusicCard>(4), Kind::Alf, 0.5f);
+        check(std::make_unique<pom2::MusicSystemCard1>(), Kind::MusicSystem, 1.0f);
     }
 
     {
@@ -336,7 +338,7 @@ int main()
     // hard-coded to 3 — the day the TMS scaffold grows an AudioSource it
     // must not fall off the end of the `index < legacy.size()` guard.
     static_assert(static_cast<std::size_t>(
-                      pom2::AudioCoordinator::CardKind::Alf) <
+                      pom2::AudioCoordinator::CardKind::MusicSystem) <
                       pom2::AudioCoordinator::kCardKindCount,
                   "legacy key table must cover every CardKind");
 

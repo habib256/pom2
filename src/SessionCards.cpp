@@ -7,6 +7,7 @@
 #include "EchoPlusTMS5220Card.h"
 #include "SamCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "FourPlayCard.h"
 #include "PassportMidiCard.h"
@@ -74,6 +75,8 @@ bool describeAdditionalSessionCard(SlotPeripheral* card, SessionArchive::Slot& r
         r.kind = Card::Alf;
         r.identity = alf->panelRom();
     }
+    else if (dynamic_cast<MusicSystemCard1*>(card)) r.kind = Card::MusicSystem1;
+    else if (dynamic_cast<MusicSystemCard2*>(card)) r.kind = Card::MusicSystem2;
     else if (dynamic_cast<FourPlayCard*>(card)) r.kind = Card::FourPlay;
     else if (dynamic_cast<EchoPlusTMS5220Card*>(card)) r.kind = Card::EchoTms;
     else if (dynamic_cast<PorteParoleCard*>(card)) r.kind = Card::PorteParole;
@@ -145,6 +148,8 @@ std::unique_ptr<SlotPeripheral> makeAdditionalSessionCard(const SessionArchive::
         if (r.identity.empty() || alf->installPanelRom(r.identity)) return alf;
         break;
     }
+    case Card::MusicSystem1: if (r.identity.empty()) return std::make_unique<MusicSystemCard1>(); break;
+    case Card::MusicSystem2: if (r.identity.empty()) return std::make_unique<MusicSystemCard2>(); break;
     case Card::FourPlay: if (r.identity.empty()) return std::make_unique<FourPlayCard>(slot); break;
     case Card::EchoTms: if (r.identity.empty()) return std::make_unique<EchoPlusTMS5220Card>(slot); break;
     case Card::PorteParole: if (r.identity.empty()) return std::make_unique<PorteParoleCard>(slot); break;
@@ -303,6 +308,8 @@ void wireAdditionalSessionCard(EmulationController& c, SlotPeripheral* card)
     if (auto* p = dynamic_cast<EchoPlusCard*>(card)) { p->setCpu(&c.cpu()); p->setSampleRate(rate); }
     if (auto* p = dynamic_cast<SamCard*>(card)) { p->setCpu(&c.cpu()); p->setSampleRate(rate); }
     if (auto* p = dynamic_cast<AlfMusicCard*>(card)) { p->setCpu(&c.cpu()); p->setSampleRate(rate); }
+    if (auto* p = dynamic_cast<MusicSystemCard1*>(card)) { p->setMemory(&c.memory()); p->setSampleRate(rate); }
+    if (auto* p = dynamic_cast<MusicSystemCard2*>(card)) p->setMemory(&c.memory());
     if (auto* p = dynamic_cast<EchoPlusTMS5220Card*>(card)) { p->setCpu(&c.cpu()); p->setSampleRate(rate); }
     if (auto* p = dynamic_cast<PorteParoleCard*>(card)) { p->setCpu(&c.cpu()); p->setSampleRate(rate); }
     if (auto* m = dynamic_cast<MouseCardAppleWin*>(card)) {

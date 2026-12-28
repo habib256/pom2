@@ -32,6 +32,7 @@ ai_control_rebind
 ai_control_server_smoke
 ai_mouse_hle_probe
 alf_music_card
+mountain_musicsystem
 als_cpm_card
 apple_key_latch
 apple_single

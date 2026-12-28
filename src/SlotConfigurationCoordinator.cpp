@@ -45,6 +45,7 @@
 #include "SlotBus.h"
 #include "SamCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "SlinkyCard.h"
@@ -152,6 +153,8 @@ std::string liveCardKey(const SlotPeripheral& peripheral)
     if (const auto* sam = dynamic_cast<const pom2::SamCard*>(&peripheral))
         return sam->getVariant() == pom2::SamCard::Variant::MegaAudio ? "megaaudio_sam" : "sam";
     if (dynamic_cast<const pom2::AlfMusicCard*>(&peripheral)) return "alf";
+    if (dynamic_cast<const pom2::MusicSystemCard1*>(&peripheral)) return "mcms1";
+    if (dynamic_cast<const pom2::MusicSystemCard2*>(&peripheral)) return "mcms2";
     if (dynamic_cast<const pom2::PorteParoleCard*>(&peripheral))
         return "porteparole";
     if (dynamic_cast<const pom2::PassportMidiCard*>(&peripheral))

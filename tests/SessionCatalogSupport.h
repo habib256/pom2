@@ -256,6 +256,8 @@ inline std::vector<Poke> stimulus(const std::string& key)
         dev(0, 0x80); dev(0, 0x20); dev(0, 0xE0);
     } else if (key == "megaaudio_sam") {
         dev(0, 0x80); dev(1, 0x40); dev(2, 0xC0); dev(3, 0x10);
+    } else if (key == "mcms1") {
+        rom(0, 0xC0);                                                         // overall volume; alone, card 1 only
     } else if (key == "alf") {
         dev(0, 0x8E); dev(0, 0x0F); dev(0, 0x90); dev(1, 0x85); dev(1, 0x0A); dev(1, 0x91);
     } else if (key == "porteparole") {

@@ -11769,6 +11769,20 @@ pom2_add_headless_test(test_alf_music_card
     SOURCES alf_music_card_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The Mountain Computer MusicSystem (MountainMusicSystem, MusicSystemAudio):
+# the manual's register table, the double enable, the half-speed 6502, the
+# unacknowledged interrupt, pitch and sides, snapshot and session. No disk.
+pom2_add_headless_test(test_mountain_musicsystem
+    NAME mountain_musicsystem TIMEOUT 30
+    SOURCES mountain_musicsystem_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# Manual check: boot a MusicSystem or alphaSyntauri disk (none is in the
+# repository) with the pair in slots 4-5 and write its sound to a WAV.
+add_executable(musicsystem_probe EXCLUDE_FROM_ALL musicsystem_probe.cpp)
+target_include_directories(musicsystem_probe PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(musicsystem_probe PRIVATE pom2_core_test)
+
 # Unmodified upstream regression plus POM2 PCM/bus differential coverage.
 add_executable(test_mea8000_upstream
     ${CMAKE_SOURCE_DIR}/third_party/porteparole-mea8000/tests/TestMea8000.cpp)
@@ -14203,6 +14217,7 @@ set(POM2_PROBE_TARGETS
     lss_window_probe
     lss_write_probe
     porte_parole_probe
+    musicsystem_probe
     heatmap_ui_probe
     disk_inspector_ui_probe
     crt_settings_ui_probe

@@ -375,6 +375,23 @@ int main()
         assert(!ws && ws.warningCategory == "Workstation");
     }
 
+    // The MusicSystem is two cards: each says so while the other is not in
+    // the slot beside it, and neither is refused.
+    {
+        pom2::Settings settings;
+        settings.setReadOnly(true);
+        auto one = request("mcms1", 4), two = request("mcms2", 5);
+        one.settings = two.settings = &settings;
+        assert(missing.create(one).card && missing.create(one).warningCategory == "MusicSystem");
+        const auto& cfg = pom2::profileConfig(one.profile);
+        settings.setString(pom2::slotCardSettingKey(cfg, 4), "mcms1");
+        settings.setString(pom2::slotCardSettingKey(cfg, 5), "mcms2");
+        assert(missing.create(one).card && missing.create(one).warning.empty());
+        assert(missing.create(two).card && missing.create(two).warning.empty());
+        two.slot = 3;                                    // below card 1: the wrong side
+        assert(!missing.create(two).warning.empty());
+    }
+
     std::error_code ec;
     std::filesystem::remove_all(temp, ec);
     assert(!ec);

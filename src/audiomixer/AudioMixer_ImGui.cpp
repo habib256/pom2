@@ -148,6 +148,7 @@ std::optional<AudioCoordinator::MixerCardCommand> drawCard(const AudioCoordinato
         case AC::CardKind::Sam:             name = "S.A.M.";    idTag = "sam";    break;
         case AC::CardKind::PorteParole:     name = "Porte Parole"; idTag = "pparole"; break;
         case AC::CardKind::Alf:             name = "A.L.F.";    idTag = "alf";    break;
+        case AC::CardKind::MusicSystem:     name = "MusicSystem"; idTag = "mcms"; break;
     }
     const std::string lbl =
         std::string(name) + " (S" + std::to_string(card.slot) + ")";

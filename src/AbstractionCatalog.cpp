@@ -243,6 +243,13 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "the shared data latch then delivers is unknown. The analogue level is "
       "unmeasured.",
       "AlfMusicCard.*, Sn76489.h, Sn76489Synth.h" },
+    { "mcms", "Audio", "MusicSystem (Mountain Computer, 16 oscillators)", AbsLevel::L1,
+      "The register map, DMA order, 8.8 pointers, 32-cycle scan and half-speed "
+      "6502 from the card's own manual; every sample is fetched from the "
+      "Apple's memory at its bus cycle",
+      "The output filter's shape, the interrupt pulse's length and the level "
+      "are unmeasured; the light pen is not modelled.",
+      "MountainMusicSystem.*, MusicSystemAudio.*" },
     { "porteparole", "Audio", "Porte Parole (Ediciel, MEA8000 French speech)", AbsLevel::L1,
       "The card's $C0n0 data/status and $C0n1 command from its manual; the "
       "unmodified MEA8000 engine by Sébastien Pourcel (PorteParole-MEA8000), "
@@ -512,6 +519,7 @@ const AbsEntry* abstractionEntryForCardKey(std::string_view key)
     else if (key == "phasor")         id = "mockingboard";
     else if (key == "echoplus")       id = "ssi263";
     else if (key == "echoplus_tms")   id = "tms5220";
+    else if (key == "mcms1" || key == "mcms2") id = "mcms";
     for (const AbsEntry& e : abstractionCatalog())
         if (id == e.id) return &e;
     return nullptr;

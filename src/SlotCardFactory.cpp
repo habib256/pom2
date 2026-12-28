@@ -44,6 +44,7 @@
 #include "VidHDCard.h"
 #include "SnesMaxCard.h"
 #include "AlfMusicCard.h"
+#include "MountainMusicSystem.h"
 #include "AlsCpmCard.h"
 #include "ClockCard.h"
 #include "EchoPlusCard.h"
@@ -718,6 +719,21 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
         auto alf = std::make_unique<AlfMusicCard>(s);
         attachPanel(*alf);
         card = std::move(alf);
+    }
+    else if (key == "mcms1" || key == "mcms2") {
+        // A pair on one ribbon cable: either card alone is inert, and
+        // nothing on the bus would say so.
+        const bool first = key == "mcms1";
+        const int other = first ? s + 1 : s - 1;
+        const std::string neighbour = other < 1 || other > 7 ? std::string()
+            : settings.getString(slotCardSettingKey(profileConfig(request.profile), other), "");
+        if (neighbour != (first ? "mcms2" : "mcms1")) {
+            result.warningCategory = "MusicSystem";
+            result.warning = "The MusicSystem is two cards in consecutive slots, card 1 in the "
+                             "lower one: no sound until both are plugged.";
+        }
+        if (first) card = std::make_unique<MusicSystemCard1>();
+        else       card = std::make_unique<MusicSystemCard2>();
     }
     else if (key == "porteparole") card = std::make_unique<PorteParoleCard>(s);
     // The network cards: their host side (backend, sockets, transport) is
