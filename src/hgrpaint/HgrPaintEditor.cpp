@@ -120,6 +120,8 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.zoomIdx = zoomIdx;
     s.ntscColor = ntscColor;
     s.fit = fitToWindow;
+    s.magnifier = magnifier_;
+    s.magnifierSplit = magnifierSplit_;
     s.canvasPipeline = host ? host->canvasPipeline() : 0;
     s.font = textFontSession();
     s.browserDir = browserDir;
@@ -143,6 +145,8 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     switchPage(std::clamp(s.mode, 0, 3), s.page2);
     zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
     fitToWindow = s.fit;
+    magnifier_ = s.magnifier;
+    magnifierSplit_ = clampMagnifierSplit(s.magnifierSplit);
     ntscColor = s.ntscColor;
     if (host) host->setCanvasPipeline(s.canvasPipeline);
     recentFonts = parseRecentFonts(s.fontRecent);
@@ -947,56 +951,6 @@ void hgrpaint::HgrPaintEditor::paintPaletteByte(int lx, int ly)
 // UI
 // ─────────────────────────────────────────────────────────────
 
-void hgrpaint::HgrPaintEditor::renderMinimap()
-{
-    // Navigator thumbnail, drawn in the LEFT tool panel (below "Clear page").
-    // Reads the canvas scroll metrics captured by renderCanvas last frame and
-    // recentres the view via pendingScroll (applied at the next canvas draw).
-    if (canvasScale <= 0.0f) return;
-    // Only useful when the image overflows the viewport (something to navigate).
-    const bool overflow = (canvasScrollMaxX > 1.0f) || (canvasScrollMaxY > 1.0f);
-    if (!overflow) return;
-
-    // As wide as the side panel (which follows the UI zoom).
-    const float mmW = std::max(ImGui::GetContentRegionAvail().x, 32.0f);
-    const float mmH = mmW * static_cast<float>(kHiresHeight) / static_cast<float>(kHiresWidth);
-    ImGui::TextDisabled("Navigator");
-    const ImVec2 mmMin = ImGui::GetCursorScreenPos();
-    // InvisibleButton (not Dummy): it captures the mouse so a click/drag pans the
-    // view instead of moving the editor window (same fix as the canvas).
-    ImGui::InvisibleButton("##hgrminimap", ImVec2(mmW, mmH));
-    const bool active = ImGui::IsItemActive();
-    const ImVec2 mmMax(mmMin.x + mmW, mmMin.y + mmH);
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(mmMin, mmMax, IM_COL32(0, 0, 0, 255));
-    // A hostless editor (headless/test embedding) has no texture to show; the
-    // black rect above is then the whole thumbnail rather than a null deref.
-    if (host) dl->AddImage(host->textureToImTexture(texture), mmMin, mmMax);
-    dl->AddRect(mmMin, mmMax, IM_COL32(160, 160, 160, 255));
-
-    // Visible viewport box (logical coords) → thumbnail.
-    const float lx0 = canvasScrollX / canvasScale;
-    const float ly0 = canvasScrollY / canvasScaleY;
-    const float lw  = canvasViewW  / canvasScale;
-    const float lh  = canvasViewH  / canvasScaleY;
-    auto mmx = [&](float lx){ return mmMin.x + (lx / kHiresWidth)  * mmW; };
-    auto mmy = [&](float ly){ return mmMin.y + (ly / kHiresHeight) * mmH; };
-    dl->AddRect(ImVec2(mmx(lx0), mmy(ly0)), ImVec2(mmx(lx0 + lw), mmy(ly0 + lh)),
-                IM_COL32(255, 255, 0, 230), 0, 0, 1.5f);
-
-    // Click/drag inside the thumbnail recentres the view. Driven by the button's
-    // active (held) state, and the mouse fraction is clamped so dragging past the
-    // thumbnail edge still pans to the image border.
-    if (active) {
-        const ImVec2 m = ImGui::GetIO().MousePos;
-        const float fx = std::clamp((m.x - mmMin.x) / mmW, 0.0f, 1.0f);
-        const float fy = std::clamp((m.y - mmMin.y) / mmH, 0.0f, 1.0f);
-        pendingScrollX = std::clamp(fx * kHiresWidth  * canvasScale  - canvasViewW * 0.5f, 0.0f, canvasScrollMaxX);
-        pendingScrollY = std::clamp(fy * kHiresHeight * canvasScaleY - canvasViewH * 0.5f, 0.0f, canvasScrollMaxY);
-    }
-}
-
 void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
 {
     const bool toGr = (mode == 1), toDhgr = (mode == 2), toDlgr = (mode == 3);
@@ -1059,7 +1013,7 @@ void hgrpaint::HgrPaintEditor::refreshShadow(const std::vector<uint8_t>& memory,
 
 }
 
-void hgrpaint::HgrPaintEditor::renderCanvas()
+void hgrpaint::HgrPaintEditor::renderCanvas(float paneW, float paneH)
 {
     // Render the shadow page through the host NTSC pipeline (the same renderer the
     // emulator screen uses) so the canvas is pixel-identical. The shadow was just
@@ -1072,7 +1026,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
 
     float scale = static_cast<float>(kZoomLadder[zoomIdx]);
 
-    ImGui::BeginChild("hgrcanvas", ImVec2(0, 0), false,
+    ImGui::BeginChild("hgrcanvas", ImVec2(paneW, paneH), false,
                       ImGuiWindowFlags_HorizontalScrollbar);
 
     // Apply a scroll requested by the minimap last frame (HGR-10).

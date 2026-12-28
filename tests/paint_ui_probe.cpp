@@ -287,6 +287,7 @@ struct HgrPaintEditorTestAccess {
     static bool painted(const E& e, int x, int y) { return pixelOn(e.shadow.data(), x, y); }
     static float canvasZoom(const E& e) { return e.canvasScale; }
     static void fit(E& e) { e.wantFit = true; }
+    static void magnifier(E& e, bool on) { e.setMagnifier(on); }
     static void compare(E& e, bool on) { e.compareHgr_=e.phaseLock_=on; }
     // The two-colour pattern: pattern, primary, secondary, none, shift.
     static void mix(E& e, int pat, HgrColor p, HgrColor s, bool none = false, int shift = 0)
@@ -758,6 +759,13 @@ int main(int argc, char** argv)
             TA::clip(ed);
             TA::status(ed, "Saved /Users/someone/Documents/Apple II/pictures/A_RATHER_LONG_NAME#062000");
             settle(W, H, name("b_select_clip_status"));
+
+            TA::reset(ed);
+            TA::tool(ed, Pencil);
+            TA::magnifier(ed, true);
+            settle(W, H, name("b2_magnifier"));
+            TA::magnifier(ed, false);
+            settle(W, H, name("b3_magnifier_off"));
 
             TA::reset(ed);
             TA::tool(ed, Text);

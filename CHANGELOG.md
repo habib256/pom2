@@ -18,6 +18,9 @@ marker and the previous one.
   a frame takes many. The sound was suspected and is not involved: same figures without it. The CPU
   thread now lets a waiting thread in first (`StateMutex.h`). On a Mockingboard demo:
   4-6 frames a second before, 50 after, at the same emulated speed.
+- **No sound at MAX.** The sources cannot follow it and played torn pieces. The mixer
+  silences the machine (the drives and the printer too), not the AY Keyboard or the SFX
+  preview, nor your own mute setting; any other speed brings the sound back.
 - **Speed 8x** in the toolbar, the command palette, `/speed` (`4x` and `8x` presets) and
   `pom2_headless --speed`.
 - **Paint Editor: a paste replaces what is under it**, black dots included. Blue pasted
@@ -27,11 +30,15 @@ marker and the previous one.
 - **Paint Editor: Shift draws a square on screen in DHGR and DLGR too**. It counted
   points, two dots wide in DHGR: the square came out twice as wide as high, and half as
   wide in DLGR. Near an edge it shrinks whole instead of being cut on one side.
+- **Paint Editor: a Magnifier button** splits the canvas: the page zoomed, where you
+  draw, and the whole page beside it (under it in a narrow window). A click on the whole
+  page moves the zoomed view, and the bar between them is dragged. Off by default, kept
+  from one launch to the next.
 - **Paint Editor: the size of what you draw or select** beside the position, and
   **Square** / **Circle** as the tool's name while Shift is held. `col->`, nearly always
   equal to x, is gone; *lights x=* appears when the colour lights a neighbouring dot.
 
-Pinned by `ui_worker_contention`, `hgr_paint_editor`, `pacing_invisible` (x8) and
+Pinned by `ui_worker_contention`, `audio_mix_law`, `device_clock_fanout`, `hgr_paint_editor`, `pacing_invisible` (x8) and
 `ai_control_server_smoke`.
 
 ## 2026-12-28 — Disk Commander writes into partitions, repairs DOS disks, makes CP/M and Pascal ones

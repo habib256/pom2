@@ -468,6 +468,14 @@ twice as wide as high. Hold **Shift** for a square or a circle; the tool's name 
 **Square** or **Circle**. When a colour cannot light the dot under the
 pointer, *lights x=* names the one it lights.
 
+**Magnifier**, in the toolbar, shows two views: the page zoomed, where you draw,
+and the whole page beside it, or under it in a narrow window (a very small one keeps the zoomed view only). A yellow frame marks
+the zoomed part. Click or drag in the whole page to move there, and drag the bar
+between the views to share the room. You draw in the zoomed view only, and a
+floating paste or a shape being dragged shows there until it is on the page. The zoom
+buttons and the wheel act on the zoomed view. The choice is kept from one launch to
+the next.
+
 A pasted selection replaces everything under it, its black dots included.
 On HGR it is copied dot for dot, so pasting it an odd number of columns away
 turns blue into orange and violet into green, as on the Apple II. Move it one
@@ -2217,10 +2225,11 @@ byte at the same moment of its own time at any speed. The cassette deck's
 audio files play twice as fast as well. A held key repeats at the keyboard's
 own rate, whatever the speed: after about two-thirds of a second on a //e
 (about a second on a //c), then 15 times a second (on a PAL machine, such as the default //e, the delay is a fifth longer and the rate 12.5 times a second); a ][ or ][+ keyboard does
-not repeat (it had a REPT key, which POM2 does not have). MAX, and the automatic burst of speed while a disk loads, cannot
-know how fast they run: under MAX sound keeps its normal pitch, during the
-burst the pitch of the speed you chose, and both skip what cannot be played
-in time. An accelerator changes neither pitch
+not repeat (it had a REPT key, which POM2 does not have). At MAX the Apple II is
+silent, and a WAV recording made then too: the sound could not keep up. It comes
+back when you choose another speed. During the automatic burst of speed while a
+disk loads, sound keeps the pitch of the speed you chose and skips what cannot be
+played in time. An accelerator changes neither pitch
 nor pace. What lies outside the Apple II keeps your time: a clock card reads
 the real date, a network or serial connection talks to the real world, and
 MIDI notes sent to the computer's synthesiser follow the tempo but not the

@@ -103,6 +103,7 @@ void AudioDevice::mixSources(float* output, int frameCount)
                        : masterVolume_.load(std::memory_order_relaxed);
     p.mono       = monoDownmix_.load(std::memory_order_relaxed);
     p.suspended  = suspended_.load(std::memory_order_relaxed);
+    p.machineMuted = machineMuted_.load(std::memory_order_relaxed);
     p.sampleRate = actualSampleRate;
     pom2::mixSourcesInto(output, frameCount, sources, p, mix_);
     if (captureRing_) captureRing_->push(output, frameCount, p.sampleRate);

@@ -95,6 +95,8 @@ public:
         int zoomIdx = 2;
         bool ntscColor = true;
         bool fit = true;          // the page follows the window
+        bool magnifier = false;   // the zoomed canvas beside the whole page
+        float magnifierSplit = 0.6f;
         int canvasPipeline = 0;
         std::string browserDir;
         std::string font;         // the Text tool's font (textFontSession)
@@ -373,6 +375,12 @@ private:
     // canvas draw.
     float canvasScrollX = 0, canvasScrollY = 0;
     float canvasScrollMaxX = 0, canvasScrollMaxY = 0;
+    bool  magnifier_ = false;
+    bool  overviewShown_ = false;         // …and there was room for it last frame
+    bool  fitBeforeMagnifier_ = true;     // closing it goes back to Fit
+    float magnifierSplit_ = 0.6f;         // the canvas's share of the area
+    bool  centreOnZoom_ = false;          // once at the new zoom, centre on (page points):
+    float centreX_ = 0.0f, centreY_ = 0.0f;
     float canvasViewW = 0, canvasViewH = 0;
     float canvasScale = 1.0f;       // screen px per 280-eq column (the zoom)
     float canvasScaleY = 1.0f;      // screen px per scanline (zoom only)
@@ -653,7 +661,14 @@ private:
     std::string resolvedSaveTarget(const std::string& full) const;
     void openImportPreview(const std::string& path); // decode + open the interactive preview
     void renderImportPreview();                       // modal: sliders + live preview + apply
-    void renderCanvas();
+    void renderCanvas(float paneW = 0.0f, float paneH = 0.0f);   // 0: all there is
+    // The magnifier: the canvas beside the whole page (HgrPaintEditor_Magnifier.cpp).
+    void renderCanvasArea();
+    void setMagnifier(bool on);
+    void pageOverview(const char* id, float w, float h);
+    void centreCanvasOn(float x, float y);
+    void centreAfterZoom();
+    static float clampMagnifierSplit(float share);
     void refreshShadow(const std::vector<uint8_t>& memory,
                       const std::vector<uint8_t>* aux);
     void renderMinimap();       // navigator thumbnail, drawn in the left tool panel

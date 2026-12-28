@@ -1114,6 +1114,7 @@ private:
     int lastNonNormalBudget_ = 0;
     int lastNonNormalFrame_ = 0;
     void setBaseBudgetLocked(int budget, int frame);
+    void muteUnpacedSound(int frame);   // MAX is silent; `frame`: the standard's cycles
     /// Serialises base and override changes and guards the remembered speed.
     /// A leaf lock, never held with
     /// another one taken inside, and not `stateMtx`: the worker reads the

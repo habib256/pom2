@@ -71,11 +71,18 @@ int main()
         ctrl.setVideoStandard(standard);
         ctrl.applyAcceleratorClock(1.0);
         assert(ctrl.getCyclesPerFrame() == 1'000'000);
+        assert(ctrl.audio().isMachineMuted() && !ctrl.audio().isMasterMuted() &&
+               "MAX is silent, by its own switch and not the user's");
         assert(near(ctrl.emulatedCpuClockHz(), pom2VideoTiming(standard).cpuClockHz) &&
                "MAX must preserve the machine clock while increasing its work budget");
         ctrl.applyAcceleratorClock(3.5);
         assert(near(ctrl.emulatedCpuClockHz(), 3.5 * pom2VideoTiming(standard).cpuClockHz) &&
                "MAX must retain an installed accelerator's multiplier");
+        for (int k : {1, 2, 4, 8}) {
+            ctrl.setCyclesPerFrame(1'000'000);
+            ctrl.setCyclesPerFrame(k * pom2VideoTiming(standard).cyclesPerFrame);
+            assert(!ctrl.audio().isMachineMuted() && "every other speed has sound");
+        }
     }
     // The sound ceiling (HostPacing.h, kHostPacingSoundCeiling, owner's
     // decision of 2026-12-03): a budget past x16 reaches the clocks as MAX

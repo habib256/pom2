@@ -224,6 +224,8 @@ void MainWindow::restorePaintSettings()
     hs.zoomIdx    = settings->getInt   ("hgr_paint_zoom",  2);
     hs.ntscColor  = settings->getBool  ("hgr_paint_ntsc",  true);
     hs.fit        = settings->getBool  ("hgr_paint_fit",   true);
+    hs.magnifier  = settings->getBool ("hgr_paint_magnifier", false);
+    hs.magnifierSplit = static_cast<float>(settings->getInt("hgr_paint_magnifier_split", 60)) / 100.0f;
     hs.canvasPipeline = settings->getInt("hgr_paint_pipe", 0);
     hs.browserDir = settings->getString("hgr_paint_dir",   "");
     hs.font       = settings->getString("hgr_paint_font",  "");

@@ -36,6 +36,7 @@
 #include "Mockingboard.h"
 #include "SlotBus.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -165,6 +166,41 @@ void testTheLaw()
           "the master meter is fed");
 }
 
+// Speed MAX: the machine fades out and back in, still being called; a host
+// tool plays on.
+void testMachineMute()
+{
+    struct Counting : ConstSource {
+        int calls = 0;
+        bool host;
+        Counting(float v, bool h) : ConstSource(v), host(h) {}
+        void fillAudioBuffer(float* out, int frames) override { ++calls; ConstSource::fillAudioBuffer(out, frames); }
+        bool playsWhileCpuStopped() const override { return host; }
+    } machine(0.5f, false), tool(0.25f, true);
+    std::vector<AudioSource*> sources{&machine, &tool};
+    std::vector<float> out(kFrames * pom2::kMixChannels);
+    pom2::MixBusState st;
+    pom2::MixParams p;
+    p.sampleRate = 44100;
+    float last = 0.75f, step = 0.0f;
+    const auto run = [&] {
+        pom2::mixSourcesInto(out.data(), kFrames, sources, p, st);
+        for (int i = 0; i < kFrames; ++i) {
+            step = std::max(step, std::fabs(out[2 * i] - last));
+            last = out[2 * i];
+        }
+    };
+    run();
+    check(last == 0.75f, "both sources are heard");
+    p.machineMuted = true;
+    for (int i = 0; i < 4; ++i) run();
+    check(last == 0.25f && machine.calls == 5, "MAX: only the host tool is heard, the machine is still called");
+    p.machineMuted = false;
+    for (int i = 0; i < 4; ++i) run();
+    check(last == 0.75f, "leaving MAX brings the machine back");
+    check(step < 0.01f, "the machine fades, with no click");
+}
+
 void testNonfiniteInputs()
 {
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -203,6 +239,7 @@ int main()
 {
     testTheBusExposesCardAudio();
     testTheLaw();
+    testMachineMute();
     testNonfiniteInputs();
     if (g_failures) return 1;
     std::puts("audio_mix_law OK");

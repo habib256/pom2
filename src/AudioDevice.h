@@ -95,6 +95,12 @@ public:
     void  setOutputHeld(bool h) { outputHeld_.store(h, std::memory_order_relaxed); }
     bool  isOutputHeld() const  { return outputHeld_.load(std::memory_order_relaxed); }
 
+    /// Silence the machine, not the host's own tools (the AY keyboard, the
+    /// SFX preview): speed MAX, set by EmulationController with the speed.
+    /// Not a setting either, and never saved.
+    void  setMachineMuted(bool m) { machineMuted_.store(m, std::memory_order_relaxed); }
+    bool  isMachineMuted() const  { return machineMuted_.load(std::memory_order_relaxed); }
+
     /// Fold the stereo mix back down to a centred mono image
     /// (0.5 * (L + R) on both channels — the exact signal the bus
     /// produced before it went stereo). For mono playback hardware, and
@@ -250,6 +256,7 @@ private:
     std::atomic<float> masterVolume_{1.0f};
     std::atomic<bool>  masterMuted_{false};
     std::atomic<bool>  outputHeld_{false};    // see setOutputHeld
+    std::atomic<bool>  machineMuted_{false};  // see setMachineMuted
     std::atomic<bool>  monoDownmix_{false};
     // Default FALSE: a bare AudioDevice (tests, headless composition) must
     // behave exactly as before. Only an explicit setMode(Stopped) mutes it.
