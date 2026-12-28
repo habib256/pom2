@@ -93,7 +93,7 @@ void Rewind_ImGui::beginScrubIfNeeded(EmulationController& ctrl)
     if (scrubbing_) return;
     if (ctrl.rewindBeginScrub()) {
         scrubbing_ = true;
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         cursor_ = ctrl.rewind().empty() ? 0 : ctrl.rewind().size() - 1;
     }
 }
@@ -257,7 +257,7 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     size_t   count = 0, bytes = 0, maxFrames = 0;
     uint64_t oldest = 0, newest = 0;
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         RewindBuffer& rb = ctrl.rewind();
         enabled   = rb.enabled();
         count     = rb.size();
@@ -300,12 +300,12 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
         // the exact splice bug the clear was added to fix. Same lock the
         // history slider below already takes.
         if (rec) {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.rewind().setEnabled(true);
             res.statusMessage = "Rewind: recording on";
         } else {
             if (scrubbing_) { ctrl.rewindEndAndResume(cursor_); scrubbing_ = false; }
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.rewind().setEnabled(false);
             res.statusMessage = "Rewind: recording off";
         }
@@ -330,7 +330,7 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     ImGui::BeginDisabled(scrubbing_);
     if (ImGui::SliderInt("history (s)", &histSec, 5, 120)) {
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.rewind().setMaxFrames(static_cast<size_t>(histSec) *
                                        static_cast<size_t>(refreshHz));
         }

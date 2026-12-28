@@ -1640,6 +1640,7 @@ set(POM2_RUNTIME_HEADERS
     src/MixedTextChoice.h
     src/HostMidiPort.h
     src/MachineTimeDevice.h
+    src/StateMutex.h
     src/AcmeReport.h
     src/Cc65DebugInfo.h
     src/SessionSnapshot.h
@@ -1976,6 +1977,7 @@ set(HEADERS
     src/EchoPlusSpeechFilter.h
     src/EchoPlusTMS5220Card.h
     src/EmulationController.h
+    src/StateMutex.h
     src/BlockWriteBackExecutor.h
     src/MediaAutosave.h
     src/MediaFileLock.h

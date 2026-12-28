@@ -51,6 +51,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <utility>
 
 using namespace hgrpaint::tables;
@@ -97,12 +98,12 @@ const char* const kHelp =
     "  Wheel        zoom, anchored on the cursor\n"
     "  Pinch        zoom with two fingers (touchpad / touch screen)\n"
     "  Alt + Left   eyedropper (pick colour)\n"
-    "  Shift        constrain Line to 0/45/90 deg, Rect/Ellipse to a square\n"
+    "  Shift        constrain Line to 0/45/90 deg, Rect/Ellipse to a square / circle\n"
     "\n"
     "Keys\n"
     "  P E L R O F I S M T   pencil eraser line rect ellipse fill eyedrop select palette text\n"
     "  1-6 colours   [ ] thickness   +/- zoom   G grid   X toggle filled (rect/ellipse)\n"
-    "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste\n"
+    "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste (black is pasted too)\n"
     "\n"
     "Text tool\n"
     "  Click the page for a caret, then type: the keys go to the text, not to the tools\n"
@@ -437,38 +438,10 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
         // Clip transforms (apply to the clipboard content; paste to commit).
         if (clip.w > 0) {
             sel.keep(groupWidth({buttonWidth("FlipH"), buttonWidth("FlipV"), buttonWidth("Rot")}));
-            auto at = [&](int x, int y) { return static_cast<size_t>(y) * clip.w + x; };
-            if (flowButton(sel, "FlipH", "Flip the clip left-right")) {
-                for (int y = 0; y < clip.h; ++y)
-                    for (int x = 0; x < clip.w / 2; ++x) {
-                        if (clip.sixteen) std::swap(clip.idx[at(x, y)], clip.idx[at(clip.w - 1 - x, y)]);
-                        else              std::swap(clip.px [at(x, y)], clip.px [at(clip.w - 1 - x, y)]);
-                        if (!clip.pal.empty()) std::swap(clip.pal[at(x, y)], clip.pal[at(clip.w - 1 - x, y)]);
-                    }
-            }
-            if (flowButton(sel, "FlipV", "Flip the clip upside down")) {
-                for (int y = 0; y < clip.h / 2; ++y)
-                    for (int x = 0; x < clip.w; ++x) {
-                        if (clip.sixteen) std::swap(clip.idx[at(x, y)], clip.idx[at(x, clip.h - 1 - y)]);
-                        else              std::swap(clip.px [at(x, y)], clip.px [at(x, clip.h - 1 - y)]);
-                        if (!clip.pal.empty()) std::swap(clip.pal[at(x, y)], clip.pal[at(x, clip.h - 1 - y)]);
-                    }
-            }
-            if (flowButton(sel, "Rot", "Rotate the clip a quarter turn clockwise")) {
-                // Block-aware for a GR / DLGR clip (a sample is a 7x4 block
-                // there); the plain transpose for HGR / DHGR. The flag comes
-                // from the CLIP, not the current mode: clipUsableHere() already
-                // refuses a clip of the other geometry, and reading the mode
-                // here rotated a GR clip as per-pixel (and a DHGR one as
-                // blocks) whenever the two disagreed. See HgrPaintModel.h.
-                if (!clip.pal.empty()) {          // one sample a dot, as a DHGR clip
-                    int w = clip.w, h = clip.h;
-                    std::vector<HgrColor> none;
-                    hgrpaint::rotateClipCW(w, h, true, false, none, clip.pal);
-                }
-                hgrpaint::rotateClipCW(clip.w, clip.h, clip.sixteen,
-                                       clip.blockMode, clip.px, clip.idx);
-            }
+            // The turns keep an HGR clip's hues (HgrPaintModel.h).
+            if (flowButton(sel, "FlipH", "Flip the clip left-right")) hgrpaint::flipClipH(clip);
+            if (flowButton(sel, "FlipV", "Flip the clip upside down")) hgrpaint::flipClipV(clip);
+            if (flowButton(sel, "Rot", "Rotate the clip a quarter turn clockwise")) hgrpaint::turnClipCW(clip);
         }
     }
     if (pasting && clip.spritePalette >= 0) {
@@ -552,12 +525,36 @@ void hgrpaint::HgrPaintEditor::renderColorBar(layout::Flow& row)
     row.follow();   // the status continues after the last swatch
 }
 
+// "w=30 h=20" of the shape being dragged, the selection or the clip being
+// placed, in the units x and y are given in; empty when there is none.
+std::string hgrpaint::HgrPaintEditor::sizeText(int lx, int ly) const
+{
+    const bool blocks = grMode || dlgrMode;
+    const int cw = blocks ? 7 : 1, ch = blocks ? 4 : 1;
+    int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    if (pasting) {
+        x1 = clip.w - 1; y1 = clip.h - 1;
+    } else if (tool == Tool::Select && hasSel) {
+        x0 = selX0; x1 = selX1; y0 = selY0; y1 = selY1;
+    } else if (dragging && (tool == Tool::Line || tool == Tool::Rectangle || tool == Tool::Ellipse)) {
+        x0 = dragStartX; y0 = dragStartY;
+        std::tie(x1, y1) = constrainedEnd(lx, ly);
+    } else {
+        return {};
+    }
+    return "w=" + std::to_string(std::abs(x1 / cw - x0 / cw) + 1) +
+           " h=" + std::to_string(std::abs(y1 / ch - y0 / ch) + 1);
+}
+
 void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly, bool hovered)
 {
     // Persistent info line (HGR-04): coords, byte, parity-snapped column, tool,
     // colour swatch, page, zoom, undo/redo depth. Survives the mouse leaving the
     // canvas via the cached lastHoverX/Y. Its segments wrap as a whole.
-    const char* toolNames[] = { "Pencil", "Eraser", "Line", "Rect", "Ellipse",
+    // Shift draws a square or a circle: the name says so while it is held.
+    const bool shift = ImGui::GetIO().KeyShift;
+    const char* toolNames[] = { "Pencil", "Eraser", "Line", shift ? "Square" : "Rect",
+                                shift ? "Circle" : "Ellipse",
                                 "Fill", "Eyedropper", "Select", "Palette", "Text" };
     const HgrColor activeColor = (tool == Tool::Eraser) ? HgrColor::Black : color;
 
@@ -585,12 +582,22 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
                       baseAddr() + hgrpaint::grBlockOffset(lx / 7, ly / 4),
                       hgrpaint::grBlockColorAt(shadow.data(), lx / 7, ly / 4));
     } else if (hovered && lx >= 0 && ly >= 0) {
-        const int snapped = hgrpaint::snapColumn(lx, activeColor);
-        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  col->%d", lx, ly,
-                      baseAddr() + hgrpaint::hgrByteOffset(snapped, ly), snapped);
+        // A colour has only every other column: said when the dot lit is not
+        // the one pointed at (applyPlotRaw's pair).
+        const bool draws = !pasting && (tool == Tool::Pencil || tool == Tool::Line ||
+                                        tool == Tool::Rectangle || tool == Tool::Ellipse);
+        const int dot = !draws || color == HgrColor::White || color == HgrColor::Black
+            ? lx : hgrpaint::snapColumn(lx | 1, color);
+        std::snprintf(where, sizeof where, dot == lx ? "x=%3d y=%3d  byte=$%04X"
+                                                     : "x=%3d y=%3d  byte=$%04X  lights x=%d",
+                      lx, ly, baseAddr() + hgrpaint::hgrByteOffset(dot, ly), dot);
     } else {
-        std::snprintf(where, sizeof where, "x=--- y=---  byte=$----  col->-");
+        std::snprintf(where, sizeof where, "x=--- y=---  byte=$----");
     }
+    // "x= 10 y=120 [w=30 h=20]  byte=$...": the size goes beside the position.
+    std::string info = where;
+    if (const std::string size = sizeText(lx, ly); !size.empty())
+        info.insert(std::min(info.find("  byte"), info.size()), " [" + size + "]");
     char page[32], zoom[16], undoRedo[40];
     std::snprintf(page, sizeof page, "Page %d ($%04X)", page2 ? 2 : 1, baseAddr());
     if (fitToWindow) std::snprintf(zoom, sizeof zoom, "Zoom fit %.1fx", fitScale);
@@ -608,7 +615,7 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
     };
     auto seg = [&](const char* s) { lead(ImGui::CalcTextSize(s).x); ImGui::TextUnformatted(s); };
 
-    seg(where);
+    seg(info.c_str());
     seg(toolNames[static_cast<int>(tool)]);
     {   // The active colour: a swatch and its name (the 16-colour index on
         // the GR / DHGR / DLGR pages, where the eraser paints colour 0).

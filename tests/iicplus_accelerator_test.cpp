@@ -80,7 +80,7 @@ int main()
         st.memory().resetSoftSwitches();
     }
     {
-        std::lock_guard<std::mutex> lk(c.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(c.stateMutex());
         c.installSocketAccelerator();
     }
     pom2::ZipChip& zip = c.iicPlusAccelerator();

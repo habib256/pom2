@@ -798,7 +798,7 @@ void testTransientIsDisarmedByStopAndReset()
     EmulationController ctrl;
 
     auto armTransient = [&](uint16_t at) {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.debugger().setTransient(at, pom2::Debugger::Reason::RunToCursor);
         ctrl.syncDebugHook();
         assert(ctrl.debugger().hasTransient());
@@ -843,7 +843,7 @@ void testTransientIsDisarmedByStopAndReset()
 
     // A real breakpoint is NOT collateral damage: only the transient goes.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.debugger().addBreakpoint(0x0310);
         ctrl.debugger().setTransient(0x0311, pom2::Debugger::Reason::StepOver);
         ctrl.syncDebugHook();
@@ -854,7 +854,7 @@ void testTransientIsDisarmedByStopAndReset()
            "the reset ate a breakpoint the user placed");
     assert(ctrl.cpu().getDebugHook() != nullptr);
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.debugger().clearBreakpoints();
         ctrl.syncDebugHook();
     }
@@ -915,7 +915,7 @@ void testBootFromSlotIsNotAWatchHit()
 {
     EmulationController ctrl;
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.memory().slotBus().plug(5, std::make_unique<BootableStub>());
         ctrl.debugger().setWatchpoint(0x0036, pom2::Debugger::Write);
         ctrl.debugger().setWatchpoint(0x0400, pom2::Debugger::Write);
@@ -923,7 +923,7 @@ void testBootFromSlotIsNotAWatchHit()
     }
     assert(ctrl.bootFromSlot(5) && "the stub must pass the dispatch check");
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(!ctrl.debugger().lastHit().valid() &&
                "bootFromSlot's own priming writes latched a watchpoint hit");
         ctrl.debugger().setWatchpoint(0x0036, pom2::Debugger::None);
@@ -949,7 +949,7 @@ void testIdleHookIsDetachedOnResume()
 {
     EmulationController ctrl;
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         Memory& mem = ctrl.memory();
         mem.memWrite(0x0800, 0xEA);          // NOP
         mem.memWrite(0x0801, 0x4C);          // JMP $0800
@@ -976,7 +976,7 @@ void testIdleHookIsDetachedOnResume()
 
     // A hook that IS armed stays attached.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.debugger().addBreakpoint(0x0900);
         ctrl.syncDebugHook();
     }
@@ -998,7 +998,7 @@ void testTimeJumpClearsDebuggerTransients()
 {
     EmulationController ctrl;
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         Memory& mem = ctrl.memory();
         mem.memWrite(0x0800, 0x4C);
         mem.memWrite(0x0801, 0x00);
@@ -1043,7 +1043,7 @@ void testLatchedHitDoesNotWedgeAResume()
 {
     EmulationController ctrl;
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         Memory& mem = ctrl.memory();
         mem.memWrite(0x0800, 0xEA);   // NOP
         mem.memWrite(0x0801, 0x4C);   // JMP $0800
@@ -1068,13 +1068,13 @@ void testLatchedHitDoesNotWedgeAResume()
     // The user deletes the breakpoint they stopped on and presses the toolbar
     // Play button — a bare setMode(Running), NOT debugResume().
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.debugger().removeBreakpoint(0x0800);
         ctrl.syncDebugHook();
         assert(ctrl.debugger().armed() && "the $0F00 breakpoint must survive");
     }
     const uint64_t before = [&] {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         return ctrl.memory().getCycleCounter();
     }();
 
@@ -1082,7 +1082,7 @@ void testLatchedHitDoesNotWedgeAResume()
     ctrl.tickFrame();
 
     const uint64_t after = [&] {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         return ctrl.memory().getCycleCounter();
     }();
     assert(after > before + 1000 &&
@@ -1094,7 +1094,7 @@ void testLatchedHitDoesNotWedgeAResume()
 
     // The surviving breakpoint is still a breakpoint: no amnesty leaked.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         assert(ctrl.debugger().hasBreakpoint(0x0F00));
         ctrl.cpu().setProgramCounter(0x0F00);
         ctrl.memory().memWrite(0x0F00, 0xEA);
@@ -1125,7 +1125,7 @@ void testStepOverDecodesTheCpuView()
     {
         EmulationController ctrl;
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             Memory& mem = ctrl.memory();
             const uint8_t rom[] = { 0xA9, 0x00, 0xEA };
             mem.loadRomBytes(rom, 3, 0xD000);
@@ -1147,7 +1147,7 @@ void testStepOverDecodesTheCpuView()
     {
         EmulationController ctrl;
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             Memory& mem = ctrl.memory();
             const uint8_t rom[] = { 0x20, 0x00, 0xD1 };
             mem.loadRomBytes(rom, 3, 0xD000);
@@ -1167,7 +1167,7 @@ void testStepOverDecodesTheCpuView()
     {
         EmulationController ctrl;
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             Memory& mem = ctrl.memory();
             mem.setIIEMode(true);
             mem.memWrite(0xC005, 0);      // RAMWRT
@@ -1192,7 +1192,7 @@ void testStepOverDecodesTheCpuView()
 void testResetClearsTheLatchedStop()
 {
     auto arm = [](EmulationController& ctrl) {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         Memory& mem = ctrl.memory();
         const uint8_t vec[2] = { 0x00, 0x09 };
         mem.loadRomBytes(vec, 2, 0xFFFC);
@@ -1991,7 +1991,7 @@ static void testAssemblerPatchKeepsTheStop()
 void testDisassemblerFollowsTheCoreInstructionSet()
 {
     EmulationController ctrl;
-    std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+    std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
     Memory& mem = ctrl.memory();
     M6502& cpu = ctrl.cpu();
     cpu.setCpuMode(M6502::CpuMode::CMOS);

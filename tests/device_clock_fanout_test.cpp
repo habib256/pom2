@@ -127,7 +127,7 @@ int main()
             st.cpu().setCpuMode(M6502::CpuMode::CMOS);
         }
         {
-            std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
             ctrl.installSocketAccelerator();
         }
         {

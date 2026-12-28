@@ -19,7 +19,7 @@
 // of POM2's WHOLE universe that speeds up ... and that holds for every
 // card").
 //
-// The speed menu (x2, x4), `--speed`, slow motion (50 % ... 0.1 %), MAX and
+// The speed menu (x2, x4, x8), `--speed`, slow motion (50 % ... 0.1 %), MAX and
 // PAUSE are HOST PACING: they change how many emulated seconds pass per host
 // second (none, paused), nothing else, and the guest cannot tell — the same
 // program reaches the same state after the same emulated cycles at any

@@ -156,7 +156,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
         // the disk. The loop this replaces called isDiskLoaded()/getDiskPath()
         // with their default arguments, so drive 2's path was never written on
         // exit — the last of the five places that mistake was made.
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         const auto snapshot = storageCoordinator_->captureRebuildSnapshot(
             controller->memory().slotBus());
         if (!sessionMachineActive_) storageCoordinator_->persistSessionSettings(*settings, snapshot);
@@ -190,7 +190,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     std::array<Disk35SessionState, 3> onboard35{};
     std::array<bool, 3> sonyConnected{};
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         for (int drive = 1; drive < 3; ++drive)
             sonyConnected[drive] = controller->externalSony35Connected(drive);
         for (std::size_t i = 0; i < 3; ++i) {

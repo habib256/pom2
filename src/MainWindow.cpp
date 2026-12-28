@@ -177,7 +177,7 @@ MainWindow::MainWindow(bool forceIIPlus)
                   {
                       // Under the lock: an AI request or a host media swap
                       // can clear the same ring from another thread.
-                      std::lock_guard<std::mutex> lk(controller->stateMutex());
+                      std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
                       controller->rewind().clear();
                       // A recording of host input cannot follow its cards out.
                       controller->endInputJournalLocked("the machine's cards were changed");

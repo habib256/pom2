@@ -749,6 +749,7 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     clip.sixteen = sixteenMode();
     clip.blockMode = grMode || dlgrMode;   // 7x4 block replicas, not pixels
     clip.spritePalette = -1;
+    clip.seeThrough = false;               // its black replaces the page too
     clip.px.clear();
     clip.pal.clear();
     clip.idx.clear();
@@ -767,8 +768,8 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
                     static_cast<int8_t>(std::max(v, 0));
             }
     } else {
-        // LOGICAL colours: paste re-snaps a hue's parity at any destination,
-        // and places a white dot (one of two or more adjacent) where it is.
+        // Colours for the preview; a paste reads them as lit or unlit dots
+        // with the bit 7 each came from (placeHgrClip).
         hgrpaint::readHgrClip(shadow.data(), x0, y0, clip);
     }
     if (cut) {
@@ -839,21 +840,46 @@ void hgrpaint::HgrPaintEditor::placeClip(int destX, int destY)
         placeSprite(shadow, clip, destX, destY, spriteBlend_, [this](int off, uint8_t old) { emitShadowEdit(off, old); });
         return;
     }
+    if (!clip.sixteen) {
+        placeHgrClip(shadow.data(), clip, destX, destY, [this](int off, uint8_t old) { emitShadowEdit(off, old); });
+        return;
+    }
     for (int y = 0; y < clip.h; ++y)
         for (int x = 0; x < clip.w; ++x) {
-            if (clip.sixteen) {
-                const int v = clip.idx[static_cast<size_t>(y) * clip.w + x];
-                if (v == 0) continue;             // black = transparent
-                applyIdxPlot(destX + x, destY + y, v);
-            } else {
-                const size_t i = static_cast<size_t>(y) * clip.w + x;
-                const HgrColor c = clip.px[i];
-                if (c == HgrColor::Black) continue;   // black = transparent
-                applyPlotRaw(destX + x, destY + y, c);   // region op: no mirror
-                if (c == HgrColor::White && !clip.pal.empty())
-                    applyBytePalette(destX + x, destY + y, clip.pal[i]);
-            }
+            const int v = clip.idx[static_cast<size_t>(y) * clip.w + x];
+            if (v != 0 || !clip.seeThrough) applyIdxPlot(destX + x, destY + y, v);
         }
+}
+
+// Shift constrains shapes: Line to 0/45/90°, Rect/Ellipse to a square or a
+// circle ON SCREEN (a DHGR point is two dots wide, a DLGR one half a dot), kept
+// whole at the page's edge. Used for the live preview, the committed geometry
+// AND the size the status bar gives, so they always agree.
+std::pair<int, int> hgrpaint::HgrPaintEditor::constrainedEnd(int lx, int ly) const
+{
+    if (!ImGui::GetIO().KeyShift) return {lx, ly};
+    const float pw = pxScreenW();                      // a point's width, in lines
+    const int ddx = lx - dragStartX, ddy = ly - dragStartY;
+    const float adx = std::abs(ddx) * pw, ady = static_cast<float>(std::abs(ddy));
+    // Points left on the way to the edge, the first one counted.
+    const float roomX = (ddx < 0 ? dragStartX + 1 : logicalW() - dragStartX) * pw;
+    const float roomY = static_cast<float>(ddy < 0 ? dragStartY + 1 : kHiresHeight - dragStartY);
+    const auto at = [&](float spanX, float spanY) -> std::pair<int, int> {
+        const int sx = std::max(0, static_cast<int>(std::lround(spanX))), sy = std::max(0, static_cast<int>(std::lround(spanY)));
+        return {std::clamp(dragStartX + (ddx < 0 ? -sx : sx), 0, logicalW() - 1),
+                std::clamp(dragStartY + (ddy < 0 ? -sy : sy), 0, kHiresHeight - 1)};
+    };
+    if (tool == Tool::Line) {
+        if (adx > 2 * ady) return {lx, dragStartY};    // horizontal
+        if (ady > 2 * adx) return {dragStartX, ly};    // vertical
+        const float m = std::min({(adx + ady) / 2, roomX - pw, roomY - 1});   // 45°
+        return at(m / pw, m);
+    }
+    if (tool == Tool::Rectangle || tool == Tool::Ellipse) {
+        const float side = std::min({std::max(adx + pw, ady + 1), roomX, roomY});
+        return at(side / pw - 1, side - 1);
+    }
+    return {lx, ly};
 }
 
 // Run the same rasterizer as the click, suppressing the history and RAM sink.
@@ -1268,35 +1294,11 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
     const bool eyedrop = (tool == Tool::Eyedropper) || altDown;
     const HgrColor activeColor = (tool == Tool::Eraser) ? HgrColor::Black : color;
 
-    // Shift constrains shapes: Line to 0/45/90°, Rect/Ellipse to a square. Used
-    // for the live preview AND the committed geometry so they always agree.
-    auto constrainEnd = [&]() -> std::pair<int,int> {
-        int ex = lx, ey = ly;
-        if (ImGui::GetIO().KeyShift) {
-            const int ddx = ex - dragStartX, ddy = ey - dragStartY;
-            if (tool == Tool::Line) {
-                const int adx = std::abs(ddx), ady = std::abs(ddy);
-                if (adx > 2 * ady)      ey = dragStartY;            // horizontal
-                else if (ady > 2 * adx) ex = dragStartX;           // vertical
-                else { const int m = (adx + ady) / 2;              // 45°
-                       ex = dragStartX + (ddx < 0 ? -m : m);
-                       ey = dragStartY + (ddy < 0 ? -m : m); }
-            } else if (tool == Tool::Rectangle || tool == Tool::Ellipse) {
-                const int m = std::max(std::abs(ddx), std::abs(ddy));
-                ex = dragStartX + (ddx < 0 ? -m : m);
-                ey = dragStartY + (ddy < 0 ? -m : m);
-            }
-            ex = std::clamp(ex, 0, logicalW() - 1);
-            ey = std::clamp(ey, 0, kHiresHeight - 1);
-        }
-        return {ex, ey};
-    };
-
     if (compareHgr_ && hovered && !sixteenMode() && !pasting && !eyedrop) {
         if (!dragging && (tool == Tool::Pencil || tool == Tool::Eraser))
             previewHgr(lx, ly, activeColor);
         if (dragging && (tool == Tool::Line || tool == Tool::Rectangle || tool == Tool::Ellipse)) {
-            const auto end = constrainEnd();
+            const auto end = constrainedEnd(lx, ly);
             previewHgr(std::clamp(end.first, 0, 279), std::clamp(end.second, 0, 191), activeColor);
         }
     }
@@ -1359,7 +1361,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
         // colour every pixel or two), so past kPasteQuadBudget the preview
         // is ONE textured quad instead; a host with no textures (headless)
         // gets the runs that fit, under the outline that is always drawn.
-        // 0 = transparent (black).
+        // 0 = the page shows through (a sprite's holes).
         std::vector<uint8_t> preview;
         if (!sixteenMode() && clipUsableHere()) {
             if (compareHgr_ && hovered) previewHgr(pasteX, pasteY, activeColor);
@@ -1373,11 +1375,12 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
             ImU32 col;
             if (clip.sixteen) {
                 const int v = clip.idx[static_cast<size_t>(cy) * clip.w + cx];
-                if (v == 0) return 0;
+                if (v == 0 && clip.seeThrough) return 0;
                 col = grSwatch(v & 0x0F);
             } else {
                 const HgrColor c = clip.px[static_cast<size_t>(cy) * clip.w + cx];
-                if (c == HgrColor::Black && (preview.empty() || (spriteBlend_ != 1 && spriteBlend_ != 4))) return 0;
+                const bool holes = clip.spritePalette >= 0 && spriteBlend_ != 1 && spriteBlend_ != 4;
+                if (c == HgrColor::Black && (preview.empty() || holes)) return 0;
                 if (!preview.empty() && (pasteX+cx >= kHiresWidth || pasteY+cy >= kHiresHeight)) return 0;
                 col = swatchColor(preview.empty() ? c : colorAt(preview.data(), pasteX+cx, pasteY+cy));
             }
@@ -1521,12 +1524,12 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
             } else if (tool == Tool::Select) {
                 selX1 = lx; selY1 = ly;
             } else if (held && tool == Tool::Line) {
-                const auto [ex, ey] = constrainEnd();
+                const auto [ex, ey] = constrainedEnd(lx, ly);
                 const ImVec2 a(origin.x + (dragStartX + 0.5f) * xs, origin.y + (dragStartY + 0.5f) * scale);
                 const ImVec2 b(origin.x + (ex + 0.5f) * xs, origin.y + (ey + 0.5f) * scale);
                 dl->AddLine(a, b, swatchColor(activeColor), 1.5f);
             } else if (held && tool == Tool::Rectangle) {
-                const auto [ex, ey] = constrainEnd();
+                const auto [ex, ey] = constrainedEnd(lx, ly);
                 const ImVec2 a(origin.x + std::min(dragStartX, ex) * xs,
                                origin.y + std::min(dragStartY, ey) * scale);
                 const ImVec2 b(origin.x + (std::max(dragStartX, ex) + 1) * xs,
@@ -1534,7 +1537,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
                 if (rectFilled) dl->AddRectFilled(a, b, (swatchColor(activeColor) & 0x00FFFFFF) | 0x80000000);
                 else            dl->AddRect(a, b, swatchColor(activeColor), 0, 0, 1.5f);
             } else if (held && tool == Tool::Ellipse) {
-                const auto [ex, ey] = constrainEnd();
+                const auto [ex, ey] = constrainedEnd(lx, ly);
                 const ImVec2 center(origin.x + (dragStartX + ex + 1) * 0.5f * xs,
                                     origin.y + (dragStartY + ey + 1) * 0.5f * scale);
                 const ImVec2 radius(std::abs(ex - dragStartX) * 0.5f * xs + 0.5f,
@@ -1556,7 +1559,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
             dragging = false;
         }
         if (dragging && released) {
-            const auto [ex, ey] = constrainEnd();
+            const auto [ex, ey] = constrainedEnd(lx, ly);
             if (tool == Tool::Line) paintLine(dragStartX, dragStartY, ex, ey, activeColor);
             else if (tool == Tool::Rectangle) paintRect(dragStartX, dragStartY, ex, ey, activeColor, rectFilled);
             else if (tool == Tool::Ellipse) paintEllipse(dragStartX, dragStartY, ex, ey, activeColor, rectFilled);

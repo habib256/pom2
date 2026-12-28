@@ -182,7 +182,7 @@ int main()
     // Plug the AppleWin-HLE variant at the //c's built-in mouse slot. No
     // ROM needed: the endpoint stores host position via setHostMouse only.
     {
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ctrl.memory().slotBus().plug(4, std::make_unique<MouseCardAppleWin>(4));
     }
 

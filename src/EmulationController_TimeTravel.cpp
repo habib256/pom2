@@ -816,7 +816,7 @@ bool EmulationController::debugStepBack()
     // The replay runs the guest: a clean 3.5" disk it ejects drops its claim
     // here, released after the lock (MediaFileLock.h).
     pom2::DeferMediaFileReleases deferredReleases;
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // Before the mutes, so it runs after them: the cards hear the verb ended.
     struct AfterReplay { EmulationController& c; ~AfterReplay() { c.noteReplayEnded(); } } afterReplay{*this};
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
@@ -866,7 +866,7 @@ bool EmulationController::debugRunBack()
     // The replay runs the guest: a clean 3.5" disk it ejects drops its claim
     // here, released after the lock (MediaFileLock.h).
     pom2::DeferMediaFileReleases deferredReleases;
-    std::lock_guard<std::mutex> lk(stateMtx);
+    std::lock_guard<pom2::StateMutex> lk(stateMtx);
     // Before the mutes, so it runs after them: the cards hear the verb ended.
     struct AfterReplay { EmulationController& c; ~AfterReplay() { c.noteReplayEnded(); } } afterReplay{*this};
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)

@@ -37,14 +37,23 @@
 // a future change that reads a paddle off the lock, or writes the keyboard
 // latch without kbMutex, turns the nightly TSan leg red instead of shipping.
 
+//
+// Then the lock's fairness under MAX (2026-12-28): a budget no host burns in a
+// tick keeps the worker from ever sleeping, and it took the lock back before
+// the UI it had just woken — 0.1 to 0.6 s for each UI lock, a window that
+// could hardly be closed. StateMutex::letWaiterIn makes it wait its turn.
+
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
 
+#include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -117,7 +126,24 @@ int main()
         const uint16_t pc = st.cpu().getProgramCounter();
         pcInLoop = (pc >= 0x0800 && pc <= 0x080B);
     }
+
+    // Never asleep: the largest budget there is. Sleeping between two locks
+    // is what the UI does, and what gives the worker time to be mid-slice.
+    ctrl.setCyclesPerFrame(POM2_MAX_CYCLES_PER_FRAME);
+    std::vector<double> waits;
+    for (int i = 0; i < 40; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto t0 = std::chrono::steady_clock::now();
+        { auto st = ctrl.lockState(); }
+        waits.push_back(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0).count());
+    }
+    std::sort(waits.begin(), waits.end());
+    std::printf("  UI lock under MAX: median %.3f ms, worst %.3f ms\n",
+                waits[waits.size() / 2], waits.back());
     ctrl.stop();
+    // About 0.05 ms with the hand-over, 6 to 15 ms without it.
+    assert(waits[waits.size() / 2] < 3.0 && "the worker keeps the state lock to itself under MAX");
 
     assert(pcInLoop && "the worker was not executing the poll loop");
 

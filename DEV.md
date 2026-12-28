@@ -8241,6 +8241,14 @@ the UI thread to paint every frame. Anything slow held inside it therefore
 freezes the machine and the window together — including the button that would
 cancel it, because rendering that button needs the same lock.
 
+Releasing the lock between two chunks is not enough by itself: `std::mutex`
+is not fair, and the worker took it back before the thread it had woken ran.
+At x1 it then sleeps until the next tick; under MAX, on a host too slow to
+burn 1 000 000 cycles a tick, it never does, and each UI lock waited 0.1 to
+0.6 s (2026-12-28). `StateMutex.h` counts who waits, and the worker calls
+`letWaiterIn()` before each chunk: 4-6 frames a second became 50, for the same
+emulated speed. Pinned by `ui_worker_contention`.
+
 The API shape is what kept mounts inside the lock:
 `DiskIICard::insertDisk(drive, path)` flushes the outgoing medium, reads the
 new file, decodes it and installs it in one call, so a caller that needed
@@ -13514,7 +13522,7 @@ while this table and the handler implementations give the detailed contract):
 | `/snapshot/save`, `/snapshot/load` | POST | save path **must** end `.pom2snap` so an agent cannot clobber an unrelated file; load magic-byte-checks the blob |
 | `/session/save`, `/session/load` | POST | `{"path":"game.pom2session"}` (+ `"omit_paths":true` on save: no source paths recorded; + `"reopen_disks":true` on load: the recorded files swapped back in, held, the reply carrying `"reopened":N,"kept":[…]`; + `"debugger":"auto|keep|replace"` on load, the reply always carrying `"notes":[…]` — SessionDebugger.h; + `"stopped":true|false` on load: how it ends, else the session's recorded run state (RUNSTATE), the reply carrying `"stopped"`; save records the debugger's state and the run state); save captures the supported machine/media bundle atomically, load reconstructs profile, firmware and cards after detached validation; desktop loads use the UI owner-thread queue. See [session limits](docs/session-format.md) |
 | `/program/load` | POST | `{"path":"PART5#066000"[,"addr":N][,"session":"part4.pom2session"][,"reopen_disks":true][,"mount":{"slot":6,"drive":0,"path":"demo.dsk"}][,"debugger":"auto|keep|replace"][,"run":N][,"stopped":true|false]}` — `"stopped":true` with `run` sets the PC and leaves the machine stopped there (the CLI's `--run N --stop`); without `run`, `stopped` decides how the load ends, else the session's recorded run state; the reply carries `"stopped"` and ends with `"notes":[…]` (what the session load did with the debugger); `reopen_disks` reopens the session's recorded files (all but the drive `mount` names) and adds `"reopened"`/`"kept"` to the reply; `mount` (the shape of `/disk`, drive 0-based) swaps that drive's disk after the restore, through the same owner-thread mount as `--session-load s --mount sNdM:x` (`mountSessionDrive`); the top-level keys are read with the `mount` object blanked out, the JSON reader being flat; the CLI's `--session-load … --load … --run …` in one request, the worker held between the steps (`MachineHold`, `ProgramLoad.h`; `AiControlServer_Program.cpp`). No `addr`: the name's `#06AAAA` tag. `"bank":"lc2"` (main, auxN, lcN, auxNlcN — `DebugBank::parse`) writes that bank's physical cells whatever is mapped (`ProgramImage::bank`, `DebuggerPatch.h`) and is echoed in the reply; any other bank, or a span outside it, is a 400. Both paths read-fenced. Everything is validated and the file read before the machine is touched; a failure resumes it as it was. Without `run`, `stopped` or a recorded run state, the machine resumes its previous mode |
-| `/speed` | POST | `{"cycles_per_frame":N}` (1–2000000) or `{"preset":"1x\|2x\|max"}`; 1x/2x follow active PAL/NTSC timing, max selects 1000000 cycles/frame |
+| `/speed` | POST | `{"cycles_per_frame":N}` (1–2000000) or `{"preset":"1x\|2x\|4x\|8x\|max"}`; 1x to 8x follow active PAL/NTSC timing, max selects 1000000 cycles/frame |
 | `/screen.ppm` | GET | binary PPM of the live framebuffer |
 | `/screen/text` | GET | JSON of motherboard text RAM (`text`, `columns`, `rows`, `first_row`, `page`, `source`) |
 | `/mouse` | POST | `dx`/`dy` clamp to ±127/call; `x`/`y` override the corresponding delta as 8-bit counters, `btn` sets the button; deltas start from the controller's live host pointer (`lastHostMouseLocked`, the one counter the GUI also feeds; the button comes from the same live state), so the two never fight; `reset` is accepted and does nothing; supports both Mouse Cards and the //c IOU mouse |
@@ -18687,6 +18695,17 @@ POM2's side is `Pom2HgrPaintHost`:
   Settings `hgr_paint_font`, `hgr_paint_font_recent`, `hgr_paint_font_dir`,
   read at the tool's first use; nothing in a session file. Pinned by
   `paint_font`; the window and the keys end to end by `paint_ui_probe`.
+- **Paste** *(2026-12-28)* — a clip replaces what is under it, black included.
+  HGR goes through `placeHgrClip` (`HgrPaintModel.cpp`): dot for dot, with
+  bit 7 voted by the clip's lit dots in each byte. Before, black was skipped
+  and hues were moved to their own column, so blue over orange lit both dots
+  of a pair: white. Only sprites keep see-through holes: an HGR one through
+  `placeSprite` and its blend, a DHGR one through `PaintClip::seeThrough`.
+  FlipH and Rot put hue dots back on columns of the parity the clip had them
+  on (`flipClipH`, `turnClipCW`): dot for dot, turned blue would be white.
+  The status line's size and the shape drawn share `constrainedEnd`, which
+  makes squares of the screen, not of the mode's points. Pinned by
+  `hgr_paint_editor`.
 - **Bug hunt r5** *(2026-12-02)* — the keys: a focused Paint editor owns
   its own keys (its Ctrl+Z/C/X/V and tool letters used to reach the guest
   too); click the Apple II screen to type to it, and the status line says
@@ -21338,7 +21357,7 @@ socket chip's window running out is a slice boundary
 takes effect on the first instruction boundary after the change — at x1,
 x2 or 10 % alike, and sooner than the per-chunk sampling it replaced
 (up to 4096 cycles late). The **base budget**
-(`baseCyclesPerFrame_`: the speed menu x2/x4, `--speed`, `--cpu-max` and the
+(`baseCyclesPerFrame_`: the speed menu x2/x4/x8, `--speed`, `--cpu-max` and the
 MAX slider's 1 000 000, slow motion's 50 %-0.1 % budgets; the disk turbo
 override never reaches the clocks) is host pacing and is never saved.
 `applyClockLocked` fans out `setCpuClock` (standard x base pacing x
@@ -21391,7 +21410,7 @@ a x2 universe from a normal one** *(2026-11-30, owner's ruling: "the time of
 the WHOLE universe of the machine and its peripherals is modified by the
 time multiplier or reducer")*. Two terms, used in this sense throughout:
 
-- **Host pacing** — the speed menu (x2, x4), `--speed`, slow motion
+- **Host pacing** — the speed menu (x2, x4, x8), `--speed`, slow motion
   (50 %-0.1 %), MAX / `--cpu-max`, and pause (`setMode(Stopped)`, which also
   suspends the audio bus). It scales, or stops, the time of the whole
   emulated universe together: the 6502, every card, timer and crystal, the

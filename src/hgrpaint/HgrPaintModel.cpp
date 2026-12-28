@@ -715,6 +715,44 @@ void readHgrClip(const uint8_t* page, int x0, int y0, PaintClip& clip)
         }
 }
 
+void placeHgrClip(uint8_t* page, const PaintClip& clip, int x0, int y0,
+                  const std::function<void(int, uint8_t)>& record)
+{
+    // Bit 7 a dot came with: read with it, else what its hue implies.
+    auto groupOf = [&clip](size_t i) -> int {
+        if (clip.pal.size() == clip.px.size()) return clip.pal[i];
+        switch (clip.px[i]) {
+        case HgrColor::Blue:   case HgrColor::Orange: return 1;
+        case HgrColor::Violet: case HgrColor::Green:  return 0;
+        default: return -1;
+        }
+    };
+    const int left = std::max(x0, 0), right = std::min(x0 + clip.w, kHiresWidth);
+    for (int y = std::max(y0, 0); y < std::min(y0 + clip.h, kHiresHeight); ++y)
+        for (int col = left / 7; col * 7 < right; ++col) {
+            const int from = std::max(left, col * 7), to = std::min(right, col * 7 + 7);
+            if (from >= to) continue;
+            const int off = hgrByteOffset(from, y);
+            const uint8_t old = page[off];
+            uint8_t now = old;
+            int litVotes = 0, darkVotes = 0;      // > 0: bit 7 set
+            bool lit = false;
+            for (int x = from; x < to; ++x) {
+                const size_t i = static_cast<size_t>(y - y0) * clip.w + (x - x0);
+                const uint8_t bit = static_cast<uint8_t>(1 << hgrBit(x));
+                const int group = groupOf(i);
+                const int vote = group < 0 ? 0 : group ? 1 : -1;
+                if (clip.px[i] != HgrColor::Black) { now |= bit; lit = true; litVotes += vote; }
+                else { now = static_cast<uint8_t>(now & ~bit); darkVotes += vote; }
+            }
+            const int votes = lit ? litVotes : to - from == 7 ? darkVotes : 0;
+            if (votes) now = static_cast<uint8_t>((now & 0x7F) | (votes > 0 ? 0x80 : 0));
+            if (now == old) continue;
+            page[off] = now;
+            record(off, old);
+        }
+}
+
 void rotateClipCW(int& w, int& h, bool sixteen, bool blockMode,
                   std::vector<HgrColor>& px, std::vector<int8_t>& idx)
 {
@@ -767,6 +805,83 @@ VideoPage scannedVideoPage(bool text, bool hires, bool page2, bool col80,
     p.mode  = text ? 4 : hires ? (dbl ? 2 : 0) : (dbl ? 3 : 1);
     p.page2 = page2 && !(iie && store80);
     return p;
+}
+
+namespace {
+
+// 0 when violet / blue sit on the clip's even columns, 1 on its odd ones,
+// -1 when there is no hue to keep.
+int hgrClipPhase(const PaintClip& clip)
+{
+    if (clip.sixteen || clip.spritePalette >= 0) return -1;
+    for (size_t i = 0; i < clip.px.size(); ++i)
+        if (clip.px[i] != HgrColor::Black && clip.px[i] != HgrColor::White) {
+            const int x = static_cast<int>(i % clip.w);
+            return snapColumn(x + 2, clip.px[i]) == x + 2 ? 0 : 1;
+        }
+    return -1;
+}
+
+void alignClipHues(PaintClip& clip, int phase)
+{
+    if (phase < 0 || clip.w < 2) return;
+    const auto from = clip.px;
+    const auto fromPal = clip.pal;
+    const bool pal = fromPal.size() == from.size();
+    auto astray = [&](size_t i) {
+        const HgrColor c = from[i];
+        const int x = static_cast<int>(i % clip.w) + phase + 2;
+        return c != HgrColor::Black && c != HgrColor::White && snapColumn(x, c) != x;
+    };
+    for (size_t i = 0; i < from.size(); ++i)
+        if (astray(i)) clip.px[i] = HgrColor::Black;
+    for (size_t i = 0; i < from.size(); ++i) {
+        if (!astray(i)) continue;
+        const size_t to = i % clip.w ? i - 1 : i + 1;
+        if (clip.px[to] != HgrColor::Black) continue;
+        clip.px[to] = from[i];
+        if (pal) clip.pal[to] = fromPal[i];
+    }
+}
+
+template <class T>
+void mirrorCells(std::vector<T>& cells, int w, int h, bool leftRight)
+{
+    if (cells.size() != static_cast<size_t>(w) * h) return;
+    for (int y = 0; y < (leftRight ? h : h / 2); ++y)
+        for (int x = 0; x < (leftRight ? w / 2 : w); ++x)
+            std::swap(cells[static_cast<size_t>(y) * w + x],
+                      cells[static_cast<size_t>(leftRight ? y : h - 1 - y) * w + (leftRight ? w - 1 - x : x)]);
+}
+
+void mirrorClip(PaintClip& clip, bool leftRight)
+{
+    mirrorCells(clip.px, clip.w, clip.h, leftRight);
+    mirrorCells(clip.pal, clip.w, clip.h, leftRight);
+    mirrorCells(clip.idx, clip.w, clip.h, leftRight);
+}
+
+} // namespace
+
+void flipClipH(PaintClip& clip)
+{
+    const int phase = hgrClipPhase(clip);
+    mirrorClip(clip, true);
+    alignClipHues(clip, phase);
+}
+
+void flipClipV(PaintClip& clip) { mirrorClip(clip, false); }
+
+void turnClipCW(PaintClip& clip)
+{
+    const int phase = hgrClipPhase(clip);
+    if (!clip.pal.empty()) {                // one sample a dot, as a DHGR clip
+        int w = clip.w, h = clip.h;
+        std::vector<HgrColor> none;
+        rotateClipCW(w, h, true, false, none, clip.pal);
+    }
+    rotateClipCW(clip.w, clip.h, clip.sixteen, clip.blockMode, clip.px, clip.idx);
+    alignClipHues(clip, phase);
 }
 
 } // namespace hgrpaint

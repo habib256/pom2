@@ -211,7 +211,7 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
     uint64_t pendingMount = 0;   // the mount, not the path (a same-file remount)
     for (;;) {
         {
-            std::lock_guard<std::mutex> lk(stateMtx);
+            std::lock_guard<pom2::StateMutex> lk(stateMtx);
             pom2::Disk35Image* image = &disk35(idx);
             pom2::Sony35Drive* drive = &sony35(idx);
             if (!image) return false;
@@ -263,7 +263,7 @@ bool EmulationController::eject35Round(int idx, int round, uint64_t expectMount)
 
     // The ejected disk's claim on its file is released after the lock.
     pom2::DeferMediaFileReleases deferredReleases;
-    std::unique_lock<std::mutex> lk(stateMtx);
+    std::unique_lock<pom2::StateMutex> lk(stateMtx);
     pom2::Disk35Image* image = &disk35(idx);
     pom2::Sony35Drive* drive = &sony35(idx);
     // First, before any return: the guest's EjectOn is no longer held.

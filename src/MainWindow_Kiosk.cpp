@@ -120,7 +120,7 @@ struct MainWindow::KioskHost final : pom2::kiosk::Host {
     {
         auto* card = drive();
         if (!card) return std::nullopt;
-        std::lock_guard<std::mutex> lock(ui.controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lock(ui.controller->stateMutex());
         return card->getDiskPath(0);
     }
 

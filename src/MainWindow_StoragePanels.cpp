@@ -101,7 +101,7 @@ void MainWindow::renderHdvPanelWindow()
 
     pom2::HdvController_ImGui::DriveSnapshot snap;
     if (primaryHdvCard()) {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         snap.imageLoaded       = primaryHdvCard()->isImageLoaded();
         snap.imagePath         = primaryHdvCard()->getImagePath();
         snap.blockCount        = primaryHdvCard()->getBlockCount();

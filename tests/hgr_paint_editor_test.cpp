@@ -36,8 +36,13 @@
 //      shade for every pair, level, phase and "none"; undo; the row of six;
 //      Recent and the session keep the shade; another pattern drops it.
 //   6. Copy and paste of white (testWhitePaste): every run of two dots or
-//      more lands dot for dot at any offset, with its bit 7; a lone dot is a
-//      hue and keeps it.
+//      more lands dot for dot at any offset, with its bit 7; so does a lone
+//      dot, which takes the hue of its new column.
+//   7. A paste replaces what is under it, black included, in HGR and the
+//      16-colour modes, but not under a sprite's holes (testOpaquePaste);
+//      a mirrored or turned clip keeps its hue (testTurnedClip); Shift draws
+//      a square on screen in every mode and at the edges (testShiftSquare);
+//      the size the status bar gives (testSizeText).
 
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintEditor.h"
@@ -90,6 +95,38 @@ struct HgrPaintEditorTestAccess {
         e.pasteFloatingAt(destX, destY);
         e.pasting = false;
     }
+    static void place(E& e, const PaintClip& c, int x, int y)
+    {
+        e.clip = c; e.pasting = true; e.pasteFloatingAt(x, y); e.pasting = false;
+    }
+    static std::string selectionSize(E& e, int x0, int y0, int x1, int y1)
+    {
+        e.tool = E::Tool::Select; e.hasSel = true;
+        e.selX0 = x0; e.selY0 = y0; e.selX1 = x1; e.selY1 = y1;
+        return e.sizeText(x1, y1);
+    }
+    static std::string clipSize(E& e)
+    {
+        e.copySelection(false); e.hasSel = false; e.pasting = true;
+        const std::string s = e.sizeText(0, 0);
+        e.pasting = false;
+        return s;
+    }
+    static std::string shape(E& e, bool rect, int x0, int y0, int x1, int y1)
+    {
+        e.tool = rect ? E::Tool::Rectangle : E::Tool::Ellipse;
+        e.dragging = true; e.dragStartX = x0; e.dragStartY = y0;
+        const std::string s = e.sizeText(x1, y1);
+        e.dragging = false;
+        return s;
+    }
+    static const PaintClip& copied(E& e, int x0, int y0, int x1, int y1)
+    {
+        e.hasSel = true; e.selX0 = x0; e.selY0 = y0; e.selX1 = x1; e.selY1 = y1;
+        e.copySelection(false);
+        return e.clip;
+    }
+    static std::string idleSize(E& e) { e.hasSel = false; return e.sizeText(3, 3); }
     static void page(E& e, int mode) { e.switchPage(mode, false); }
     static void mix(E& e, int pattern, HgrColor p, HgrColor s, bool none = false, int shift = 0)
     {
@@ -899,7 +936,8 @@ void testHunt20261217()
 
 // [B] Blazing Paddles manual p. 26-27: two adjacent lit dots are white, a dot
 // alone is the hue of its column. A white run at an odd distance lost or
-// doubled dots when its ends were copied as hues.
+// doubled dots when its ends were copied as hues; since 2026-12-28 a lone dot
+// lands where it is told to as well, whatever hue that column gives it.
 void testWhitePaste()
 {
     for (int pal = 0; pal <= 1; ++pal)
@@ -911,29 +949,160 @@ void testWhitePaste()
                     for (int b = 0; b < 4; ++b) page[b] = static_cast<uint8_t>(pal << 7);
                     for (int x = src; x < src + len; ++x)
                         hgrpaint::plotPage(page.data(), x, 0, HgrColor::White);
-                    const HgrColor picked = hgrpaint::colorAt(page.data(), src, 0);
                     TA::copyPaste(e, src - 1, src + len, dest - 1, 8);
-                    int lit = 0, wrong = 0, badPal = 0;
+                    int wrong = 0, badPal = 0;
                     for (int x = 0; x < 280; ++x) {
                         const bool on = hgrpaint::pixelOn(page.data(), x, 8);
-                        lit += on;
                         wrong += on != (x >= dest && x < dest + len);
                         badPal += on && (page[hgrpaint::hgrByteOffset(x, 8)] >> 7) != pal;
                     }
-                    bool ok = badPal == 0;
-                    if (len >= 2) ok = ok && picked == HgrColor::White && wrong == 0;
-                    else {                          // a hue: one dot, same colour
-                        ok = ok && picked != HgrColor::White && lit == 1;
-                        const int at = hgrpaint::snapColumn(dest, picked);
-                        ok = ok && hgrpaint::colorAt(page.data(), at, 8) == picked;
-                    }
-                    if (!ok) {
+                    if (badPal || wrong) {
                         fail("paste of " + std::to_string(len) + " dots, bit 7 = " + std::to_string(pal) +
                              ", from " + std::to_string(src) + " to " + std::to_string(dest));
                         return;
                     }
                 }
     std::printf("  white runs paste dot for dot at every offset: done\n");
+}
+
+// Blue pasted over orange came out white: the unlit dots of the clip left the
+// orange ones lit, and two adjacent lit dots are white.
+void testOpaquePaste()
+{
+    for (int dest = 40; dest <= 53; ++dest)
+        for (int width = 14; width <= 21; ++width) {
+            hgrpaint::HgrPaintEditor e(nullptr);
+            auto& page = TA::shadow(e);
+            for (int x = 0; x < 28; x += 2) hgrpaint::plotPage(page.data(), x, 0, HgrColor::Blue);
+            for (int x = 1; x < 280; x += 2) hgrpaint::plotPage(page.data(), x, 8, HgrColor::Orange);
+            const auto before = page;
+            TA::copyPaste(e, 0, width - 1, dest, 8);
+            for (int x = 0; x < 280; ++x) {
+                const bool under = x >= dest && x < dest + width;
+                const bool want = under ? (x - dest) % 2 == 0 : x % 2 == 1;
+                if (hgrpaint::pixelOn(page.data(), x, 8) != want) {
+                    fail("blue over orange at " + std::to_string(dest) + ", dot " + std::to_string(x));
+                    return;
+                }
+            }
+            const HgrColor inside = hgrpaint::colorAt(page.data(), dest + 6, 8);
+            if (inside != (dest % 2 ? HgrColor::Orange : HgrColor::Blue))
+                fail("blue over orange at " + std::to_string(dest) + " is not a plain hue");
+            TA::undo(e);
+            if (page != before) fail("undo of an opaque paste");
+        }
+    {   // Bit 7 follows the clip's dots, black ones included on a whole byte;
+        // off every edge of the page nothing else is touched.
+        hgrpaint::HgrPaintEditor e(nullptr);
+        auto& page = TA::shadow(e);
+        for (int x = 0; x < 28; x += 2) hgrpaint::plotPage(page.data(), x, 0, HgrColor::Violet);
+        page[2] = 0;                                    // a black byte, bit 7 clear
+        for (int b = 0; b < 40; ++b) page[hgrpaint::hgrByteOffset(b * 7, 8)] = 0xFF;
+        TA::copyPaste(e, 0, 20, 14, 8);
+        const int row = hgrpaint::hgrByteOffset(0, 8);
+        if (page[row + 1] != 0xFF || page[row + 2] != page[0] || page[row + 3] != page[1] ||
+            page[row + 4] != 0 || page[row + 5] != 0xFF)
+            fail("a byte-aligned paste is not a byte copy");
+        const auto before = page;
+        TA::copyPaste(e, 0, 20, -21, 8);
+        TA::copyPaste(e, 0, 20, 280, 8);
+        TA::copyPaste(e, 0, 20, 14, 192);
+        if (page != before) fail("a paste off the page wrote on it");
+    }
+    for (int mode = 1; mode <= 3; ++mode) {             // the 16-colour pages
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::page(e, mode);
+        if (!TA::sixteen(e)) { fail("mode " + std::to_string(mode) + " is not a 16-colour one"); continue; }
+        auto& page = TA::shadow(e);
+        std::fill(page.begin(), page.end(), uint8_t(0));
+        const auto black = page;
+        std::fill(page.begin(), page.end(), uint8_t(0x55));
+        const auto full = page;
+        hgrpaint::PaintClip clip;
+        clip.sixteen = true;
+        clip.blockMode = TA::blocks(e);
+        clip.w = 140; clip.h = 8;
+        clip.idx.assign(size_t(clip.w) * clip.h, 0);
+        clip.seeThrough = true;
+        TA::place(e, clip, 0, 0);
+        if (page != full) fail("a sprite's holes covered the page, mode " + std::to_string(mode));
+        clip.seeThrough = false;
+        TA::place(e, clip, 0, 0);
+        if (page == full || page[0] != black[0]) fail("black did not replace, mode " + std::to_string(mode));
+    }
+    std::printf("  a paste replaces what is under it: done\n");
+}
+
+// A mirrored or turned HGR selection keeps its hue, pasted where it came from.
+void testTurnedClip()
+{
+    for (HgrColor hue : {HgrColor::Blue, HgrColor::Orange, HgrColor::Violet, HgrColor::Green})
+        for (int x0 = 40; x0 <= 41; ++x0)
+            for (int w = 13; w <= 16; ++w)
+                for (int turn = 0; turn < 3; ++turn) {
+                    hgrpaint::HgrPaintEditor e(nullptr);
+                    auto& page = TA::shadow(e);
+                    for (int y = 0; y < 12; ++y)
+                        for (int x = 28; x < 84; ++x)
+                            if (hgrpaint::snapColumn(x, hue) == x) hgrpaint::plotPage(page.data(), x, y, hue);
+                    hgrpaint::PaintClip clip = TA::copied(e, x0, 0, x0 + w - 1, 11);
+                    if (turn == 0) hgrpaint::flipClipH(clip);
+                    else if (turn == 1) hgrpaint::flipClipV(clip);
+                    else hgrpaint::turnClipCW(clip);
+                    std::fill(page.begin(), page.end(), uint8_t(0));
+                    TA::place(e, clip, x0, 100);
+                    int lit = 0, wrong = 0;
+                    for (int y = 100; y < 192; ++y)
+                        for (int x = 0; x < 280; ++x)
+                            if (hgrpaint::pixelOn(page.data(), x, y)) {
+                                ++lit;
+                                wrong += hgrpaint::colorAt(page.data(), x, y) != hue;
+                            }
+                    if (!lit || wrong) {
+                        fail("turn " + std::to_string(turn) + " of hue " + std::to_string(int(hue)) + ", width " +
+                             std::to_string(w) + ": " + std::to_string(wrong) + " of " + std::to_string(lit) + " dots changed hue");
+                        return;
+                    }
+                }
+    std::printf("  mirrored and turned clips keep their hue: done\n");
+}
+
+void testShiftSquare()
+{
+    ImGui::CreateContext();
+    ImGui::GetIO().KeyShift = true;
+    for (bool rect : {true, false}) {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        const auto want = [&](const char* what, const std::string& got, const char* size) {
+            if (got != size) fail(std::string("Shift, ") + what + ": " + got + ", not " + size);
+        };
+        want("HGR", TA::shape(e, rect, 10, 10, 39, 15), "w=30 h=30");
+        want("HGR up and left", TA::shape(e, rect, 100, 100, 95, 71), "w=30 h=30");
+        want("HGR at the bottom edge", TA::shape(e, rect, 10, 180, 60, 185), "w=12 h=12");
+        want("HGR at the right edge", TA::shape(e, rect, 270, 10, 275, 60), "w=10 h=10");
+        TA::page(e, 2);
+        want("DHGR", TA::shape(e, rect, 10, 10, 24, 12), "w=15 h=30");      // points two dots wide
+        want("DHGR at the bottom edge", TA::shape(e, rect, 10, 180, 60, 185), "w=6 h=12");
+        TA::page(e, 3);
+        want("DLGR", TA::shape(e, rect, 0, 0, 111, 3), "w=16 h=14");        // 56 lines a side
+    }
+    ImGui::DestroyContext();
+    std::printf("  Shift draws squares on screen: done\n");
+}
+
+void testSizeText()
+{
+    hgrpaint::HgrPaintEditor e(nullptr);
+    if (TA::selectionSize(e, 39, 20, 10, 1) != "w=30 h=20") fail("size of a selection dragged up and left");
+    if (TA::clipSize(e) != "w=30 h=20") fail("size of the clip being placed");
+    if (!TA::idleSize(e).empty()) fail("a size with nothing to measure");
+    for (int mode = 1; mode <= 3; ++mode) {
+        TA::page(e, mode);
+        const std::string got = TA::selectionSize(e, 8, 5, 22, 12);
+        // GR and DLGR count blocks, as their x and y do.
+        if (got != (TA::blocks(e) ? "w=3 h=3" : "w=15 h=8")) fail("size in mode " + std::to_string(mode) + ": " + got);
+    }
+    std::printf("  sizes: done\n");
 }
 
 } // namespace
@@ -951,6 +1120,10 @@ int main()
     testFourInkShades();
     testHunt20261217();
     testWhitePaste();
+    testOpaquePaste();
+    testSizeText();
+    testTurnedClip();
+    testShiftSquare();
     if (g_failures) {
         std::printf("hgr_paint_editor: %d failure(s)\n", g_failures);
         return 1;

@@ -88,7 +88,7 @@ void MainWindow::renderDiskLibraryWindow()
     // thread reassigns it from /disk insert + eject. The lock is released
     // before diskLibrary->render() below: that path re-locks.
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
         // Currently-inserted Disk II images (per plugged card). The library
         // marks rows with a dot when their path matches any of these — gives
         // the user a visual cue across all plugged cards at once.
@@ -460,7 +460,7 @@ void MainWindow::renderDiskLibraryWindow()
         // across an eject that can commit a write-back to disk.
         std::vector<std::pair<int, int>> targets;   // (slot, drive)
         {
-            std::lock_guard<std::mutex> lk(controller->stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(controller->stateMutex());
             for (auto* c : diskIICards()) {
                 if (!c) continue;
                 for (int d = 0; d < DiskIICard::kDriveCount; ++d) {

@@ -66,7 +66,7 @@ namespace {
 /// the CPU, which is exactly the case the rule reserves it for.
 void noteHostMediaSwap(EmulationController& ctrl)
 {
-    std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+    std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
     ctrl.rewind().clear();
     // A recording of host input cannot replay a disk change (its session
     // holds the disks it started with): it ends here.
@@ -205,7 +205,7 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
     bool ok = false;
     {
         DeferMediaFileReleases deferredReleases;
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ok = card.installDisk(drive, std::move(*prepared));
         if (ok) {
             if (seekTrack0) card.seekTrack0();
@@ -469,7 +469,7 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
     bool unsupported = false;
     {
         DeferMediaFileReleases deferredReleases;
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         ok = adopt(std::move(prepared));
         if (!ok) {
             error = lastError();
@@ -486,7 +486,7 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
     // because the fast path does not apply would be worse.
     {
         DeferMediaFileReleases deferredReleases;
-        std::lock_guard<std::mutex> lk(ctrl.stateMutex());
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
         if (inlineLoad(path)) {
             error.clear();
         } else {

@@ -4,7 +4,7 @@
 // (owner's ruling, 2026-11-30): "Seen from inside the machine, nothing
 // distinguishes a x2 universe from a normal one." The same machine, running
 // the same program for the same number of emulated cycles, reaches a
-// byte-identical state at ANY host pacing — the speed menu's x2 and x4, slow
+// byte-identical state at ANY host pacing — the speed menu's x2, x4 and x8, slow
 // motion, MAX — and produces the same guest-visible output: the bytes its
 // printer cards spooled, its serial transmitter sent, its MIDI port sent
 // with their cycle stamps. Only an accelerator (machine state) speeds the
@@ -74,7 +74,7 @@ const Pacing kX1      { "x1", 1.0 };
 // direct statement of "independent of where the host cuts time".
 const Pacing kAdversarial { "adversarial cuts", -1.0 };
 const Pacing kPacings[] = {
-    { "x0.5", 0.5 }, { "x2", 2.0 }, { "x4", 4.0 }, { "10 %", 0.1 }, { "MAX", 0.0 }, kAdversarial,
+    { "x0.5", 0.5 }, { "x2", 2.0 }, { "x4", 4.0 }, { "x8", 8.0 }, { "10 %", 0.1 }, { "MAX", 0.0 }, kAdversarial,
 };
 
 int budgetFor(SystemProfile profile, const Pacing& p)

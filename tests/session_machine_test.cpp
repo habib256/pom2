@@ -99,7 +99,7 @@ void profiles()
         assert(source->memory().loadAppleIIRom(rom, cfg.noPhysicalSlots));
         {
             // As the profile switch does: a //c Plus seats its accelerator.
-            std::lock_guard<std::mutex> lk(source->stateMutex());
+            std::lock_guard<pom2::StateMutex> lk(source->stateMutex());
             source->installSocketAccelerator();
         }
         source->cpu().setProgramCounter(0x4567);

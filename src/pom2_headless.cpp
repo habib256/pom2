@@ -138,7 +138,7 @@ void usage(const char* prog)
         "                        graphics share the screen.\n"
         "  --cross-colour <x>    Its cross-colour amount, 0..1 (default 0.5); same\n"
         "                        scope.\n"
-        "  --speed <1-4>         The GUI speed menu's x1 / x2 / x4: the frame's\n"
+        "  --speed <1-8>         The GUI speed menu's x1 / x2 / x4 / x8: the frame's\n"
         "                        cycle budget times N (capture mode).\n"
         "  --prom <path>         disk2.rom Disk II PROM.      Default: probe roms/,\n"
         "                        else POM2's own boot PROM (DOS 3.3, ProDOS);\n"
@@ -332,7 +332,7 @@ int main(int argc, char** argv)
     int  port        = SuperSerialCard::kDefaultPort;
     int  pasteAfter  = 6;     // emulated seconds before pasting setup
     int  frames      = 0;     // >0 = capture mode (see below)
-    int  speedMul    = 1;     // --speed: the GUI speed menu's x1 / x2 / x4
+    int  speedMul    = 1;     // --speed: the GUI speed menu's x1 / x2 / x4 / x8
     bool pal         = false; // --pal: the 50 Hz video standard
     // --pal-monitor / --cross-colour: the desktop's CRT Settings ▸ Monitor,
     // for the screenshot of a PAL //e (--iie --pal).
@@ -482,7 +482,7 @@ int main(int argc, char** argv)
             crossColour = static_cast<float>(v);
         }
         else if (a == "--speed" && i+1 < argc) {
-            if (!parseInt("--speed", argv[++i], 1, 4, speedMul)) return 1;
+            if (!parseInt("--speed", argv[++i], 1, 8, speedMul)) return 1;
         }
         else if (a == "--text-dump" || a == "--screen-text") textDump = true;
         else if (a == "--trace-mli") trace.mli = true;
@@ -1103,7 +1103,7 @@ int main(int argc, char** argv)
         // tool could not see a clock-ratio defect the GUI showed (STORAGE-015).
         // (Set before this branch, for the interactive mode too.)
         // --speed: exactly what the GUI's speed menu does (MainWindow_Chrome
-        // speed.2x / speed.4x): the frame's cycle budget times N.
+        // speed.2x ... speed.8x): the frame's cycle budget times N.
         if (speedMul > 1)
             controller.setCyclesPerFrame(controller.getCyclesPerFrame() * speedMul);
         const uint64_t startCycles = controller.memory().getCycleCounter();
