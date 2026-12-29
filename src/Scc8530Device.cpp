@@ -180,12 +180,14 @@ enum : uint8_t {
     REG_RR15_WR15_EXT_STAT  = 15,
 };
 
-/// [D] MAME `bitswap<4>(src, 3, 0, 1, 2)` for the Status High vector layout
-/// (z80scc.cpp:702 @ mame0289). Bit 3 stays put; bits 2,1,0 are reordered 0,1,2.
-inline uint8_t bitswap4_3012(uint8_t v)
+// [B] Zilog 00-2057-03 pp. 5-1–2. WR4 D1 selects even parity.
+uint8_t parityBit(uint8_t data, int width, uint8_t wr4)
 {
-    return static_cast<uint8_t>(((v >> 3) & 1) << 3 | ((v >> 0) & 1) << 2 |
-                                ((v >> 1) & 1) << 1 | ((v >> 2) & 1) << 0);
+    unsigned v = data & ((1u << width) - 1);
+    v ^= v >> 4;
+    v ^= v >> 2;
+    v ^= v >> 1;
+    return static_cast<uint8_t>(((v & 1) ^ !(wr4 & WR4_PARITY_EVEN)) << width);
 }
 
 } // namespace
@@ -373,14 +375,14 @@ void Scc8530Device::resetInterrupts(int index)
     checkInterrupts();
 }
 
-/// [D] MAME `z80scc_device::modify_vector` (z80scc.cpp:679 @ mame0289).
+/// [B] Zilog 00-2057-03 Table 7-4. V3,V2,V1 become V4,V5,V6.
 uint8_t Scc8530Device::modifyVector(uint8_t vec, int index, uint8_t src) const
 {
     src &= 3;
     src |= (index == CHAN_A ? 0x04 : 0x00);
 
     if (wr9_ & WR9_BIT_SHSL) {      // affect V4-V6
-        src = bitswap4_3012(src);
+        src = static_cast<uint8_t>(((src & 1) << 2) | (src & 2) | (src >> 2));
         vec &= 0x8f;
         vec |= static_cast<uint8_t>(src << 4);
     } else {                        // affect V1-V3
@@ -527,7 +529,7 @@ void Scc8530Device::writeDcAb(uint8_t offset, uint8_t data)
     else    controlWrite(ab ? CHAN_A : CHAN_B, data);
 }
 
-/// [D] MAME `z80scc_channel::control_read` (z80scc.cpp:1716 @ mame0289).
+/// [B] Zilog 00-2057-03 p. 3-6. Both channels share one control pointer.
 uint8_t Scc8530Device::controlRead(int channel)
 {
     const int index = channel & 1;
@@ -543,7 +545,7 @@ uint8_t Scc8530Device::controlRead(int channel)
     return registerRead(index, static_cast<uint8_t>(reg));
 }
 
-/// [D] MAME `z80scc_channel::control_write` (z80scc.cpp:2333 @ mame0289).
+/// [B] Zilog p. 3-6. Direct data accesses leave the pointer intact.
 void Scc8530Device::controlWrite(int channel, uint8_t data)
 {
     const int index = channel & 1;
@@ -578,10 +580,11 @@ uint8_t Scc8530Device::registerRead(int index, uint8_t reg)
     switch (reg) {
     case REG_RR0_STATUS:         return doRr0(index);
     case REG_RR1_SPEC_RCV_COND:  return rr1View(index);
-    case REG_RR2_INTERRUPT_VECT: return doRr2(index);
+    case REG_RR2_INTERRUPT_VECT: return c.rr2 = doRr2(index);
     case REG_RR3_INTERUPPT_PEND: return doRr3(index);
     case REG_RR8_RECEIVE_DATA:   return dataRead(index);
     case REG_RR10_MISC_STATUS:   return c.rr10;   // MAME: "feature not implemented"
+    // [B] Zilog §§7.2.7–9. RR12/13 read the programmed constant. RR15 masks D0/D2.
     case REG_RR12_LO_TIME_CONST: return c.wr12;
     case REG_RR13_HI_TIME_CONST: return c.wr13;
     case REG_RR14_WR7_OR_R10:    return c.rr10;   // NMOS: image of RR10
@@ -606,6 +609,10 @@ uint8_t Scc8530Device::doRr0(int index) const
     // § 3.8.3 p. 3-14, text layer): the last of the period's time constant + 2 counts.
     rr0 &= static_cast<uint8_t>(~RR0_ZC);
     if (c.brgTimerRate && (pclk_ - c.brgAcc) * (2u + unsigned((c.wr13 << 8) | c.wr12)) <= pclk_) rr0 |= RR0_ZC;
+    // [B] Zilog p. 5-2. The crystal takes /SYNC in async mode only
+    // as far as RR0 is concerned. Synchronous Hunt is still meaningful.
+    if ((c.wr4 & WR4_STOP_BITS_MASK) && (c.wr11 & WR11_RCVCLK_TYPE))
+        rr0 &= static_cast<uint8_t>(~RR0_SYNC_HUNT);
     return rr0;
 }
 
@@ -627,33 +634,18 @@ int Scc8530Device::pendingSource(int k) const
     return (rr1View(k < 3 ? CHAN_A : CHAN_B) & special) ? INT_SPECIAL : INT_RECEIVE;
 }
 
-/// [D] MAME `z80scc_channel::do_sccreg_rr2` (z80scc.cpp:1467 @ mame0289).
-uint8_t Scc8530Device::doRr2(int index)
+/// [B] Zilog §7.2.3. RR2B reports the highest pending source even with
+/// VIS clear. With no source the code is 011. An NMOS read never acks.
+uint8_t Scc8530Device::doRr2(int index) const
 {
-    // Assume the unmodified value in polled mode.
-    ch_[index].rr2 = ch_[CHAN_A].wr2;
-
-    // Channel B always returns the modified vector, VIS or not.
-    if (index == CHAN_B) {
-        // With nothing pending the status is still modified: V3-V1 = 011
-        // ("If no interrupts are pending, the status is V3,V2,V1 -011",
-        // [B] UM010902-0609 p. 180; MAME master modify_vector(..., CHAN_B, SPECIAL)).
-        bool any = false;
-        for (int i : kSccPriority) {
-            if (intState_[i] & kDaisyInt) {
-                ch_[index].rr2 = modifyVector(ch_[index].rr2,
-                                              i < 3 ? CHAN_A : CHAN_B,
-                                              static_cast<uint8_t>(pendingSource(i)));
-                // MAME acks here only for ESCC/CMOS parts with WR9 IACK
-                // set; the NMOS 8530 does not.
-                any = true;
-                break;
-            }
-        }
-        if (!any)
-            ch_[index].rr2 = modifyVector(ch_[index].rr2, CHAN_B, INT_SPECIAL);
+    const uint8_t base = ch_[CHAN_A].wr2;
+    if (index == CHAN_A) return base;
+    for (int k : kSccPriority) {
+        if (intState_[k] & kDaisyInt)
+            return modifyVector(base, k < 3 ? CHAN_A : CHAN_B,
+                                static_cast<uint8_t>(pendingSource(k)));
     }
-    return ch_[index].rr2;
+    return modifyVector(base, CHAN_B, INT_SPECIAL);
 }
 
 /// [B] Zilog SCC/ESCC User Manual, Read Register 3: channel A exposes
@@ -1159,8 +1151,12 @@ void Scc8530Device::receiveData(int index, uint8_t data)
     // [B] Zilog 1992 p. 5-7, 00-2057-03 p. 7-5 (page images): "Unused bits in
     // the Received Data Register (RR8) are set to 1 in asynchronous modes";
     // p. 5-9: under 8 bits the parity bit comes with the character.
+    uint8_t error = 0;
     if (c.wr4 & WR4_STOP_BITS_MASK) {
-        const int used = rxWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0);
+        const int width = rxWordLength(index);
+        const int used = width + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0);
+        if (used > width && width < 8 && ((data & (1u << width)) != parityBit(data, width, c.wr4)))
+            error = RR1_PARITY_ERROR;
         data |= static_cast<uint8_t>(0xFFu << used);
     }
 
@@ -1170,16 +1166,11 @@ void Scc8530Device::receiveData(int index, uint8_t data)
         // § SCC) overwrites the NEWEST entry, which then carries the flag ([B] Zilog 1992 p. 5-23, page
         // image, RR1 D5: "Only the character that has been written over is flagged").
         const int newest = (c.rxFifoWp ? c.rxFifoWp : Channel::kRxFifoSz) - 1;
-        c.rxError[newest] =
-            static_cast<uint8_t>((c.rxError[newest] & ~RR1_CRC_FRAMING_ERROR) |
-                                 RR1_RX_OVERRUN_ERROR);
+        c.rxError[newest] = static_cast<uint8_t>(error | RR1_RX_OVERRUN_ERROR);
         c.rxData[newest] = data;
+        c.rxEof[newest] = false;
     } else {
-        // The slot's error byte describes the character now IN it: nothing
-        // else clears what a bad-FCS frame left there (`pumpRxPending`), and
-        // every kRxFifoSz'th clean byte would report it again.
-        c.rxError[c.rxFifoWp] &= static_cast<uint8_t>(
-            ~(RR1_RX_OVERRUN_ERROR | RR1_CRC_FRAMING_ERROR));
+        c.rxError[c.rxFifoWp] = error;
         c.rxData[c.rxFifoWp] = data;
         c.rxEof[c.rxFifoWp] = false;
         c.rxFifoWp++;
@@ -1214,6 +1205,12 @@ void Scc8530Device::receiveByteFrom(int index, uint8_t data, bool loopback)
         return;
     if (!receiveAllowed(index))
         return;     // MAME logs "Received data bit but receiver is disabled"
+    // [B] WR14 D4 routes TxD back to RxD including generated parity.
+    // The byte callback retains the payload. Assume matching word lengths.
+    if (loopback && (c.wr4 & WR4_STOP_BITS_MASK) && (c.wr4 & WR4_PARITY_ENABLE)) {
+        const int width = rxWordLength(index);
+        if (width < 8) data = static_cast<uint8_t>((data & ((1u << width) - 1)) | parityBit(data, width, c.wr4));
+    }
     receiveData(index, data);
 }
 
@@ -1411,14 +1408,14 @@ int Scc8530Device::rxWordLength(int index) const
     return kBits[(ch_[index].wr3 & WR3_RX_WORD_LENGTH_MASK) >> 6];
 }
 
-/// [B] Zilog SCC manual 00-2057-03 Tables 5-1 and 7-3. In async
+/// [B] Zilog Tables 5-1 and 7-3, pp. 5-8 and 5-13. In every
 /// five-or-less mode the CPU encodes the length in the byte to be sent.
 int Scc8530Device::txWordLength(int index) const
 {
     const Channel& c = ch_[index];
     static constexpr int kBits[4] = {5, 7, 6, 8};
     const int bits = kBits[(c.wr5 & WR5_TX_WORD_LENGTH_MASK) >> 5];
-    if (bits != 5 || !(c.wr4 & WR4_STOP_BITS_MASK)) return bits;
+    if (bits != 5) return bits;
     const uint8_t data = c.txShiftData;
     if ((data & 0xFE) == 0xF0) return 1;
     if ((data & 0xFC) == 0xE0) return 2;
@@ -1438,15 +1435,6 @@ int Scc8530Device::frameHalfBits(int index) const
 {
     const Channel& c = ch_[index];
 
-    // SDLC (datasheet, not MAME): no start and no stop bit ([B] 00-2057-03
-    // above); WR4 D0 adds its parity bit here too, though it is "not normally
-    // used in SDLC mode": [B] Zilog 1992 p. 4-20 (page image). [D] MAME's
-    // `update_serial` (z80scc.cpp:2873 @ mame0289) always passes a start bit;
-    // here it would make every byte 9/8 too long, the transmit timing 12 % out,
-    // which a 230.4 kbit/s LocalTalk driver would notice.
-    if (sdlcMode(index))
-        return 2 * (txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
-
     int halfBits = 2 * (txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
 
     switch (c.wr4 & WR4_STOP_BITS_MASK) {
@@ -1458,13 +1446,13 @@ int Scc8530Device::frameHalfBits(int index) const
     return halfBits;
 }
 
-/// [D] MAME `z80scc_channel::get_brg_rate` (z80scc.cpp:2782 @ mame0289).
+/// [B] Zilog Tables 6-1 and 6-2. The 16-bit constant has a bias of two.
 unsigned Scc8530Device::brgRateOf(int index) const
 {
     const Channel& c = ch_[index];
     const unsigned brgConst = 2u + static_cast<unsigned>((c.wr13 << 8) | c.wr12);
     const unsigned src = (c.wr14 & WR14_BRG_SOURCE) ? pclk_ : c.rtxc;
-    const unsigned rate = src / (brgConst == 0 ? 1 : brgConst);
+    const unsigned rate = src / brgConst;
     return rate / (2u * static_cast<unsigned>(clockMode(index)));
 }
 
@@ -1846,7 +1834,7 @@ uint8_t Scc8530Device::peekRr(int channel, int reg) const
     switch (reg) {
     case 0:  return doRr0(channel & 1);
     case 1:  return rr1View(channel & 1);
-    case 2:  return c.rr2;
+    case 2:  return doRr2(channel & 1);
     case 3:  return doRr3(channel & 1);
     case 10: return c.rr10;
     case 12: return c.wr12;

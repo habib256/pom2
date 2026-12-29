@@ -3,7 +3,11 @@
 POM2 now uses the [rev B IWM timers](#drive-enable-after-motor-off). The
 [second pass](supplement.md) adds 112 items and documents the SSC/Liron
 collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions](decisions.md)
-cover Sony tach pulses, CS8900A link and receive status, 6551 interrupts, the IIc
+cover Sony tach pulses, CS8900A link and receive status,
+[collision counters](decisions.md#cs8900a-collisions-and-counter-reports),
+[CFFA geometry](decisions.md#cffa-drive-geometry),
+[ten Z8530 checks](decisions.md#z8530-ten-checks-against-the-1986-manual),
+6551 interrupts, the IIc
 keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II
 recordings, the W5100, the MOS 6522 timers and the IIc serial clocks.
 The combined [source list](sources.tsv) contains **266 files** across

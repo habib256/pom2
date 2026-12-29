@@ -9874,7 +9874,10 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
   READ/WRITE MULTIPLE ($C4/$C5) require SET MULTIPLE MODE ($C6) with
   count 1. Count 0 disables the mode, larger counts disable it and
   return ABRT. IDENTIFY word 59 reports $0100 or $0101. Commands use
-  LBA28 or CHS through the geometry set by $91. The CFFA 2.0 firmware
+  LBA28 or CHS through the geometry set by $91. [B] [ATA-2 §§7.2, 7.18](docs/audits/sources-research-2026-12-28/decisions.md#cffa-drive-geometry)
+  define the translation and error recovery. Zero sectors per track
+  causes ABRT. Media accesses then return IDNF until a valid $91 or
+  reset. The CFFA 2.0 firmware
   issues three commands only — IDENTIFY `$EC`, READ `$20`, WRITE `$30`
   ([C] each 4 KB dump holds one write to `$C08F,X`, a routine that takes
   the opcode in A, reached by those three immediates; [B] the firmware
@@ -14140,7 +14143,11 @@ bits are ignored". MAME's `update_serial` (`z80scc.cpp:2853` @ `mame0289`)
 builds one diserial frame from the RECEIVE length for both directions; POM2
 followed it until `docs/audits/provenance-P1a-guess-arbitrary-2026-11-06.md`
 caught it (Rx 8 / Tx 7 sent `$C1` in 10 bit times instead of `$41` in 9).
-`txWordLength` now sizes the transmit frame and masks the async byte.
+`txWordLength` also decodes one to five bits in synchronous modes.
+The [ten manual checks](docs/audits/sources-research-2026-12-28/decisions.md#z8530-ten-checks-against-the-1986-manual)
+cover the shared pointer, vector layout, clocks and parity. With fewer
+than eight async data bits and parity enabled, `receiveByte` takes parity
+immediately above the payload. Loopback generates that bit internally.
 `AMONT FAUX`, pinned by `scc8530_smoke`. *WR14 reset*: two primary readings. [B] Zilog's SCC User's
 Manual (1992) Table 2-7 p. 2-15 and UM010902-0609 p. 35 give `XX110000` after
 a hardware reset: Local Loopback is set, and a channel reset clears it. [B]
@@ -15330,8 +15337,11 @@ the ISQ when wrong (round 3):
   raises BufEvent's SWint, which reaches the ISQ without an enable;
   ResetRxDMA empties the receive buffers (p. 66).
 - **TestCTL's ENDECloop keeps the frame inside the chip** ([B] DS271F2 p. 67,
-  Table 37 p. 107): received with FDX, 16coll without it, never sent to the
-  backend, and nothing arrives from it meanwhile.
+  Table 37 p. 107). In 10BASE-T mode FDX receives the frame. Half duplex
+  stops on the first collision with Onecoll, otherwise on the sixteenth.
+  [Counter reports](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-collisions-and-counter-reports)
+  enter the ISQ on an enabled 511 to 512 transition. RxMISS precedes TxCOL.
+  [F] Verify the internal loopback contribution to TxCOL on silicon.
 
 **Deltas from MAME**, all deliberate:
 
@@ -15361,7 +15371,8 @@ XOR-deltas it — a mostly-idle NIC costs a handful of bytes per frame. The
 *inbound frame queue* is deliberately NOT saved: it mirrors host network
 state that has moved on by the time a rewind replays, and restoring it
 would re-deliver packets the guest already consumed. Blob v3 (2026-12-22)
-adds the ISQ staged-frame flag; v1/v2 still load with it clear.
+adds the ISQ staged-frame flag. Versions 1 and 2 load with it clear.
+Pending counter reports select v4 and occupy bits 1–2 of that same byte.
 
 **Reset and power** *(2026-11-29, [audit](docs/audits/reset-wiring-2026-11-29.md)
 § 3)*. [B] The card stores **no MAC**: the IET8900 "IP Dragon" module that

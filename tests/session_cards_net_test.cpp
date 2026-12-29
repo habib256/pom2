@@ -562,6 +562,25 @@ void uthernet1()
         assert(other.read(4 + 64) == g.read(4 + 64));
     }
 
+    // A pending counter report survives a whole-machine save without a
+    // staged frame. Reading the ISQ retires it and returns to a v3 blob.
+    {
+        g.pp(0x0118, 0x0219);
+        g.pp(0x010A, 0x100B);
+        for (int i = 0; i < 32; ++i) g.transmit(0x20);
+        auto pending = capture(*source);
+        assert(pending.slots[3].state[8] == 4);
+        auto copy = machine(SystemProfile::AppleIIe);
+        requireLoad(*copy, pending);
+        assert(encode(capture(*copy)) == encode(pending));
+        Cs other{copy->memory()};
+        assert(other.ppRead(0x0120) == 0x8012);
+        assert(other.ppRead(0x0132) == 0x0012);
+        assert(capture(*copy).slots[3].state[8] == 3);
+        pending.slots[3].state[4 + 4193] = 8;
+        requireRefused(*copy, pending, "reserved CS8900A report bit");
+    }
+
     // A session saved before 2026-12-22: the blob is v2 (4193 bytes) and the
     // ISQ flag follows it. Since v3 the flag is the blob's last byte, so the
     // two records differ only in the version; the old one loads the same.
@@ -570,7 +589,7 @@ void uthernet1()
         auto again = machine(SystemProfile::AppleIIe);
         requireLoad(*again, old);
         assert(encode(capture(*again)) == encode(saved));
-        old.slots[3].state[4 + 4] = 4;
+        old.slots[3].state[4 + 4] = 5;
         requireRefused(*again, old, "a CS8900A blob version from the future");
     }
 

@@ -162,7 +162,7 @@ uint32_t crc32Ieee(const uint8_t* data, size_t len)
 // Snapshot blob framing — see SlotPeripheral::appendSnapshotState for why
 // every card must tag its own magic + version.
 constexpr uint32_t kSnapMagic   = 0x38393041;  // stored A 0 9 8 (putU32 is little-endian)
-constexpr uint16_t kSnapVersion = 3;   // 3 appends the ISQ staged-frame flag
+constexpr uint16_t kSnapVersion = 4;   // 4 adds counter reports to the ISQ flags
 
 void putU16(std::vector<uint8_t>& out, uint16_t v)
 {
@@ -263,6 +263,7 @@ void Cs8900aDevice::reset()
     // The RxMISS register goes back to zero below, so the delta it reports
     // has to start over with it; the lifetime total does not move.
     rxMissReported_ = framesMissed_;
+    rxMissPending_ = txColPending_ = false;
     isqStagedFrame_ = false;
 
     ioRegs_.fill(0);
@@ -593,6 +594,7 @@ void Cs8900aDevice::noteMissedFrame()
     // bits: after 3FFh it "starts over" ([B] DS271F5 §4.4.14 p.61).
     const auto count = static_cast<uint16_t>((framesMissed_ - rxMissReported_) & 0x3FF);
     ppWrite16(kPpSeRxMiss, static_cast<uint16_t>((count << 6) | 0x0010));
+    if (count == 0x200 && (ppRead16(kPpCcBufCfg) & 0x2000)) rxMissPending_ = true;
     ppWrite16(kPpSeBufEvent,
               static_cast<uint16_t>(ppRead16(kPpSeBufEvent) | kBufEventRxMiss));
 }
@@ -644,15 +646,24 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
             // [B] DS271F2 §4.4.22 p. 67 and Table 37 p. 107 (page images):
             // the encoder feeds the decoder and the transmitters are off, so
             // nothing reaches the network. With FDX the frame is received;
-            // without it every try collides and 16coll is set. On the AUI
+            // without it every try collides. On the AUI
             // (Table 38) the frame is received. [F] AUIonly with AUIloop
-            // clear is in neither table; TxCOL is not counted.
+            // clear is in neither table.
             const bool aui = (ppRead16(kPpCcLineCtl) & 0x0100) != 0;
             if ((testCtl & kTestCtlFdx) != 0 || aui) {
                 const std::vector<uint8_t> frame = outgoingFrame();
                 acceptArrival(frame.data(), static_cast<int>(frame.size()));
             } else {
-                event = kTxEvent16Coll;
+                // [B] DS271F2 §3.9.5.5, §§4.4.10–11, Table 37. Onecoll
+                // cancels retransmission. Otherwise the 16th collision
+                // sets bit F, beyond the four-bit count in bits B–E.
+                const bool once = (ppRead16(kPpCcTxCmd) & 0x0200) != 0;
+                event = once ? 0x0800 : kTxEvent16Coll;
+                const unsigned before = ppRead16(kPpSeTxCol) >> 6;
+                const unsigned after = before + (once ? 1 : 16);
+                if (before < 512 && after >= 512 && (ppRead16(kPpCcBufCfg) & 0x1000))
+                    txColPending_ = true;
+                ppWrite16(kPpSeTxCol, static_cast<uint16_t>(((after & 0x3FF) << 6) | 0x12));
             }
         } else if (backend_) {
             pom2::noteHostIo();         // a frame leaves for the network (HostIoEpoch.h)
@@ -892,16 +903,17 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
 //
 // [B] DS271F5 §5.1 p.78: ISQ priority RxEvent, TxEvent, BufEvent, RxMISS,
 // TxCOL; the last two only on a counter overflow (1FFh→200h, MissOvfloiE /
-// TxColOvfiE, §4.4.12 p.60). [F] POM2 queues the first three only; the
-// overflow reports are not modelled.
+// TxColOvfiE, §4.4.12 p.60). One report per counter, cleared by its
+// direct read or its ISQ read. The counter keeps counting in the meantime.
 //
 // [B] DS271F5 §5.1 p.78: an event is mapped into the ISQ only when it
 // "triggers an enabled interrupt" — TxEvent's bits by TxCFG (§4.4.9 p.57,
 // TxOKiE = bit 8), BufEvent's by BufCFG (Table 16 p.52, RxMissiE = bit A),
-// bit for bit. Ungated, the ISQ's read-to-clear robbed a driver that polls
+// except AnycolliE, which covers every collision count (§4.4.10).
+// Ungated, the ISQ's read-to-clear robbed a driver that polls
 // TxEvent or BufEvent directly. RxEvent stays ungated (an ISQ-only driver
 // that never sets RxOKiE still receives): [F] POM2's own choice, and the
-// 8-bit caveat above applies to all three.
+// 8-bit caveat above applies to all five reports.
 void Cs8900aDevice::latchInterruptStatusQueue()
 {
     uint16_t value = 0x0000;
@@ -944,7 +956,9 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     // loop makes progress and terminates.
     if (value == 0) {
         const uint16_t tx = ppRead16(kPpSeTxEvent);
-        if (tx & ppRead16(kPpCcTxCfg) & kEventBitsMask) {
+        const uint16_t cfg = ppRead16(kPpCcTxCfg);
+        // TxCFG bits C–E are reserved. AnycolliE also covers 16coll.
+        if ((tx & cfg & 0x87C0) || ((tx & 0xF800) && (cfg & 0x0800))) {
             value = tx;
             ppWrite16(kPpSeTxEvent, 0x0008);   // back to its register number
         }
@@ -959,6 +973,11 @@ void Cs8900aDevice::latchInterruptStatusQueue()
         }
     }
 
+    if (value == 0 && (rxMissPending_ || txColPending_)) {
+        const uint16_t counter = rxMissPending_ ? kPpSeRxMiss : kPpSeTxCol;
+        value = ppRead16(counter);
+        sideEffectsAfterReadPp(counter, true);
+    }
     ppWrite16(kPpSeIsq, value);
 }
 
@@ -1129,7 +1148,12 @@ void Cs8900aDevice::sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress)
     case kPpSeRxMiss:
         // [B] DS271F5 §4.4.14 p.61: the counter is cleared when read.
         rxMissReported_ = framesMissed_;
+        rxMissPending_ = false;
         ppWrite16(kPpSeRxMiss, 0x0010);
+        break;
+    case kPpSeTxCol:
+        txColPending_ = false;
+        ppWrite16(kPpSeTxCol, 0x0012);
         break;
 
     default:
@@ -1367,7 +1391,8 @@ uint8_t Cs8900aDevice::peek(uint8_t ioAddress) const
 void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     putU32(out, kSnapMagic);
-    putU16(out, kSnapVersion);
+    // Keep an ordinary snapshot readable by v3 builds.
+    putU16(out, (rxMissPending_ || txColPending_) ? kSnapVersion : 3);
 
     out.insert(out.end(), mac_.begin(), mac_.end());
     putU32(out, hashMask_[0]);
@@ -1409,7 +1434,8 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // the PacketPage (RxStatus, RxEvent, the payload) with rxState_, so a
     // restore without the flag made the driver's RxEvent read pop a frame
     // instead of answering for this one, and the frame was lost.
-    out.push_back(isqStagedFrame_ ? 1 : 0);
+    out.push_back(static_cast<uint8_t>((isqStagedFrame_ ? 1 : 0) |
+                                       (rxMissPending_ ? 2 : 0) | (txColPending_ ? 4 : 0)));
     // The inbound frame queue is deliberately NOT saved: it mirrors host
     // network state that has moved on by the time a rewind replays, and
     // a stale queue would re-deliver packets the guest already consumed.
@@ -1452,7 +1478,8 @@ void Cs8900aDevice::appendReplayWitness(std::vector<uint8_t>& out) const
     out.push_back(txState_);
     out.push_back(rxState_);
     putU16(out, static_cast<uint16_t>(rxEventReadMask_));
-    out.push_back(isqStagedFrame_ ? 1 : 0);   // set and cleared by guest reads
+    // Mask the host-driven RxMISS report along with its counter.
+    out.push_back(static_cast<uint8_t>((isqStagedFrame_ ? 1 : 0) | (txColPending_ ? 4 : 0)));
 }
 
 void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -1460,7 +1487,7 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Fixed part: magic(4) + version(2) + mac(6) + hash(8) + ioregs(16)
     //           + packetpage(4096) + 2+2+1 + 6*2 + 1+1+2 + 3*8
     // Version 2 appends two RxMISS counters, version 3 the ISQ staged-frame
-    // flag. Versions 1 and 2 remain readable (no flag: false); a version 1
+    // flag. Version 4 uses two more bits there for counter reports. A version 1
     // blob recovers old misses only from its unread RxMISS register.
     constexpr std::size_t kExpectedV1 =
         4 + 2 + 6 + 8 + kIoRegisterCount + kPacketPageSize +
@@ -1517,7 +1544,9 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
         framesMissed_ = ppRead16(kPpSeRxMiss) >> 6;
         rxMissReported_ = 0;
     }
-    const bool isqStaged = version >= 3 && data[p] != 0;
+    const bool isqStaged = version >= 3 && (data[p] & 1);
+    rxMissPending_ = version >= 4 && (data[p] & 2);
+    txColPending_ = version >= 4 && (data[p] & 4);
 
     // The inbound queue is not saved (see appendSnapshotState), so its byte
     // accounting starts empty with it.

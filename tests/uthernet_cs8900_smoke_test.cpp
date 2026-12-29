@@ -142,11 +142,11 @@ void acceptEverything(pom2::UthernetCard& card)
 
 /// Run the documented four-step transmit handshake and push `frame`.
 /// Returns without pushing anything if TxLength was rejected.
-void transmitFrame(pom2::UthernetCard& card, const std::vector<uint8_t>& frame)
+void transmitFrame(pom2::UthernetCard& card, const std::vector<uint8_t>& frame, uint16_t cmd = 0x00C9)
 {
     // Step 1: TxCMD. 0x00C9 = "transmit after all bytes are in the
     // buffer" + the register's own number (0x09).
-    writePpWord(card, 0x0144, 0x00C9);
+    writePpWord(card, 0x0144, cmd);
     // Step 2: TxLength.
     writePpWord(card, 0x0146, static_cast<uint16_t>(frame.size()));
     // Step 3: observe Rdy4TxNOW. The side effect fires on the ODD
@@ -1830,44 +1830,7 @@ void testActOnceBits()
     std::printf("  act-once bits OK\n");
 }
 
-// [B] DS271F2 §4.4.22 p. 67, Table 37 p. 107: ENDECloop keeps the frame inside.
-void testInternalLoopback()
-{
-    pom2::UthernetCard card(3);
-    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
-    auto* raw = backend.get();
-    card.setBackend(std::move(backend));
-    programMac(card, kOurMac);
-    enableTxRx(card);
-    acceptOwnMac(card);
-    const auto f = makeFrame(kOurMac, kOurMac, 64, 0x33);
-    uint8_t out[pom2::kMaxEthFrame];
-
-    writePpWord(card, 0x0118, 0x4219);                          // FDX + ENDECloop
-    transmitFrame(card, f);
-    assert(raw->receive(out, sizeof out) <= 0 && "a test frame reached the network");
-    assert(readPpWord(card, kPpSeTxEvent) == 0x0108);
-    assert(readPpWord(card, kPpSeRxEvent) == 0x0504);
-    assert(std::memcmp(card.chip().packetPage() + 0x404, f.data(), f.size()) == 0);
-
-    writePpWord(card, 0x0118, 0x0219);                          // the collision test
-    transmitFrame(card, f);
-    assert(raw->receive(out, sizeof out) <= 0);
-    assert(readPpWord(card, kPpSeTxEvent) == 0x8008);           // 16coll
-    assert(card.chip().queuedFrames() == 0);
-
-    // [B] DS271F4 §4.4.10 p. 58: TxEvent is the LAST packet's, and TxOK needs
-    // 16coll clear. An unread collision does not stay under the next frame.
-    transmitFrame(card, f);
-    writePpWord(card, 0x0118, 0x4219);
-    transmitFrame(card, f);
-    assert(readPpWord(card, kPpSeTxEvent) == 0x0108);
-
-    writePpWord(card, 0x0118, 0x0019);                          // normal operation
-    transmitFrame(card, f);
-    assert(raw->receive(out, sizeof out) == 64);
-    std::printf("  internal loopback OK\n");
-}
+#include "uthernet_cs8900_loopback.inl"
 
 // [B] DS271F4 Table 26 note 6 and §5.2.13 p. 89 (page image): one LAF and one
 // RxCTL take a broadcast through the hash filter; RxEvent then has Hashed and
@@ -1975,6 +1938,7 @@ int main()
     testOwnAddressThroughTheHashFilter();
     testActOnceBits();
     testInternalLoopback();
+    testCounterReports();
     testRxStatusRevealsAFrame();
     testBroadcastHashException();
     testTxCmdStatusIsReadOnly();
