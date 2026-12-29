@@ -10,6 +10,24 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.3.5 marker** — 2026-12-29. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
+
+## 2026-12-29 — Unstable tests, three bugs behind them, dead code
+
+- **A stopped FujiNet could leave a process behind**, holding its port: one
+  forked while the kill walked the group missed the signal. The group is swept
+  until it is empty and the leader reaped last, so its id cannot be reused
+  meanwhile (`ChildProcess.cpp`, Linux and macOS).
+- **A save went ahead unlocked, without a word**, when the lock folder had been
+  removed by a cleaner. The folder is made again once (`MediaCommitLock`).
+- **ADTPro over UDP lost half a request** after a host stall: the stall was
+  counted as silence after the bytes that had just arrived. An interval that
+  brought bytes is no longer silence (`AdtEngine::take`).
+- Tests wait on the condition instead of a fixed time, and take the ports the
+  host gives. Pitfall: a paced guest that restarts its deadline at each slice
+  adds up every late sleep; carry the debt over (`tests/card_scenarios.py`).
+- Code that nothing used, tests included, is gone. Test-only code stays.
+
 ## 2026-12-29 — Passport MIDI reception
 
 - The MC6850 checks parity and the first stop bit on sampled input.
