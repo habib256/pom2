@@ -15369,7 +15369,10 @@ the ISQ when wrong (round 3):
   raises BufEvent's SWint, which reaches the ISQ without an enable;
   ResetRxDMA empties the receive buffers (p. 66).
 - **TestCTL's ENDECloop keeps the frame inside the chip** ([B] DS271F2 p. 67,
-  Table 37 p. 107). In 10BASE-T mode FDX receives the frame. Half duplex
+  Table 37 p. 107). In 10BASE-T mode FDX receives the frame.
+  [InhibitCRC](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-loopback-check-sequence)
+  lets the driver supply an incorrect FCS. CRCerrorA controls its
+  admission. BufferCRC returns the received bytes. Half duplex
   stops on the first collision with Onecoll, otherwise on the sixteenth.
   [Counter reports](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-collisions-and-counter-reports)
   enter the ISQ on an enabled 511 to 512 transition. RxMISS precedes TxCOL.

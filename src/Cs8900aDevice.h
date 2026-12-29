@@ -194,7 +194,7 @@ private:
     void setTransmitter(bool enabled);
 
     // [D] MAME `cs8900a.cpp:410-489 @ mame0289` — address filter.
-    bool shouldAccept(const uint8_t* buffer, int length,
+    bool shouldAccept(const uint8_t* buffer, int length, bool crcError,
                       bool* hashed, int* hashIndex, bool* correctMac,
                       bool* broadcast, bool* multicast) const;
 
@@ -204,11 +204,11 @@ private:
     /// flag it in BufEvent ([B] DS271F5 §4.4.14 p.61 / §4.4.13 p.60).
     void     noteMissedFrame();
     /// Filter and queue one frame arriving at the decoder.
-    void     acceptArrival(const uint8_t* buf, int len);
+    void     acceptArrival(const uint8_t* buf, int len, bool withFcs = false);
     /// Drop the frame being read, if any (Skip_1, ResetRxDMA).
     void     freeCommittedFrame();
-    /// The staged transmit frame, padded, without its FCS.
-    std::vector<uint8_t> outgoingFrame() const;
+    /// The internal decoder can see an explicit FCS. Host backends omit it.
+    std::vector<uint8_t> outgoingFrame(bool internal = false) const;
     /// Decode CC_RXCTL into the filter booleans ([D] `cs8900a.cpp:802-814 @ mame0289`).
     /// Shared by the register write and by reset(), which used to leave them
     /// carrying the PREVIOUS configuration.
@@ -283,6 +283,7 @@ private:
         bool multicast = false;
         bool bufferCrc = false;
         bool iaHash = false;      // RxEvent bit 6, sampled at acceptance
+        bool withFcs = false;     // bytes include the actual trailing check sequence
         bool hashedUnicast() const { return hashed && !broadcast && !multicast; }
     };
     std::deque<QueuedFrame> frameQueue_;

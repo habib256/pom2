@@ -1298,7 +1298,7 @@ accelerator is doing at the time (see "The clock a load starts at").
 
 | Kind | Identity | State | At the load |
 |---|---|---|---|
-| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098`, 4194 bytes, v3 normally or v4 with a pending counter report. The last byte contains the staged-frame flag in bit 0. In v4 bits 1 and 2 mark RxMISS and TxCOL reports. Older readers reject v4. A session saved before 2026-12-22 holds `A098` v2, 4193 bytes, then that flag — the same bytes, the version aside, and it still loads), frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC, IAHash override), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
+| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098`, 4194 bytes, v3 normally or v4 with a pending counter report. The last byte contains the staged-frame flag in bit 0. In v4 bits 1 and 2 mark RxMISS and TxCOL reports. Older readers reject v4. A session saved before 2026-12-22 holds `A098` v2, 4193 bytes, then that flag — the same bytes, the version aside, and it still loads), frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC, IAHash override, reserved, explicit FCS), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
 | 43 Uthernet II | 1 | `W5S` 1, 2 or 3, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
 | 44 FujiNet | 1 | `FNS` 1 | Every call answers $28 "no device" — the dropped-link answer — until a transport reconnects and enumerates; the built-in N:'s channel is closed. |
 | 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap. An earlier unread DCD/DSR sample appears first, followed by the levels with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |
@@ -1309,6 +1309,11 @@ destination address. POM2 sets it when the enable changed between receipt
 and save. Old files have this bit clear and use the saved register as
 before. Older readers reject a record containing the override. The record
 size is unchanged.
+
+Bit 7 (`0x80`) means the stored frame includes its four explicit FCS
+bytes from internal loopback. Its length must be at least eight.
+BufferCRC determines whether the driver sees these bytes. Older readers
+reject a queued frame carrying bit 7. Bit 6 remains reserved.
 
 In `W5S` 1 the PTIMER byte at `$0028` doubled as the virtual DNS marker.
 There is no way to distinguish a programmed zero in an old file from

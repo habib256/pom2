@@ -83,6 +83,61 @@ void testCounterReports()
     std::printf("  Onecoll, counter warnings and ISQ priority OK\n");
 }
 
+// [B] DS271F2 §§3.9.4.1, 4.4.6–8, Table 36. At ENDEC the
+// decoder sees the actual trailing bytes, even on a short frame.
+void testLoopbackFcs()
+{
+    for (bool valid : {false, true})
+    for (bool acceptError : {false, true})
+    for (bool buffer : {false, true}) {
+        pom2::UthernetCard card(3);
+        programMac(card, kOurMac);
+        enableTxRx(card);
+        writePpWord(card, 0x0118, 0x4219);
+        writePpWord(card, kPpCcRxCtl, 0x0505 | (acceptError ? 0x1000 : 0));
+        writePpWord(card, kPpCcRxCfg, buffer ? 0x0803 : 3);
+        auto f = makeFrame(kOurMac, kOurMac, 60, 0x97);
+        f.insert(f.end(), {0x96, 0xE5, 0x35, 0x7B}); // testReceiveBufferCrc
+        if (!valid) f.back() ^= 1;
+        transmitFrame(card, f, 0x10C9);
+        assert(readPpWord(card, kPpSeTxEvent) == 0x0108);
+        if (!valid && !acceptError) {
+            assert(card.chip().queuedFrames() == 0);
+            continue;
+        }
+        assert(card.chip().queuedFrames() == 1);
+        writePpWord(card, kPpCcRxCfg, buffer ? 3 : 0x0803);
+        const uint16_t status = valid ? 0x0504 : 0x1004;
+        assert(readPpWord(card, kPpSeRxEvent) == status);
+        assert(readPpWord(card, 0x0400) == status);
+        const unsigned n = buffer ? 64 : 60;
+        assert(readPpWord(card, 0x0402) == n);
+        assert(std::memcmp(card.chip().packetPage() + 0x404, f.data(), n) == 0);
+    }
+    // With no automatic CRC and no padding, 7 octets are always
+    // discarded. At 8 octets both error gates and promiscuity are needed.
+    for (unsigned n : {7, 8})
+    for (unsigned filter : {0x1085, 0x2085, 0x3005, 0x3085}) {
+        pom2::UthernetCard card(3);
+        enableTxRx(card);
+        writePpWord(card, 0x0118, 0x4219);
+        writePpWord(card, kPpCcRxCtl, filter);
+        transmitFrame(card, std::vector<uint8_t>(n, 0x11), 0x30C9);
+        assert(card.chip().queuedFrames() == unsigned(n == 8 && filter == 0x3085));
+    }
+    for (bool pad : {false, true}) {
+        pom2::UthernetCard card(3);
+        programMac(card, kOurMac);
+        enableTxRx(card);
+        writePpWord(card, 0x0118, 0x4219);
+        writePpWord(card, kPpCcRxCtl, 0x3405);
+        const auto f = makeFrame(kOurMac, kOurMac, 20, 0x4A);
+        transmitFrame(card, f, pad ? 0x10C9 : 0x30C9);
+        assert(readPpWord(card, kPpSeRxEvent) == 0x3004);
+        assert(readPpWord(card, 0x0402) == (pad ? 56 : 16));
+    }
+}
+
 void testInternalLoopback()
 {
     pom2::UthernetCard card(3);

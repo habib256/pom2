@@ -262,7 +262,8 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
         const bool flip = f.hashedUnicast() && f.iaHash != recvHashFilter_;
         out.push_back(static_cast<uint8_t>((f.hashed ? 0x01 : 0) | (f.correctMac ? 0x02 : 0) |
                                            (f.broadcast ? 0x04 : 0) | (f.multicast ? 0x08 : 0) |
-                                           (f.bufferCrc ? 0x10 : 0) | (flip ? 0x20 : 0)));
+                                           (f.bufferCrc ? 0x10 : 0) | (flip ? 0x20 : 0) |
+                                           (f.withFcs ? 0x80 : 0)));
         out.push_back(static_cast<uint8_t>(f.hashIndex));
         out.insert(out.end(), f.bytes.begin(), f.bytes.end());
     }
@@ -290,10 +291,12 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         p += 4;
         // Each a frame the backend could have handed over, all of them within
         // the chip's buffer memory (pumpBackend's own bounds).
-        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & ~0x3F) || hash > 0x3F ||
+        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & 0x40) || hash > 0x3F ||
             len - p < n || (bytes += n) > kMaxFrameQueueBytes)
             return false;
         QueuedFrame f;
+        f.withFcs = (flags & 0x80) != 0;
+        if (f.withFcs && n < 8) return false;
         f.bytes.assign(data + p, data + p + n);
         f.hashed     = (flags & 0x01) != 0;
         f.correctMac = (flags & 0x02) != 0;
@@ -301,7 +304,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         f.multicast  = (flags & 0x08) != 0;
         f.bufferCrc  = (flags & 0x10) != 0;
         f.iaHash     = (flags & 0x20) != 0;  // relative to RxCTL until the chip is loaded
-        if (f.iaHash && (!f.hashedUnicast() || n < 6 || (f.bytes[0] & 1))) return false;
+        if (f.iaHash && (!f.hashedUnicast() || n < (f.withFcs ? 10u : 6u) || (f.bytes[0] & 1))) return false;
         f.hashIndex = hash;
         frames.push_back(std::move(f));
         p += n;

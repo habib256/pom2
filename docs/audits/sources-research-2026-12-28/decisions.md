@@ -421,6 +421,32 @@ word only. A pending BRG divider write used to override WR11 even after
 the previous word finished. The next 8N1 word now takes 3,840 clocks at
 9,600 bit/s on /RTxC. Selecting the BRG again while idle gives 38,400.
 
+## CS8900A loopback check sequence
+
+[B] Cirrus [DS271F2 §4.4.22](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=67)
+connects the encoder to the decoder. [Table 36 and note 8](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=106)
+leave padding independent of automatic CRC generation.
+[RxCFG, RxEvent and RxCTL](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=54)
+specify CRC buffering, error status, admission and the eight-byte minimum.
+
+`testLoopbackFcs` failed with an invalid check sequence accepted as
+good. It uses the 60-byte reference frame from `testReceiveBufferCrc`
+and changes the last check byte from `$7B` to `$7A`.
+
+| Test in `uthernet_cs8900_smoke` | Observed after correction |
+|---|---|
+| Good FCS, individual address | RxEvent and RxStatus `$0504`. |
+| Bad FCS, CRCerrorA clear | No frame queued, TxEvent `$0108`. |
+| Bad FCS, CRCerrorA set | `$1004`. BufferCRC selects 64 or 60 bytes. The last byte with BufferCRC remains `$7A`. |
+| 20 supplied bytes, InhibitCRC | With padding, 60 wire bytes and 56 before FCS. Without padding, 20 and 16. The test frames have both errors (`$3004`). |
+| No padding, InhibitCRC | Seven bytes always drop. Eight can pass with promiscuous reception and both error enables. |
+
+`session_cards_net` checks the received octets after changing RxCFG
+and restoring a queued frame. [C8S flag 7](../../session-format.md)
+marks the explicit FCS. [F] The combined error gates are inferred from
+the two discard rules. The external host interface still omits valid
+FCS bytes and cannot preserve malformed wire traffic in general.
+
 ## CS8900A collisions and counter reports
 
 [B] Cirrus [DS271F2 §3.9.5.5](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=34)

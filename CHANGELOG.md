@@ -10,6 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Uthernet I internal loopback
+
+- The CS8900A checks the guest's Ethernet frame check sequence when
+  automatic CRC generation is disabled in internal loopback. Drivers
+  can now inspect the original erroneous bytes after a session reload.
+  [Tests and compatibility](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-loopback-check-sequence)
+
 ## 2026-12-29 — Uthernet II receive capacity
 
 - TCP and UDP can fill the last bytes of a W5100 receive buffer.

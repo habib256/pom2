@@ -159,6 +159,16 @@ uint32_t crc32Ieee(const uint8_t* data, size_t len)
     return crc ^ 0xFFFFFFFFu;
 }
 
+// Only internal loopback with InhibitCRC supplies the four wire
+// octets. Callers have checked the eight-byte lower bound.
+bool badFcs(const uint8_t* wire, size_t size)
+{
+    const uint32_t expected = crc32Ieee(wire, size - 4);
+    for (unsigned i = 0; i < 4; ++i)
+        if (wire[size - 4 + i] != static_cast<uint8_t>(expected >> (8 * i))) return true;
+    return false;
+}
+
 // Snapshot blob framing — see SlotPeripheral::appendSnapshotState for why
 // every card must tag its own magic + version.
 constexpr uint32_t kSnapMagic   = 0x38393041;  // stored A 0 9 8 (putU32 is little-endian)
@@ -380,27 +390,22 @@ void Cs8900aDevice::decodeReceiveControl(uint16_t content)
 
 // ── Address filter ([D] MAME `cs8900a.cpp:410-489 @ mame0289`) ───────────────────
 
-bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
+bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length, bool crcError,
                                  bool* hashed, int* hashIndex, bool* correctMac,
                                  bool* broadcast, bool* multicast) const
 {
     *hashed = false; *hashIndex = 0; *correctMac = false;
     *broadcast = false; *multicast = false;
 
-    // The eight-byte absolute wire minimum includes an FCS. The backend
-    // removes it, so four data bytes are the smallest possible runt.
-    if (length < kAbsoluteMinRxLength) return false;
-
     // RxCTL has a second, independent acceptance filter for frame status.
-    // The backend supplies frames after host CRC validation, so only length
-    // classes are available here: RxOKA for valid lengths, RuntA for short
-    // frames and ExtradataA for long ones. Passing the DA filter alone is
-    // insufficient to put a frame in the receive buffer.
+    // [B] DS271F2 §4.4.8. CRCerrorA and RuntA gate their own
+    // errors. A bad CRC cannot pass merely because RxOKA is set.
+    if (crcError && !(recvControl_ & 0x1000)) return false;
     if (length < kMinRxLength) {
         if ((recvControl_ & 0x2000) == 0) return false;
     } else if (length > kMaxRxLength) {
         if ((recvControl_ & 0x4000) == 0) return false;
-    } else if (!recvCorrect_) {
+    } else if (!crcError && !recvCorrect_) {
         return false;
     }
 
@@ -464,12 +469,12 @@ uint16_t Cs8900aDevice::receiveFrame()
         // Extradata bit (0x4000) from the pre-clamp length and discards
         // the octets beyond MAX_RXLEN afterwards. Clamping first made the
         // bit dead code.
-        const int rawLen = static_cast<int>(frame.bytes.size());
+        const int rawLen = static_cast<int>(frame.bytes.size()) - (frame.withFcs ? 4 : 0);
         int len = rawLen;
         if (len > kMaxRxLength) len = kMaxRxLength;
         std::memcpy(buffer, frame.bytes.data(), static_cast<size_t>(len));
 
-        constexpr bool crcError = false;   // the host stack already checked FCS
+        const bool crcError = frame.withFcs && badFcs(frame.bytes.data(), frame.bytes.size());
 
         const bool rxOk = !crcError && len >= kMinRxLength &&
                           rawLen <= kMaxRxLength;
@@ -503,7 +508,10 @@ uint16_t Cs8900aDevice::receiveFrame()
         // The backend strips the FCS. BufferCRC asks the chip to expose it
         // in the receive buffer and count it in RxLength, so reconstruct the
         // IEEE CRC from the complete host frame before staging the payload.
-        if (frame.bufferCrc) {
+        if (frame.bufferCrc && frame.withFcs) {
+            std::memcpy(buffer + len, frame.bytes.data() + rawLen, 4);
+            len += 4;
+        } else if (frame.bufferCrc) {
             const uint32_t crc = crc32Ieee(frame.bytes.data(), frame.bytes.size());
             for (int i = 0; i < 4; ++i)
                 buffer[len++] = static_cast<uint8_t>(crc >> (i * 8));
@@ -546,7 +554,7 @@ void Cs8900aDevice::pumpBackend()
 }
 
 // One frame at the decoder: from the wire, or the chip's own (ENDECloop).
-void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
+void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len, bool withFcs)
 {
     if (!rxEnabled_) return;
 
@@ -554,7 +562,10 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
     // ([D] `cs8900a.cpp:1483-1512 @ mame0289`) so rejected traffic never queues.
     bool hashed = false, correctMac = false, broadcast = false, multicast = false;
     int  hashIndex = 0;
-    if (!shouldAccept(buf, len, &hashed, &hashIndex,
+    // The absolute eight-byte wire minimum includes four FCS bytes.
+    const int payload = len - (withFcs ? 4 : 0);
+    if (payload < kAbsoluteMinRxLength ||
+        !shouldAccept(buf, payload, withFcs && badFcs(buf, len), &hashed, &hashIndex,
                       &correctMac, &broadcast, &multicast)) {
         ++framesFiltered_;
         return;
@@ -578,7 +589,7 @@ void Cs8900aDevice::acceptArrival(const uint8_t* buf, int len)
                             broadcast && recvBroadcast_,
                             multicast,
                             (ppRead16(kPpCcRxCfg) & 0x0800) != 0,
-                            hashed && !multicast && !broadcast && recvHashFilter_ });
+                            hashed && !multicast && !broadcast && recvHashFilter_, withFcs });
 }
 
 // [B] DS271F5 §4.4.14 p.61 "RxMISS": a 10-bit counter of frames the receiver
@@ -651,8 +662,9 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
             // clear is in neither table.
             const bool aui = (ppRead16(kPpCcLineCtl) & 0x0100) != 0;
             if ((testCtl & kTestCtlFdx) != 0 || aui) {
-                const std::vector<uint8_t> frame = outgoingFrame();
-                acceptArrival(frame.data(), static_cast<int>(frame.size()));
+                const auto frame = outgoingFrame(true);
+                acceptArrival(frame.data(), static_cast<int>(frame.size()),
+                              (ppRead16(kPpCcTxCmd) & 0x1000) != 0);
             } else {
                 // [B] DS271F2 §3.9.5.5, §§4.4.10–11, Table 37. Onecoll
                 // cancels retransmission. Otherwise the 16th collision
@@ -684,16 +696,15 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
     setTxStatus(false, false);
 }
 
-// The staged transmit frame as the wire carries it, less the FCS (what a
-// backend takes). txLength_ was checked by the caller.
-std::vector<uint8_t> Cs8900aDevice::outgoingFrame() const
+// Pad the staged transmit frame. txLength_ was checked by the caller.
+std::vector<uint8_t> Cs8900aDevice::outgoingFrame(bool internal) const
 {
     const uint16_t txCmd = ppRead16(kPpCcTxCmd);
     // [B] DS271F2 § 5.6.11 Table 36 p. 106 (page image): with InhibitCRC
     // (bit C) the chip appends no CRC, so the host's last four bytes
-    // are the FCS. [F] below 64 bytes, too short to hold one legally,
-    // the frame goes out as written.
-    const int fcs = (txCmd & 0x1000) != 0 && txLength_ >= 64 ? 4 : 0;
+    // are the FCS. Keep them for ENDEC, including on runts. [F] Host
+    // backends still receive a short malformed frame as written.
+    const int fcs = !internal && (txCmd & 0x1000) != 0 && txLength_ >= 64 ? 4 : 0;
     const uint8_t* start = &packetPage_[kPpTxFrameLoc];
     std::vector<uint8_t> frame(start, start + (txLength_ - fcs));
     // Unless TxPadDis is set, the chip pads short host frames to 60 bytes

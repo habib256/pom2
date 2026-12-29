@@ -1938,6 +1938,7 @@ int main()
     testOwnAddressThroughTheHashFilter();
     testActOnceBits();
     testInternalLoopback();
+    testLoopbackFcs();
     testCounterReports();
     testRxStatusRevealsAFrame();
     testBroadcastHashException();
