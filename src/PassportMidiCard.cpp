@@ -111,7 +111,7 @@ void PassportMidiCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void PassportMidiCard::receiveMidi(uint8_t b)
 {
-    acia_.receive(b);
+    acia_.receiveFrame(b);
     updateIrq();
 }
 

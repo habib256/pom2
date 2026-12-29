@@ -57,6 +57,21 @@ std::string spool(const Ccs7710Card& c)
 
 void testAcia()
 {
+    // [B] MC6850 pp. 6–8. Select word length when the byte reaches
+    // the RDR, including a queued byte and one waiting through reset.
+    for (int format = 0; format < 8; ++format) {
+        Ccs7710Card port(2);
+        const uint8_t mode = uint8_t(0x81 | (format << 2));
+        port.deviceSelectWrite(0, 3);
+        port.receive(0xC1);
+        port.deviceSelectWrite(0, mode);
+        CHECK(port.deviceSelectRead(1) == (format < 4 ? 0x41 : 0xC1));
+        port.receive(0xC2);
+        port.receive(0xC3);
+        port.deviceSelectWrite(0, mode ^ 0x10);
+        CHECK(port.deviceSelectRead(1) == (format < 4 ? 0x42 : 0xC2));
+        CHECK(port.deviceSelectRead(1) == (format < 4 ? 0xC3 : 0x43));
+    }
     Ccs7710Card c(1);
     CHECK(c.slotRomRead(0x05) == 0x18 && c.slotRomRead(0x07) == 0x38);
     CHECK(!c.romLayoutError());

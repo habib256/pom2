@@ -71,7 +71,12 @@ dropping its cards and disks.
   ends on the cycle it would have: the 1/16-tick remainder alone truncated,
   and a character ending less than 1/16 tick past a whole tick (from the
   334th back-to-back MIDI byte on NTSC) ended one tick early. A record
-  without the times loads as before. Bytes already sent are host output and are
+  without the times loads as before. In the flags at `ACI1` offset 8,
+  bit 5 marks an overrun waiting for the valid receive byte to be read.
+  Bit 3 marks an overrun already visible to software. They are mutually
+  exclusive and require RDRF (bit 2) outside master reset. Older builds
+  cannot preserve a pending loss. The host input queue is excluded.
+  Bytes already sent are host output and are
   not replayed; the byte being shifted out is machine state and is delivered
   after the load. On the desktop a load first silences the host MIDI port
   (all notes off) and drops what was drained and not yet played, so no

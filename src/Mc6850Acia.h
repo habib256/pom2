@@ -44,10 +44,10 @@
 // divide, word-select and transmit tables; master reset "does not affect other
 // Control Register bits".
 //
-// ONE DELIBERATE DEPARTURE, the receiver. On the chip a second character
-// received before the first is read is lost and sets OVRN (same pages). The host
-// delivers MIDI IN in bursts, not at 31 250 baud, so up to kMaxQueued characters
-// wait here and OVRN is set only past that. Settled by: pacing MIDI IN.
+// [B] Motorola MC6850 pp. 8–9: a second completed frame is lost while the
+// RDR is full. OVRN appears after that valid byte is read. RDRF stays set
+// through the error until the next data read. The separate host burst
+// helper can buffer up to kMaxQueued bytes outside the simulated chip.
 //
 // [B] Passport MH-02 manual p. 34 (page image): MIDI uses neither CTS
 // nor DCD. POM2 holds both active so the ACIA can transfer data.
@@ -91,7 +91,9 @@ public:
     uint8_t readData();
     void    writeControl(uint8_t v);
     void    writeData(uint8_t v);
-    /// A character from the far end of the line.
+    /// One completed frame, at its arrival time on the wire.
+    void    receiveFrame(uint8_t v);
+    /// Unpaced host input. Excess bytes wait outside the RDR.
     void    receive(uint8_t v);
 
     /// Advance `busTicks`; characters whose stop bit ends are appended.
@@ -135,7 +137,8 @@ private:
     double  shiftEnd_ = 0.0;
     uint8_t rdr_ = 0;
     bool    rdrf_ = false;
-    bool    overrun_ = false;
+    enum class Overrun : uint8_t { None, Pending, Visible };
+    Overrun overrun_ = Overrun::None;
     bool    legacyTime_ = false;   // loaded from a record with no exact times
     std::deque<uint8_t> rx_;
 };

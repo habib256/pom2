@@ -913,8 +913,9 @@ nothing on the DB-25 the card's fail-safe 75154 receivers read both high and it
 does not send, [B] CCS 7710A manual pp. 3-14 and 4-2; not modelled), OVRN, IRQ
 from CR7 (receive) and CR6:5 = 01 (transmit); CR1:0 = 11 is master reset,
 the power-up state. What it sends goes to a spool the ImageWriter takes
-(`PrinterCoordinator::SourceKind::Serial6850`); `receive()` queues bytes
-from the host.
+(`PrinterCoordinator::SourceKind::Serial6850`). [B] [Motorola MC6850 pp. 6–8](docs/audits/sources-research-2026-12-28/decisions.md#ccs-7710-receive-word-length)
+specifies D7 clear in all four seven-bit receive formats. The CCS card
+applies CR4 when each queued character enters the receive register.
 
 **Firmware: LLE reference and POM2's page.** CCS's two 256×4 PROMs
 (`7710-03h.u5`/`l.u6`, MAME `ROM_NIBBLE`: each holds one nibble of every
@@ -6903,6 +6904,12 @@ frame ends — 10 bits × 32 bus ticks = 320 at 8N1, 313 µs NTSC (Passport's ow
 in bit 7, the 8-bit-with-parity formats put it on the receiver's stop bit,
 so a 0 there is a framing error and the byte is lost. CTS/DCD wired active
 ([F]). Master reset drops the TDR and the shift register.
+A waiting byte starts on release of BREAK under the same idle-transfer
+assumption. [B] [Motorola pp. 8–9](docs/audits/sources-research-2026-12-28/decisions.md#passport-receive-overflow-and-break)
+defer OVRN until the valid RDR byte has been read. Two completed frames
+via `receiveMidi` without an intervening read lose the second frame.
+The separate `Mc6850Acia::receive` helper buffers unpaced host bursts.
+The desktop has no live MIDI input.
 
 **Its record is exact to the cycle** (2026-11-30). The `ACI1` record held the
 time left on the character as a u32 of 1/16 bus tick, truncated, and the

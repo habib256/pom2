@@ -139,7 +139,7 @@ uint64_t Mc6840Ptm::clocksToNextTimeOut() const
 uint8_t Mc6840Ptm::read(uint8_t rs)
 {
     rs &= 7;
-    if (rs == 0) return 0;                       // no operation ([F], as MAME)
+    if (rs == 0) return 0;   // [B] MC6840 Table 1: no operation. [F] The bus value.
     if (rs == 1) {
         const uint8_t s = status();
         readWithFlag_ |= flags_ & 0x07;
