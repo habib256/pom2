@@ -147,6 +147,98 @@ void testDecode()
 }
 
 // ── 2. Write protocol ────────────────────────────────────────────────────
+// [B] TI SN76489A Applications Report, Examples 2–4 (pp. 3–6) and
+// SN76489AN §§1–7. Exercise the common interface on both synth profiles.
+// TI's clock here is a fixture, independent of the actual MC1 bus.
+void testTiExamples()
+{
+    for (auto variant : {sn::kSN76489, sn::kSN76489A}) {
+        sn::ChipSynth chip;
+        chip.powerOn(variant);
+        chip.write(0xA8);
+        chip.write(0x13);
+        expect(chip.regs.reg[2] == 312, "TI Example 2: tone 2 divider 312");
+        // Count complete periods without assuming a power-up phase.
+        int last = -1, edges = 0;
+        for (int tick = 0; tick < 3 * 624; ++tick) {
+            const bool before = chip.output[1];
+            chip.stepTick();
+            if (before || !chip.output[1]) continue;
+            if (last >= 0) expect(tick - last == 624, "TI: 9984 clocks per cycle at n=312");
+            last = tick;
+            ++edges;
+        }
+        expect(edges == 3, "TI: three rising edges");
+        chip.write(0xD2);
+        chip.write(0xF9);
+        expect(chip.regs.attenuation(2) == 2 && chip.regs.attenuation(3) == 9,
+               "TI Example 4: 4 dB tone 3 and 18 dB noise");
+        // Table 1 and Example 4: check the whole mixer, one channel at a time.
+        for (int ch = 0; ch < 4; ++ch) {
+            for (int c = 0; c < 4; ++c) chip.output[c] = (ch == c);
+            for (int code = 0; code < 16; ++code) {
+                chip.write(uint8_t(0x90 | (ch << 5) | code));
+                const double level = std::fabs(chip.mix());
+                if (code == 15) expect(level == 0, "1111 disconnects the channel");
+                else expect(std::fabs(20 * std::log10(level) + 2 * code) < 1e-5,
+                            "TI: measured attenuation in dB");
+            }
+        }
+        // §3: unequal contributions make omissions and duplicate channels visible.
+        for (int ch = 0; ch < 4; ++ch) chip.write(uint8_t(0x90 | (ch << 5) | (3 * ch)));
+        for (int mask = 0; mask < 16; ++mask) {
+            double sum = 0;
+            for (int ch = 0; ch < 4; ++ch) {
+                chip.output[ch] = (mask >> ch) & 1;
+                if (chip.output[ch]) sum += std::pow(10.0, -0.3 * ch);
+            }
+            expect(std::fabs(std::fabs(chip.mix()) - sum) < 1e-6, "TI: summed channel outputs");
+        }
+        // Table 3 prints 00 twice. Example 3 orders the codes 00/01/10.
+        // Observe actual shifts rather than querying the reload helper.
+        for (int control = 0; control < 8; ++control) {
+            chip.powerOn(variant);
+            chip.write(0xC5);
+            chip.write(0x02); // tone 3 divider 37
+            chip.write(uint8_t(0xE0 | control));
+            const int clocks[] = {512, 1024, 2048, 32 * 37};
+            const int spacing = clocks[control & 3] / 16;
+            int previous = -1, shifts = 0;
+            for (int tick = 0; tick < 6 * spacing; ++tick) {
+                const auto before = chip.rng;
+                chip.stepTick();
+                if (before == chip.rng) continue;
+                if (previous >= 0) expect(tick - previous == spacing, "TI noise shift spacing");
+                previous = tick;
+                ++shifts;
+            }
+            expect(shifts == 6, "TI: six noise shifts in six periods");
+        }
+    }
+
+    // §4 permits repeated high-byte transfers on the same tone address.
+    // §6 marks D6 unused. Exercise every nonzero divider on all channels.
+    for (int ch = 0; ch < 3; ++ch)
+    for (int low = 0; low < 16; ++low) {
+        sn::Registers r;
+        r.write(uint8_t(0x80 | (ch << 5) | low));
+        for (int high = 0; high < 64; ++high) {
+            const int divisor = 16 * high + low;
+            if (!divisor) continue;
+            for (int unused : {0, 0x40}) {
+                r.write(uint8_t(unused | high));
+                expect(r.period(ch) == divisor && r.latched == 2 * ch,
+                       "TI: high-byte sweep preserves address and low nibble");
+            }
+        }
+    }
+    for (int control = 0; control < 8; ++control) {
+        sn::Registers r;
+        r.write(uint8_t(0xE8 | control));
+        expect(r.noiseControl() == control, "TI: D3 unused on the noise latch");
+    }
+}
+
 void testProtocol()
 {
     sn::Registers r;
@@ -367,6 +459,20 @@ void testPowerOn()
 // ── 8. READY ──────────────────────────────────────────────────────────────
 void testReady()
 {
+    // [B] TI Applications Report p. 7: 32 input clocks. The shared
+    // latch changes even on a write to an unpopulated socket.
+    for (uint64_t gap : {15, 16, 17}) {
+        uint64_t now = 100;
+        SlotBus bus;
+        bus.setCycleCounterRef(&now);
+        auto slot = std::make_unique<AlfMusicCard>(4);
+        auto* p = slot.get();
+        bus.plug(4, std::move(slot));
+        bus.deviceSelectWrite(0xC0C0, 0x9F);
+        now += gap;
+        bus.deviceSelectWrite(0xC0C3, 0xBF);
+        expect(p->latchCollisions() == (gap < 16), "shared latch load boundary");
+    }
     // Writes stamped on the bus: a STA abs takes its 4 cycles, nothing more.
     Memory mem;
     M6502 cpu(&mem);
@@ -547,6 +653,7 @@ int main()
 {
     testDecode();
     testProtocol();
+    testTiExamples();
     testPitch();
     testAttenuation();
     testNoise();

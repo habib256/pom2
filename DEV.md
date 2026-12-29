@@ -6697,6 +6697,11 @@ The chip (`Sn76489.h` registers + write protocol on the CPU thread,
 | D | MAME `sn76496.cpp` @ mame0289 (f34f0250): :191 `sn76489_device` (0x4000, 0x01, 0x02, negate, /8), :333-389 `write`, :356-358 divider 0 = 0x400, :386 any R6 write re-seeds, :403-440 the counters, :263-278 the 2 dB table, :238-253 power-on | the edge cases: a data byte with no latch → R0's high bits, a data byte to an attenuator or R6 → its low nibble, a latch byte updates a divider at once; polarity (inaudible behind the coupling) |
 | F | — | divider 0 = 1024 on a real SN76489N (MAME's claim names no measurement; ALF's software never writes 0) |
 
+[B] The [TI transfer and timing checks](docs/audits/sources-research-2026-12-28/decisions.md#sn76489-transfers-and-timing)
+resolve the duplicated noise code in Table 3 and the bit numbering of
+the attenuator. Section 4 explicitly allows successive high-byte writes
+to a tone divider. Data-only writes to noise and attenuation remain [D].
+
 The SN76489N is not the SN76494: the TI sheet's footnote puts the
 "divide-by-eight" difference on the SN76494 (500 kHz, 4 clocks per load), not
 on the A suffix, and ALF's 63920/D confirms /32 parts on the card ([B] the

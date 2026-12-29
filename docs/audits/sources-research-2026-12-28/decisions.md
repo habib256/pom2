@@ -6,6 +6,45 @@ and [F] to outstanding measurements. The device tests run in POM2.
 The [A] evidence comes from published captures and existing recordings.
 No new measurements were made on a physical Apple II.
 
+## SN76489 transfers and timing
+
+[B] TI [SN76489AN data sheet](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf)
+and [SN76489A Applications Report](https://prof-80.fr/images/ChromaTrs/ChromaTrs/SN76489A_ApplicationsReport.pdf).
+The documents describe the A part. The A.L.F. MC1 carries SN76489N chips.
+We use the common programming interface and test both synth profiles.
+The MC1 clock comes from the board. The report's 4 MHz is an example.
+
+| Pass | Evidence [B] | Decision and check in `alf_music_card` |
+| --- | --- | --- |
+| 1 | Sheet §§5–6, report Ex. 2 | TI numbers bits from the left. `$A8 $13` selects tone 2 with divider 312. The low nibble arrives first. |
+| 2 | Sheet §1, report Ex. 2 | At 4 MHz that gives about 400.64 Hz. Count 624 ticks of 16 clocks between rising edges. |
+| 3 | Sheet §4 | The register address survives successive high-byte writes. Sweep all 1,023 nonzero dividers per tone using one latch per low nibble. |
+| 4 | Sheet §6 | D6 of the second byte is unused. Both values must give the same divider throughout the sweep. |
+| 5 | Sheet Table 1, report Ex. 4 pp. 5–6 | TI A0 through A3 weigh 16, 8, 4, 2 dB in that order. `$D2` selects 4 dB for tone 3 and `$F9` selects 18 dB for noise. Check all 16 codes on all four channels, including off. |
+| 6 | Sheet §3 | The amplifier sums all four outputs. Test the magnitude for all 16 active subsets with distinct levels. |
+| 7 | Sheet §6, report Ex. 3 | D3 of the noise latch is unused. D2 selects feedback. Verify all eight control codes with D3 set. |
+| 8 | Sheet Table 3, report Ex. 3 | Fixed shift intervals are 512, 1,024 and 2,048 input clocks. Count shifts in both feedback modes. |
+| 9 | Same two sources | Code 11 follows tone 3. Divider 37 gives one shift every 1,184 clocks, including with white noise. |
+| 10 | Sheet §7, report p. 7 and MC1 schematic | A nominal 32 input clocks at two per bus cycle gives a 16-cycle load. Writes to an empty socket share the latch. Only a gap of 15 trips the collision counter in the 15/16/17 test. |
+
+[B] The [scan of Table 3](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf#page=3)
+prints 00 for both of the first two rows. The [report, Example 3](https://prof-80.fr/images/ChromaTrs/ChromaTrs/SN76489A_ApplicationsReport.pdf#page=4)
+orders NF0 NF1 as 00, 01, 10 from fastest to slowest. That resolves the
+second row as 01. The existing reload values agree. Section 4 explicitly
+describes successive frequency data bytes, strengthening the previous
+[D] MAME `sn76496.cpp` at `mame0289` attribution for that case only.
+
+[F] A scope on the N part would settle divider zero and exact READY
+timing. A write during a shared-latch collision would need simultaneous
+data, READY and output traces. The tests cover the diagnostic threshold.
+No inference about the power-up latches, tap positions, output polarity
+or absolute gain follows from the A report.
+
+```sh
+cmake --build build --target test_alf_music_card
+ctest --test-dir build -R '^alf_music_card$' --output-on-failure
+```
+
 ## AY envelope curves
 
 [B] General Instrument, [AY-3-8910/12/13, pp. 5-21–22](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/Mockingboard_A/Datasheet/AY-3-8913%20Data%20Sheet%20v2.pdf#page=5)

@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — A.L.F. register and timing checks
+
+- [Ten checks against TI examples](docs/audits/sources-research-2026-12-28/decisions.md#sn76489-transfers-and-timing)
+  cover the SN76489 transfer protocol, divider sweeps, noise rates, output
+  levels and the shared latch on the MC1. The audio model is unchanged.
+
 ## 2026-12-29 — AY envelope checks
 
 - The shared AY mixer now has tests for all [ten rows of the GI envelope chart](docs/audits/sources-research-2026-12-28/decisions.md#ay-envelope-curves)
