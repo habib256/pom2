@@ -58,6 +58,111 @@ void toneMatch()
     }
 }
 
+// [B] GI p. 5-21. Check the nonzero periods in input clocks / 8.
+// Measure spacing independently of initial phase and noise feedback taps.
+void giDividers()
+{
+    using namespace pom2::ay;
+    for (auto voice : {Voicing::Ay8910, Voicing::Ay8913}) {
+        for (int period : {1, 2, 15, 255, 256, 257, 4095}) {
+            ChipSynthState cs;
+            uint8_t r[16] = {};
+            for (int ch = 0; ch < 3; ++ch) {
+                r[2 * ch] = period & 255;
+                r[2 * ch + 1] = 0xf0 | (period >> 8);
+            }
+            applyEnvShape(cs, r, voice);
+            int initial[3] = {cs.toneOut[0], cs.toneOut[1], cs.toneOut[2]};
+            for (int tick = 1; tick <= 4 * period; ++tick) {
+                integrateChipTicks(cs, r, 1, voice);
+                for (int ch = 0; ch < 3; ++ch)
+                    assert(cs.toneOut[ch] == (initial[ch] ^ ((tick / period) & 1)));
+            }
+        }
+        for (int period = 1; period <= 31; ++period) {
+            ChipSynthState cs;
+            uint8_t r[16] = {};
+            r[6] = 0xe0 | period;
+            applyEnvShape(cs, r, voice);
+            for (int tick = 1; tick <= 8 * period; ++tick) {
+                const auto before = cs.noiseLfsr;
+                integrateChipTicks(cs, r, 1, voice);
+                assert((cs.noiseLfsr != before) == (tick % (2 * period) == 0));
+            }
+        }
+    }
+}
+
+// [B] GI p. 5-21, R7 and octal R10–R12. Isolate each channel, including
+// the case where both sources are disabled and fixed amplitude is audible.
+void giMixer()
+{
+    using namespace pom2::ay;
+    for (int ch = 0; ch < 3; ++ch)
+    for (int mask = 0; mask < 64; ++mask)
+    for (int pins = 0; pins < 16; ++pins) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[7] = mask | 0xc0;
+        cs.noiseOut = pins >> 3;
+        for (int i = 0; i < 3; ++i) cs.toneOut[i] = (pins >> i) & 1;
+        const int disabled = ((mask >> ch) & 1) + 2 * ((mask >> (3 + ch)) & 1);
+        const bool tone = cs.toneOut[ch], noise = cs.noiseOut;
+        const bool audible[] = {tone && noise, noise, tone, true};
+        for (int amplitude = 0; amplitude < 16; ++amplitude) {
+            r[8 + ch] = 0xe0 | amplitude;
+            assert(chipLevel(cs, r) == kVolumeTable[audible[disabled] ? amplitude : 0]);
+        }
+    }
+}
+
+// [B] GI AY-3-8910/12/13, pp. 5-21–22, Figs. 1–3. Each letter is a
+// complete 16-step cycle. Compare through the mixer, without decoding
+// Continue/Attack/Alternate/Hold or inspecting the generator's counters.
+void giEnvelopeCurves()
+{
+    using namespace pom2::ay;
+    struct Curve { int first, last; const char* cycles; };
+    constexpr Curve curves[] = {
+        {0, 3, "D000"}, {4, 7, "U000"}, {8, 8, "DDDD"}, {9, 9, "D000"},
+        {10, 10, "DUDU"}, {11, 11, "DFFF"}, {12, 12, "UUUU"},
+        {13, 13, "UFFF"}, {14, 14, "UDUD"}, {15, 15, "U000"}
+    };
+    for (auto voice : {Voicing::Ay8910, Voicing::Ay8913})
+    for (int channel = 0; channel < 3; ++channel)
+    for (int period : {1, 3, 257})
+    for (const auto& curve : curves)
+    for (int shape = curve.first; shape <= curve.last; ++shape) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[7] = 0x3f; // envelope alone, as in Fig. 3
+        r[8 + channel] = 0x1f; // envelope mode overrides fixed volume 15
+        r[11] = period & 255;
+        r[12] = period >> 8;
+        r[13] = 0xf0 | shape; // upper nibble unused
+        // Align the 8913's pending output stage (separate timing evidence
+        // in AyPsgSynth.h). GI gives the period, not this initial phase.
+        if (voice == Voicing::Ay8913) integrateChipTicks(cs, r, 1, voice);
+        for (int step = 0; step < 64; ++step) {
+            const char cycle = curve.cycles[step / 16];
+            const int pos = step % 16;
+            const int index = cycle == 'D' ? 15 - pos : cycle == 'U' ? pos :
+                              cycle == 'F' ? 15 : 0;
+            // 256 * EP clocks per cycle / 16 levels / 8 clocks per tick.
+            for (int tick = 0; tick < 2 * period; ++tick) {
+                const float level = integrateChipTicks(cs, r, 1, voice);
+                if (level != kVolumeTable[index]) {
+                    std::fprintf(stderr, "GI AY%d channel %d EP %d shape %X step %d tick %d"
+                                 " expected level %d, got %g\n",
+                                 voice == Voicing::Ay8913 ? 8913 : 8910, channel,
+                                 period, shape, step, tick, index, level);
+                    std::abort();
+                }
+            }
+        }
+    }
+}
+
 void envelopeParity()
 {
     for (int shape = 0; shape < 16; ++shape) {
@@ -189,8 +294,13 @@ int main(int argc, char** argv)
     const char* which = argc > 1 ? argv[1] : "all";
     if (!std::strcmp(which, "all") || !std::strcmp(which, "tone")) toneMatch();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "envelope")) envelopeParity();
+    if (!std::strcmp(which, "all") || !std::strcmp(which, "gi")) {
+        giDividers();
+        giMixer();
+        giEnvelopeCurves();
+    }
     if (!std::strcmp(which, "all") || !std::strcmp(which, "reset")) resetSelection();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "bus")) repeatedPortB();
     if (!std::strcmp(which, "all") || !std::strcmp(which, "ports")) portReadBack();
-    std::puts("AY MAME parity OK");
+    std::puts("AY checks OK");
 }

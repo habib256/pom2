@@ -6,6 +6,59 @@ and [F] to outstanding measurements. The device tests run in POM2.
 The [A] evidence comes from published captures and existing recordings.
 No new measurements were made on a physical Apple II.
 
+## AY envelope curves
+
+[B] General Instrument, [AY-3-8910/12/13, pp. 5-21–22](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/Mockingboard_A/Datasheet/AY-3-8913%20Data%20Sheet%20v2.pdf#page=5)
+and [another scan of the same figures](https://amigan.yatho.com/AY-3-8910.pdf#page=5).
+GI numbers registers in octal, so R15 is decimal 13 in POM2. Figure 1
+has ten rows for sixteen codes. Two pairs of rows produce identical
+levels. Figure 2 shows the two adjacent zeros where a falling ramp
+turns upward. Figure 3 shows how to isolate the envelope by disabling
+both sound sources.
+
+The earlier check compared internal state against [D] MAME `ay8910.cpp`
+at `a2b6ba2d`. The new `giEnvelopeCurves` test uses literal sequences
+derived from the figures. Each ramp visits all sixteen levels, including
+both endpoints. The table gives four successive cycles. Codes are hex.
+
+| Pass | R13 | First | Second | Third | Fourth |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0–3 | fall | 0 | 0 | 0 |
+| 2 | 4–7 | rise | 0 | 0 | 0 |
+| 3 | 8 | fall | fall | fall | fall |
+| 4 | 9 | fall | 0 | 0 | 0 |
+| 5 | A | fall | rise | fall | rise |
+| 6 | B | fall | 15 | 15 | 15 |
+| 7 | C | rise | rise | rise | rise |
+| 8 | D | rise | 15 | 15 | 15 |
+| 9 | E | rise | fall | rise | fall |
+| 10 | F | rise | 0 | 0 | 0 |
+
+[B] One ramp takes 256 × EP input clocks. At eight clocks per POM2
+tick this gives two ticks per unit of EP per step. The test samples
+every tick on each channel for EP 1, 3 and 257, covering both bytes of
+the period register. It compares the mixer result to the existing table
+entry for the expected level. All 288 combinations pass without an audio
+change. In a temporary build, flipping Attack for codes 0 and 4 or Hold
+for codes 8–F individually made each of the ten checks fail at step 0
+or 16 respectively.
+
+[B] Page 5-21 also gives the nonzero tone and noise divisors.
+`giDividers` checks tone periods 1, 2, 15, 255, 256, 257 and 4095 and
+all 31 nonzero noise periods. `giMixer` covers all 64 source masks,
+16 tone/noise input combinations and 16 fixed amplitude codes on A, B and C.
+The checks run as part of `ay_mame_parity` or separately as follows.
+
+```sh
+cmake --build build --target test_ay_mame_parity
+build/tests/test_ay_mame_parity gi
+```
+
+The [B] result covers the level sequence and cadence. Initial phase
+on the 8913 uses the existing output delay described in `AyPsgSynth.h`.
+[F] Measuring the voltage at each code under a known load on an 8913
+would establish its DAC curve. These checks cannot calibrate that voltage.
+
 ## Echo+ and the TMS5220C
 
 The 1984 board traced by [Mark Aikens](https://markadev.github.io/AppleII-RevEng/)

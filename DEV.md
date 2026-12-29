@@ -5076,9 +5076,12 @@ fill and after a timeline break), releases, and synthesises lock-free while
 replaying them. The generators, mixer
 and band-limiting live in **`AyPsgSynth.h`, shared with `PhasorCard`**
 (extracted 2026-08-01 — the two cards had carried verbatim copies and
-drifted). 17-bit LFSR `x^17 + x^14 + 1`; MAME's 4-flag envelope
-state machine (all 16 shapes pinned against MAME's step sequence); its period
-counter follows the die since 2026-12-14 (below).
+drifted). The noise generator uses a 17-bit LFSR `x^17 + x^14 + 1`.
+[B] GI pp. 5-21–22, Figs. 1–3 give the [ten envelope rows](docs/audits/sources-research-2026-12-28/decisions.md#ay-envelope-curves)
+for all 16 R13 codes. Tests check the digital levels through the mixer
+on both voicings. [D] The internal step representation follows MAME
+`ay8910.cpp` at `mame0289`. The period counter follows the die since
+2026-12-14 (below).
 Both chips sit on the stereo bus — AY1 left, AY2 right, matching
 MAME `a2mockingboard.cpp:161-165 @ mame0289` → [§ Stereo bus](#stereo-bus-2026-08-01).
 

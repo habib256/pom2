@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — AY envelope checks
+
+- The shared AY mixer now has tests for all [ten rows of the GI envelope chart](docs/audits/sources-research-2026-12-28/decisions.md#ay-envelope-curves)
+  on the 8910 and 8913, plus tone, noise and fixed amplitude checks.
+  The rendered sound is unchanged.
+
 ## 2026-12-29 — Echo+ speech
 
 - Echo+ drops leftover speech bytes at the end of a phrase and accepts

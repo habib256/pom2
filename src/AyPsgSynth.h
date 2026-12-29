@@ -189,7 +189,9 @@ struct ChipSynthState {
     uint8_t  noiseOut        = 1;
     uint8_t  noisePrescale   = 0;
 
-    // Envelope state machine — verbatim port of [D] MAME `ay8910.h:243-260 @ mame0289`
+    // [B] GI AY-3-8910/12/13 pp. 5-21–22, Figs. 1–3. The 16 encodings
+    // give ten rows of 16-step ramps. Alternating ramps repeat the endpoint.
+    // [D] Implementation from MAME `ay8910.h:243-260 @ mame0289`
     // (set_shape) + `ay8910.cpp:1113-1149 @ mame0289` (step + ramp end). `envStep`
     // walks 15 → 0; on reaching -1, hold/alternate decide the wrap.
     // `volume = step ^ attack` is the live 4-bit DAC level.
@@ -383,6 +385,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         }
     }
     // ── Noise (MAME `ay8910.cpp:1086-1105 @ mame0289`) ──
+    // [B] GI p. 5-21, R6: clock / (16 * NP) for nonzero 5-bit NP.
     // `noisePrescale` is MAME's `m_prescale_noise`: it toggles on every
     // counter expiry and the LFSR ticks only on alternate expiries,
     // making the effective LFSR rate clock/(16*NP). [B] 8910 die netlist
