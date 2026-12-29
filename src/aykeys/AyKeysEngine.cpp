@@ -179,7 +179,6 @@ void AyKeysEngine::drain()
         switch (c.op) {
         case Op::Load:
             tune_ = (c.tune && c.tune->tickRate) ? c.tune : nullptr;   // a rate of 0 cannot be timed
-            tuneGen_ = c.gen;
             playing_ = false;
             stEnded_.store(false, std::memory_order_relaxed);
             startOver();

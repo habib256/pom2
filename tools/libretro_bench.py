@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-from libretro_frontend import PAD, Frontend, prepare_system
+from libretro_frontend import Frontend, prepare_system
 
 ROOT = Path(__file__).resolve().parents[1]
 

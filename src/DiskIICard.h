@@ -181,10 +181,6 @@ public:
     /// what the card did with its embedded default before 2026-10-29.
     bool loadLssRom(const std::string& path, bool selectBitLss = true);
     bool hasLssRom() const { return p6RomLoaded; }
-    /// Does the card hold a sequencer table at all — loaded with or without
-    /// `selectBitLss`, or restored from a session? Without one, a WOZ is read
-    /// and written by POM2's own sequencer (ownSequencerStep).
-    bool hasLssTable() const { return lssTable_; }
     struct SessionRestore {
         std::vector<uint8_t> runtime;
         std::array<std::unique_ptr<DiskImage>, 2> media;

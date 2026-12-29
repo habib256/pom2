@@ -16,6 +16,7 @@
 #include "Memory.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
+#include "TestTimeScale.h"
 
 #include <atomic>
 #include <cassert>
@@ -65,6 +66,30 @@ uint64_t cycles(EmulationController& ctrl)
     return st.memory().getCycleCounter();
 }
 
+// Polls `done` until it holds, within a deadline no loaded machine reaches.
+template <typename Done>
+bool waitFor(Done done)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10 * pom2test::timeScale());
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+// The queued steps have run and the worker has retired the whole queue; the
+// settle leaves an extra step the time to show in the caller's cycle count.
+bool stepsRetired(EmulationController& ctrl, uint64_t from, uint64_t atLeast)
+{
+    const bool done = waitFor([&] {
+        return cycles(ctrl) - from >= atLeast &&
+               ctrl.getMode() == EmulationController::Mode::Stopped && ctrl.rewindIsParked();
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return done;
+}
+
 // One dead-worker case: the barrier catches a throw, then the user resumes
 // the machine through `play`. Every UI resume (toolbar, Machine > Run, the
 // palette, the kiosk menu) is a bare setMode(Running), not start(): until
@@ -82,12 +107,13 @@ void deadWorkerCase(const char* how, Play play, uint64_t minCycles)
     }
     poke(ctrl, kLoop, sizeof kLoop);
     ctrl.start();
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // the barrier fires
+    // The barrier fires; the settle lets the thread end after it.
+    waitFor([&] { return ctrl.getMode() == EmulationController::Mode::Stopped; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     assert(ctrl.getMode() == EmulationController::Mode::Stopped);
     const uint64_t c0 = cycles(ctrl);
     play(ctrl);                                                    // the user presses Play
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    if (cycles(ctrl) - c0 < minCycles) {
+    if (!waitFor([&] { return cycles(ctrl) - c0 >= minCycles; })) {
         std::printf("FAIL (%s): the machine did not run after the worker died\n", how);
         std::_Exit(1);
     }
@@ -153,15 +179,16 @@ void testStopCancelsQueuedSteps()
     ctrl.stop();
     const uint64_t before = cycles(ctrl);
     ctrl.requestStep(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const bool stepped = stepsRetired(ctrl, before, 1);
     ctrl.stop();
     const uint64_t burned = cycles(ctrl) - before;
     if (burned > 8) std::printf("FAIL: one Step press burned %llu cycles\n", (unsigned long long)burned);
     assert(burned <= 8 && "a Stop must cancel the queued steps");
+    assert(stepped && "the Step press never ran");
     // An uninterrupted burst still runs whole.
     const uint64_t b0 = cycles(ctrl);
     ctrl.requestStep(4);
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    stepsRetired(ctrl, b0, 8);
     ctrl.stop();
     assert(cycles(ctrl) - b0 == 8 && "four NOP steps must burn eight cycles");
     // Run abandons them too (`--step N --run ADDR`): the backlog used to wait
@@ -172,12 +199,13 @@ void testStopCancelsQueuedSteps()
     ctrl.stop();
     const uint64_t b1 = cycles(ctrl);
     ctrl.requestStep(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const bool steppedAfterRun = stepsRetired(ctrl, b1, 1);
     ctrl.stop();
     if (cycles(ctrl) - b1 > 8)
         std::printf("FAIL: a Step after Run burned %llu cycles\n",
                     (unsigned long long)(cycles(ctrl) - b1));
     assert(cycles(ctrl) - b1 <= 8 && "Run must cancel the queued steps");
+    assert(steppedAfterRun && "the Step press after Run never ran");
     std::puts("  ok: Stop and Run cancel queued steps, a burst still runs whole");
 }
 

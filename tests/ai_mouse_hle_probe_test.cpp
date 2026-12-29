@@ -51,28 +51,9 @@
 
 namespace {
 
-// Chosen at run time (bind :0, read it back, close) rather than hard-coded:
-// a fixed port collides with a second ctest job on the same runner. See the
-// same helper in ai_control_server_smoke_test.cpp.
+// The port the server got from the kernel: a fixed one collides with a second
+// ctest job on the same runner.
 uint16_t kTestPort = 0;
-
-uint16_t pickFreePort()
-{
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return 0;
-    sockaddr_in addr{};
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port        = 0;
-    uint16_t port = 0;
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        socklen_t len = sizeof(addr);
-        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0)
-            port = ntohs(addr.sin_port);
-    }
-    ::close(fd);
-    return port;
-}
 
 int connectLoopback(uint16_t port)
 {
@@ -169,11 +150,11 @@ int main()
     ctrl.setMode(EmulationController::Mode::Stopped);
 
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, nullptr, nullptr, nullptr);
-    kTestPort = pickFreePort();
-    assert(kTestPort != 0 && "could not obtain an ephemeral loopback port");
-    const bool started = srv.start(kTestPort);
-    assert(started && "AiControlServer failed to bind its ephemeral test port");
+    srv.attach(&ctrl, nullptr, nullptr);
+    const bool started = srv.start(0);     // the kernel picks, the server reports
+    assert(started && "AiControlServer failed to bind an ephemeral port");
+    kTestPort = pom2::AiControlServer::lastListenPort().load();
+    assert(kTestPort != 0);
 
     // Empty bus → 503 (same shape as the LLE-card case).
     HttpResponse r = postMouse("{\"dx\":1}");

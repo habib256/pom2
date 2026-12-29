@@ -426,7 +426,6 @@ public:
     bool isMediumLocked()     const { return wpHeader_; }
     /// The notch (MediaNotch.h) on a mounted image — see Disk35Image.
     void setHostWriteProtected(bool on) { hostReadOnly_ = on; }
-    bool isHostWriteProtected() const   { return hostReadOnly_; }
     bool isSynthVolume()      const { return synth_; }
     void setHostFolderTextConversion(bool enabled)
     { hostTextConversion_ = synth_ && enabled; }
@@ -514,7 +513,6 @@ public:
     ///    block (`observeBlocks`, 512 KiB for 32 MiB), released when it stops.
     void setActivityClock(const pom2::TrailClock& clock) { activityClock_ = clock; }
     uint32_t lastAccessStamp() const { return lastAccess_; }
-    uint32_t activityNow() const { return activityClock_.stamp(); }
     void observeBlocks(const pom2::TrailClock& clock)
     {
         activityClock_ = clock;
@@ -570,7 +568,6 @@ private:
     std::vector<uint8_t> image_;
     std::vector<uint8_t> changed_;        // trackChanges
     uint64_t             trackedMount_ = 0;
-    std::vector<uint8_t> headerBytes_;   // 2IMG container bytes [0..dataOffset)
     size_t  dataOffset_ = 0;
     size_t  dataLength_ = 0;
     std::vector<bool> dirtyBlocks_;

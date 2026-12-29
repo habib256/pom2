@@ -39,8 +39,6 @@ namespace paint {
 /// in the warm scales (DiskFormatMap.h).
 void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color,
                    const std::vector<surface::FormatSlice>* formats = nullptr);
-/// A 3.5" medium's two trails, the mechanism's and the blocks', as one.
-void merge(HeadTrail::View& into, const HeadTrail::View& from);
 ImU32 colour(diskview::Rgb c, float alpha);
 /// "head over it 0.4 s ago / written 1.2 s ago" lines for a tooltip.
 std::string ages(const diskview::TrailTime& time, const HeadTrail::View& t, int pos);

@@ -35,7 +35,6 @@
 #include <iterator>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 #if !defined(_WIN32)
 #include <sys/stat.h>
@@ -755,23 +754,42 @@ void twoProcessesSavingAtOnceLoseNothing()
         fs::create_directories(dir);
         const fs::path nib = dir / "disk.nib";
         writeFile(nib, std::vector<uint8_t>(std::size_t(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, 0xFF));
-        const auto at = std::chrono::system_clock::now() + std::chrono::milliseconds(300);
+        // Both children load the image and say so, then wait for `go` to close.
+        int ready[2], go[2];
+        const bool piped = ::pipe(ready) == 0 && ::pipe(go) == 0;
+        CHECK(piped);
+        if (!piped) return;
         pid_t child[2];
         std::fflush(nullptr);
         for (int k = 0; k < 2; ++k) {
             child[k] = ::fork();
             if (child[k] != 0) continue;
+            ::close(ready[0]);
+            ::close(go[1]);
             auto img = std::make_unique<DiskImage>();
             if (!img->loadFile(nib.string())) ::_exit(9);
             img->setWriteBackEnabled(true);
             img->writeNibbleAt(3 + k, 0, static_cast<uint8_t>(0xA6 + k));
-            std::this_thread::sleep_until(at);
+            char byte = 1;
+            if (::write(ready[1], &byte, 1) != 1) ::_exit(8);
+            ::close(ready[1]);
+            (void)!::read(go[0], &byte, 1);   // end of file: both are ready
             ::_exit(img->saveDirty() ? 0 : 1);
         }
+        ::close(ready[1]);
+        ::close(go[0]);
+        char byte = 0;
+        for (int k = 0; k < 2; ++k) CHECK(::read(ready[0], &byte, 1) == 1);
+        ::close(go[1]);
+        ::close(ready[0]);
+        // Both have ended before the folder is read: a save still running
+        // moves files under the scan.
         for (int k = 0; k < 2; ++k) {
             int status = 0;
             CHECK(child[k] > 0 && ::waitpid(child[k], &status, 0) == child[k]);
             CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
+        for (int k = 0; k < 2; ++k) {
             bool kept = false;
             for (const auto& entry : fs::directory_iterator(dir)) {
                 const auto bytes = readFile(entry.path());

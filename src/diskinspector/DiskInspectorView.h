@@ -53,8 +53,6 @@ FluxTiming fluxTiming(const std::vector<int>& positions, int periodTicks);
 /// falling linearly over kTrailHorizon with a floor of 0.15 so the end of the
 /// fade still shows against the surface.
 float trailLevel(uint32_t stamp, uint32_t now);
-/// A stamp's age in seconds of a ~1.02 MHz machine, for a tooltip.
-double stampAgeSeconds(uint32_t stamp, uint32_t now);
 
 /// The Fade slider's range, in seconds of the window's time.
 constexpr float kMinFadeSeconds = 0.25f, kDefaultFadeSeconds = 3.0f, kMaxFadeSeconds = 60.0f;

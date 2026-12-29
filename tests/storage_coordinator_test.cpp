@@ -114,6 +114,8 @@ int main()
         std::filesystem::remove_all(sandboxHome, ec);
         std::filesystem::create_directories(sandboxHome, ec);
 #ifndef _WIN32
+        // POM2_CONFIG_DIR comes before HOME: exported, it names the developer's own settings.
+        ::unsetenv("POM2_CONFIG_DIR");
         ::setenv("HOME", sandboxHome.string().c_str(), 1);
         ::setenv("XDG_CONFIG_HOME", (sandboxHome / "config").string().c_str(), 1);
 #endif

@@ -58,16 +58,14 @@ class FlatBus : public pom2::Z80Bus
 public:
     uint8_t ram[0x10000]{};
     uint8_t ioValue = 0xFF;          // what an IN reads
-    uint8_t lastOutPort = 0, lastOutValue = 0;
     bool    sawOut = false;
 
     uint8_t z80MemRead(uint16_t a) override { return ram[a]; }
     void    z80MemWrite(uint16_t a, uint8_t v) override { ram[a] = v; }
     uint8_t z80IoRead(uint16_t) override { return ioValue; }
-    void    z80IoWrite(uint16_t p, uint8_t v) override
+    void    z80IoWrite(uint16_t /*p*/, uint8_t /*v*/) override
     {
-        lastOutPort = static_cast<uint8_t>(p & 0xFF);
-        lastOutValue = v; sawOut = true;
+        sawOut = true;
     }
 };
 

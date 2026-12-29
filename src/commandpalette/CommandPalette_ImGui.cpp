@@ -85,11 +85,6 @@ void CommandPalette_ImGui::open()
     focusQueued_ = true;
 }
 
-void CommandPalette_ImGui::close()
-{
-    open_ = false;
-}
-
 CommandPalette_ImGui::Result CommandPalette_ImGui::render(const Palette& pal)
 {
     Result res;

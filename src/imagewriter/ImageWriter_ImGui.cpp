@@ -143,7 +143,6 @@ void ImageWriter_ImGui::shutdown()
 {
     toolgraphics::release(tex_);
     texPage_ = -2;
-    texRev_  = 0;
     texW_ = texH_ = 0;
     for (auto& t : sheetTex_) {
         toolgraphics::release(t.id);
@@ -228,24 +227,6 @@ void ImageWriter_ImGui::pinchZoom(float fitScale)
     ImGui::SetScrollY(ImGui::GetScrollY() + (pg.focal.y - c.y) * (k - 1.0f));
 }
 
-void ImageWriter_ImGui::uploadPage(const ImageWriter::Page& p,
-                                   int pageIdx, uint32_t rev)
-{
-    if (p.w <= 0 || p.h <= 0) return;
-    // Completed sheets never change, so their revision is irrelevant; the
-    // sheet in progress re-uploads whenever the printer touched a dot.
-    if (tex_ && texPage_ == pageIdx && (pageIdx >= 0 || texRev_ == rev)) return;
-
-    ImageWriter::pageToRgba(p, rgba_);
-
-    toolgraphics::uploadRgba(tex_, rgba_.data(), p.w, p.h, true, false,
-                             texW_ == p.w && texH_ == p.h);
-    texW_ = p.w;
-    texH_ = p.h;
-    texPage_ = pageIdx;
-    texRev_  = rev;
-}
-
 void ImageWriter_ImGui::uploadRgba(const std::vector<uint8_t>& rgba,
                                    int w, int h, int key)
 {
@@ -258,7 +239,6 @@ void ImageWriter_ImGui::uploadRgba(const std::vector<uint8_t>& rgba,
     texW_ = w;
     texH_ = h;
     texPage_ = key;
-    texRev_  = 0;
 }
 
 void ImageWriter_ImGui::runPendingSave(const ChooseSavePath& choose)

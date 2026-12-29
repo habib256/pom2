@@ -141,8 +141,6 @@ public:
     /// never ran. Only meaningful once `isRunning()` has returned false.
     int  lastExitCode() const { return exitCode_; }
 
-    const std::string& path() const { return path_; }
-
     /// Look for `name` on PATH and in the usual install locations, returning
     /// the first hit or "" — so the UI can offer a sensible default without
     /// the user hunting for the binary.
@@ -165,7 +163,6 @@ private:
     int   pid_ = -1;
 #  endif
 #endif
-    std::string path_;
     int         exitCode_ = -1;
 };
 

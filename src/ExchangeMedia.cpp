@@ -142,7 +142,6 @@ bool buildVolume(const std::vector<const nufx::Record*>& files, uint32_t blocks,
         taken.insert(path);
         return path;
     };
-    std::set<std::string> dirs;
     // Guest directory path -> volume path, so each component is renamed once.
     std::vector<std::pair<std::string, std::string>> dirMap;
     auto directory = [&](const std::vector<std::string>& comps, std::size_t count, std::string& out) {

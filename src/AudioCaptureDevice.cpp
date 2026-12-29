@@ -50,7 +50,7 @@ struct AudioCaptureDevice::Impl {
     uint32_t    rate = 0;
     std::string name;
     std::unique_ptr<SampleRing> ring;
-    std::atomic<uint64_t> captured{0}, dropped{0};
+    std::atomic<uint64_t> captured{0};
     std::atomic<bool>     nonZero{false};
     std::atomic<bool>     stopped{false};      // the backend said so
     std::atomic<bool>     closing{false};
@@ -65,8 +65,7 @@ struct AudioCaptureDevice::Impl {
             for (ma_uint32 i = 0; i < frames; ++i)
                 if (in[i] != 0.0f) { self->nonZero.store(true, std::memory_order_relaxed); break; }
         }
-        const std::size_t taken = self->ring->write(in, frames);
-        if (taken < frames) self->dropped.fetch_add(frames - taken, std::memory_order_relaxed);
+        self->ring->write(in, frames);
         self->captured.fetch_add(frames, std::memory_order_relaxed);
         self->lastCallbackMs.store(nowMs(), std::memory_order_relaxed);
     }
@@ -143,7 +142,6 @@ bool AudioCaptureDevice::open(const std::string& name, uint32_t rate, std::strin
     config.notificationCallback = &Impl::onNotification;
     config.pUserData = &d;
     d.captured.store(0);
-    d.dropped.store(0);
     d.nonZero.store(false);
     d.stopped.store(false);
     d.closing.store(false);
@@ -183,7 +181,6 @@ void AudioCaptureDevice::close()
     d.rate = 0;
 }
 
-bool        AudioCaptureDevice::isOpen() const { return impl_->haveDevice; }
 uint32_t    AudioCaptureDevice::sampleRate() const { return impl_->rate; }
 std::string AudioCaptureDevice::deviceName() const { return impl_->name; }
 
@@ -208,9 +205,6 @@ bool AudioCaptureDevice::onlyDigitalSilence() const
            static_cast<double>(d.captured.load(std::memory_order_relaxed)) >= kSilenceSeconds * d.rate;
 }
 
-uint64_t AudioCaptureDevice::framesCaptured() const { return impl_->captured.load(std::memory_order_relaxed); }
-uint64_t AudioCaptureDevice::framesDropped() const { return impl_->dropped.load(std::memory_order_relaxed); }
-
 #else  // the browser: no capture
 
 struct AudioCaptureDevice::Impl {};
@@ -227,14 +221,11 @@ bool AudioCaptureDevice::open(const std::string&, uint32_t, std::string& error)
     return false;
 }
 void        AudioCaptureDevice::close() {}
-bool        AudioCaptureDevice::isOpen() const { return false; }
 uint32_t    AudioCaptureDevice::sampleRate() const { return 0; }
 std::string AudioCaptureDevice::deviceName() const { return {}; }
 std::size_t AudioCaptureDevice::read(float*, std::size_t) { return 0; }
 bool        AudioCaptureDevice::lost() const { return false; }
 bool        AudioCaptureDevice::onlyDigitalSilence() const { return false; }
-uint64_t    AudioCaptureDevice::framesCaptured() const { return 0; }
-uint64_t    AudioCaptureDevice::framesDropped() const { return 0; }
 
 #endif
 

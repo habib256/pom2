@@ -88,15 +88,24 @@ Bytes twoImg(const Bytes& data, uint32_t format, bool locked, const std::string&
     return f;
 }
 
+/// Until `what` holds, at most 30 s: a bound for a loaded machine.
+template <typename What>
+bool waitUntil(What what)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() >= deadline) return what();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
 Bytes talk(AdtEngine& e, const Bytes& in)
 {
     e.feed(in.data(), in.size());
     Bytes out;
-    for (int i = 0; i < 4000; ++i) {
-        e.take(out, 1 << 20, 0.0);
-        if (e.quiet()) { e.take(out, 1 << 20, 0.0); break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    CHECK(waitUntil([&] { e.take(out, 1 << 20, 0.0); return e.quiet(); }));
+    e.take(out, 1 << 20, 0.0);
     return out;
 }
 
@@ -273,8 +282,7 @@ int main()
         put(vol, other);                                           // another program rewrites it
         const Bytes fresh = pattern(512, 91);
         CHECK(vsWrite(e, 0, 1, fresh));
-        for (int i = 0; i < 4000 && e.status().notices == 0; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(waitUntil([&] { return e.status().notices != 0; }));
         const AdtEngine::Status st = e.status();
         CHECK(st.notices == 1);
         const std::string copy = e.vsDrivePath(0);
@@ -303,13 +311,12 @@ int main()
         CHECK(e.open(cfg, err));
         const Bytes first = pattern(512, 92), second = pattern(512, 93);
         CHECK(vsWrite(e, 0, 2, first));
-        for (int i = 0; i < 4000 && !e.quiet(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(waitUntil([&] { return e.quiet(); }));
         CHECK(setMediaNotch(vol.string(), true, err));            // from outside POM2's own tick
         const Bytes atNotch = slurp(vol);
         CHECK(std::equal(first.begin(), first.end(), atNotch.begin() + 2 * 512));
         CHECK(vsWrite(e, 0, 3, second));                           // the Apple is not refused…
-        for (int i = 0; i < 4000 && e.status().notices == 0; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(waitUntil([&] { return e.status().notices != 0; }));
         CHECK(e.status().notices == 1 && e.status().notice.find("write-protected") != std::string::npos);
         const std::string copy = e.vsDrivePath(0);
         e.close();

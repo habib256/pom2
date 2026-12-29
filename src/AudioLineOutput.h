@@ -41,7 +41,6 @@ public:
     /// `rate` 0 = the device's own. False with `error`.
     bool open(const std::string& name, uint32_t rate, std::string& error);
     void close();
-    bool        isOpen() const;
     uint32_t    sampleRate() const;
     std::string deviceName() const;
 

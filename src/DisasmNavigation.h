@@ -140,7 +140,6 @@ public:
     /// Put the anchor on `addr`: the lines already walked are kept when
     /// `addr` is one of them, else the walk starts again from `addr`.
     void anchorAt(const DisasmView& view, uint16_t addr);
-    bool empty() const { return starts_.empty(); }
     uint16_t anchor() const { return starts_.empty() ? 0 : starts_[anchor_]; }
     /// Move the anchor `count` lines (negative = up), through the lines
     /// already walked first.
@@ -151,8 +150,6 @@ public:
     /// `rows` lines, `above` of them before the anchor. Lines whose bytes
     /// changed since they were walked are walked again first.
     void layout(const DisasmView& view, int above, int rows, std::vector<DisasmLine>& out);
-    /// Forget every line (the next anchorAt starts again).
-    void clear() { starts_.clear(); data_.clear(); anchor_ = 0; }
 
 private:
     void rebuild(uint16_t addr);

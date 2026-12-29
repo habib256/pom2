@@ -73,7 +73,7 @@ W5100NameResolver::W5100NameResolver(LookupFn lookup)
 // cap is not enough on its own.
 bool W5100NameResolver::takeRateToken()
 {
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = rateClock_ ? rateClock_() : std::chrono::steady_clock::now();
     if (rateStamp_ == std::chrono::steady_clock::time_point{}) {
         rateStamp_ = now;
     } else {

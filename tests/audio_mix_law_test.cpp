@@ -173,7 +173,7 @@ void testMachineMute()
     struct Counting : ConstSource {
         int calls = 0;
         bool host;
-        Counting(float v, bool h) : ConstSource(v), host(h) {}
+        Counting(float level, bool h) : ConstSource(level), host(h) {}
         void fillAudioBuffer(float* out, int frames) override { ++calls; ConstSource::fillAudioBuffer(out, frames); }
         bool playsWhileCpuStopped() const override { return host; }
     } machine(0.5f, false), tool(0.25f, true);

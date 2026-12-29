@@ -340,6 +340,8 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
         cachedName_.clear();
         cachedImage_.clear();
         putDone_ = false;
+        silence_ = 0.0;
+        heard_ = false;
         forgetTrackEndLocked();
         status_ = Status{};
         divertedSeen_ = {};
@@ -525,6 +527,7 @@ void AdtEngine::feed(const uint8_t* bytes, std::size_t count)
     if (loaderActiveLocked()) return;
     for (std::size_t i = 0; i < count; ++i) {
         silence_ = 0.0;
+        heard_ = true;
         if (waiting_) inbox_.push_back(bytes[i]);
         else byteLocked(bytes[i]);
     }
@@ -538,8 +541,14 @@ void AdtEngine::take(std::vector<uint8_t>& out, std::size_t room, double seconds
         pause_ -= seconds;
         if (pause_ <= 0.0) loaderTail_ = false;
         // Silence counts once everything owed to the Apple has left: a long
-        // packet at a slow speed is not the client going quiet.
-        if (outbox_.empty() && !waiting_) {
+        // packet at a slow speed is not the client going quiet. Nor is an
+        // interval in which something was heard: WHEN in it is not known. All
+        // of it was charged to the bytes just fed, so a host stall longer than
+        // kStaleEnvelopeSeconds dropped half a request that had only then
+        // arrived (2026-12-29).
+        const bool heard = heard_;
+        heard_ = false;
+        if (outbox_.empty() && !waiting_ && !heard) {
             silence_ += seconds;
             if (parse_ != Parse::Idle && silence_ > kStaleEnvelopeSeconds) {
                 if (parse_ == Parse::VsDrive && vsOpen_) vs_.resetPacket();

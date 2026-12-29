@@ -60,7 +60,6 @@
 #include <vector>
 
 namespace {
-namespace fs = std::filesystem;
 
 constexpr int kNib = DiskImage::kSectorTrackNibbles;
 

@@ -68,11 +68,11 @@ void expect(bool ok, const char* what)
 
 uint8_t xorOf(const uint8_t* p, size_t n) { uint8_t s = 0; for (size_t i = 0; i < n; ++i) s ^= p[i]; return s; }
 
-/// Read exactly `n` bytes from the master, or fewer on a 3 s timeout.
+/// Read exactly `n` bytes from the master, or fewer on a 30 s timeout.
 std::vector<uint8_t> readN(int fd, size_t n)
 {
     std::vector<uint8_t> out;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (out.size() < n && std::chrono::steady_clock::now() < deadline) {
         pollfd p{fd, POLLIN, 0};
         if (::poll(&p, 1, 100) <= 0) continue;
@@ -81,6 +81,18 @@ std::vector<uint8_t> readN(int fd, size_t n)
         if (got > 0) out.insert(out.end(), buf, buf + got);
     }
     return out;
+}
+
+/// Until `what` holds, at most 30 s: a bound for a loaded machine.
+template <typename What>
+bool waitUntil(What what)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() >= deadline) return what();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 void sendAll(int fd, const std::vector<uint8_t>& bytes)
@@ -218,8 +230,7 @@ int main()
             if (line.rfind("serving on ", 0) == 0) up.store(true);
         });
     });
-    for (int i = 0; i < 300 && !up.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    expect(up.load(), "the server opens the port");
+    expect(waitUntil([&] { return up.load(); }), "the server opens the port");
     expect(pom2::mediaFileServed(vol1.string()) && pom2::mediaFileServed(vol2.string()),
            "both volumes are claimed while served, the read-only one too");
 
@@ -248,9 +259,7 @@ int main()
     expect(reply.size() == 5 && reply[4] == xorOf(data.data(), 512), "a block write is acknowledged");
     // Answered from the volume's memory copy; the engine's worker commits it
     // to the file a moment later (AdtEngine.h, THREADS).
-    for (int i = 0; i < 400 && fileBlock(vol1, 5) != data; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    expect(fileBlock(vol1, 5) == data, "...and is in the image file");
+    expect(waitUntil([&] { return fileBlock(vol1, 5) == data; }), "...and is in the image file");
 
     // 3. The same write to drive 2 (command 4), read-only: refused (the
     //    checksum is off by one), the file untouched.
@@ -271,8 +280,7 @@ int main()
     sendAll(master, w);
     // Until the server SAYS it dropped it (a sleep of a fixed length raced the
     // server on a loaded machine).
-    for (int i = 0; i < 600 && server.status().dropped == 0; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    waitUntil([&] { return server.status().dropped != 0; });
     sendAll(master, request(5, 2));              // read drive 2, block 2
     reply = readN(master, 522);
     const auto want2 = fileBlock(vol2, 2);

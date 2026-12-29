@@ -102,13 +102,9 @@ bool waitForText(M6502& cpu, const uint8_t* ram, const char* needle,
 class RomCard : public SlotPeripheral
 {
 public:
-    explicit RomCard(int slot) : slot_(slot) {}
     std::string_view name() const override { return "ROM card"; }
-    int getSlot() const { return slot_; }
     uint8_t slotRomRead(uint8_t low8) override
     { return static_cast<uint8_t>(0xEA ^ low8); }
-private:
-    int slot_;
 };
 
 // The injected clock: 7 September 2026, 21:30. The driver prints m/d/yy.
@@ -151,14 +147,14 @@ std::string runDriver(const std::string& rom, bool iie, int nscSlot,
     nsc.setSlot(nscSlot);
     nsc.setEnabled(enabled);
     mem.setNoSlotClock(&nsc);
-    if (nscSlot >= 1) mem.slotBus().plug(nscSlot, std::make_unique<RomCard>(nscSlot));
+    if (nscSlot >= 1) mem.slotBus().plug(nscSlot, std::make_unique<RomCard>());
     // On a ][+ the driver probes the other slots too, and an EMPTY one reads
     // the floating bus: it took the beam's bytes for a clock whenever the
     // machine's timing let it ("8/0/0" in 2026-10, "10/20/48" in 2026-12).
     // With a card in each, the answer is the driver's alone.
     if (!iie)
         for (int s = 1; s <= 7; ++s)
-            if (s != 6 && s != nscSlot) mem.slotBus().plug(s, std::make_unique<RomCard>(s));
+            if (s != 6 && s != nscSlot) mem.slotBus().plug(s, std::make_unique<RomCard>());
 
     auto card = std::make_unique<DiskIICard>();
     if (compact) card->setIWM(&iwm);

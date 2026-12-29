@@ -56,11 +56,6 @@ public:
     /// Draw the window body (caller wraps in Begin/End).
     void render();
 
-    /// True while the window grabs the PC keyboard for the piano (focused,
-    /// no text field active): the host must then keep those keys from the
-    /// emulated machine. Valid after render(); reflects the last frame.
-    bool wantsKeyboard() const { return kbdActive_; }
-
     /// The window is not being rendered this frame: drop the keyboard grab
     /// and silence any held note.
     void onWindowHidden();

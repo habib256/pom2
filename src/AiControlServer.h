@@ -139,19 +139,10 @@
 #include <vector>
 
 class EmulationController;
-class M6502;
-class Memory;
 class DiskIICard;
-class ProDOSHardDiskCard;
 class Apple2Display;
-class MouseCard;
 
 namespace pom2 {
-
-struct SystemProfileSnapshot {
-    std::string name;          // "Apple ][+", "Apple //e Enhanced", …
-    std::string cpuMode;       // "nmos" or "65c02"
-};
 
 class AiControlServer
 {
@@ -195,20 +186,19 @@ public:
     /// Wire the controller + display once the emulator is fully constructed.
     /// All pointers are non-owning; the server holds them across requests but
     /// never deletes them. The Disk II pointer may be null — /disk and /eject
-    /// then return 503; the HDV pointer is stored but no route reads it.
+    /// then return 503.
     ///
     /// Threading: when `ctrl_` is already bound (i.e., this is a re-attach
     /// after a profile switch), the caller MUST hold `ctrl->stateMutex()`
-    /// for the duration of the call. Handlers read disk6_/hdv5_ under the
+    /// for the duration of the call. Handlers read disk6_ under the
     /// same mutex, so this serialises the pointer swap against in-flight
     /// requests. On the very first call (no worker thread alive yet) the
     /// lock is optional.
     void attach(EmulationController* ctrl,
                 Apple2Display*       display,
-                DiskIICard*          disk6,
-                ProDOSHardDiskCard*  hdv5);
+                DiskIICard*          disk6);
 
-    /// Null the slot-card pointers. Caller MUST hold the controller's
+    /// Null the slot-card pointer (the Disk II's). Caller MUST hold the controller's
     /// stateMutex. Use this BEFORE the slot bus tears down its plugged
     /// cards during a profile switch — between detach() and the next
     /// attach(), card-touching endpoints return 503 instead of
@@ -285,9 +275,9 @@ private:
     // `ctrl_` / `display_` point at objects that outlive every profile switch
     // (they are MainWindow members, not slot cards); attach() runs again on
     // each rebuild and writes them only when they differ, because the worker
-    // reads them unlocked. The two CARD pointers
-    // move at runtime — attach() republishes them, detach() nulls them — and
-    // are read by the server thread, so they are atomic: a plain pointer
+    // reads them unlocked. The CARD pointer
+    // moves at runtime — attach() republishes it, detach() nulls it — and
+    // is read by the server thread, so it is atomic: a plain pointer
     // written by the UI thread and read by the worker is a data race even
     // when the stateMutex contract below is honoured, and a handler that
     // dereferenced the member twice could see two different cards.
@@ -295,7 +285,6 @@ private:
     EmulationController*             ctrl_    = nullptr;
     Apple2Display*                   display_ = nullptr;
     std::atomic<DiskIICard*>         disk6_   { nullptr };
-    std::atomic<ProDOSHardDiskCard*> hdv5_    { nullptr };
 
     // ─── Listener state ──────────────────────────────────────────────────
     mutable std::mutex     mtx_;

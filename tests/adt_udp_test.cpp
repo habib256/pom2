@@ -28,6 +28,7 @@
 #include "adtpro/AdtUdpEnvelope.h"
 #include "adtpro/AdtUdpLink.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -74,7 +75,7 @@ public:
         (void)sendToSocket(s_, b.data(), b.size(), reinterpret_cast<const sockaddr*>(&to_), sizeof to_);
     }
     /// One reply datagram without its number; empty on a timeout.
-    Bytes receive(int timeoutMs = 3000)
+    Bytes receive(int timeoutMs = 30000)
     {
         if (waitSocket(s_, SocketWait::Read, timeoutMs) != WaitResult::Ready) return {};
         uint8_t buf[4096];
@@ -88,7 +89,7 @@ public:
         ++datagrams_;
         return Bytes(buf + 1, buf + n);
     }
-    Bytes talk(const Bytes& request, int timeoutMs = 3000)
+    Bytes talk(const Bytes& request, int timeoutMs = 30000)
     {
         send(request);
         return receive(timeoutMs);
@@ -104,13 +105,61 @@ private:
     int         datagrams_ = 0;
 };
 
-bool waitFor(const std::function<bool()>& what, int ms = 3000)
+/// Until `what` holds, at most 30 s: a bound for a loaded machine.
+bool waitFor(const std::function<bool()>& what)
 {
-    for (int i = 0; i < ms / 5; ++i) {
-        if (what()) return true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() >= deadline) return what();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    return what();
+    return true;
+}
+
+/// The loop's call that a VSDrive write's first datagram arrives in stands
+/// still for 3 s (the host was busy). AdtServer::serveOn reports that time at
+/// the NEXT call: it was taken for the client's silence, the half request was
+/// dropped, and the block that followed was not answered.
+void stalledPump(const fs::path& dir)
+{
+    put(dir / "stall.po", pattern(16 * 512, 9));
+    AdtEngine engine;
+    AdtEngine::Config cfg;
+    cfg.volumes = {(dir / "stall.po").string(), ""};
+    cfg.peerIsEmulated = false;
+    cfg.datagrams = true;
+    std::string error;
+    CHECK(engine.open(cfg, error));
+    AdtUdpLink::Config udp;
+    udp.port = 0;
+    AdtUdpLink link(udp);
+    const bool open = link.open(error, {});
+    CHECK(open);
+    if (!open) return;
+    UdpClient c(link.status().port);
+    const std::atomic<bool> stop{false};
+    const auto pumpUntil = [&](const std::function<bool()>& what) {
+        return waitFor([&] { return !link.pump(engine, 0.005, stop, error) || what(); }) && error.empty();
+    };
+
+    const Bytes block = pattern(512, 42);
+    Bytes second = block;
+    uint8_t sum = 0;
+    for (uint8_t b : block) sum ^= b;
+    second.push_back(sum);
+    const Bytes first{0xC5, 0x02, 0x07, 0x00, static_cast<uint8_t>(0xC5 ^ 0x02 ^ 0x07)};
+    c.send(first);
+    CHECK(pumpUntil([&] { return link.status().datagramsIn == 1; }));
+    CHECK(link.pump(engine, 3.0, stop, error));
+    CHECK(engine.status().dropped == 0);
+    c.send(second);
+    CHECK(pumpUntil([&] { return link.status().datagramsOut == 1; }));
+    CHECK((c.receive() == Bytes{0xC5, 0x02, 0x07, 0x00, sum}));
+    // Real silence is still counted: the half alone is given up.
+    c.send(first);
+    CHECK(pumpUntil([&] { return engine.status().dropped == 1; }));
+    link.close();
+    engine.close();
 }
 
 void socketServer(const fs::path& dir)
@@ -190,7 +239,7 @@ void socketServer(const fs::path& dir)
                 }
                 got.insert(got.end(), bytes.begin(), bytes.end());
                 expect += 2;
-                out = c.talk(ack(0x06, expect), expect < 280 ? 3000 : 300);
+                out = c.talk(ack(0x06, expect), expect < 280 ? 30000 : 300);
             }
             CHECK(expect == 280);
             CHECK(got == diskbuild::dosOrderToProdosOrder(dsk));
@@ -250,8 +299,9 @@ void socketServer(const fs::path& dir)
         // ── A second client mid-exchange is not heard; the first still is
         {
             UdpClient other(port);
-            CHECK(other.talk(request(0xC3, "SUB"), 300).empty());
-            CHECK(host.udpStatus().refused >= 1);
+            other.send(request(0xC3, "SUB"));
+            CHECK(waitFor([&] { return host.udpStatus().refused >= 1; }));
+            CHECK(other.receive(300).empty());
             CHECK((c.talk(request(0xC3, "/")) == Bytes{0x00}));
         }
         // ── Home: no reply ([C] HOMEREQUEST sets STATE_IDLE) ────────────
@@ -404,7 +454,6 @@ void guestBackend(const fs::path& dir)
     {
         sendUdp(request(0xDA, "GUEST.PO"), AdtGuestUdpBackend::kServiceIp, 80);
         CHECK(innerRaw->queued() == 0);
-        Bytes got;
         cycles += 2048;
         net.poll();
         CHECK(net.receive(buf, sizeof buf) == 0);
@@ -490,6 +539,7 @@ int main()
 
     guestBackend(dir / "guest");
 #if POM2_HAS_SOCKETS
+    stalledPump(dir / "host");
     socketServer(dir / "host");
 #else
     std::printf("adt_udp: no sockets in this build, the socket part is skipped\n");

@@ -227,6 +227,55 @@ bool environmentVarIsUnsafe(const char* entry)
     return std::strncmp(entry, "DYLD_", 5) == 0;
 }
 
+enum class Leader { Running, Exited, Gone };
+
+/// How the group leader is doing, WITHOUT reaping it. While its corpse is
+/// unreaped its pid, which is the group's id, cannot be given to anybody
+/// else, so -group is safe to signal. Gone: it is no longer ours to wait for,
+/// and that promise is over.
+Leader leaderState(pid_t group)
+{
+    siginfo_t info{};   // si_pid stays 0 when nothing has exited yet
+    if (::waitid(P_PID, static_cast<id_t>(group), &info, WEXITED | WNOHANG | WNOWAIT) != 0)
+        return errno == EINTR ? Leader::Running : Leader::Gone;
+    return info.si_pid == group ? Leader::Exited : Leader::Running;
+}
+
+/// SIGKILL the whole group, again and again for at most `boundMs`, until the
+/// leader is a corpse and the sweeps after that have found whoever was left.
+///
+/// One sweep is not enough: a process forked by a member while the sweep walks
+/// the group can miss the signal, and lived on with our output pipe and the
+/// loopback port. Measured on macOS 15 (2026-12-29): a shell killed while it
+/// started six background jobs left a survivor about one time in two.
+///
+/// The leader is NOT reaped here, and nothing may signal the group once it
+/// is: with the group empty its id is free for another process. The corpse
+/// also counts as a member (Linux then answers 0 for ever, so ESRCH alone
+/// cannot end the loop), hence the fixed number of sweeps after its death.
+void killGroup(pid_t group, int boundMs)
+{
+    constexpr int kSweepsAfterExit = 4;
+    constexpr int kExitedStepMs = 5;
+    constexpr int kRunningStepMs = 25;
+    int sweeps = 0;
+    for (int waited = 0; waited <= boundMs;) {
+        const Leader leader = leaderState(group);   // before the sweep: one always follows the exit
+        if (leader == Leader::Gone) return;         // the id may be somebody else's by now
+        const int why = ::kill(-group, SIGKILL) == 0 ? 0 : errno;
+        if (why == ESRCH) return;
+        int step = kRunningStepMs;
+        if (leader == Leader::Exited) {
+            // EPERM: nobody left that we can signal. macOS says so of a group
+            // of corpses, and a corpse forks nothing.
+            if (why == EPERM || ++sweeps >= kSweepsAfterExit) return;
+            step = kExitedStepMs;
+        }
+        ::usleep(static_cast<useconds_t>(step) * 1000);
+        waited += step;
+    }
+}
+
 }  // namespace
 
 std::vector<std::string> hostProgramEnvironment()
@@ -423,7 +472,6 @@ bool ChildProcess::start(const std::string& exePath,
     }
 
     pid_      = static_cast<int>(pid);
-    path_     = exePath;
     exitCode_ = -1;
     return true;
 }
@@ -465,13 +513,13 @@ void ChildProcess::stop(int graceMs)
     ::kill(-pid_, SIGTERM);
 
     // Give it the grace period to shut down cleanly — a FujiNet flushing an
-    // SD-card image should be allowed to finish. Save the group id up
-    // front: isRunning() reaps the direct child and reset() clears pid_.
+    // SD-card image should be allowed to finish. The exit is SEEN here, not
+    // reaped: the corpse keeps the group id ours for the sweeps below.
     const pid_t group = pid_;
     const int stepMs = 25;
     bool exited = false;
     for (int waited = 0; waited < graceMs; waited += stepMs) {
-        if (!isRunning()) { exited = true; break; }
+        if (leaderState(group) != Leader::Running) { exited = true; break; }
         ::usleep(static_cast<useconds_t>(stepMs) * 1000);
     }
 
@@ -480,15 +528,12 @@ void ChildProcess::stop(int graceMs)
     // a wrapper script (run-fujinet) that dies on SIGTERM instantly left
     // its SIGTERM-trapping fujinet grandchild alive after "stop" — still
     // holding the loopback port and contending with the next "start".
-    // ESRCH (nothing left) is harmless, zombies awaiting init's reap are
-    // unaffected, and killing survivors at stop's conclusion is exactly
-    // what the Win32 branch's Job Object does when it closes. (A group
-    // liveness probe with kill(-group, 0) is NOT usable as a wait
-    // condition here: a grandchild zombie still counts as a member, which
-    // would stall every stop for the full grace.)
-    ::kill(-group, SIGKILL);
-    if (exited || pid_ < 0) return;
-    // Reap the corpse; without this the zombie outlives us until POM2 exits.
+    // Killing survivors at stop's conclusion is exactly what the Win32
+    // branch's Job Object does when it closes. (A group liveness probe with
+    // kill(-group, 0) is NOT usable as a wait condition here: a grandchild
+    // zombie still counts as a member, which would stall every stop for the
+    // full grace.)
+    //
     // Bounded, for the reason stopDetached() gives: SIGKILL is not instant
     // while the child sits in uninterruptible I/O, and stop() runs on the UI
     // thread (NetworkCoordinator) — a blocking wait there froze the window
@@ -496,15 +541,11 @@ void ChildProcess::stop(int graceMs)
     // stays in the process table until POM2 exits (init adopts it only
     // then) — one slot, no memory, nothing running. At least a second even
     // for a zero grace: an ordinary SIGKILLed child needs a few ms to become
-    // reapable, and one WNOHANG poll would leak it as a zombie.
-    const int reapMs = graceMs > 1000 ? graceMs : 1000;
-    int status = 0;
-    for (int waited = 0; waited <= reapMs; waited += stepMs) {
-        const pid_t r = ::waitpid(pid_, &status, WNOHANG);
-        if (r != 0 && !(r < 0 && errno == EINTR)) break;
-        ::usleep(static_cast<useconds_t>(stepMs) * 1000);
-    }
-    exitCode_ = -1;
+    // reapable.
+    killGroup(group, graceMs > 1000 ? graceMs : 1000);
+    // Reap the corpse; without this the zombie outlives us until POM2 exits.
+    (void)isRunning();
+    if (!exited) exitCode_ = -1;
     reset();
 }
 
@@ -535,38 +576,31 @@ void ChildProcess::stopDetached()
     std::thread([group, ticket = DetachedTicket{}] {
         try {
             // The same grace poll stop() does, with the same 25 ms step, and
-            // then the same unconditional SIGKILL sweep of the group — a
+            // then the same unconditional SIGKILL sweeps of the group — a
             // wrapper script that dies on SIGTERM leaves a SIGTERM-trapping
             // grandchild otherwise, still holding the loopback port.
             constexpr int kGraceMs = 2000;
             constexpr int kStepMs  = 25;
             for (int waited = 0; waited < kGraceMs; waited += kStepMs) {
-                int status = 0;
-                const pid_t r = ::waitpid(group, &status, WNOHANG);
-                if (r != 0 && !(r < 0 && errno == EINTR)) break;
+                if (leaderState(group) != Leader::Running) break;
                 // The interruptible sleep: drainDetached() wakes it so the
                 // SIGKILL below lands before main() returns, instead of this
                 // thread dying with the process still owing it.
                 if (!DetachedTicket::graceStep(kStepMs)) break;
             }
-            ::kill(-group, SIGKILL);
-            // Reap, or the zombie outlives us until POM2 exits. ECHILD simply
-            // means the poll above already collected it.
-            //
-            // BOUNDED, not a blocking waitpid(). SIGKILL is not instant when
+            // BOUNDED, not a blocking wait. SIGKILL is not instant when
             // the child is stuck in uninterruptible I/O (an NFS mount, a USB
             // device that stopped answering), and a blocking wait there pins
             // this thread — and therefore its DetachedTicket — forever, so
             // drainDetached() always times out and main() never gets its
-            // quiesced shutdown. Poll for the same grace we already granted,
+            // quiesced shutdown. Sweep for the same grace we already granted,
             // then give up: the process is a zombie the kernel reparents to
             // init when we exit, which costs nothing.
+            killGroup(group, kGraceMs);
+            // Reap, or the zombie outlives us until POM2 exits. Last: the
+            // group id is not ours once this is done.
             int status = 0;
-            for (int waited = 0; waited <= kGraceMs; waited += kStepMs) {
-                const pid_t r = ::waitpid(group, &status, WNOHANG);
-                if (r != 0 && !(r < 0 && errno == EINTR)) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(kStepMs));
-            }
+            while (::waitpid(group, &status, WNOHANG) < 0 && errno == EINTR) {}
         } catch (...) {
         }
     }).detach();
@@ -903,7 +937,6 @@ bool ChildProcess::start(const std::string& exePath,
     CloseHandle(pi.hThread);
     handle_   = pi.hProcess;
     job_      = job;
-    path_     = exePath;
     exitCode_ = -1;
     return true;
 }

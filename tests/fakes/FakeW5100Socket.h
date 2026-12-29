@@ -38,7 +38,7 @@ public:
         std::vector<uint8_t> data;
     };
 
-    W5100ConnectResult connect(uint32_t address, uint16_t port) override
+    W5100ConnectResult connect(uint32_t /*address*/, uint16_t port) override
     {
         ++connectCount;
         // …and on the FACTORY too, which outlives us. `lastSocket` is a bare
@@ -48,14 +48,12 @@ public:
         // freed memory. ASan caught it nightly; a tally that survives the
         // socket cannot be read too late.
         if (factoryConnectTally) ++*factoryConnectTally;
-        lastConnectAddress = address;
         lastConnectPort = port;
         return connectResult;
     }
 
     W5100ConnectResult pollConnect() override
     {
-        ++pollConnectCount;
         return pollConnectResult;
     }
 
@@ -67,7 +65,6 @@ public:
         return listenResult;
     }
     W5100ConnectResult accept(uint32_t& address, uint16_t& port) override {
-        ++acceptCount;
         address = acceptAddress;
         port = acceptPort;
         return acceptResult;
@@ -82,7 +79,6 @@ public:
 
     W5100ReceiveResult receive(uint8_t* data, std::size_t capacity) override
     {
-        ++receiveCount;
         if (packets.empty()) return {W5100IoStatus::WouldBlock, 0, 0, 0};
         Packet packet = std::move(packets.front());
         packets.pop_front();
@@ -93,8 +89,8 @@ public:
     }
 
     W5100SendResult send(const uint8_t* data, std::size_t size,
-                         uint32_t address, uint16_t port,
-                         W5100SendMode mode) override
+                         uint32_t /*address*/, uint16_t /*port*/,
+                         W5100SendMode /*mode*/) override
     {
         // Same rule as connect(): the FACTORY keeps the tally, because the
         // device may close (and free) this socket on the very SEND a test
@@ -102,10 +98,6 @@ public:
         // `fake->lastSocket->sentBytes` was a read of freed memory (ASan,
         // nightly 2026-09-08).
         if (factorySendTally) ++*factorySendTally;
-        ++sendCount;
-        lastSendAddress = address;
-        lastSendPort = port;
-        lastSendMode = mode;
         if (data && size) sentBytes.insert(sentBytes.end(), data, data + size);
         if (sendResult.status == W5100IoStatus::Ok && sendResult.bytes == 0)
             return {W5100IoStatus::Ok, size};
@@ -117,27 +109,19 @@ public:
     W5100SendResult sendResult{W5100IoStatus::Ok, 0};
     std::deque<Packet> packets;
     std::vector<uint8_t> sentBytes;
-    uint32_t lastConnectAddress = 0;
     uint16_t lastConnectPort = 0;
-    uint32_t lastSendAddress = 0;
-    uint16_t lastSendPort = 0;
     bool writableResult = true;
-    W5100SendMode lastSendMode = W5100SendMode::Addressed;
     bool bindResult = true;
     bool listenResult = false;
     W5100ConnectResult acceptResult = W5100ConnectResult::InProgress;
     uint32_t acceptAddress = 0;
     uint16_t acceptPort = 0;
     int listenCount = 0;
-    int acceptCount = 0;
     uint16_t lastBindPort = 0;
     int bindCount = 0;
     int connectCount = 0;
     int* factoryConnectTally = nullptr;
     int* factorySendTally = nullptr;
-    int pollConnectCount = 0;
-    int receiveCount = 0;
-    int sendCount = 0;
 };
 
 class FakeW5100SocketFactory final : public W5100SocketFactory

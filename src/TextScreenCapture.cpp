@@ -19,8 +19,6 @@
 #include "TextScreenCapture.h"
 #include "Apple2Display_Internal.h"
 
-#include <vector>
-
 namespace pom2 {
 
 namespace {
@@ -92,38 +90,6 @@ CapturedScreenText captureTextScreen(const Memory& memory)
         result.text += '\n';
     }
     return result;
-}
-
-std::string trimCapturedText(const std::string& text)
-{
-    // Split on '\n' without inventing a trailing empty line for a string
-    // that ends in one.
-    std::vector<std::string> lines;
-    std::string line;
-    for (char c : text) {
-        if (c == '\n') { lines.push_back(line); line.clear(); }
-        else           { line += c; }
-    }
-    if (!line.empty()) lines.push_back(line);
-
-    auto blank = [](const std::string& s) {
-        for (char c : s) if (c != ' ') return false;
-        return true;
-    };
-
-    std::size_t first = 0, last = lines.size();
-    while (first < last && blank(lines[first])) ++first;
-    while (last > first && blank(lines[last - 1])) --last;
-
-    std::string out;
-    bool pendingBlank = false;
-    for (std::size_t i = first; i < last; ++i) {
-        if (blank(lines[i])) { pendingBlank = true; continue; }
-        if (pendingBlank) { out += '\n'; pendingBlank = false; }
-        out += lines[i];
-        out += '\n';
-    }
-    return out;
 }
 
 } // namespace pom2

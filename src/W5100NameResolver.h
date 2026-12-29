@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pom2 {
@@ -136,6 +137,10 @@ public:
     /// it, and the two answer different failures (too many at once vs too many
     /// over time). Sustained rate is still kResolvesPerSecond.
     static constexpr int kResolveBurst = 2 * kMaxInFlight;
+    /// The meter's clock, injectable like the lookup so a test can stop it.
+    /// Empty = steady_clock.
+    using ClockFn = std::function<std::chrono::steady_clock::time_point()>;
+    void setRateClock(ClockFn now) { rateClock_ = std::move(now); }
 
 private:
     /// Take one token, refilling at kResolvesPerSecond. False = refused.
@@ -206,6 +211,7 @@ private:
     /// from the device under the emulator's stateMutex.
     double                                 rateTokens_ = kResolveBurst;
     std::chrono::steady_clock::time_point  rateStamp_{};
+    ClockFn                                rateClock_;
 
     /// The rate-limit and in-flight refusals have been logged. A guest looping
     /// OPEN over fresh names meets them on every lap, and each lap used to

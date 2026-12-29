@@ -45,6 +45,7 @@
 //     loaded and PLAY armed it consumed the arm and STARTED the transport.
 
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "CassetteDevice.h"
 #include "cassettedeck/DeckCounter.h"
 #include "M6502.h"
@@ -729,7 +730,7 @@ void testMaliciousOggIsRefused()
     std::error_code ec;
     fs::remove(path, ec);
     expect(!loaded, "a malformed .ogg tape is refused, not decoded");
-    expect(ms < 2000.0, "decoding a malformed .ogg returns promptly");
+    expect(ms < 2000.0 * pom2test::timeScale(), "decoding a malformed .ogg returns promptly");
 }
 
 // miniaudio tries every decoder whatever the extension, so WAV bytes named .ogg
@@ -778,7 +779,7 @@ void testUndersizedWavChunksReturn()
         std::error_code ec;
         fs::remove(path, ec);
         expect(!loaded, "a WAV with an undersized chunk is refused");
-        expect(ms < 2000.0, "a WAV with an undersized chunk is refused promptly");
+        expect(ms < 2000.0 * pom2test::timeScale(), "a WAV with an undersized chunk is refused promptly");
     }
 }
 

@@ -88,16 +88,6 @@ MemoryViewer_ImGui& DebugCoordinator::memoryViewer() noexcept
     return *viewers_[static_cast<std::size_t>(target())];
 }
 
-const MemoryViewer_ImGui& DebugCoordinator::memoryViewer() const noexcept
-{
-    return *viewers_[static_cast<std::size_t>(target())];
-}
-
-MemoryViewer_ImGui& DebugCoordinator::memoryViewer(int index) noexcept
-{
-    return *viewers_[static_cast<std::size_t>(index < 0 || index >= memview::kViewerCount ? 0 : index)];
-}
-
 bool DebugCoordinator::anyViewerOpen() const
 {
     return memview::showTarget(openFlags(), -1) >= 0;

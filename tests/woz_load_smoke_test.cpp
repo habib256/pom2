@@ -65,8 +65,6 @@
 
 namespace {
 
-namespace fs = std::filesystem;
-
 void putU32LE(std::vector<uint8_t>& out, uint32_t v) {
     out.push_back(static_cast<uint8_t>(v & 0xFF));
     out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));

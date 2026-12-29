@@ -597,18 +597,15 @@ struct FirmwareRig {
     M6502  cpu{&mem};
     MouseCardAppleWin* card = nullptr;
     bool ok = false;
-    // ABSENT is not the same as FAILED. `ok = false` used to mean both, so a
-    // regression in `Memory::loadAppleIIRom` or in
-    // `MouseCardAppleWin::loadRom` — the two loaders these cases exercise —
-    // silently disabled the four firmware cases that would have caught it.
-    // A dump that is present but will not load is a FAILURE, not a skip.
-    bool fixturesPresent = false;
+    // ABSENT is not the same as FAILED: `ok = false` only means absent, a skip.
+    // A dump that is present but that one of the two loaders these cases
+    // exercise (`Memory::loadAppleIIRom`, `MouseCardAppleWin::loadRom`)
+    // refuses is a FAILURE: the asserts below.
     FirmwareRig()
     {
         const auto rom  = pom2::findResource("roms/apple2p.rom");
         const auto slot = pom2::findResource("roms/mouse_341-0270-c.bin");
         if (rom.empty() || slot.empty()) return;
-        fixturesPresent = true;
         mem.setCpu(&cpu);
         // Both are in tools/test_media.sha256, so on CI these asserts are the
         // live statement "the loaders work", not a fixture gate.

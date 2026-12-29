@@ -196,7 +196,6 @@ private:
 
     // audio thread only
     const AyTimeline* tune_ = nullptr;
-    uint32_t tuneGen_ = 0;
     bool     playing_ = false;
     bool     loop_    = true;
     uint64_t sampleInPass_ = 0;

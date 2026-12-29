@@ -123,7 +123,6 @@ public:
     /// Host transport. Not owned; may be null (the chip then behaves like
     /// a card with the cable unplugged).
     void setBackend(NetworkBackend* backend) { backend_ = backend; }
-    NetworkBackend* backend() const { return backend_; }
 
     /// Drain the backend into the inbound queue, applying the chip's
     /// address filter first. Stands in for MAME's push-mode

@@ -391,15 +391,12 @@ public:
     }
     float crossColour() const { return crossColour_.load(); }
     /// The monitor's answer (BurstMonitor.h pom2::LineChroma) for each
-    /// visible line's graphics dots in the last render(), and the byte
-    /// columns that showed graphics there (bit c = column c) — in the last
-    /// render() that COMPUTED them: both are 0 on the common frame, with no
-    /// TEXT or MIXED edge and TEXT off, where the burst code returns at once
-    /// (lineColsValid_). For tests and inspectors; Apple2Display_Burst.cpp.
+    /// visible line's graphics dots — in the last render() that COMPUTED
+    /// them: 0 on the common frame, with no TEXT or MIXED edge and TEXT off,
+    /// where the burst code returns at once (lineColsValid_). For tests and
+    /// inspectors; Apple2Display_Burst.cpp.
     std::uint8_t lineChroma(int y) const
     { return (y >= 0 && y < kHeight) ? lineChroma_[static_cast<std::size_t>(y)] : 0; }
-    std::uint64_t lineGraphicsColumns(int y) const
-    { return (y >= 0 && y < kHeight) ? lineGfxCols_[static_cast<std::size_t>(y)] : 0; }
     /// What the burst code decided for the last render(): each line's burst
     /// and the monitor's answer, with the renderer's own inputs (BurstMonitor.h
     /// § What the renderer decided). Read under stateMutex — render() writes it
@@ -489,14 +486,9 @@ public:
     /// when that frame was the Apple's. Written and read under stateMutex
     /// (the Card Monitor panel shows the OTHER card of a pair).
     const pom2::CardVideoSource* cardVideoOnScreen() const { return cardOnScreen_; }
-    /// The Apple's text colours / the border from the cards: the source's
-    /// answer, the alternate's when the source has none (a VidHD's $C022 /
-    /// $C034 beside an UltraTerm, whichever of the two holds the higher slot).
-    bool cardTextColours(uint32_t& fg, uint32_t& bg) const
-    {
-        return (cardVideo_ && cardVideo_->textColours(fg, bg)) ||
-               (cardVideoAlt_ && cardVideoAlt_->textColours(fg, bg));
-    }
+    /// The border from the cards: the source's answer, the alternate's when
+    /// the source has none (a VidHD's $C034 beside an UltraTerm, whichever of
+    /// the two holds the higher slot).
     uint32_t cardBorderNow() const
     {
         if (cardMonitor_ == CardMonitor::Apple) return 0;   // the Apple's own video
@@ -616,8 +608,9 @@ private:
     {
         return cpuIdle_ ? pom2::CardVideoSource::kLatestFrame : mem.videoPublishedFrameStart();
     }
-    /// The card's text colours for `line` of the frame being painted (the
-    /// source's, else the alternate's, as cardTextColours).
+    /// The card's text colours for `line` of the frame being painted: the
+    /// source's answer, the alternate's when the source has none (a VidHD's
+    /// $C022 beside an UltraTerm, whichever of the two holds the higher slot).
     bool cardTextColoursAt(uint64_t frameStart, int line, uint32_t& fg, uint32_t& bg) const
     {
         if (cardMonitor_ == CardMonitor::Apple) return false;

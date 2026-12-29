@@ -105,15 +105,6 @@ bool loadEntryPoints()
 
 namespace pom2 {
 
-bool shaderRunningOnGLES()
-{
-#if POM2_GL_ES
-    return true;
-#else
-    return false;
-#endif
-}
-
 void deleteShaderProgram(unsigned int program)
 {
     if (!program) return;

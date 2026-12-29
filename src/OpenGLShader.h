@@ -41,11 +41,6 @@ unsigned int compileShaderProgram(const char* vertexBody,
 // don't declare the post-1.1 prototypes for other TUs.
 void deleteShaderProgram(unsigned int program);
 
-// True when the running GL context is GLES (Emscripten / WebGL2). The
-// shader sources need a `precision highp float;` line and the GLES
-// version string; this lets the postprocessor swap them in.
-bool shaderRunningOnGLES();
-
 } // namespace pom2
 
 #endif // POM2_OPENGL_SHADER_H

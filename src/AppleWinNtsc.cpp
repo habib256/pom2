@@ -55,7 +55,6 @@
 #include "AppleWinNtsc.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -124,7 +123,6 @@ uint32_t g_hueColorTV [kPhases][kSeqCount];  // y1 luma — comb  "Color TV"
 uint32_t g_hueIdealized[kPhases][kSeqCount]; // POM2 saturated variant
 uint32_t g_bnwMonitor [kSeqCount];           // g_aBnWMonitor (the raw bit)
 uint32_t g_bnwColorTV [kSeqCount];           // g_aBnwColorTV (y1)
-std::atomic<bool> g_initDone{false};
 
 // Calibration knob: extra phase added to CYCLESTART, set by rebuildForPhase()
 // so the render tool's phase sweep can pin the column→hue alignment. 0 = the
@@ -265,10 +263,7 @@ void buildPhaseTables()
 void AppleWinNtsc::ensureInitialized()
 {
     static std::once_flag initFlag;
-    std::call_once(initFlag, [] {
-        buildPhaseTables();
-        g_initDone.store(true, std::memory_order_release);
-    });
+    std::call_once(initFlag, [] { buildPhaseTables(); });
 }
 
 void AppleWinNtsc::rebuildForPhase(float phaseShiftRadians)
@@ -279,7 +274,6 @@ void AppleWinNtsc::rebuildForPhase(float phaseShiftRadians)
     // tool's sweep finds the value that matches the MAME reference hues.
     g_cycleStartOffset = static_cast<double>(phaseShiftRadians);
     buildPhaseTables();
-    g_initDone.store(true, std::memory_order_release);
 }
 
 const uint32_t* AppleWinNtsc::colourTable(SubMode mode)

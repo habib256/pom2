@@ -288,7 +288,6 @@ public:
         l.packetsOut = s.packetsOut;
         l.checksumErrors = s.checksumErrors;
         l.sending = s.sending;
-        l.sendingFile = s.file;
         l.sendSeconds = s.sendSeconds;
         l.sentSeconds = s.sentSeconds;
         l.folder = links_.cassetteConfig.folder;

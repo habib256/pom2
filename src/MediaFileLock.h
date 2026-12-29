@@ -474,6 +474,7 @@ public:
         const std::filesystem::path dir = detail::mediaLockDir();
         if (key.empty() || dir.empty()) return;
         file_ = dir / pom2::fsPath("commit-" + detail::mediaLockName(key));
+        bool remade = false;   // the folder made again once, at most
         const auto until = std::chrono::steady_clock::now() + kWait;
         do {
 #  if defined(_WIN32)
@@ -482,10 +483,22 @@ public:
             fd_ = -1;
             unsigned long code = 0;
             _get_doserrno(&code);
+            if (code == 3 && !remade) {   // ERROR_PATH_NOT_FOUND: the folder went
+                remade = true;
+                if (!remakeFolder(key)) return;
+                continue;
+            }
             if (code != 32 && code != 5) return;   // SHARING_VIOLATION, ACCESS_DENIED (being deleted)
 #  else
             const int fd = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-            if (fd < 0) return;
+            if (fd < 0) {
+                if (errno != ENOENT || remade) return;
+                // The folder went (a cleaner removes an empty one), and the
+                // save went ahead unlocked without a word: make it again.
+                remade = true;
+                if (!remakeFolder(key)) return;
+                continue;
+            }
             const bool locked = ::flock(fd, LOCK_EX | LOCK_NB) == 0;
             const bool busy = !locked && errno == EWOULDBLOCK;
             // The last one out removes the file: a lock on a removed file
@@ -520,6 +533,16 @@ public:
     bool locked() const { return fd_ >= 0; }
 
 private:
+#if !defined(__EMSCRIPTEN__)
+    /// The lock folder made again after it was removed, and this save's file in it.
+    bool remakeFolder(const std::string& key)
+    {
+        const std::filesystem::path dir = detail::mediaLockDir(/*missing=*/true);
+        if (dir.empty()) return false;
+        file_ = dir / pom2::fsPath("commit-" + detail::mediaLockName(key));
+        return true;
+    }
+#endif
     int fd_ = -1;
     std::filesystem::path file_;
 };

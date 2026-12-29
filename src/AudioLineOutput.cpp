@@ -169,7 +169,6 @@ void AudioLineOutput::close()
     d.rate = 0;
 }
 
-bool        AudioLineOutput::isOpen() const { return impl_->haveDevice; }
 uint32_t    AudioLineOutput::sampleRate() const { return impl_->rate; }
 std::string AudioLineOutput::deviceName() const { return impl_->name; }
 
@@ -211,7 +210,6 @@ bool AudioLineOutput::open(const std::string&, uint32_t, std::string& error)
     return false;
 }
 void        AudioLineOutput::close() {}
-bool        AudioLineOutput::isOpen() const { return false; }
 uint32_t    AudioLineOutput::sampleRate() const { return 0; }
 std::string AudioLineOutput::deviceName() const { return {}; }
 std::size_t AudioLineOutput::write(const float*, std::size_t) { return 0; }

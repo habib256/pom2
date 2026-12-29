@@ -109,7 +109,7 @@ inline char textScreenChar(std::uint8_t screenByte, bool altCharset)
 std::string captureTextScreenRow(const TextScreenSource& src, int row);
 
 /// All 24 rows, each with its trailing blanks removed and ending in `'\n'`.
-/// Interior blank lines are kept — `trimCapturedText` is the separate step.
+/// Interior blank lines are kept.
 std::string captureTextScreen(const TextScreenSource& src);
 
 /// Current motherboard text state, not the last rendered frame or card output.
@@ -126,21 +126,6 @@ struct CapturedScreenText {
 /// Caller must hold the controller state lock if a CPU worker can run.
 /// Reads RAM directly, without triggering bus side effects or read watches.
 CapturedScreenText captureTextScreen(const Memory& memory);
-
-/// Cut a capture down to what was actually written: no leading blank lines,
-/// no trailing blank lines, and a run of blank lines inside collapsed to one.
-///
-/// The shape is the print spool's trim in § 5.3 of the Host File Transfer
-/// Card (sbabcoc/ReplicApple2Plus) — "from the end, any bytes after the last
-/// carriage return, then repeated carriage returns down to one; then, from
-/// the start, every leading carriage return" — read one level up, in lines
-/// rather than bytes, because here a line is the unit. It exists for the
-/// same reason: a 24-row screen holding four lines of output should compare
-/// against four lines, not against four lines and twenty blanks.
-///
-/// Nothing inside a line is touched, so a deliberately blank-padded column
-/// of a table survives.
-std::string trimCapturedText(const std::string& text);
 
 } // namespace pom2
 

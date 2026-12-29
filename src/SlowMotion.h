@@ -29,8 +29,6 @@
 #ifndef POM2_SLOW_MOTION_H
 #define POM2_SLOW_MOTION_H
 
-#include <cstddef>
-
 namespace pom2 {
 
 struct SlowSpeed {
@@ -47,7 +45,6 @@ inline constexpr SlowSpeed kSlowSpeeds[] = {
     {"025",  "0.25 %",  0.0025},
     {"01",   "0.1 %",   0.001},
 };
-inline constexpr std::size_t kSlowSpeedCount = sizeof(kSlowSpeeds) / sizeof(kSlowSpeeds[0]);
 
 /// The tick budget of a slow speed for a machine whose 1x budget is
 /// `cycles1x`: rounded, and at least one cycle.

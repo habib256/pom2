@@ -60,6 +60,7 @@
 
 #include "NetworkBackend.h"
 #include "SlotBus.h"
+#include "TestTimeScale.h"
 #include "UthernetIICard.h"
 #include "W5100HostSockets.h"
 #include "W5100Device.h"
@@ -230,6 +231,56 @@ private:
     int      client_ = -1;
     uint16_t port_   = 0;
 };
+
+/// Wait for `done`, a millisecond between tries; only a hang reaches the bound.
+template <typename F>
+bool waitUntil(F done)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        ::usleep(1000);
+    }
+    return true;
+}
+
+uint16_t freeLoopbackPort()
+{
+    LocalListener probe;              // closed on return: the port is free again
+    return probe.port();
+}
+
+/// OPEN and LISTEN on a free loopback port; the port, or 0. Another process can
+/// take one between the pick and the LISTEN: another is tried then. A chip
+/// that cannot LISTEN fails on every port.
+uint16_t listenOnFreePort(UthernetIICard& card, uint16_t base)
+{
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        const uint16_t port = freeLoopbackPort();
+        writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMr), pom2::kW5100SnMrTcp);
+        writeWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnPort0), port);
+        writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+        writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrListen);
+        if (readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnSr)) == pom2::kW5100SnSrListen)
+            return port;
+        writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrClose);
+    }
+    return 0;
+}
+
+/// This process's listening socket on `port` (the card's own), or -1.
+int listeningFd(uint16_t port)
+{
+    for (int fd = 0; fd < 1024; ++fd) {
+        // macOS does not answer SO_ACCEPTCONN: bound there, and no peer.
+        sockaddr_in at{}, peer{};
+        socklen_t size = sizeof(at), peerSize = sizeof(peer);
+        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&at), &size) == 0 &&
+            at.sin_family == AF_INET && ntohs(at.sin_port) == port &&
+            ::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peerSize) != 0) return fd;
+    }
+    return -1;
+}
 
 /// Give the card a chance to service its host sockets, up to `tries`
 /// polling rounds with a short sleep between them.
@@ -487,10 +538,10 @@ void testTcpSession()
     // Reading SN_RX_RSR is what pulls data off the host socket — the
     // chip is polled, it has no interrupt line on this card.
     uint16_t pending = 0;
-    for (int i = 0; i < 200 && pending == 0; ++i) {
+    waitUntil([&] {
         pending = readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRsr0));
-        if (pending == 0) ::usleep(1000);
-    }
+        return pending != 0;
+    });
     assert(pending == inbound.size());
 
     // TCP has no in-band header, so the payload starts at SN_RX_RD.
@@ -897,11 +948,11 @@ void testHalfCloseWait()
     listener.shutdownWrite();
     // The FIN is noticed by the RSR pull (the chip is polled).
     uint8_t sr = 0;
-    for (int i = 0; i < 200 && sr != pom2::kW5100SnSrCloseWait; ++i) {
+    waitUntil([&] {
         readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRsr0));
         sr = readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnSr));
-        if (sr != pom2::kW5100SnSrCloseWait) ::usleep(1000);
-    }
+        return sr == pom2::kW5100SnSrCloseWait;
+    });
     assert(sr == pom2::kW5100SnSrCloseWait);
 
     // Our direction is still open: the guest's last words must arrive.
@@ -948,10 +999,10 @@ void testRmsrShrinkUnderStagedData()
     const std::string bulk(1500, 'x');
     listener.write(bulk);
     uint16_t pending = 0;
-    for (int i = 0; i < 200 && pending < bulk.size(); ++i) {
+    waitUntil([&] {
         pending = readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRsr0));
-        if (pending < bulk.size()) ::usleep(1000);
-    }
+        return pending >= bulk.size();
+    });
     assert(pending == bulk.size());          // 1500 staged in the 2 KB ring
 
     writeAt(card, pom2::kW5100Rmsr, 0x00);   // shrink every socket to 1 KB
@@ -1146,10 +1197,10 @@ void testSocketInterruptRegister()
     // Data arriving raises RECV.
     listener.write("hi");
     uint16_t pending = 0;
-    for (int i = 0; i < 200 && pending == 0; ++i) {
+    waitUntil([&] {
         pending = readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnRxRsr0));
-        if (pending == 0) ::usleep(1000);
-    }
+        return pending != 0;
+    });
     assert(pending == 2);
     assert(readAt(card, ir) & pom2::kW5100SnIrRecv);
 
@@ -1230,7 +1281,7 @@ void testListenProbeIsBounded()
     writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();
-    if (ms > 1000) {
+    if (ms > 1000 * pom2test::timeScale()) {
         std::printf("FAIL: LISTEN's port probe blocked %lld ms on a saturated "
                     "backlog (the CPU thread, under stateMutex)\n",
                     static_cast<long long>(ms));
@@ -1269,42 +1320,30 @@ void testListenIsAnHonestFailure()
 
 void testListenAcceptsLocalConnection()
 {
-    // Reserve a kernel-selected port, then release it for the guest listener.
-    int reservation = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(reservation >= 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    assert(::bind(reservation, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-    socklen_t length = sizeof(address);
-    assert(::getsockname(reservation, reinterpret_cast<sockaddr*>(&address), &length) == 0);
-    ::close(reservation);
-
     UthernetIICard card(3);
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = socketBase(0);
-    writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
-    writeWordAt(card, base + pom2::kW5100SnPort0, ntohs(address.sin_port));
-    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
-    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
-    assert(readAt(card, base + pom2::kW5100SnSr) == pom2::kW5100SnSrListen);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(listenOnFreePort(card, base));
+    assert(address.sin_port != 0);
     int client = ::socket(AF_INET, SOCK_STREAM, 0);
     assert(client >= 0);
     assert(::connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-    for (int n = 0; n < 200 && card.chip().socketInfo(0).status != pom2::kW5100SnSrEstablished; ++n) {
+    assert(waitUntil([&] {
         card.chip().poll();
-        ::usleep(1000);
-    }
-    assert(card.chip().socketInfo(0).status == pom2::kW5100SnSrEstablished);
+        return card.chip().socketInfo(0).status == pom2::kW5100SnSrEstablished;
+    }));
     assert(readAt(card, base + pom2::kW5100SnIr) & pom2::kW5100SnIrCon);
     const char inbound[] = "guest server";
     assert(::send(client, inbound, sizeof(inbound), 0) == sizeof(inbound));
     uint16_t pending = 0;
-    for (int n = 0; n < 200 && !pending; ++n) {
+    waitUntil([&] {
         pending = readWordAt(card, base + pom2::kW5100SnRxRsr0);
-        if (!pending) ::usleep(1000);
-    }
+        return pending != 0;
+    });
     assert(pending == sizeof(inbound));
     for (size_t n = 0; n < sizeof(inbound); ++n)
         assert(readAt(card, pom2::kW5100RxBase + n) == static_cast<uint8_t>(inbound[n]));
@@ -1314,7 +1353,7 @@ void testListenAcceptsLocalConnection()
     writeWordAt(card, base + pom2::kW5100SnTxWr0, sizeof(outbound));
     writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrSend);
     pollfd ready{client, POLLIN, 0};
-    assert(::poll(&ready, 1, 2000) > 0);
+    assert(::poll(&ready, 1, 30000) > 0);
     char reply[sizeof(outbound)]{};
     assert(::recv(client, reply, sizeof(reply), MSG_WAITALL) == sizeof(reply));
     assert(std::memcmp(reply, outbound, sizeof(reply)) == 0);
@@ -1328,25 +1367,15 @@ void testListenAcceptsLocalConnection()
 // once one is free. It was closed with TIMEOUT.
 void testListenSurvivesAFailedAccept()
 {
-    int reservation = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(reservation >= 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    assert(::bind(reservation, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-    socklen_t length = sizeof(address);
-    assert(::getsockname(reservation, reinterpret_cast<sockaddr*>(&address), &length) == 0);
-    ::close(reservation);
-
     UthernetIICard card(3);
     card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
     card.chip().setAllowLoopback(true);
     const uint16_t base = socketBase(0);
-    writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
-    writeWordAt(card, base + pom2::kW5100SnPort0, ntohs(address.sin_port));
-    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
-    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
-    assert(readAt(card, base + pom2::kW5100SnSr) == pom2::kW5100SnSrListen);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(listenOnFreePort(card, base));
+    assert(address.sin_port != 0);
     int client = ::socket(AF_INET, SOCK_STREAM, 0);
     assert(client >= 0);
     assert(::connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
@@ -1354,7 +1383,10 @@ void testListenSurvivesAFailedAccept()
     // connect() can return before the listener has the client to accept. Under
     // load the polls below then met an empty queue, and the client that came
     // after them filled the backlog of one: the second connect() timed out.
-    ::usleep(100000);
+    // So: until the card's own listener reports it.
+    pollfd queued{ listeningFd(ntohs(address.sin_port)), POLLIN, 0 };
+    assert(queued.fd >= 0);
+    assert(::poll(&queued, 1, 30000) > 0);
     // No descriptor at or above the limit can be made: the lowest free one
     // is the limit, so accept() answers EMFILE.
     const int lowestFree = ::dup(client);
@@ -1374,11 +1406,10 @@ void testListenSurvivesAFailedAccept()
     int second = ::socket(AF_INET, SOCK_STREAM, 0);
     assert(second >= 0);
     assert(::connect(second, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-    for (int n = 0; n < 200 && card.chip().socketInfo(0).status != pom2::kW5100SnSrEstablished; ++n) {
+    assert(waitUntil([&] {
         card.chip().poll();
-        ::usleep(1000);
-    }
-    assert(card.chip().socketInfo(0).status == pom2::kW5100SnSrEstablished);
+        return card.chip().socketInfo(0).status == pom2::kW5100SnSrEstablished;
+    }));
     ::close(second);
     ::close(client);
     std::printf("  LISTEN survives an accept() with no descriptor\n");
@@ -1391,37 +1422,33 @@ void testListenSurvivesAFailedAccept()
 // one of POM2's.
 void testListenRefusesConfiguredOwnPort()
 {
-    int reservation = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(reservation >= 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    assert(::bind(reservation, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-    socklen_t length = sizeof(address);
-    assert(::getsockname(reservation, reinterpret_cast<sockaddr*>(&address), &length) == 0);
-    ::close(reservation);
-    const uint16_t port = ntohs(address.sin_port);
-
-    for (const bool own : { true, false }) {
-        UthernetIICard card(3);
-        card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
-        card.chip().setAllowLoopback(true);
-        card.chip().setOwnListenerPorts(own ? std::vector<uint16_t>{ 6503, port }
-                                            : std::vector<uint16_t>{ 6503 });
-        const uint16_t base = socketBase(0);
-        writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
-        writeWordAt(card, base + pom2::kW5100SnPort0, port);
-        writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
-        writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
-        const uint8_t sr = readAt(card, base + pom2::kW5100SnSr);
-        if (own) {
-            assert(sr == pom2::kW5100SnSrClosed && "a configured POM2 port is refused");
-            assert(readAt(card, base + pom2::kW5100SnIr) & pom2::kW5100SnIrTimeout);
-        } else {
-            assert(sr == pom2::kW5100SnSrListen);
-            writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrClose);
+    // Refused as POM2's own, then taken as anybody's: the same port. One that
+    // another process took in between proves nothing, so another is tried.
+    bool taken = false;
+    for (int attempt = 0; attempt < 20 && !taken; ++attempt) {
+        const uint16_t port = freeLoopbackPort();
+        for (const bool own : { true, false }) {
+            UthernetIICard card(3);
+            card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
+            card.chip().setAllowLoopback(true);
+            card.chip().setOwnListenerPorts(own ? std::vector<uint16_t>{ 6503, port }
+                                                : std::vector<uint16_t>{ 6503 });
+            const uint16_t base = socketBase(0);
+            writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
+            writeWordAt(card, base + pom2::kW5100SnPort0, port);
+            writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
+            writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
+            const uint8_t sr = readAt(card, base + pom2::kW5100SnSr);
+            if (own) {
+                assert(sr == pom2::kW5100SnSrClosed && "a configured POM2 port is refused");
+                assert(readAt(card, base + pom2::kW5100SnIr) & pom2::kW5100SnIrTimeout);
+            } else {
+                taken = sr == pom2::kW5100SnSrListen;
+                writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrClose);
+            }
         }
     }
+    assert(taken && "a port that is not POM2's is listened on");
     std::printf("  LISTEN refuses POM2's configured listener ports\n");
 }
 
@@ -1688,12 +1715,6 @@ void testGuestDisconRaisesTheDisconBit()
     std::printf("  DISCON raises Sn_IR.DISCON\n");
 }
 
-uint16_t freeLoopbackPort()
-{
-    LocalListener probe;              // closed on return: the port is free again
-    return probe.port();
-}
-
 /// [C] Spectranet ROM w5100_sockalloc.asm @ 320a1e5d (a real W5100) and WIZnet
 /// ioLibrary socket.c:606 @ 86f8d55b: "Without a connection (INIT, LISTEN) the
 /// chip ignores DISCON". CLOSE is what ends such a socket.
@@ -1704,12 +1725,13 @@ void testDisconWithoutAConnectionIsIgnored()
         card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
         card.chip().setAllowLoopback(true);
         const auto reg = [](uint8_t r) { return static_cast<uint16_t>(pom2::kW5100S0Base + r); };
-        const uint16_t port = freeLoopbackPort();
-        writeAt(card, reg(pom2::kW5100SnMr), 0x01);                 // TCP
-        writeAt(card, reg(pom2::kW5100SnPort0), static_cast<uint8_t>(port >> 8));
-        writeAt(card, reg(pom2::kW5100SnPort1), static_cast<uint8_t>(port));
-        writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
-        if (listening) writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrListen);
+        if (listening) {
+            assert(listenOnFreePort(card, pom2::kW5100S0Base) != 0);
+        } else {
+            writeAt(card, reg(pom2::kW5100SnMr), 0x01);             // TCP
+            writeWordAt(card, reg(pom2::kW5100SnPort0), freeLoopbackPort());
+            writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+        }
         const uint8_t state = listening ? pom2::kW5100SnSrListen : pom2::kW5100SnSrInit;
         assert(readAt(card, reg(pom2::kW5100SnSr)) == state);
         writeAt(card, reg(pom2::kW5100SnCr), pom2::kW5100SnCrDiscon);

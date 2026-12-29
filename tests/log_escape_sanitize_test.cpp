@@ -55,6 +55,8 @@ int main()
     const fs::path home = pom2test::tempDir() / "pom2_log_escape_home";
     fs::remove_all(home);
     fs::create_directories(home / ".config");
+    // POM2_CONFIG_DIR comes before HOME: exported, it names the developer's own settings.
+    ::unsetenv("POM2_CONFIG_DIR");
     ::setenv("HOME", home.string().c_str(), 1);
     ::setenv("XDG_CONFIG_HOME", (home / ".config").string().c_str(), 1);
 

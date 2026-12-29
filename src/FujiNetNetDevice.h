@@ -130,9 +130,6 @@ public:
     /// Last error, in the firmware's numbering (kNetErr*, FujiNetNetwork.h).
     uint8_t lastError() const { return error_; }
 
-    /// What the panel shows. Empty when nothing has been opened.
-    const std::string& describe() const { return description_; }
-
     /// Wall-clock budget for a whole fetch — DNS, connect, request and body
     /// together. No longer "how long may the emulated machine freeze" (the
     /// fetch is off the CPU thread now), but still a hard ceiling: a server
@@ -140,7 +137,6 @@ public:
     /// worker and a socket alive for ever. Lowered by the tests so the
     /// truncation rule can be pinned in under a second.
     void setFetchDeadlineMs(int ms) { deadlineMs_ = ms; }
-    int  fetchDeadlineMs() const    { return deadlineMs_; }
 
     /// Let the guest reach 127.0.0.0/8 through the built-in `N:`.
     ///
@@ -152,7 +148,6 @@ public:
     /// it takes the same `uthernet_allow_loopback` opt-in, because closing
     /// two of three doors moves the escape rather than shutting it.
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
-    bool allowLoopback() const        { return allowLoopback_; }
 
     /// Tests only: let the first address, and no redirect after it, be on
     /// loopback — a stub server can then try to send the guest back there.
@@ -210,7 +205,6 @@ private:
     uint8_t              error_  = 1;      ///< 1 = SUCCESS ([C] status_error_codes.h:11 @ a42569f)
     std::vector<uint8_t> body_;
     std::size_t          cursor_ = 0;
-    std::string          description_;
     std::string          spec_;            ///< what open() was asked for
     uint8_t              translation_ = 0; ///< the OPEN's end-of-line translation
     std::shared_ptr<Fetch> fetch_;         ///< null when nothing is in flight

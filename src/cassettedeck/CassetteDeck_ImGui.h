@@ -67,9 +67,7 @@ public:
         bool   playbackArmed        = false;
         bool   rewinding            = false;
         bool   audioAvailable       = false;
-        bool   playbackPaused       = false;
         bool   audioStreamMode      = false;
-        double playbackPositionSec  = 0.0;
         double playbackTotalSec     = 0.0;
         /// Where the tapes are (CassetteDevice::tapePositionSeconds /
         /// recordedSeconds): the counter and the reels follow them.
@@ -91,9 +89,6 @@ public:
                        bool& open,
                        const DeckSnapshot& snap,
                        float deltaSeconds);
-
-    /// Reset visual state (STOP, counter → 000). Called on hard reset.
-    void reset();
 
     // Tape load/save dialog state (same pattern as DiskController_ImGui).
     // Menu-bar "Load tape…" / "Save tape…" shortcuts flip these directly.

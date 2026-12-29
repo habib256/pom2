@@ -394,7 +394,7 @@ void testEndToEnd(const std::string& dump)
         // terminating CR arrives even on hosts that execute the ROM faster.
         const std::string command = "PRINT 6*7\r";
         size_t start = std::string::npos;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (std::chrono::steady_clock::now() < deadline) {
             rig.card->drainTransportTx(sent);
             for (auto& ch : sent) ch &= 0x7f;
@@ -441,7 +441,7 @@ void testEndToEnd(const std::string& dump)
         expect(rig.cpu.getProgramCounter() == 0x323, "slot 5 guest completed binary transfer");
         for (size_t i = 0; i < expected.size(); ++i)
             expect(rig.mem.memRead(0x4000 + i) == i, "binary guest receive buffer matches peer");
-        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (received.size() < expected.size() && std::chrono::steady_clock::now() < limit) {
             rig.card->drainTransportTx(received);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));

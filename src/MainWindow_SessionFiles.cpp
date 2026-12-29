@@ -327,10 +327,9 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
         videotermRomDraft_ = {};
         ++mediaPanelSeedGen_;
         storageCoordinator_->clearAutoProvisioned();
-        diskSavedCyclesPerFrame = cfg.defaultCyclesPerFrame;
         romLoaded_ = true; romStatus = "Firmware restored from session";
         romPath.clear(); charRomPath.clear();
-        aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
+        aiServer->attach(controller.get(), display.get(), primaryDiskII());
         aiServer->setProfileLabel(std::string(cfg.displayName));
         if (window) {
             std::string title = "POM2 " POM2_VERSION_STRING " — "; title.append(cfg.displayName);

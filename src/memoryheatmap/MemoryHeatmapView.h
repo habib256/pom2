@@ -89,11 +89,6 @@ uint32_t cellColour(const uint32_t v[HeatData::kKinds], uint32_t now, uint8_t va
 /// log2(max + 1) over a plane's counts in [lo, hi] for the shown kinds.
 float countScale(const HeatData::PlaneCopy& copy, uint32_t lo, uint32_t hi, const Style& style);
 
-/// Paint the rows of one plane into `rgba` (256 x 256, row = page, row 0
-/// first; entries of rows the plane does not draw are left transparent).
-void paintPlane(int plane, const HeatData::PlaneCopy& copy, const uint8_t* values,
-                uint32_t now, const Style& style, float logMax, std::vector<uint32_t>& rgba);
-
 // ── Cells, max-pooling, composition ───────────────────────────────────────
 //
 // What a byte shows, before it becomes a colour: the level (0-255) of each

@@ -174,7 +174,6 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
     view.fed = source != SK::None;
     view.handshakes = source == SK::Grappler || source == SK::Parallel || serial;
     view.serial = serial;
-    view.handshakeOn = backPressure();
     view.held = held && backPressure();
     printer_.setCableView(view);
     uint64_t at = kNoEvent;

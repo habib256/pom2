@@ -41,6 +41,7 @@
 //   * A reply answering a different command than the one sent, which over TCP
 //     desynchronises the stream for good.
 
+#include "TestTimeScale.h"
 #include "TnfsClient.h"
 
 #include <atomic>
@@ -316,8 +317,9 @@ int main()
     for (const Evil evil : {Evil::DirError, Evil::WrongSequence}) {
         TcpStub stub(evil);
         if (!stub.start()) return 1;
+        // Nothing here waits for a timeout: the default (5 s) stands, so a
+        // loaded host's late reply is not one.
         pom2::TnfsClient c;
-        c.setTimeoutMs(200);
         std::string err;
         check(c.mount("127.0.0.1", stub.port, "/", err), "mounts TCP regression stub");
         if (evil == Evil::WrongSequence) {
@@ -338,10 +340,13 @@ int main()
     for (const Evil evil : {Evil::DirEmptyReply, Evil::DirMissingNul}) {
         UdpStub stub(evil);
         if (!stub.start()) return 1;
+        // The malformed reply is waited out, every retry of it: a second each.
         pom2::TnfsClient c;
-        c.setTimeoutMs(200);
+        c.setTimeoutMs(1000);
+        c.setMaxRetries(30);
         std::string err;
         check(c.mount("127.0.0.1", stub.port, "/", err), "mounts UDP regression stub");
+        c.setMaxRetries(5);
         std::vector<pom2::TnfsClient::DirEntry> out;
         check(!c.listDir("/", out, err), "malformed READDIR fails the listing");
         check(out.empty(), "malformed directory names are not returned");
@@ -407,7 +412,7 @@ int main()
         check(!ok, "reports an endless directory as a failure, not a listing");
         check(out.size() <= pom2::TnfsClient::kMaxDirEntries,
               "stops at the entry cap instead of growing without bound");
-        check(ms < 20000, "and gets there in bounded time");
+        check(ms < 20000 * pom2test::timeScale(), "and gets there in bounded time");
         stub.shutdownStub();
     }
 
@@ -445,10 +450,13 @@ int main()
         if (!stub.start()) { std::printf("FAIL: stub\n"); return 1; }
 
         pom2::TnfsClient c;
-        c.setTimeoutMs(200);
-        c.setMaxRetries(2);
+        // The socket keeps the timeout it was opened with, so the mount gets
+        // its patience from retries, brought down once it is done.
+        c.setTimeoutMs(1000);
+        c.setMaxRetries(30);
         std::string err;
         check(c.mount("127.0.0.1", stub.port, "/", err), "mounts over UDP");
+        c.setMaxRetries(2);
 
         const int before = stub.s.requests.load();
         const auto t0 = std::chrono::steady_clock::now();
@@ -459,7 +467,7 @@ int main()
         const int sent = stub.s.requests.load() - before;
 
         check(!ok, "gives up when every reply carries the wrong sequence");
-        check(ms < 15000, "within its retry budget rather than for ever");
+        check(ms < 15000 * pom2test::timeScale(), "within its retry budget rather than for ever");
         // The old code re-sent on every straggler: 446 000 requests in 6 s.
         std::printf("       (%d requests in %lld ms)\n", sent, (long long)ms);
         check(sent < 200, "sends a bounded number of requests, not a storm");
@@ -490,7 +498,6 @@ int main()
         TcpStub stub(Evil::BusyMount);
         if (!stub.start()) return 1;
         pom2::TnfsClient c;
-        c.setTimeoutMs(100);
         std::string err;
         check(!c.mount("127.0.0.1", stub.port, "/", err), "busy MOUNT stops");
         check(err == "MOUNT refused: try again", "reports busy without UDP fallback");
@@ -523,7 +530,7 @@ int main()
                             std::chrono::steady_clock::now() - t0).count();
         check(stub.s.reads.load() == 1 + pom2::TnfsClient::kMaxEagainRetries,
               "after a bounded number of retries");
-        check(ms < 10000, "in bounded time");
+        check(ms < 10000 * pom2test::timeScale(), "in bounded time");
         std::atomic<bool> abort{true};
         c.setAbortFlag(&abort);
         const auto t1 = std::chrono::steady_clock::now();

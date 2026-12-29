@@ -49,8 +49,6 @@
 #include <string>
 #include <vector>
 
-namespace fs = std::filesystem;
-
 namespace {
 
 constexpr int      kSlot       = 5;

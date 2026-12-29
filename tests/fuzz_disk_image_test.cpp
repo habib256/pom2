@@ -192,14 +192,14 @@ bool mutateWoz(std::vector<uint8_t>& b, std::mt19937& rng)
     if (b.size() < 12 || std::memcmp(b.data(), "WOZ", 3) != 0) return false;
 
     // Chunk list: name[4] + len[4] + payload.
-    struct Chunk { size_t hdr, payload, len; };
+    struct Chunk { size_t hdr; };
     std::vector<Chunk> chunks;
     size_t tmapOff = 0, tmapLen = 0, trksOff = 0, trksLen = 0;
     for (size_t i = 12; i + 8 <= b.size();) {
         const uint32_t len = rd32(b.data() + i + 4);
         const size_t payload = i + 8;
         if (len > b.size() - payload) break;
-        chunks.push_back({ i, payload, len });
+        chunks.push_back({ i });
         if (!std::memcmp(b.data() + i, "TMAP", 4)) { tmapOff = payload; tmapLen = len; }
         if (!std::memcmp(b.data() + i, "TRKS", 4)) { trksOff = payload; trksLen = len; }
         i = payload + len;

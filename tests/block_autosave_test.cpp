@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "BlockWriteBackExecutor.h"
 #include "EmulationController.h"
 #include "ProDOSHardDiskCard.h"
@@ -23,11 +24,9 @@ static std::vector<uint8_t> readFile(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-/// The first byte, or -1 while the file cannot be read: Windows refuses to open
-/// a file in the instant POM2 replaces it.
-static int firstByte(const fs::path& p) {
-    const auto bytes = readFile(p);
-    return bytes.empty() ? -1 : bytes[0];
+/// Only bounds a hang: a full flush takes seconds on a busy disk.
+static std::chrono::steady_clock::time_point hangDeadline() {
+    return std::chrono::steady_clock::now() + std::chrono::seconds(30 * pom2test::timeScale());
 }
 static std::array<uint8_t, 512> pattern(uint8_t v) {
     std::array<uint8_t, 512> bytes; bytes.fill(v); return bytes;
@@ -100,7 +99,7 @@ int main() {
         fs::rename(path, dir / "hidden.hdv");
         assert(!b.pollWriteBack(true)->wait().ok); b.pollWriteBack();
         fs::rename(dir / "hidden.hdv", path);
-        const auto retryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(7);
+        const auto retryDeadline = hangDeadline();
         while (b.hasUnsavedChanges()) {
             b.pollWriteBack();
             assert(std::chrono::steady_clock::now() < retryDeadline);
@@ -202,13 +201,25 @@ int main() {
             st.memory().slotBus().plug(7, std::move(cffa));
             st.memory().slotBus().plug(6, std::move(sp));
         }
-        // Longer than one retry (5 s): on Windows this reader, caught with the
-        // file open, makes POM2's replacement fail once.
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-        while (firstByte(path) != 0xB1 || firstByte(ataPath) != 0xB2 || firstByte(spPath) != 0xB3) {
+        // Wait on the state, then read each file once: on Windows a reader that
+        // has the file open makes the replacement fail. Not through
+        // blockPersistence(): it polls the write-back itself and would hide a
+        // dead worker.
+        const auto unsaved = [&c] {
+            auto st = c.lockState();
+            for (int slot : {5, 6, 7})
+                for (auto* b : st.memory().slotBus().peripheral(slot)->blockBackings())
+                    if (b && b->hasUnsavedChanges()) return true;
+            return false;
+        };
+        const auto deadline = hangDeadline();
+        while (unsaved()) {
             assert(std::chrono::steady_clock::now() < deadline);
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
+        assert(readFile(path)[0] == 0xB1);
+        assert(readFile(ataPath)[0] == 0xB2);
+        assert(readFile(spPath)[0] == 0xB3);
         std::string error;
         assert(c.syncBlockMedia(error));
         assert(error.empty());
@@ -228,7 +239,8 @@ int main() {
             std::string failure; return c.syncBlockMedia(failure);
         });
         bool captured = false;
-        for (int attempt = 0; attempt < 100 && !captured; ++attempt) {
+        const auto captureDeadline = hangDeadline();
+        while (!captured && std::chrono::steady_clock::now() < captureDeadline) {
             {
                 auto st = c.lockState();
                 auto* b = st.memory().slotBus().peripheral(5)->blockBackings()[0];

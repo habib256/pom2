@@ -52,7 +52,6 @@ struct Record {
     bool        isDirectory = false;
     bool        hasResourceFork = false;
     std::vector<uint8_t> data;   ///< the data fork, or the disk image
-    std::vector<uint8_t> resourceFork;  ///< GS/OS extended files only
 };
 
 /// True when the bytes hold a NuFX archive at offset 0, behind a Binary II

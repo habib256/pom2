@@ -59,7 +59,6 @@ public:
                        View payload, uint64_t nowMs);
     void pump(uint64_t nowMs);
     void closeAll() { flows_.clear(); }
-    std::size_t flowCount() const { return flows_.size(); }
     /// Every guest-side address a live flow may still present a reply as.
     /// The backend's IPv6 aliases are reclaimed only when no flow names them.
     template <class F> void forEachShown(F&& f) const

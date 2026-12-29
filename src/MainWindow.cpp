@@ -211,7 +211,7 @@ MainWindow::MainWindow(bool forceIIPlus)
               },
               [this] {
                   aiServer->attach(controller.get(), display.get(),
-                                   primaryDiskII(), primaryHdvCard());
+                                   primaryDiskII());
               },
           })),
       slotConfigCoordinator_(
@@ -326,7 +326,7 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
             " characters — the server's backoff slows a guess, it does not "
             "stop one");
     }
-    aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
+    aiServer->attach(controller.get(), display.get(), primaryDiskII());
     aiServer->setAuthToken(token);
     if (enforced.empty()) {
         pom2::log().warn("CLI",

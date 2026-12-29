@@ -149,12 +149,6 @@ double TrailTime::ageSeconds(uint32_t stamp) const
     return a == kNeverAccessed ? -1.0 : static_cast<double>(a) * (1u << TrailClock::kStampShift) / 1020000.0;
 }
 
-double stampAgeSeconds(uint32_t stamp, uint32_t now)
-{
-    if (stamp == 0 || stamp > now) return -1.0;
-    return static_cast<double>(now - stamp) * (1u << TrailClock::kStampShift) / 1020000.0;
-}
-
 float ringRadius(int slot, int slots)
 {
     return slots > 0 ? 1.0f - (static_cast<float>(slot) + 0.5f) * (1.0f - surface::hub) / static_cast<float>(slots)

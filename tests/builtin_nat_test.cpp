@@ -36,6 +36,7 @@
 #include "NatHost.h"
 #include "NatPacket.h"
 #include "NatTcp.h"
+#include "NatTestSockets.h"
 #include "NetworkBackend.h"
 #include "SocketCompat.h"
 #include "W5100Resolver.h"
@@ -1657,40 +1658,8 @@ void testAudit20261111()
 
 #if POM2_HAS_SOCKETS
 
-struct Listener {
-    socket_t fd = kInvalidSocket;
-    uint16_t port = 0;
-    Listener()
-    {
-        ensureSocketStack();
-        fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in a{};
-        a.sin_family      = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        socklen_c n = sizeof(a);
-        if (!isValidSocket(fd) || ::bind(fd, reinterpret_cast<sockaddr*>(&a), n) != 0 ||
-            ::listen(fd, 4) != 0 ||
-            ::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) {
-            closeHostSocket(fd);
-            return;
-        }
-        setNonBlocking(fd);
-        port = netToHost16(a.sin_port);
-    }
-    ~Listener() { closeHostSocket(fd); }
-    socket_t accept() const { return ::accept(fd, nullptr, nullptr); }
-};
-
-/// Pump the backend, real time, until `done` or two seconds pass.
-template <class Fn> bool until(NetworkBackend& net, Fn done)
-{
-    for (int i = 0; i < 2000; ++i) {
-        net.poll();
-        if (done()) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return false;
-}
+using pom2test::Listener;
+using pom2test::until;
 
 // ── 14. Bug hunt 2026-11-17: IPv4-mapped destinations over IPv6 ─────────
 //
@@ -1833,15 +1802,29 @@ void testRealSockets()
 void testTwoNatInstances()
 {
     std::printf("[13] two NAT instances, real TCP/UDP, wildcard LAN publication\n");
-    Listener reservation;
-    CHECK(reservation.port != 0);
-    if (!reservation.port) return;
-    const auto port = reservation.port;
-    closeHostSocket(reservation.fd);
-    BuiltinNatOptions serverOptions;
-    serverOptions.forwards = {{true,{0,port},6502},{false,{0,port},6502}};
     Rig server, client;
-    server.net = makeBuiltinNatBackend(serverOptions);
+    uint16_t port = 0;
+    // Let go before the backend binds it, for TCP and UDP both, the port may
+    // be somebody else's by then: the backend says so, and another is tried.
+    for (int attempt = 0; attempt < 20 && !port; ++attempt) {
+        Listener reservation;
+        CHECK(reservation.port != 0);
+        if (!reservation.port) return;
+        closeHostSocket(reservation.fd);
+        BuiltinNatOptions serverOptions;
+        serverOptions.forwards = {{true,{0,reservation.port},6502},{false,{0,reservation.port},6502}};
+        std::atomic<int> refused{0};
+        pom2::log().setSink(
+            [](void* user, pom2::LogLevel, const char*, const char* msg) {
+                if (std::strstr(msg, "could not bind host port")) ++*static_cast<std::atomic<int>*>(user);
+            },
+            &refused);
+        server.net = makeBuiltinNatBackend(serverOptions);
+        pom2::log().setSink(nullptr, nullptr);
+        if (!refused) port = reservation.port;
+    }
+    CHECK(port != 0);
+    if (!port) return;
     BuiltinNatOptions clientOptions; clientOptions.allowHostLoopback = true;
     client.net = makeBuiltinNatBackend(clientOptions);
     // Give the listening backend its guest's MAC before any inbound SYN.

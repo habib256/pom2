@@ -167,6 +167,8 @@ int main()
         std::error_code rec;
         fs::remove_all(home, rec);
         fs::create_directories(home, rec);
+        // POM2_CONFIG_DIR comes before HOME: exported, it names the developer's own settings.
+        unsetenv("POM2_CONFIG_DIR");
         setenv("HOME", home.string().c_str(), 1);
         setenv("XDG_DATA_HOME", home.string().c_str(), 1);
         setenv("XDG_CONFIG_HOME", home.string().c_str(), 1);

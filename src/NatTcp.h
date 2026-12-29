@@ -160,7 +160,6 @@ public:
                        std::unique_ptr<HostSocket> socket, uint64_t nowMs);
     void pump(uint64_t nowMs);
     void closeAll() { connections_.clear(); }
-    std::size_t connectionCount() const { return connections_.size(); }
     /// The guest-side peer address of every connection in the table.
     template <class F> void forEachPeer(F&& f) const
     {

@@ -130,10 +130,8 @@ private:
     std::function<void(bool)> handshakeSet_;
     unsigned int tex_  = 0;
     int          texW_ = 0, texH_ = 0;
-    /// What the texture currently holds: page index (-1 = the sheet in
-    /// progress) + the raster revision it was built from.
+    /// What the texture currently holds: uploadRgba's key.
     int          texPage_ = -2;
-    uint32_t     texRev_  = 0;
 
     int   viewPage_ = -1;        // -1 = sheet in progress
     /// Index into HostInfo::history when the canvas is showing a STORED page
@@ -173,7 +171,6 @@ private:
     };
     PendingSave pendingSave_;
 
-    void uploadPage(const ImageWriter::Page& p, int pageIdx, uint32_t rev);
     /// Upload an arbitrary RGBA image (a stored page). `key` identifies it in
     /// the texture cache; history pages use negative keys so they can never
     /// collide with a live page index.

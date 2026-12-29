@@ -38,15 +38,6 @@ void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, b
     toolgraphics::uploadRgba(texture, pixels.data(), size, size, true);
 }
 
-// A 3.5" medium's two trails, the mechanism's and the blocks', as one.
-void merge(HeadTrail::View& into, const HeadTrail::View& from)
-{
-    for (std::size_t p = 0; p < into.read.size(); ++p) {
-        into.read[p] = std::max(into.read[p], from.read[p]);
-        into.write[p] = std::max(into.write[p], from.write[p]);
-    }
-}
-
 ImU32 colour(diskview::Rgb c, float alpha)
 {
     return IM_COL32(c.r, c.g, c.b, static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 235.f));

@@ -38,6 +38,21 @@ namespace {
 using namespace pom2;
 using Status = W5100NameResolver::Status;
 
+/// The wait for a lookup that does answer: only a hang reaches it.
+constexpr int kAnswerMs = 10000;
+
+/// Wait for `pred`, up to a bound only a hang reaches.
+template <typename F>
+bool waitUntil(F pred)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!pred()) {
+        if (std::chrono::steady_clock::now() >= end) return pred();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
 // ── A cached answer costs no lookup at all ───────────────────────────────
 void testCacheAvoidsSecondLookup()
 {
@@ -47,12 +62,12 @@ void testCacheAvoidsSecondLookup()
         return 0x0100007Fu;   // 127.0.0.1, network byte order
     });
 
-    auto first = resolver.resolve("example.test", 1000);
+    auto first = resolver.resolve("example.test", kAnswerMs);
     assert(first.status == Status::Resolved);
     assert(first.address == 0x0100007Fu);
     assert(calls == 1);
 
-    auto second = resolver.resolve("example.test", 1000);
+    auto second = resolver.resolve("example.test", kAnswerMs);
     assert(second.status == Status::Resolved);
     assert(second.address == 0x0100007Fu);
     assert(calls == 1);   // answered from cache
@@ -72,8 +87,8 @@ void testFailureIsCachedToo()
         return 0u;
     });
 
-    assert(resolver.resolve("nope.test", 1000).status == Status::Failed);
-    assert(resolver.resolve("nope.test", 1000).status == Status::Failed);
+    assert(resolver.resolve("nope.test", kAnswerMs).status == Status::Failed);
+    assert(resolver.resolve("nope.test", kAnswerMs).status == Status::Failed);
     assert(calls == 1);
 
     std::printf("  a failed lookup is cached as a failure: OK\n");
@@ -93,18 +108,20 @@ void testFailureExpires()
         ++calls;
         return answer.load();
     });
-    resolver.setFailureTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
 
-    assert(resolver.resolve("late.test", 1000).status == Status::Failed);
-    assert(resolver.resolve("late.test", 1000).status == Status::Failed);
+    assert(resolver.resolve("late.test", kAnswerMs).status == Status::Failed);
+    assert(resolver.resolve("late.test", kAnswerMs).status == Status::Failed);
     assert(calls == 1);                       // still inside the lifetime
+    // Shortened only now: an entry's age is judged when it is read, so the
+    // asserts above ran under the 30 s default however slow the host.
+    resolver.setFailureTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
     answer = 0x0100000Au;
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));   // past the TTL
-    const auto r = resolver.resolve("late.test", 1000);
+    const auto r = resolver.resolve("late.test", kAnswerMs);
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
     assert(calls == 2);
     std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    assert(resolver.resolve("late.test", 1000).status == Status::Resolved);
+    assert(resolver.resolve("late.test", kAnswerMs).status == Status::Resolved);
     assert(calls == 2);                       // success is not re-queried
 
     std::printf("  a failed lookup expires and is asked again: OK\n");
@@ -124,15 +141,16 @@ void testSuccessExpires()
     });
     static_assert(W5100NameResolver::kPositiveTtl.count() == 60,
                   "kept equal to the TTL NatDns announces");
-    resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
 
-    assert(resolver.resolve("moved.test", 1000).address == 0x0100000Au);
+    assert(resolver.resolve("moved.test", kAnswerMs).address == 0x0100000Au);
     assert(resolver.peek("moved.test").status == Status::Resolved);
     assert(calls == 1);
+    // Shortened only now, as in testFailureExpires.
+    resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
     answer = 0x0200000Au;
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
     assert(resolver.peek("moved.test").status == Status::Pending);   // stale = unknown
-    const auto r = resolver.resolve("moved.test", 1000);
+    const auto r = resolver.resolve("moved.test", kAnswerMs);
     assert(r.status == Status::Resolved && r.address == 0x0200000Au);
     assert(calls == 2);
 
@@ -159,7 +177,7 @@ void testStaleAddressServedDuringSlowRefresh()
     });
     resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
 
-    assert(resolver.resolve("cdn.test", 1000).address == 0x0100000Au);
+    assert(resolver.resolve("cdn.test", kAnswerMs).address == 0x0100000Au);
     answer = 0x0200000Au;
     slow   = true;
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
@@ -169,8 +187,7 @@ void testStaleAddressServedDuringSlowRefresh()
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
     // The refresh runs on its own thread, which a loaded machine may start
     // late: wait for it rather than for 5 ms of luck.
-    for (int i = 0; i < 2000 && calls < 2; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    assert(waitUntil([&] { return calls >= 2; }));
     assert(calls == 2);
     // Asked again while the refresh runs: the same, and no second lookup.
     r = resolver.resolve("cdn.test", 5);
@@ -182,10 +199,10 @@ void testStaleAddressServedDuringSlowRefresh()
     // here on, so the new answer cannot go stale while the test looks at it.
     resolver.setPositiveTtl(std::chrono::seconds(60));
     release = true;
-    for (int i = 0; i < 200 && resolver.peek("cdn.test").address != 0x0200000Au; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(waitUntil([&] {
         resolver.poll();
-    }
+        return resolver.peek("cdn.test").address == 0x0200000Au;
+    }));
     r = resolver.resolve("cdn.test", 0);
     assert(r.status == Status::Resolved && r.address == 0x0200000Au);
     assert(calls == 2);
@@ -210,22 +227,22 @@ void testFailedRefreshKeepsTheAddress()
     resolver.setFailureTtl(std::chrono::seconds(60));
     resolver.setMaxStale(std::chrono::seconds(60));
 
-    assert(resolver.resolve("kept.test", 1000).address == 0x0100000Au);
+    assert(resolver.resolve("kept.test", kAnswerMs).address == 0x0100000Au);
     answer = 0;                                    // the network goes away
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
 
-    auto r = resolver.resolve("kept.test", 1000);  // the refresh says "no"
+    auto r = resolver.resolve("kept.test", kAnswerMs);  // the refresh says "no"
     assert(calls == 2);
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
     // Held: served again without another lookup while the failure is recent.
-    r = resolver.resolve("kept.test", 1000);
+    r = resolver.resolve("kept.test", kAnswerMs);
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
     assert(resolver.peek("kept.test").address == 0x0100000Au);
     assert(calls == 2);
 
     // Past the bound the name is asked afresh, and a "no" is then a "no".
     resolver.setMaxStale(std::chrono::milliseconds(0));
-    r = resolver.resolve("kept.test", 1000);
+    r = resolver.resolve("kept.test", kAnswerMs);
     assert(calls == 3);
     assert(r.status == Status::Failed);
 
@@ -239,24 +256,28 @@ void testStaleAddressServedWhenRateLimited()
         ++calls;
         return 0x0100000Au;
     });
+    // The meter's clock stands still: slow thread starts buy no token.
+    std::chrono::steady_clock::time_point meter = std::chrono::steady_clock::now();
+    resolver.setRateClock([&meter] { return meter; });
     resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
-    assert(resolver.resolve("known.test", 1000).status == Status::Resolved);
+    assert(resolver.resolve("known.test", kAnswerMs).status == Status::Resolved);
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
 
     // Empty the bucket with new names.
     bool refused = false;
     for (int i = 0; i < 4 * W5100NameResolver::kResolveBurst && !refused; ++i)
-        refused = resolver.resolve("drain" + std::to_string(i) + ".test", 1000).status ==
+        refused = resolver.resolve("drain" + std::to_string(i) + ".test", kAnswerMs).status ==
                   Status::Refused;
     assert(refused);
     const int before = calls;
-    const auto r = resolver.resolve("known.test", 1000);
+    const auto r = resolver.resolve("known.test", kAnswerMs);
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+    assert(calls == before);                       // refused, not asked
 
     // A refused refresh is not "under way": once the bucket refills, the
     // next ask does reach the host.
-    std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    assert(resolver.resolve("known.test", 1000).status == Status::Resolved);
+    meter += std::chrono::milliseconds(600);
+    assert(resolver.resolve("known.test", kAnswerMs).status == Status::Resolved);
     assert(calls > before);
 
     std::printf("  a stale address is served when the meter refuses its refresh: OK\n");
@@ -289,21 +310,20 @@ void testLateAnswerKeepsItsAge()
 
         assert(resolver.resolve("late.answer.test", 1).status == Status::Pending);
         release = true;
-        for (int i = 0; i < 2000 && !answered; ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        assert(answered);
+        assert(waitUntil([&] { return answered.load(); }));
         // A whole lifetime and more, all before anyone polls.
         std::this_thread::sleep_for(std::chrono::milliseconds(100 * pom2test::timeScale()) + ttl);
         // The mailbox write is waited for, not assumed.
         bool landed = false;
-        for (int i = 0; i < 2000 && !landed; ++i) {
+        waitUntil([&] {
             const auto folded = Clock::now();
             resolver.poll();
             landed = resolver.cacheSize() == 1;
-            if (!landed) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
+            if (!landed) return false;
             const bool stale = resolver.peek("late.answer.test").status == Status::Pending;
             if (Clock::now() - folded < ttl) shownStale = stale;
-        }
+            return true;
+        });
         assert(landed);
     }
     assert(shownStale);   // already stale when it was folded in
@@ -318,27 +338,27 @@ void testLateAnswerKeepsItsAge()
 // cache (a failure pinned the name for another 30 s).
 void testClearCacheDropsLookupsInFlight()
 {
-    std::atomic<bool> release{ false };
+    std::atomic<bool> release{ false }, firstAnswered{ false };
     W5100NameResolver resolver([&](const std::string& name) -> uint32_t {
-        if (name == "before.reset.test")
+        if (name == "before.reset.test") {
             while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            firstAnswered = true;
+        }
         return 0;
     });
 
     assert(resolver.resolve("before.reset.test", 1).status == Status::Pending);
     resolver.clearCache();
     release = true;
+    assert(waitUntil([&] { return firstAnswered.load(); }));
     // A control lookup abandoned AFTER the reset must still land; it is
     // started once the first one has been released, and the two are drained
     // for a while afterwards so a slow post of the first would be seen.
     assert(resolver.resolve("after.reset.test", 0).status != Status::Refused);
-    bool landed = false;
-    for (int i = 0; i < 200 && !landed; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    assert(waitUntil([&] {
         resolver.poll();
-        landed = resolver.peek("after.reset.test").status == Status::Failed;
-    }
-    assert(landed);
+        return resolver.peek("after.reset.test").status == Status::Failed;
+    }));
     for (int i = 0; i < 20; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         resolver.poll();
@@ -357,8 +377,11 @@ void testClearCacheDropsLookupsInFlight()
 // into the cache on the CPU thread, which is what keeps the cache lock-free.
 void testSlowLookupTimesOutThenArrives()
 {
-    W5100NameResolver resolver([](const std::string&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    // Held until released: the bounded wait below times out however late
+    // this thread runs.
+    std::atomic<bool> release{ false };
+    W5100NameResolver resolver([&release](const std::string&) {
+        while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return 0x0200007Fu;
     });
 
@@ -368,14 +391,11 @@ void testSlowLookupTimesOutThenArrives()
 
     // Nothing is in the cache yet — the answer has not been folded in.
     resolver.poll();
+    assert(resolver.cacheSize() == 0);
 
-    // Give the detached resolver time to park its answer, then drain.
-    for (int i = 0; i < 100; ++i) {
-        resolver.poll();
-        if (resolver.cacheSize() > 0) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    assert(resolver.cacheSize() == 1);
+    // Let the detached resolver park its answer, and drain it.
+    release = true;
+    assert(waitUntil([&] { resolver.poll(); return resolver.cacheSize() == 1; }));
 
     // Now it answers immediately, from the cache.
     const auto now = resolver.resolve("slow.test", 0);
@@ -392,22 +412,21 @@ void testSlowLookupTimesOutThenArrives()
 // (ASan in CI would see the write).
 void testResolverDiesWithALookupInFlight()
 {
-    std::atomic<bool> answered{false};
-    auto* flag = &answered;
-    auto resolver = std::make_unique<W5100NameResolver>([flag](const std::string&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
-        flag->store(true);
+    // The lookup is held until after the destructor. One that waited for it
+    // would come back only at the hold's own bound, with the answer given.
+    struct Flags { std::atomic<bool> release{ false }, answered{ false }; };
+    auto flags = std::make_shared<Flags>();
+    auto resolver = std::make_unique<W5100NameResolver>([flags](const std::string&) {
+        waitUntil([&] { return flags->release.load(); });
+        flags->answered = true;
         return 0x0300007Fu;
     });
     assert(resolver->resolve("gone.test", 5).status == Status::Pending);
-    const auto t0 = std::chrono::steady_clock::now();
     resolver.reset();
-    const auto took = std::chrono::steady_clock::now() - t0;
-    assert(took < std::chrono::milliseconds(50) && "the destructor waited for the lookup");
-    assert(!answered.load());
-    for (int i = 0; i < 100 && !answered.load(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    assert(answered.load() && "the lookup still ran to its end");
+    assert(!flags->answered && "the destructor waited for the lookup");
+    flags->release = true;
+    assert(waitUntil([&] { return flags->answered.load(); }) &&
+           "the lookup still ran to its end");
     std::this_thread::sleep_for(std::chrono::milliseconds(30));   // its mailbox write
     std::printf("  the resolver dies mid-lookup, the late answer lands safely: OK\n");
 }
@@ -433,11 +452,10 @@ void testInFlightLookupsAreCapped()
 
     release = true;
     // Let the parked lookups finish so the threads exit before teardown.
-    for (int i = 0; i < 200; ++i) {
+    assert(waitUntil([&] {
         resolver.poll();
-        if (resolver.cacheSize() >= W5100NameResolver::kMaxInFlight) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+        return resolver.cacheSize() >= W5100NameResolver::kMaxInFlight;
+    }));
 
     std::printf("  in-flight lookups are capped: OK\n");
 }
@@ -457,30 +475,33 @@ void testNewLookupsAreRateLimited()
         ++calls;
         return 0x0400007Fu;
     });
+    // The meter's clock stands still, so sixteen slow thread starts cannot
+    // refill the seventeenth token.
+    std::chrono::steady_clock::time_point meter = std::chrono::steady_clock::now();
+    resolver.setRateClock([&meter] { return meter; });
 
     // A burst is allowed — the bucket starts full.
     for (int i = 0; i < W5100NameResolver::kResolveBurst; ++i) {
-        const auto r = resolver.resolve("burst" + std::to_string(i) + ".test",
-                                        1000);
+        const auto r = resolver.resolve("burst" + std::to_string(i) + ".test", kAnswerMs);
         assert(r.status == Status::Resolved);
     }
     assert(calls == W5100NameResolver::kResolveBurst);
 
     // The next NEW name is refused rather than sent, and the lookup is not
     // even attempted — which is the property that matters.
-    const auto refused = resolver.resolve("payload.attacker.test", 1000);
+    const auto refused = resolver.resolve("payload.attacker.test", kAnswerMs);
     assert(refused.status == Status::Refused);
     assert(calls == W5100NameResolver::kResolveBurst);
 
     // A name already in the cache still answers instantly: the limit meters
     // what leaves the machine, not what the guest asks for.
-    const auto cached = resolver.resolve("burst0.test", 1000);
+    const auto cached = resolver.resolve("burst0.test", kAnswerMs);
     assert(cached.status == Status::Resolved);
     assert(calls == W5100NameResolver::kResolveBurst);
 
     // And the bucket refills: a short wait buys another lookup.
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    const auto later = resolver.resolve("later.test", 1000);
+    meter += std::chrono::milliseconds(400);
+    const auto later = resolver.resolve("later.test", kAnswerMs);
     assert(later.status == Status::Resolved);
 
     std::printf("  new lookups are rate limited, cache hits are free: OK\n");
@@ -500,7 +521,7 @@ void testThrowingLookupIsAFailure()
     });
     for (int i = 0; i < W5100NameResolver::kMaxInFlight + 2; ++i) {
         const auto r = resolver.resolve("boom" + std::to_string(i) + ".test",
-                                        2000 * pom2test::timeScale());
+                                        kAnswerMs);
         assert(r.status == Status::Failed);
     }
     std::printf("  a throwing lookup is a failure, its slot is released: OK\n");

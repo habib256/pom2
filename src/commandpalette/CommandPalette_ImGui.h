@@ -64,7 +64,6 @@ public:
 
     /// Show the palette and reset the query/selection. Idempotent while open.
     void open();
-    void close();
     bool isOpen() const { return open_; }
 
     /// Replace the command list. The host calls this every frame the palette

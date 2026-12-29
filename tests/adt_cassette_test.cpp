@@ -178,7 +178,6 @@ public:
     CassetteDevice& deck() { return deck_; }
     void flushDisk() { if (disk_) disk_->flushPendingWrites(); }
     const fs::path& blank() const { return blank_; }
-    uint16_t pc() { return cpu_.getProgramCounter(); }
 
 private:
     fs::path work_, blank_;

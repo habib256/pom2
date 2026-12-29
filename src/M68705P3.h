@@ -169,24 +169,10 @@ public:
     uint8_t  peekRam(uint8_t addr) const {
         return (addr >= 0x10 && addr <= 0x7F) ? ram[addr - 0x10] : 0xFF;
     }
-    /// Direct RAM poke for tests.
-    void pokeRam(uint8_t addr, uint8_t v) {
-        if (addr >= 0x10 && addr <= 0x7F) ram[addr - 0x10] = v;
-    }
-    /// The Mask Option Register byte the loaded EPROM carries at $0784,
-    /// already masked the way MAME's `m68705p3_device::get_mask_options()`
-    /// masks it (`& 0xf7`, "no SNM bit"). $FF when no ROM is loaded.
-    uint8_t  getMaskOptions() const {
-        return romLoaded ? static_cast<uint8_t>(eprom[kMorAddr - 0x80] & 0xF7)
-                         : uint8_t{0xFF};
-    }
     /// True when the MOR selected TIMER_MOR (MOR_TOPT set) — the timer
     /// divisor/source are then fixed by the mask option and TCR writes
     /// cannot change them.
     bool     timerIsMorConfigured() const { return timerMor_; }
-    /// Current prescaler divisor exponent (0..7 → ÷1..÷128).
-    unsigned getTimerDivisor() const { return timer.divisor; }
-    uint8_t  getTimerTdr() const { return timer.tdr; }
 
 private:
     static constexpr uint8_t  kSpMask     = 0x7F;

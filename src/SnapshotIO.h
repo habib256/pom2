@@ -231,8 +231,6 @@ public:
     bool nextSection(std::string& name, std::uint32_t& length);
     void skipCurrentSection();
 
-    bool atSectionBoundary() const { return cursor == sectionEnd; }
-
 private:
     void parseHeader();   // validate magic/version, prime cursor
 

@@ -158,7 +158,6 @@ struct HgrPaintEditorTestAccess {
     static void mirror(E& e, bool x) { e.mirrorX = x; }
     static void mirrorY(E& e, bool y) { e.mirrorY = y; }
     static void rightButton(E& e, bool on) { e.rmbErase = on; }
-    static size_t undoDepth(const E& e) { return e.undo.size(); }
     static void shade(E& e, int k) { e.shade_ = k; }
     static int activeShade(const E& e) { return e.activeShade(); }
     static std::vector<PenMix> pairShades(const E& e) { return e.pairShades(); }

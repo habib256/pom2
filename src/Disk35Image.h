@@ -322,7 +322,6 @@ public:
     /// Re-apply the notch on a mounted image (the user flipped it in the
     /// UI; the file's bit has already been changed, unlocked).
     void setHostWriteProtected(bool on) { hostReadOnly_ = on; }
-    bool isHostWriteProtected() const   { return hostReadOnly_; }
 
 private:
     bool installPreparedBytes(std::vector<uint8_t>& bytes, const std::string& path,

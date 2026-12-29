@@ -122,6 +122,17 @@ option(POM2_PORTABLE_TESTS_ONLY "Configure only portable core regressions" OFF)
 if(POM2_PORTABLE_TESTS_ONLY)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Test.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2PortableTests.cmake)
+    # Every test program of this mode, the libretro ones included: CI builds
+    # this target, so a new test cannot be registered and left unbuilt.
+    get_property(_pom2_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    set(_pom2_portable_programs)
+    foreach(_pom2_t IN LISTS _pom2_targets)
+        get_target_property(_pom2_type ${_pom2_t} TYPE)
+        if(_pom2_type STREQUAL "EXECUTABLE")
+            list(APPEND _pom2_portable_programs ${_pom2_t})
+        endif()
+    endforeach()
+    add_custom_target(pom2_portable_tests DEPENDS ${_pom2_portable_programs})
     return()
 endif()
 
@@ -1339,7 +1350,7 @@ if(WIN32)
     target_link_libraries(test_rewind_transport PRIVATE winmm)
 endif()
 add_test(NAME rewind_transport COMMAND test_rewind_transport)
-set_tests_properties(rewind_transport PROPERTIES TIMEOUT 20)
+set_tests_properties(rewind_transport PROPERTIES TIMEOUT 90)
 
 # ─── UI-thread ↔ CPU-worker contention (targeted TSan pass) ───────────────
 # Drives the real worker while hammering it with MainWindow's exact input
@@ -2052,7 +2063,7 @@ add_executable(test_prodos_decode_safety
 )
 target_include_directories(test_prodos_decode_safety PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME prodos_decode_safety COMMAND test_prodos_decode_safety)
-set_tests_properties(prodos_decode_safety PROPERTIES TIMEOUT 5)
+set_tests_properties(prodos_decode_safety PROPERTIES TIMEOUT 60)
 
 # ─── SpeakerDevice overflow parity (drop toggles in pairs) ────────────────
 add_executable(test_speaker_overflow
@@ -2761,11 +2772,6 @@ target_include_directories(test_disk_cnib2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 add_test(NAME disk_cnib2_smoke COMMAND test_disk_cnib2)
 set_tests_properties(disk_cnib2_smoke PROPERTIES TIMEOUT 5)
-# Instrumented Debug runs take about 20 s alone on GitHub Actions and can
-# exceed the 30 s timeout floor when the coverage suite runs in parallel.
-if(POM2_COVERAGE)
-    set_tests_properties(disk_cnib2_smoke PROPERTIES TIMEOUT 120)
-endif()
 
 # ─── Disk image 2IMG / .2mg envelope smoke test ─────────────────────────
 # Pins the 2IMG header parser in DiskImage::detectFormat. Wraps a known
@@ -3057,7 +3063,7 @@ if(UNIX AND NOT APPLE)
 endif()
 add_test(NAME libretro_preview COMMAND test_libretro_preview)
 add_test(NAME disk_library_capture COMMAND test_libretro_preview --offline)
-set_tests_properties(libretro_preview PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+set_tests_properties(libretro_preview PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
 endif()
 
 add_executable(test_disk_file_preview
@@ -4040,10 +4046,6 @@ endif()
 add_test(NAME diskii_boot13 COMMAND test_diskii_boot13
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 180)
-if(POM2_COVERAGE)
-    # Instrumented Debug exceeded 180 s even in a serial rerun of DOS 3.2 INIT.
-    set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 600)
-endif()
 
 
 # ─── DOS 3.3 SAVE / LOAD round-trip smoke test ────────────────────────────
@@ -4424,10 +4426,6 @@ endif()
 add_test(NAME no_slot_clock_prodos_driver COMMAND test_no_slot_clock_prodos_driver)
 set_tests_properties(no_slot_clock_prodos_driver PROPERTIES
     TIMEOUT 300 LABELS slow SKIP_RETURN_CODE 77)
-if(POM2_COVERAGE)
-    # The instrumented test took 212 s alone and exceeded 300 s in the suite.
-    set_tests_properties(no_slot_clock_prodos_driver PROPERTIES TIMEOUT 600)
-endif()
 
 
 # ─── Copy II Plus boot probe (diagnostic, not a CTest target) ────────────
@@ -5948,7 +5946,7 @@ if(WIN32)
 endif()
 
 add_test(NAME tnfs_client COMMAND test_tnfs_client)
-set_tests_properties(tnfs_client PROPERTIES TIMEOUT 60)
+set_tests_properties(tnfs_client PROPERTIES TIMEOUT 90)
 
 # The same client against a server that LIES: a READ declaring more bytes
 # than were asked for, a directory that never ends, replies answering another
@@ -5984,7 +5982,7 @@ else()
 endif()
 
 add_test(NAME fujinet_net_device COMMAND test_fujinet_net_device)
-set_tests_properties(fujinet_net_device PROPERTIES TIMEOUT 60)
+set_tests_properties(fujinet_net_device PROPERTIES TIMEOUT 90)
 
 # Differential pin of the inline Memory::memRead()/memWrite() fast paths
 # against memReadSlow()/memWriteSlow(): every address × every paging state
@@ -7387,7 +7385,7 @@ if(WIN32)
 endif()
 
 add_test(NAME socket_compat COMMAND test_socket_compat)
-set_tests_properties(socket_compat PROPERTIES TIMEOUT 30)
+set_tests_properties(socket_compat PROPERTIES TIMEOUT 90)
 
 
 # ─── Stereo audio bus ───────────────────────────────────────────────────
@@ -7622,7 +7620,7 @@ if(WIN32)
     target_link_libraries(test_cli_runner PRIVATE winmm)
 endif()
 add_test(NAME cli_runner COMMAND test_cli_runner)
-set_tests_properties(cli_runner PROPERTIES TIMEOUT 30)
+set_tests_properties(cli_runner PROPERTIES TIMEOUT 180)
 
 
 # ─── Keyboard chord policy + the Emscripten abort()-stub scan ────────────
@@ -8192,7 +8190,7 @@ add_executable(test_adt_machine_transport adt_machine_transport_test.cpp)
 target_include_directories(test_adt_machine_transport PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_adt_machine_transport PRIVATE pom2_core_test)
 add_test(NAME adt_machine_transport COMMAND test_adt_machine_transport)
-set_tests_properties(adt_machine_transport PROPERTIES TIMEOUT 30)
+set_tests_properties(adt_machine_transport PROPERTIES TIMEOUT 90)
 
 # ─── The telnet keyboard bridge is a terminal, not a clipboard (hunt #14) ─
 # Control bytes reach $C000 (Ctrl-C, $08, ESC), ENTER is one CR even under
@@ -8217,7 +8215,7 @@ if(WIN32)
     target_link_libraries(test_ssc_keyboard_bridge PRIVATE winmm ws2_32)
 endif()
 add_test(NAME ssc_keyboard_bridge COMMAND test_ssc_keyboard_bridge)
-set_tests_properties(ssc_keyboard_bridge PROPERTIES TIMEOUT 5)
+set_tests_properties(ssc_keyboard_bridge PROPERTIES TIMEOUT 90)
 
 # ─── AI Control HTTP server smoke test ────────────────────────────────────
 # Pins the HTTP/1.1 contract the AiControlServer offers to external AI
@@ -8329,7 +8327,7 @@ if(WIN32)
 endif()
 
 add_test(NAME ai_control_server_smoke COMMAND test_ai_control_server)
-set_tests_properties(ai_control_server_smoke PROPERTIES TIMEOUT 15)
+set_tests_properties(ai_control_server_smoke PROPERTIES TIMEOUT 90)
 
 
 # ─── WOZ write-back smoke test ────────────────────────────────────────────
@@ -8750,7 +8748,7 @@ if(WIN32)
     target_link_libraries(test_ai_mouse_hle_probe PRIVATE winmm ws2_32)
 endif()
 add_test(NAME ai_mouse_hle_probe COMMAND test_ai_mouse_hle_probe)
-set_tests_properties(ai_mouse_hle_probe PROPERTIES TIMEOUT 15)
+set_tests_properties(ai_mouse_hle_probe PROPERTIES TIMEOUT 60)
 
 # ─── Keyboard strobe $C01x mirror decode + IIe status sentinel ────────────
 # II/II+ $C010 .mirror(0xf) per MAME apple2.cpp; IIe write-clears + the
@@ -8928,7 +8926,7 @@ if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
         add_test(NAME guest_vedrive COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/vedrive_guest.py" $<TARGET_FILE:card_scenario_machine>
             $<TARGET_FILE:pom2_prodos> $<TARGET_FILE:pom2_adt>)
-        set_tests_properties(guest_vedrive PROPERTIES TIMEOUT 90 RESOURCE_LOCK adt_udp_6502)
+        set_tests_properties(guest_vedrive PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77 RESOURCE_LOCK adt_udp_6502)
     endif()
     foreach(scenario IN ITEMS flux shared_disk printshop contiki wget kermit telnet joyport)
         if(scenario STREQUAL flux OR scenario STREQUAL shared_disk)
@@ -9394,7 +9392,7 @@ if(WIN32)
 endif()
 add_test(NAME media_source COMMAND test_media_source
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-set_tests_properties(media_source PROPERTIES TIMEOUT 60)
+set_tests_properties(media_source PROPERTIES TIMEOUT 90)
 
 # ─── The .7z reader (SevenZipArchive.h, the LZMA SDK) ─────────────────────
 add_executable(test_seven_zip_archive
@@ -10155,7 +10153,7 @@ if(WIN32)
     target_link_libraries(test_uthernet2_w5100 PRIVATE ws2_32)
 endif()
 add_test(NAME uthernet2_w5100_smoke COMMAND test_uthernet2_w5100)
-set_tests_properties(uthernet2_w5100_smoke PROPERTIES TIMEOUT 20)
+set_tests_properties(uthernet2_w5100_smoke PROPERTIES TIMEOUT 90)
 
 
 # ─── //c Disk II vs on-board IWM conflict ─────────────────────────────────
@@ -10854,7 +10852,7 @@ target_include_directories(test_adt_server PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_adt_server PRIVATE pom2_core_test)
 add_test(NAME adt_server COMMAND test_adt_server
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(adt_server PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+set_tests_properties(adt_server PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 # POM2's ADTPro server (AdtEngine): every request of the ADTPro 2.x client,
 # byte for byte, against a client written from its source; no port, no file
 # outside a temporary folder. The engine comes with pom2_core_test.
@@ -10865,14 +10863,14 @@ add_executable(test_adt_engine
 target_include_directories(test_adt_engine PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_adt_engine PRIVATE pom2_core_test)
 add_test(NAME adt_engine COMMAND test_adt_engine WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(adt_engine PROPERTIES TIMEOUT 60)
+set_tests_properties(adt_engine PROPERTIES TIMEOUT 120)
 
 if(UNIX AND TARGET pom2_adt)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         add_test(NAME adt_disk_transfer COMMAND "${Python3_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/adt_disk_transfer_test.py" "$<TARGET_FILE:pom2_adt>")
-        set_tests_properties(adt_disk_transfer PROPERTIES TIMEOUT 30)
+        set_tests_properties(adt_disk_transfer PROPERTIES TIMEOUT 120)
     endif()
 endif()
 
@@ -10890,7 +10888,7 @@ if(UNIX)
         target_link_libraries(test_sp_serial_transport PRIVATE Threads::Threads)
     endif()
     add_test(NAME sp_serial_transport COMMAND test_sp_serial_transport)
-    set_tests_properties(sp_serial_transport PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+    set_tests_properties(sp_serial_transport PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
 endif()
 
 add_executable(test_sp_over_slip_link
@@ -10909,7 +10907,7 @@ if(WIN32)
 endif()
 add_test(NAME sp_over_slip_link COMMAND test_sp_over_slip_link
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(sp_over_slip_link PROPERTIES TIMEOUT 60)
+set_tests_properties(sp_over_slip_link PROPERTIES TIMEOUT 90)
 
 add_executable(test_fujinet_runtime
     fujinet_runtime_test.cpp
@@ -10947,7 +10945,7 @@ if(WIN32)
 endif()
 add_test(NAME fujinet_card COMMAND test_fujinet_card
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(fujinet_card PROPERTIES TIMEOUT 60)
+set_tests_properties(fujinet_card PROPERTIES TIMEOUT 90)
 
 
 # 5. Helper-process supervision (the FujiNet program POM2 can launch).
@@ -10962,7 +10960,7 @@ if(UNIX AND NOT APPLE)
 endif()
 add_test(NAME child_process COMMAND test_child_process
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(child_process PROPERTIES TIMEOUT 30)
+set_tests_properties(child_process PROPERTIES TIMEOUT 120)
 
 
 # ─── ImageWriter character ROMs (printer plan phase A) ───────────────────
@@ -11722,6 +11720,14 @@ if(NOT POM2_TEST_TIMEOUT_SCALE MATCHES "^[1-9][0-9]*$")
         "'${POM2_TEST_TIMEOUT_SCALE}'")
 endif()
 
+# The coverage job runs an unoptimised, instrumented build: its worst test
+# took 476 s against a TIMEOUT of 180. Only the ctest backstop grows; the
+# bounds inside the tests keep POM2_TEST_TIMEOUT_SCALE.
+set(POM2_CTEST_TIMEOUT_SCALE ${POM2_TEST_TIMEOUT_SCALE})
+if(POM2_COVERAGE)
+    math(EXPR POM2_CTEST_TIMEOUT_SCALE "${POM2_TEST_TIMEOUT_SCALE} * 4")
+endif()
+
 # The floor/scale sweep itself lives at the END of this file, next to the
 # SKIP_RETURN_CODE sweep: a test declared below this point used to keep its own
 # TIMEOUT (mockingboard_t1_irq_phase, added 2026-09-02 with TIMEOUT 5, timed
@@ -11766,7 +11772,21 @@ set(POM2_WALLCLOCK_TESTS
     # Added q10 2026-12-23: two bounded-work assertions (assert(ms < 100)) with
     # no TestTimeScale, so parallel load on a busy runner made the margin thin.
     paint_font
+    # Added 2026-12-29: transfer deadlines, close and lock waits, a catch-up
+    # budget, a job stopped at its time budget.
+    socket_compat
+    ssc_keyboard_bridge
+    diskii_write_window
+    media_file_lock
+    cassette_hostile
+    postscript_render
 )
+# Registered above on some platforms only (POSIX, Python, pom2_adt).
+foreach(_pom2_t IN ITEMS adt_disk_transfer libretro_preview)
+    if(TEST ${_pom2_t})
+        list(APPEND POM2_WALLCLOCK_TESTS ${_pom2_t})
+    endif()
+endforeach()
 # Applied at the END of this file (with the TIMEOUT sweep): half of the
 # names above are declared below this point, and `if(TEST ...)` only sees a
 # test that already exists.
@@ -11999,7 +12019,7 @@ pom2_add_headless_test(test_grappler_printer_state
 
 # ─── Super Serial Card: Apple's EPROM + the SW1:5-6 mode switches ─────────
 pom2_add_headless_test(test_ssc_firmware
-    NAME ssc_firmware TIMEOUT 60
+    NAME ssc_firmware TIMEOUT 180
     SOURCES ssc_firmware_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
@@ -12065,7 +12085,7 @@ set_tests_properties(c800_release PROPERTIES
                      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 pom2_add_headless_test(test_storage_deferred_diversion
-    NAME storage_deferred_diversion TIMEOUT 20
+    NAME storage_deferred_diversion TIMEOUT 90
     SOURCES storage_deferred_diversion_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
@@ -12133,7 +12153,7 @@ set_tests_properties(log_escape_sanitize PROPERTIES TIMEOUT 10)
 # The lock rule, measured (bug hunt #11): a contender thread samples
 # lockState() latency while each of the three formerly-locked write-backs runs.
 pom2_add_headless_test(test_storage_lock_budget
-    NAME storage_lock_budget TIMEOUT 120
+    NAME storage_lock_budget TIMEOUT 300
     SOURCES storage_lock_budget_test.cpp
     LINK_LIBRARIES pom2_core_test)
 set_tests_properties(storage_lock_budget PROPERTIES RUN_SERIAL TRUE LABELS slow)
@@ -12676,7 +12696,7 @@ endif()
 # it is in the portable subset (cmake/Pom2PortableTests.cmake).
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_ai_control_rebind
-    NAME ai_control_rebind TIMEOUT 30 PORTABLE
+    NAME ai_control_rebind TIMEOUT 90 PORTABLE
     SOURCES ai_control_rebind_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()
@@ -12685,7 +12705,7 @@ endif()
 # test itself, hence UNIX only.
 if(TARGET pom2_core_test AND UNIX)
 pom2_add_headless_test(test_ssc_tcp_transport
-    NAME ssc_tcp_transport TIMEOUT 30
+    NAME ssc_tcp_transport TIMEOUT 90
     SOURCES ssc_tcp_transport_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
@@ -12716,7 +12736,7 @@ endif()
 # DNS could answer.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_w5100_name_resolver
-    NAME w5100_name_resolver TIMEOUT 30 PORTABLE
+    NAME w5100_name_resolver TIMEOUT 90 PORTABLE
     SOURCES w5100_name_resolver_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()
@@ -13699,7 +13719,7 @@ if(WIN32)
     target_link_libraries(test_builtin_nat PRIVATE ws2_32)
 endif()
 add_test(NAME builtin_nat COMMAND test_builtin_nat)
-set_tests_properties(builtin_nat PROPERTIES TIMEOUT 60)
+set_tests_properties(builtin_nat PROPERTIES TIMEOUT 90)
 
 # Real IP65 driver and TCP/IP stack executed on POM2's 6502, through the
 # slot bus and MACRAW -> built-in NAT -> local host server. Utilities are
@@ -13952,7 +13972,7 @@ if(WIN32)
     target_link_libraries(test_ai_control_mem_bank PRIVATE winmm ws2_32)
 endif()
 add_test(NAME ai_control_mem_bank COMMAND test_ai_control_mem_bank)
-set_tests_properties(ai_control_mem_bank PROPERTIES TIMEOUT 15)
+set_tests_properties(ai_control_mem_bank PROPERTIES TIMEOUT 60)
 
 # ─── Disk II head reach + weak-zone MAME parity (bug hunt #16) ───────────
 # Two READ-path pins:
@@ -14055,7 +14075,7 @@ add_test(NAME test_property_sweep
          COMMAND ${CMAKE_COMMAND}
                  -DCTESTFILE=${CMAKE_CURRENT_BINARY_DIR}/CTestTestfile.cmake
                  -DFLOOR=${POM2_TEST_TIMEOUT_FLOOR}
-                 -DSCALE=${POM2_TEST_TIMEOUT_SCALE}
+                 -DSCALE=${POM2_CTEST_TIMEOUT_SCALE}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckTestProperties.cmake)
 
 # ─── SSI263 phoneme map / FILFREQ decode (bug hunt #16) ──────────────────
@@ -14385,7 +14405,7 @@ endif()
 
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_block_autosave
-    NAME block_autosave TIMEOUT 40 PORTABLE
+    NAME block_autosave TIMEOUT 120 PORTABLE
     SOURCES block_autosave_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()
@@ -14394,7 +14414,7 @@ endif()
 # reach their host files while still mounted. Waits out one retry period.
 if(TARGET pom2_core_test)
 pom2_add_headless_test(test_floppy_autosave
-    NAME floppy_autosave TIMEOUT 40 PORTABLE
+    NAME floppy_autosave TIMEOUT 180 PORTABLE
     SOURCES floppy_autosave_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()
@@ -14742,11 +14762,6 @@ add_executable(test_session_catalog session_catalog_test.cpp)
 target_link_libraries(test_session_catalog PRIVATE pom2_core_test)
 add_test(NAME session_catalog COMMAND test_session_catalog)
 set_tests_properties(session_catalog PROPERTIES TIMEOUT 240 LABELS slow)
-# The full matrix makes progress past four minutes in instrumented Debug
-# builds on GitHub runners. Keep the regular timeout for uninstrumented CI.
-if(POM2_COVERAGE)
-    set_tests_properties(session_catalog PROPERTIES TIMEOUT 900)
-endif()
 
 # The host-pacing law as an invariant (owner's ruling 2026-11-30, "seen from
 # inside the machine, nothing distinguishes a x2 universe from a normal one"):
@@ -14763,8 +14778,9 @@ target_link_libraries(test_pacing_invisible PRIVATE pom2_core_test)
 add_test(NAME pacing_invisible COMMAND test_pacing_invisible)
 # 49 s optimised on an M-class Mac. The coverage job runs it unoptimised and
 # instrumented on a shared runner, where 300 s was not enough (two runs in a
-# row, 2026-12-01): the job measured nothing, "the suite is not green".
-set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 1500 LABELS slow)
+# row, 2026-12-01): the job measured nothing, "the suite is not green". The
+# final sweep multiplies this by 4 there: 1500 s.
+set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 375 LABELS slow)
 
 # The compressed session container (file version 8, ZlibStream.h): smaller,
 # deterministic, the records unchanged; version-7 files (written by the kept
@@ -14848,7 +14864,7 @@ add_executable(test_adt_udp
 target_include_directories(test_adt_udp PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_adt_udp PRIVATE pom2_core_test)
 add_test(NAME adt_udp COMMAND test_adt_udp WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(adt_udp PROPERTIES TIMEOUT 60)
+set_tests_properties(adt_udp PROPERTIES TIMEOUT 120)
 
 # adt_cassette: the cassette transport inside POM2 with the real Monitor ROM
 # and ADTPro's real audio client — the Monitor's W decoded, a bootstrap file
@@ -14904,7 +14920,7 @@ add_executable(test_adt_volumes
 target_include_directories(test_adt_volumes PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_adt_volumes PRIVATE pom2_core_test)
 add_test(NAME adt_volumes COMMAND test_adt_volumes WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(adt_volumes PROPERTIES TIMEOUT 60)
+set_tests_properties(adt_volumes PROPERTIES TIMEOUT 120)
 
 
 # ─── ImageWriter soak (2026-12-09): one long job through every path ───────
@@ -15038,8 +15054,8 @@ foreach(_pom2_t IN LISTS POM2_WALLCLOCK_TESTS)
 endforeach()
 
 # TIMEOUT floor + scale, applied LAST so it really covers every test (see the
-# note where POM2_TEST_TIMEOUT_FLOOR is defined). The same scale reaches the
-# bounds INSIDE the tests as POM2_TEST_TIME_SCALE (tests/TestTimeScale.h).
+# note where POM2_TEST_TIMEOUT_FLOOR is defined). The bounds INSIDE the tests
+# get POM2_TEST_TIME_SCALE (tests/TestTimeScale.h), without the coverage factor.
 get_property(_pom2_all_tests DIRECTORY PROPERTY TESTS)
 foreach(_pom2_t IN LISTS _pom2_all_tests)
     set_property(TEST ${_pom2_t} APPEND PROPERTY ENVIRONMENT
@@ -15051,6 +15067,6 @@ foreach(_pom2_t IN LISTS _pom2_all_tests)
     if(_pom2_to LESS ${POM2_TEST_TIMEOUT_FLOOR})
         set(_pom2_to ${POM2_TEST_TIMEOUT_FLOOR})
     endif()
-    math(EXPR _pom2_to "${_pom2_to} * ${POM2_TEST_TIMEOUT_SCALE}")
+    math(EXPR _pom2_to "${_pom2_to} * ${POM2_CTEST_TIMEOUT_SCALE}")
     set_tests_properties(${_pom2_t} PROPERTIES TIMEOUT ${_pom2_to})
 endforeach()

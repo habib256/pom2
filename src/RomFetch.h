@@ -156,8 +156,6 @@ constexpr const char* kRetroBiosRawPrefix = POM2_RETROBIOS_RAW;
 /// not have to be trusted — only to be right. Any entry it cannot supply
 /// (archive unreachable, member absent or not the expected dump) is fetched
 /// from RetroBIOS at the pinned commit, the SECONDARY source.
-constexpr const char* kPom2RomArchivePage =
-    "https://archive.org/details/pom2_firm_202612";
 constexpr const char* kPom2RomArchiveUrl =
     "https://archive.org/download/pom2_firm_202612/pom2_firm.zip";
 
@@ -258,7 +256,6 @@ struct RomFetchResult {
     int         replaced = 0;
     int         fromArchive   = 0;  ///< Of `saved`: from the POM2 archive.
     int         fromRetroBios = 0;  ///< Of `saved`: from RetroBIOS (the fallback).
-    std::string destDir;
     std::string error;     ///< Set when the run could not start (no curl, …).
     std::string summary;   ///< One line for the panel, always filled on return.
 };

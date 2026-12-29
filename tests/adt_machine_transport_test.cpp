@@ -140,7 +140,7 @@ int main()
     // ── A request the worker answers: the size of GAME.PO ───────────────
     got.clear();
     send(card, request(0xDA, "GAME.PO"));
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (got.size() < 3 && std::chrono::steady_clock::now() < deadline) {
         card.advanceCycles(static_cast<int>(kClock / 1920.0));
         while (card.rxQueueDepth()) got.push_back(card.deviceSelectRead(0x8));

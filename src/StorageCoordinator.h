@@ -82,7 +82,6 @@ public:
         int primaryCffaSlot = -1;
         int primarySmartPortSlot = -1;
 
-        bool hasDiskII() const noexcept { return primaryDiskIISlot >= 0; }
         bool hasBlockDevice() const noexcept
         {
             return primaryCffaSlot >= 0 || primaryHdvSlot >= 0;

@@ -43,16 +43,6 @@ namespace pom2 {
 /// maintained. The enum stays: it is the data behind that ruling.
 enum class CardScope { Core, Supported, Frozen };
 
-inline constexpr const char* cardScopeWord(CardScope s)
-{
-    switch (s) {
-        case CardScope::Core:      return "core";
-        case CardScope::Frozen:    return "frozen";
-        case CardScope::Supported: break;
-    }
-    return "supported";
-}
-
 struct CardType {
     const char* key;
     const char* label;
@@ -257,13 +247,6 @@ inline constexpr CardType kCardTypes[] = {
 };
 
 /// Human-readable label for a card key (falls back to the key itself).
-inline CardScope cardScopeForKey(std::string_view key)
-{
-    for (const auto& c : kCardTypes)
-        if (key == c.key) return c.scope;
-    return CardScope::Supported;
-}
-
 inline const char* cardLabelForKey(std::string_view key)
 {
     if (key == "iicmouse") return "Apple //c IOU mouse (LLE)";

@@ -724,7 +724,6 @@ void runConfig(const Config& cfg, const Payload& pay, const std::string& disk, c
                     if (!waitKernel(r, int(i), g, ct)) return;
                     check(r.ram(pay.zReelCase) == c, ct + ": reel_case");
                     // the one-shot: each entry once, at its line and hpos, in order
-                    std::vector<std::pair<int, int>> seen;
                     std::vector<std::tuple<int, int, uint16_t>> got;
                     for (const auto& e : r.log) {
                         const bool video = (e.a >= 0xC050 && e.a <= 0xC05F) || (e.w && e.a <= 0xC00F);

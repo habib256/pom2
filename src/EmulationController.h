@@ -297,7 +297,6 @@ public:
     void noteFloppy35Latch(bool inserting);
     AudioDevice&       audio()       { return *audioDev; }
     pom2::IWMDevice&   iwm()         { return *iwmDev; }
-    pom2::SmartPortHub& smartPortHub() { return *hub; }
     pom2::IIcExternalSmartPort& externalSmartPort() { return *extSmartPort_; }
     /// Dallas DS1216E "SmartWatch" — lives at controller scope so its
     /// (battery-backed on real hardware) state machine survives profile

@@ -385,9 +385,6 @@ inline constexpr CreditLine kThanksCredits[] = {
     {2, "The full notices are in THIRD-PARTY.md."},
 };
 
-inline constexpr int kThanksCreditCount =
-    static_cast<int>(sizeof(kThanksCredits) / sizeof(kThanksCredits[0]));
-
 } // namespace pom2
 
 #endif // POM2_THANKS_CREDITS_H

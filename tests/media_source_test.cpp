@@ -210,6 +210,12 @@ std::vector<uint8_t> get(const std::string& p)
 
 int main()
 {
+#if POM2_HAS_SOCKETS
+    // The host's own proxy and curl settings are not this test's.
+    for (const char* name : { "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY",
+                              "no_proxy", "NO_PROXY", "CURL_HOME" })
+        setVar(name, "");
+#endif
     const fs::path dir = pom2test::tempDir() / "pom2_media_source_test";
     std::error_code ec;
     fs::remove_all(dir, ec);
@@ -312,7 +318,7 @@ int main()
         const auto input = (dir / "game.dsk.gz").string();
         std::string source;
         auto consume = [&] {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             while (!request.take(source, result)) {
                 if (std::chrono::steady_clock::now() >= deadline) return false;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1818,20 +1824,44 @@ int main()
                 setVar("CURL_HOME", "");
                 CHECK(own.connections.load() == 4 && proxy.connections.load() == 0);
             }
-            const auto viaProxy = pom2::resolveMediaSource("http://pom2-test.invalid/disk.dsk", redirCache);
-            CHECK(viaProxy.ok && get(viaProxy.localPath) == disk && asked == "http://pom2-test.invalid/disk.dsk");
-            if (!viaProxy.ok) std::fprintf(stderr, "  proxy: %s\n", viaProxy.error.c_str());
-            const auto hopProxy = pom2::resolveMediaSource("http://pom2-test.invalid/hop.dsk", redirCache);
-            CHECK(hopProxy.ok && get(hopProxy.localPath) == disk && asked == "http://pom2-other.invalid/disk.dsk");
-            if (!hopProxy.ok) std::fprintf(stderr, "  proxy hop: %s\n", hopProxy.error.c_str());
-            for (const char* evil : { "inward.dsk", "inname.dsk" }) {
-                const auto in = pom2::resolveMediaSource(std::string("http://pom2-test.invalid/") + evil, redirCache);
-                CHECK(!in.ok && in.error.find("refused a redirect") != std::string::npos);
+            // The rest needs a network that lets `.invalid` fail and nobody
+            // answer at 192.0.2.1. A resolver that invents addresses, or a
+            // gateway that answers for everyone, breaks that: asked first, and
+            // only what rests on it is left out.
+            addrinfo* found = nullptr;
+            const bool invalidFails = !pom2::resolveBounded("pom2-test.invalid", "80", 5000, &found, SOCK_STREAM,
+                                                            IPPROTO_TCP, AF_UNSPEC);
+            if (found) ::freeaddrinfo(found);
+            found = nullptr;
+            bool farAnswers = false;
+            if (pom2::resolveBounded("192.0.2.1", "80", 5000, &found) && found) {
+                pom2::socket_t s = pom2::kInvalidSocket;
+                farAnswers = pom2::connectBounded(found, 3000, s);
+                if (farAnswers) pom2::closeHostSocketValue(s);
+                ::freeaddrinfo(found);
             }
-            // [B] RFC 5737: 192.0.2.0/24 is for documentation, nobody is there.
-            const auto unreachable = pom2::resolveMediaSource("http://192.0.2.1/far.dsk", redirCache);
-            CHECK(unreachable.ok && get(unreachable.localPath) == disk && asked == "http://192.0.2.1/far.dsk");
-            if (!unreachable.ok) std::fprintf(stderr, "  unreachable: %s\n", unreachable.error.c_str());
+            if (!invalidFails)
+                std::printf("media_source: this network resolves .invalid, the proxied names are skipped\n");
+            if (farAnswers)
+                std::printf("media_source: this network answers for 192.0.2.1, the unreachable host is skipped\n");
+            if (invalidFails) {
+                const auto viaProxy = pom2::resolveMediaSource("http://pom2-test.invalid/disk.dsk", redirCache);
+                CHECK(viaProxy.ok && get(viaProxy.localPath) == disk && asked == "http://pom2-test.invalid/disk.dsk");
+                if (!viaProxy.ok) std::fprintf(stderr, "  proxy: %s\n", viaProxy.error.c_str());
+                const auto hopProxy = pom2::resolveMediaSource("http://pom2-test.invalid/hop.dsk", redirCache);
+                CHECK(hopProxy.ok && get(hopProxy.localPath) == disk && asked == "http://pom2-other.invalid/disk.dsk");
+                if (!hopProxy.ok) std::fprintf(stderr, "  proxy hop: %s\n", hopProxy.error.c_str());
+                for (const char* evil : { "inward.dsk", "inname.dsk" }) {
+                    const auto in = pom2::resolveMediaSource(std::string("http://pom2-test.invalid/") + evil, redirCache);
+                    CHECK(!in.ok && in.error.find("refused a redirect") != std::string::npos);
+                }
+            }
+            if (!farAnswers) {
+                // [B] RFC 5737: 192.0.2.0/24 is for documentation, nobody is there.
+                const auto unreachable = pom2::resolveMediaSource("http://192.0.2.1/far.dsk", redirCache);
+                CHECK(unreachable.ok && get(unreachable.localPath) == disk && asked == "http://192.0.2.1/far.dsk");
+                if (!unreachable.ok) std::fprintf(stderr, "  unreachable: %s\n", unreachable.error.c_str());
+            }
             const int before = proxy.connections.load();
             const auto localName = pom2::resolveMediaSource(
                 "http://127.1:" + std::to_string(inside.port) + "/y.dsk", redirCache);
@@ -1839,9 +1869,11 @@ int main()
             const auto nearby = pom2::resolveMediaSource(
                 "http://127.0.0.1:" + std::to_string(files.port) + "/near?id=1", redirCache);
             CHECK(nearby.ok && proxy.connections.load() == before);
-            setVar("no_proxy", "invalid");
-            const auto direct = pom2::resolveMediaSource("http://pom2-test.invalid/direct.dsk", redirCache);
-            CHECK(!direct.ok && direct.error.find("does not resolve") != std::string::npos);
+            if (invalidFails) {
+                setVar("no_proxy", "invalid");
+                const auto direct = pom2::resolveMediaSource("http://pom2-test.invalid/direct.dsk", redirCache);
+                CHECK(!direct.ok && direct.error.find("does not resolve") != std::string::npos);
+            }
             CHECK(proxy.connections.load() == before && inside.connections.load() == 0);
             setVar("no_proxy", "");
             setVar("http_proxy", "");

@@ -313,12 +313,9 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     // different hat. Containers are the smaller case and the honest one to pay
     // for.
     if (parsedOffset == 0 && parsedLength == bytes.size()) {
-        headerBytes_.clear();
         DeferMediaFileReleases::retireImage(image_);
         image_ = std::move(prepared.bytes);
     } else {
-        headerBytes_.assign(bytes.begin(),
-                            bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset));
         // Retire first: `assign` on the live vector freed the outgoing medium
         // under the lock when the payload was larger, and kept a 32 MiB
         // allocation behind a small .2mg when it was smaller.
@@ -390,7 +387,6 @@ bool Block512Backing::loadFromBytes(std::vector<uint8_t> bytes,
     }
     DeferMediaFileReleases::retireImage(image_);
     image_ = std::move(bytes);
-    headerBytes_.clear();
     dataOffset_ = 0;
     dataLength_ = image_.size();
     detachedSession_ = false;
@@ -445,7 +441,6 @@ void Block512Backing::eject()
     persistenceError_.clear();
     nextWriteBack_ = {};
     DeferMediaFileReleases::retireImage(image_);
-    headerBytes_.clear();
     dirtyBlocks_.clear();
     dataOffset_ = 0;
     dataLength_ = 0;

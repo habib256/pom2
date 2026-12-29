@@ -85,7 +85,6 @@ public:
         entry.format = format;
         return true;
     }
-    void clear() { entries_.clear(); }
 
     std::string text() const
     {

@@ -431,7 +431,6 @@ ImageWriter::PaperView ImageWriter::paperView() const
     v.headY = formTopAbs_ + curY_ - sheetTopAbs_;
     v.formTop = formTopAbs_ - sheetTopAbs_;
     v.formLength = pageHeightIn_;
-    v.hasPrevious = havePrev_;
     v.noPaper = noPaper_;
     return v;
 }

@@ -211,13 +211,6 @@ inline bool noteOnRegisters(const Instrument& inst, int note, double clockHz, ui
     return inst.envelope;
 }
 
-/// Note-off: the channel's amplitude to 0 (its period is left as it was,
-/// so the release is a clean stop, not a pitch jump).
-inline void noteOffRegisters(const Instrument& inst, uint8_t regs[14])
-{
-    regs[8 + std::clamp(inst.channel, 0, 2)] = 0;
-}
-
 }  // namespace aykeys
 
 #endif  // AYKEYS_AY_KEYS_VOICE_H

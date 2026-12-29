@@ -65,24 +65,6 @@ namespace {
 
 uint16_t kPort = 0;
 
-uint16_t pickFreePort()
-{
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return 0;
-    sockaddr_in addr{};
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port        = 0;
-    uint16_t port = 0;
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        socklen_t len = sizeof(addr);
-        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0)
-            port = ntohs(addr.sin_port);
-    }
-    ::close(fd);
-    return port;
-}
-
 struct Rsp { int status = 0; std::string body; };
 
 Rsp request(const std::string& raw)
@@ -174,10 +156,11 @@ int main()
     ctrl.setMode(EmulationController::Mode::Stopped);
 
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, &display, nullptr, nullptr);
-    kPort = pickFreePort();
-    assert(kPort != 0 && "could not obtain an ephemeral loopback port");
-    assert(srv.start(kPort) && "AiControlServer failed to bind its test port");
+    srv.attach(&ctrl, &display, nullptr);
+    const bool started = srv.start(0);     // the kernel picks, the server reports
+    assert(started && "AiControlServer failed to bind an ephemeral port");
+    kPort = pom2::AiControlServer::lastListenPort().load();
+    assert(kPort != 0);
 
     // ── The machine: a //e with a known ROM byte at $D000 and a DIFFERENT
     // byte written into Language-Card RAM underneath it, plus a main/aux

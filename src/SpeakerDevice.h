@@ -69,7 +69,6 @@ public:
 
     /// Set the audio output sample rate (negotiated by AudioDevice).
     void setSampleRate(uint32_t hz) override;
-    uint32_t getSampleRate() const { return outputSampleRate.load(std::memory_order_relaxed); }
 
     /// Set the emulated CPU clock (Hz) the cycle→sample reconstruction assumes.
     /// Defaults to the NTSC nominal; EmulationController::setVideoStandard()

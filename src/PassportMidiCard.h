@@ -103,8 +103,6 @@ public:
     /// Everything sent since the last drain, oldest first. Under the
     /// machine lock, like the printer spools.
     void drainMidiOut(std::vector<MidiOutByte>& out);
-    /// Bytes dropped because nobody drained (a counter for the panel).
-    uint64_t droppedBytes() const { return dropped_; }
     /// The card's clock (CPU cycles it has been advanced through).
     uint64_t cycles() const { return cycles_; }
     /// Bus ticks it has been advanced through (MidiOutByte::busTick).
@@ -163,7 +161,6 @@ private:
     double   busAtSync_ = 0.0; ///< the ACIA's bus time at `synced_`
     std::vector<Mc6850Acia::Sent> sent_;
     std::deque<MidiOutByte> pending_;
-    uint64_t dropped_ = 0;
     uint32_t timeJumps_ = 0;
 };
 

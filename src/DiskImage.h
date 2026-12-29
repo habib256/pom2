@@ -405,10 +405,8 @@ public:
     ///     POM2 keeps both tracks whole, unlike the drive, to protect the
     ///     image, and drops the half-track data; a WOZ keeps it.
     static bool betweenTracks(int qt) { return (qt & 3) == 2; }
-    /// A write refused for that reason: said once per image object, counted
-    /// always (a test reads the count).
+    /// A write refused for that reason: said once per image object.
     void noteBetweenTracksWrite();
-    uint64_t betweenTracksWrites() const { return betweenTracksWrites_; }
 
     /// Total bit-cell count for quarter-track `qt` (0..159). For non-WOZ
     /// formats, every quarter-track aliases to the stream of the whole

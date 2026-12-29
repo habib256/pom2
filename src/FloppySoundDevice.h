@@ -221,7 +221,6 @@ public:
     /// Step / seek / click samples are unaffected (head stepper noise
     /// is largely the same across Apple 5.25" drives).
     void  setMotorPitch(float p);
-    float getMotorPitch() const { return motorPitch_.load(std::memory_order_relaxed); }
 
     /// Drop the queued commands and spin the motor down (the usual hold, then
     /// spin_end); voices already sounding play out. Called when the slots are

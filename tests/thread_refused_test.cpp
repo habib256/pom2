@@ -118,9 +118,11 @@ int main()
         EmulationController controller(AudioDevice::OutputMode::Offline);
         controller.setMode(EmulationController::Mode::Stopped);
         pom2::AiControlServer server;
-        server.attach(&controller, nullptr, nullptr, nullptr);
+        server.attach(&controller, nullptr, nullptr);
         std::uint16_t port = 0;
-        for (std::uint16_t p = 47611; p < 47651 && !port; ++p) if (server.start(p)) port = p;
+        // Below 32768, where Linux starts handing out ephemeral ports (macOS
+        // and Windows: 49152): no connection of another test sits there.
+        for (std::uint16_t p = 23611; p < 23651 && !port; ++p) if (server.start(p)) port = p;
         check(port != 0, "a free port");
         server.stop();
         {
@@ -176,7 +178,7 @@ int main()
         std::uint16_t port = 0;
         std::string error;
         pom2::SpOverSlipLink link;
-        for (std::uint16_t p = 47651; p < 47691 && !port; ++p) {
+        for (std::uint16_t p = 23651; p < 23691 && !port; ++p) {
             link.setTcpMode(p);
             if (link.start(error)) port = p;
         }

@@ -1447,12 +1447,6 @@ void SuperSerialCard::setPrinterDtr(bool ready)
     applyInputLineChangeLocked(before, inputLinesLocked());
 }
 
-bool SuperSerialCard::printerDtr() const
-{
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    return printerDtr_;
-}
-
 void SuperSerialCard::queuePrinterReply(const uint8_t* data, size_t n)
 {
     if (!data || n == 0) return;

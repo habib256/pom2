@@ -164,7 +164,6 @@ struct DiskCommander_ImGui::State {
         void closeNestedCatalog();
         /// After the disk was read again: back into the partition that was open.
         void reopenPartition(const VolumePlace&);
-        void renderCatalogLocation();
         // Save as a host format (CommanderExport.cpp).
         void renderCatalogSaveAs();
         void saveCatalogPreview(const std::string& destination, bool replace);

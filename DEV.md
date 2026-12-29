@@ -9009,6 +9009,10 @@ Until 2026-12-16 the floppy's took the mutex first: with one image in a
 floppy drive and a hard-disk bay, the two commits each held what the other
 waited for, both stood still for the 10 s, and the floppy then wrote
 without the lock (pinned by `media_file_lock`, `testCommitLockOrder`).
+Since 2026-12-29 it makes a removed lock folder again, once, as a mount's
+claim does; until then such a save went ahead unlocked and said nothing
+(`testCommitLockAfterFolderRemoved`, which says it was not exercised when
+the user's lock folder is not empty).
 
 A mount lasts for days; a lock file is never written. macOS's `tmp_cleaner`
 (macOS 14 and later, daily at 00:00 — `/usr/libexec/tmp_cleaner` read on
@@ -14706,7 +14710,14 @@ tidied away by someone who has not met it.
 (`ChildProcess`, `FujiNetCard::startHelper`) rather than making the user start
 one by hand, and terminates its whole **process group** on exit — killing only
 the direct child leaves grandchildren holding the loopback port, which is what
-would make the *next* POM2 session fail to bind 1985. POM2 does not touch the
+would make the *next* POM2 session fail to bind 1985. The SIGKILL is sent to
+the group again and again until the leader is dead and a few times after
+(`killGroup`): a process forked while one sweep walked the group could miss
+it, and on macOS 15 one teardown in two left a survivor when the shell was
+starting its jobs at that moment (measured 2026-12-29). The leader is reaped
+LAST: its corpse keeps the group id from being given to another process, so
+nothing else can be signalled. Pinned by `child_process`
+(`testForkDuringTheSweepIsKilled`). POM2 does not touch the
 helper's `fnconfig.ini` (WiFi credentials live there, and the firmware's Apple
 default for Bus-over-IP is already 127.0.0.1:1985). Desktop packages now
 include SHA-256-pinned upstream FujiNet-PC Apple v1.5.2 binaries where upstream
@@ -17933,7 +17944,7 @@ survives a topology rebuild.
   device scan, helper program paths, status line).
 * **`DevicePanelCoordinator`** — the frontend's immutable view of
   slot devices: an `InventorySnapshot` of which slot holds Chat Mauve /
-  SmartPort / FujiNet / Uthernet I & II / printer / Grappler / clock / serial,
+  SmartPort / FujiNet / Uthernet I & II / clock,
   captured under `lockState()` so an ImGui panel sees only Snapshot +
   FrameResult and never a raw card pointer.
 * **`MouseCoordinator`** — the renderer-free host-mouse boundary:
@@ -21710,7 +21721,13 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   serial port's server (`adtpro/AdtServer.cpp`) runs the same engine since
   2026-12-08, so the same contract: answered from the memory copy, committed
   by the worker, diverted the same way. (Before, it committed each write
-  before its answer.)
+  before its answer.) A half-received request is dropped after
+  `kStaleEnvelopeSeconds` of silence, and an interval in which bytes arrived
+  is not silence (`AdtEngine::take`, 2026-12-29): a host that stood still for
+  longer charged its stall to the bytes it had only then read, and dropped
+  them. So a host transport reads its clock between `feed` and `take`; the
+  UDP link times its own call (`AdtUdpLink::pump`). Pinned by `adt_engine`
+  and `adt_udp` (`stalledPump`).
   Until 2026-12-04 the drive refused every later write instead, and the
   writes the transport had already acknowledged and queued were dropped.
 - **The cassette** (`Memory::cassetteAdvanceCycles`): the program tape

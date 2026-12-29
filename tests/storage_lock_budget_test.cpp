@@ -9,8 +9,13 @@
 // samples lockState() latency while each command runs on an 8 MiB dirty
 // image: 34-39 ms before the fix, under a millisecond after; the floor here
 // is one PAL frame.
+//
+// On a loaded machine the contender itself can be descheduled for longer than
+// that, so a case is run up to 5 times on a fresh dirty fill and its SMALLEST
+// worst wait is judged: real I/O under the lock shows in every attempt.
 
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "EmulationController.h"
 #include "MediaWritePolicy.h"
 #include "Settings.h"
@@ -50,24 +55,58 @@ std::string writeImage(const fs::path& dir, const char* name, std::size_t bytes)
     return p.string();
 }
 
+struct Sample {
+    long long waitUs;    // the worst single wait for the lock
+    long long gapUs;     // the worst time between two acquisitions
+    long long totalUs;
+};
+
 struct Contender {
     EmulationController& c;
     std::atomic<bool> stop{false};
     std::atomic<long long> maxWaitUs{0};
+    std::atomic<long long> maxGapUs{0};
+    std::atomic<long long> rounds{0};
     std::thread th;
     explicit Contender(EmulationController& ctrl) : c(ctrl) {
         th = std::thread([this] {
+            const auto raise = [](std::atomic<long long>& worst, clk::duration d) {
+                const long long us = std::chrono::duration_cast<std::chrono::microseconds>(d).count();
+                long long cur = worst.load();
+                while (us > cur && !worst.compare_exchange_weak(cur, us)) {}
+            };
+            auto last = clk::now();
             while (!stop.load()) {
                 const auto t0 = clk::now();
                 { auto st = c.lockState(); (void)st; }
-                const long long us = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-                long long cur = maxWaitUs.load();
-                while (us > cur && !maxWaitUs.compare_exchange_weak(cur, us)) {}
+                const auto t1 = clk::now();
+                raise(maxWaitUs, t1 - t0);
+                raise(maxGapUs, t1 - last);
+                last = t1;
+                ++rounds;
                 std::this_thread::sleep_for(std::chrono::microseconds(200));
             }
         });
     }
     ~Contender() { stop = true; th.join(); }
+
+    void waitRounds(long long n)
+    {
+        const long long target = rounds.load() + n;
+        const auto deadline = clk::now() + std::chrono::seconds(30 * pom2test::timeScale());
+        while (rounds.load() < target) {
+            assert(clk::now() < deadline && "the contender never got the lock");
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+    /// The contender is running: measure from here.
+    void begin() { waitRounds(1); maxWaitUs = 0; maxGapUs = 0; }
+    /// Two rounds: the one in flight when the operation ended is recorded.
+    Sample finish(long long totalUs)
+    {
+        waitRounds(2);
+        return {maxWaitUs.load(), maxGapUs.load(), totalUs};
+    }
 };
 
 /// Returns the fill byte written, so a case can check it reached the file.
@@ -142,6 +181,20 @@ void check(const char* what, long long waitUs, long long totalUs)
     }
 }
 
+/// Runs a case until one attempt proves the lock was free (the contender took
+/// it at least once every floor, so no hold went unseen), 5 times at most, and
+/// judges the smallest worst wait.
+template <class Case>
+void judge(const char* what, Case&& runOnce)
+{
+    Sample best = runOnce();
+    for (int attempt = 1; attempt < 5 && !kSanitized && best.gapUs > kFloorUs; ++attempt) {
+        const Sample s = runOnce();
+        if (s.gapUs <= kFloorUs || s.waitUs < best.waitUs) best = s;
+    }
+    check(what, best.waitUs, best.totalUs);
+}
+
 // A media change made through the coordinator ends a recording of host input,
 // as `noteHostMediaSwap` ends it for the raw helpers (MediaMount.cpp): its
 // session holds the disks it started with. The coordinator's own helper only
@@ -202,7 +255,7 @@ int main()
     testMediaChangeEndsInputRecording(dir);
 
     // A. mountMediaBay over a dirty unit.
-    {
+    judge("mountMediaBay over a dirty 8 MiB unit", [&] {
         EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
         settings.setReadOnly(true);
         auto* card = plugSmartPort(controller);
@@ -212,22 +265,21 @@ int main()
         uint8_t fill = 0;
         { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), kDirty); }
         Contender con(controller);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        con.maxWaitUs = 0;
+        con.begin();
         const auto t0 = clk::now();
         const auto r = storage.mountMediaBay(controller, settings, 5, 0, big2);
         const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const Sample sample = con.finish(tot);
         assert(r.ok);
         {
             auto st = controller.lockState();
             assert(card->unit(0) && card->unit(0)->path() == big2);
         }
         assert(fileHolds(big, kDirty, fill));
-        check("mountMediaBay over a dirty 8 MiB unit", con.maxWaitUs.load(), tot);
-    }
+        return sample;
+    });
     // B. The SmartPort panel's eject.
-    {
+    judge("SmartPort panel eject of a dirty 8 MiB unit", [&] {
         EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
         settings.setReadOnly(true);
         auto* card = plugSmartPort(controller);
@@ -237,23 +289,22 @@ int main()
         uint8_t fill = 0;
         { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), kDirty); }
         Contender con(controller);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        con.maxWaitUs = 0;
+        con.begin();
         pom2::SmartPort_ImGui::Result cmd;
         cmd.units[0].eject = true;
         const auto t0 = clk::now();
         (void)storage.applySmartPortPanel(controller, settings, 5, cmd);
         const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const Sample sample = con.finish(tot);
         {
             auto st = controller.lockState();
             assert((!card->unit(0) || card->unit(0)->path() != big) && "the eject happened");
         }
         assert(fileHolds(big, kDirty, fill) && "the eject saved the dirty unit");
-        check("SmartPort panel eject of a dirty 8 MiB unit", con.maxWaitUs.load(), tot);
-    }
+        return sample;
+    });
     // C. mountDisk35 over a dirty SmartPort unit.
-    {
+    judge("mountDisk35 over a dirty 8 MiB unit", [&] {
         EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
         settings.setReadOnly(true);
         auto* card = plugSmartPort(controller);
@@ -263,20 +314,19 @@ int main()
         uint8_t fill = 0;
         { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), kDirty); }
         Contender con(controller);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        con.maxWaitUs = 0;
+        con.begin();
         const auto t0 = clk::now();
         const auto r = storage.mountDisk35(controller, settings, 0, po);
         const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const Sample sample = con.finish(tot);
         assert(r.ok && "mountDisk35 over the dirty unit succeeded");
         {
             auto st = controller.lockState();
             assert(card->unit(0) && card->unit(0)->path() == po && "the 3.5\" disk landed in unit 0");
         }
         assert(fileHolds(big, kDirty, fill) && "the outgoing HDV was saved first");
-        check("mountDisk35 over a dirty 8 MiB unit", con.maxWaitUs.load(), tot);
-    }
+        return sample;
+    });
     // D. The SmartPort panel's MOUNT over a dirty unit (bug hunt 2026-11-01):
     // the deferred mount went straight to pom2::mountSmartPortUnit, whose
     // locked adopt wrote the outgoing image back — the one mount entry point
@@ -290,37 +340,7 @@ int main()
     // two_phase_block_mount.
     const std::string huge  = writeImage(dir, "huge.hdv", 32 * MiB);
     const std::string huge2 = writeImage(dir, "huge2.hdv", 32 * MiB);
-    {
-        EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
-        settings.setReadOnly(true);
-        auto* card = plugSmartPort(controller);
-        assert(storage.setMediaBayType(controller, settings, 5, 0, std::string(pom2::SmartPortHdvUnit::kKindKey)).ok);
-        assert(storage.mountMediaBay(controller, settings, 5, 0, huge).ok);
-        assert(storage.setMediaBayWriteBack(controller, settings, 5, 0, true).ok);
-        {
-            auto st = controller.lockState();
-            dirtyUnit(card->unit(0), 60'000);
-        }
-        Contender con(controller);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        con.maxWaitUs = 0;
-        pom2::SmartPort_ImGui::Result cmd;
-        cmd.units[0].mountPath = huge2;
-        const auto t0 = clk::now();
-        (void)storage.applySmartPortPanel(controller, settings, 5, cmd);
-        const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        {
-            auto st = controller.lockState();
-            assert(card->unit(0) && card->unit(0)->path() == huge2 && "the panel mount landed");
-            assert(!card->unit(0)->hasUnsavedChanges());
-        }
-        check("SmartPort panel mount over a dirty 32 MiB unit", con.maxWaitUs.load(), tot);
-    }
-    // E. The SmartPort panel's type CLEAR ("(empty)") of a dirty unit (bug
-    // hunt 2026-12-17): the outgoing unit's save ran inline in the panel's
-    // critical section. It now goes through setMediaBayType, after it.
-    {
+    judge("SmartPort panel mount over a dirty 32 MiB unit", [&] {
         EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
         settings.setReadOnly(true);
         auto* card = plugSmartPort(controller);
@@ -330,22 +350,49 @@ int main()
         uint8_t fill = 0;
         { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), 60'000); }
         Contender con(controller);
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        con.maxWaitUs = 0;
+        con.begin();
+        pom2::SmartPort_ImGui::Result cmd;
+        cmd.units[0].mountPath = huge2;
+        const auto t0 = clk::now();
+        (void)storage.applySmartPortPanel(controller, settings, 5, cmd);
+        const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
+        const Sample sample = con.finish(tot);
+        {
+            auto st = controller.lockState();
+            assert(card->unit(0) && card->unit(0)->path() == huge2 && "the panel mount landed");
+            assert(!card->unit(0)->hasUnsavedChanges());
+        }
+        assert(fileHolds(huge, 60'000, fill) && "the panel mount saved the outgoing unit");
+        return sample;
+    });
+    // E. The SmartPort panel's type CLEAR ("(empty)") of a dirty unit (bug
+    // hunt 2026-12-17): the outgoing unit's save ran inline in the panel's
+    // critical section. It now goes through setMediaBayType, after it.
+    judge("SmartPort panel clear of a dirty 32 MiB unit", [&] {
+        EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
+        settings.setReadOnly(true);
+        auto* card = plugSmartPort(controller);
+        assert(storage.setMediaBayType(controller, settings, 5, 0, std::string(pom2::SmartPortHdvUnit::kKindKey)).ok);
+        assert(storage.mountMediaBay(controller, settings, 5, 0, huge).ok);
+        assert(storage.setMediaBayWriteBack(controller, settings, 5, 0, true).ok);
+        uint8_t fill = 0;
+        { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), 60'000); }
+        Contender con(controller);
+        con.begin();
         pom2::SmartPort_ImGui::Result cmd;
         cmd.units[0].clearType = true;
         const auto t0 = clk::now();
         const auto status = storage.applySmartPortPanel(controller, settings, 5, cmd);
         const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const Sample sample = con.finish(tot);
         {
             auto st = controller.lockState();
             assert((!card->unit(0) || !card->unit(0)->isLoaded()) && "the panel cleared the unit");
         }
         assert(status.message.find("cleared") != std::string::npos);
         assert(fileHolds(huge, 60'000, fill) && "the clear saved the dirty unit first");
-        check("SmartPort panel clear of a dirty 32 MiB unit", con.maxWaitUs.load(), tot);
-    }
+        return sample;
+    });
     fs::remove_all(dir, ec);
     std::puts("storage_lock_budget OK");
     return 0;

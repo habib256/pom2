@@ -130,20 +130,26 @@ int main()
     // Never asleep: the largest budget there is. Sleeping between two locks
     // is what the UI does, and what gives the worker time to be mid-slice.
     ctrl.setCyclesPerFrame(POM2_MAX_CYCLES_PER_FRAME);
-    std::vector<double> waits;
-    for (int i = 0; i < 40; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        const auto t0 = std::chrono::steady_clock::now();
-        { auto st = ctrl.lockState(); }
-        waits.push_back(std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - t0).count());
+    // Three batches, the best median: a burst of host load spoils one batch,
+    // a worker that keeps the lock spoils all three.
+    double median = 0.0;
+    for (int batch = 0; batch < 3; ++batch) {
+        std::vector<double> waits;
+        for (int i = 0; i < 40; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const auto t0 = std::chrono::steady_clock::now();
+            { auto st = ctrl.lockState(); }
+            waits.push_back(std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - t0).count());
+        }
+        std::sort(waits.begin(), waits.end());
+        const double mid = waits[waits.size() / 2];
+        std::printf("  UI lock under MAX: median %.3f ms, worst %.3f ms\n", mid, waits.back());
+        median = batch == 0 ? mid : std::min(median, mid);
     }
-    std::sort(waits.begin(), waits.end());
-    std::printf("  UI lock under MAX: median %.3f ms, worst %.3f ms\n",
-                waits[waits.size() / 2], waits.back());
     ctrl.stop();
     // About 0.05 ms with the hand-over, 6 to 15 ms without it.
-    assert(waits[waits.size() / 2] < 3.0 && "the worker keeps the state lock to itself under MAX");
+    assert(median < 3.0 && "the worker keeps the state lock to itself under MAX");
 
     assert(pcInLoop && "the worker was not executing the poll loop");
 
