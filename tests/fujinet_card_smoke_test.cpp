@@ -251,6 +251,9 @@ struct Machine {
     /// Bring the link up on a free loopback port.
     void startLink()
     {
+        // Every peer here answers: a wide budget, so a loaded host's delay is
+        // not taken for silence.
+        card->transportLink().setTimeoutMs(5000);
         std::string err;
         for (uint16_t p = 19900; p < 19940; ++p) {
             card->transportLink().setTcpMode(p);
@@ -282,7 +285,7 @@ struct Machine {
 };
 
 template <typename F>
-bool waitFor(F pred, int timeoutMs = 4000)
+bool waitFor(F pred, int timeoutMs = 30000)
 {
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(timeoutMs);
@@ -1134,7 +1137,7 @@ void testUnitPastTheChainIsAnsweredLocally()
     });
     assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
     rec.clear();
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto before = m.card->transportLink().stats();
     for (int i = 0; i < 3; ++i)
         assert(spCall(m, kSpStatus, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpNoDevice);
     // Unit 0 is the SmartPort itself, answered as the Liron firmware does
@@ -1143,10 +1146,10 @@ void testUnitPastTheChainIsAnsweredLocally()
     // Guest INIT: answered as the walk saw it — $00, then $FF for the last.
     assert(spCall(m, kSpInit, {0x01, 0x01}) == kSpOk);
     assert(spCall(m, kSpInit, {0x01, 0x02}) == kSpEndOfChain);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - t0).count();
     assert(rec.all().empty() && "nothing reached the peer");
-    assert(ms < 200 && "no call waited for a reply that never comes");
+    const auto after = m.card->transportLink().stats();
+    assert(after.calls == before.calls && after.timeouts == before.timeouts &&
+           "no call waited for a reply that never comes");
     assert(m.card->link().isConnected() && "the healthy peer was not dropped");
     // The device-count call is still answered.
     assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpOk);

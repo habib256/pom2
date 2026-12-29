@@ -7,12 +7,17 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class Guest:
+    # Set while a host process answers the guest: its time then runs no faster
+    # than the Apple's, so the guest's own timeouts leave the host time to answer.
+    paced = False
+
     def __init__(self, tool, mode, disk, argument=0, *extra):
         self.proc = subprocess.Popen([tool, mode, disk, str(argument), *extra], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, cwd=ROOT,
@@ -35,7 +40,15 @@ class Guest:
         return result.rstrip("\n")
 
     def run(self, cycles):
-        self.command(f"run {cycles}")
+        if not self.paced:
+            self.command(f"run {cycles}")
+            return
+        while cycles > 0:
+            part = min(cycles, 20000)
+            due = time.monotonic() + part / 1022727  # card_scenario_machine.cpp's clock
+            self.command(f"run {part}")
+            time.sleep(max(0, due - time.monotonic()))
+            cycles -= part
 
     def type(self, keys, pace=50000):
         for key in keys:
@@ -48,12 +61,23 @@ class Guest:
     def screen(self, width=40):
         return self.command(f"screen {width}").replace("|", "\n")
 
-    def wait_for(self, marker, width=40):
+    def wait_until(self, ready, what, width=40):
+        """Run the guest until ready(), for at most 80 million cycles."""
         for _ in range(160):
-            if marker in self.screen(width):
+            if ready():
                 return
             self.run(500000)
-        raise RuntimeError(f"timeout waiting for {marker}: " + self.screen(width))
+        raise RuntimeError(f"timeout waiting for {what}: " + self.screen(width))
+
+    def wait_for(self, marker, width=40):
+        self.wait_until(lambda: marker in self.screen(width), marker, width)
+
+    def wait_prompt(self):
+        """Wait for BASIC's prompt, alone on the last line in use."""
+        def ready():
+            lines = self.screen().split()
+            return bool(lines) and lines[-1].rstrip("`") == "]"
+        self.wait_until(ready, "the BASIC prompt")
 
     def __enter__(self):
         return self
@@ -252,11 +276,12 @@ def contiki(tool, prodos, tmp):
         port = reserve.getsockname()[1]
     with Guest(tool, "network", disk, port) as guest:
         guest.run(30000000)
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+        guest.paced = True
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as client:
             client.sendall(b"GET /index.htm HTTP/1.0\r\n\r\n")
             client.setblocking(False)
             response = bytearray()
-            for _ in range(500):
+            for _ in range(1200):
                 guest.run(50000)
                 try:
                     chunk = client.recv(65536)
@@ -296,6 +321,7 @@ def wget(tool, prodos, tmp):
         try:
             with Guest(tool, "network", disk) as guest:
                 guest.run(12000000)
+                guest.paced = True
                 guest.type("-WGET65\r")
                 guest.wait_for("URL?")
                 guest.type(f"http://127.0.0.1:{server.server_port}/proof.bin\r")
@@ -315,28 +341,30 @@ def wget(tool, prodos, tmp):
 
 
 def telnet(tool, unused, tmp):
+    import select
     import socket
     disk = media("POM2_IP65_DISK", "840da231622b3b371ee311d2dd4d03b22426f1e64eb19e614477ec0802b603fb", tmp)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        listener.settimeout(3)
+        listener.settimeout(30)
         with Guest(tool, "network", disk) as guest:
             guest.run(12000000)
+            guest.paced = True
             guest.type("-TELNET65\r")
             guest.wait_for("Hostname", 80)
             guest.type("127.0.0.1\r")
             guest.wait_for("Port Num", 80)
             guest.type(str(listener.getsockname()[1]) + "\r")
-            guest.run(3000000)
+            guest.wait_until(lambda: select.select([listener], [], [], 0)[0], "the connection", 80)
             with listener.accept()[0] as peer:
                 peer.sendall(b"\r\nPOM2 BBS\r\n")
                 guest.wait_for("POM2 BBS", 80)
                 guest.type("HELLO FROM APPLE\r", 1000000)
-                guest.run(3000000)
-                peer.settimeout(3)
+                peer.settimeout(30)
                 received = bytearray()
                 while b"\r" not in received and len(received) < 1024:
+                    guest.wait_until(lambda: select.select([peer], [], [], 0)[0], "the typed line", 80)
                     part = peer.recv(256)
                     if not part:
                         break

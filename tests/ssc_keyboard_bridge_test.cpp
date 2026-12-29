@@ -437,12 +437,17 @@ static void testHayes()
     };
     std::string got;
     auto drain=[&] { while (ssc.rxQueueDepth()) got+=char(ssc.deviceSelectRead(8)); };
-    auto expect=[&](std::string text) {
-        for (int i=0;i<1500;++i) {
-            drain();
-            if (got.find(text)!=got.npos) { got.clear(); return; }
+    // Only a hang reaches the bound.
+    auto until=[](auto done) {
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+        while (!done()) {
+            if (std::chrono::steady_clock::now()>=end) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        return true;
+    };
+    auto expect=[&](std::string text) {
+        if (until([&] { drain(); return got.find(text)!=got.npos; })) { got.clear(); return; }
         std::fprintf(stderr,"Expected %s, got %s\n",text.c_str(),got.c_str());
         assert(false);
     };
@@ -463,21 +468,21 @@ static void testHayes()
     type("ATE0\r"); expect("OK");
     type("ATDT other:23\r"); expect("NO CARRIER");
     type("ATDT 127.0.0.1:"+std::to_string(port)+"\r"); expect("CONNECT");
-    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(server,SocketWait::Read,30000)==WaitResult::Ready);
     auto peer=::accept(server,nullptr,nullptr);
     assert(isValidSocket(peer));
     uint8_t c='Q';
     assert(sendNoSignal(peer,&c,1)==1);
     expect("Q");
     type("X");
-    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(peer,SocketWait::Read,30000)==WaitResult::Ready);
     assert(recvSocket(peer,&c,1)==1 && c=='X');
     // The peer negotiates while the guest is idle: the card's telnet answer
     // goes out, and is not a byte the GUEST sent inside the guard.
     const uint8_t doSga[3] = { 0xFF, 0xFD, 0x03 };
     assert(sendNoSignal(peer,doSga,3)==3);
     uint8_t answer[3] = {};
-    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(peer,SocketWait::Read,30000)==WaitResult::Ready);
     assert(recvSocket(peer,answer,3)==3 && answer[0]==0xFF && answer[2]==0x03);
     // One second of MACHINE time, no host wait: what MAX looks like.
     advanceMachine(ssc,1.05);
@@ -495,12 +500,12 @@ static void testHayes()
     closeHostSocketValue(peer);
     type("ATX4&C0&D2\r"); expect("OK");
     type("ATDT1\r"); expect("CONNECT 1200");
-    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(server,SocketWait::Read,30000)==WaitResult::Ready);
     peer=::accept(server,nullptr,nullptr);
     assert(isValidSocket(peer));
     ssc.deviceSelectWrite(0xa,0);
     ssc.deviceSelectWrite(0xa,1);
-    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(peer,SocketWait::Read,30000)==WaitResult::Ready);
     assert(recvSocket(peer,&c,1)==0);
     expect("OK");                       // &D2's hang-up answers OK (Hayes 44-012 p. 1-18)
     closeHostSocketValue(peer);
@@ -509,19 +514,17 @@ static void testHayes()
     type("ATZ\r"); expect("OK");
     type("ATE0Q1\r");
     type("ATDT1\r");
-    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(waitSocket(server,SocketWait::Read,30000)==WaitResult::Ready);
     peer=::accept(server,nullptr,nullptr);
     assert(isValidSocket(peer));
-    for (int i=0;i<500 && !ssc.clientConnected();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    assert(ssc.clientConnected());
+    assert(until([&] { return ssc.clientConnected(); }));
     closeHostSocketValue(peer);
-    for (int i=0;i<500 && ssc.clientConnected();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    assert(!ssc.clientConnected());
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    drain();
+    assert(until([&] { return !ssc.clientConnected(); }));
+    // ATZ's OK comes after anything the hang-up had to say.
+    type("ATZ\r");
+    assert(until([&] { drain(); return got.find("OK")!=got.npos; }));
     assert(got.find("NO CARRIER")==got.npos && got.find("CONNECT")==got.npos);
     got.clear();
-    type("ATZ\r"); expect("OK");
     ssc.stopListening();
     closeHostSocketValue(server);
     std::puts("Hayes local BBS: OK");

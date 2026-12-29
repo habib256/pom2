@@ -60,6 +60,8 @@ int main()
     const fs::path home = pom2test::tempDir() / "pom2_settings_rt_home";
     fs::remove_all(home);
     fs::create_directories(home);
+    // POM2_CONFIG_DIR comes before HOME: exported, it names the developer's own settings.
+    ::unsetenv("POM2_CONFIG_DIR");
     ::setenv("HOME", home.string().c_str(), 1);
     // HOME alone does not pin the config directory on Linux/BSD:
     // userConfigDir() prefers XDG_CONFIG_HOME whenever it is set, and a

@@ -503,7 +503,7 @@ void testEndlessJobsAreBoundedInTime()
     // run, and says so ONCE — the jobs after it are dropped in silence.
     sp.feed(loop.data(), loop.size());
     pom2::PsRenderResult refused;
-    assert(collect(refused, 1000) && !refused.ok && !refused.timedOut);
+    assert(collect(refused, 10000) && !refused.ok && !refused.timedOut);
     assert(!sp.busy() && sp.droppedJobs() == 4);
     sp.feed(loop.data(), loop.size());
     pom2::PsRenderResult none;

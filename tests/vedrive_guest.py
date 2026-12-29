@@ -1,7 +1,9 @@
 """Install ADTPro's VEDRIVE, save a BASIC program to a host volume over UDP."""
+import errno
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,15 @@ def devices(guest):
 
 def main():
     machine, prodos, adt = sys.argv[1:]
+    # VEDRIVE knows one port only.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.bind(("127.0.0.1", 6502))
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            print("SKIP: another process holds UDP 127.0.0.1:6502")
+            return 77
     with tempfile.TemporaryDirectory() as work:
         here = Path(work)
         boot = here / "boot.dsk"
@@ -42,9 +53,10 @@ def main():
                 guest.run(12000000)
                 old_devices = devices(guest)
                 old_vector = guest.ram(0xbf12, 2)
+                guest.paced = True
                 guest.type("BRUN VEDRIVE\r")
                 guest.wait_for("Replace Disk II driver")
-                guest.run(3000000)
+                guest.wait_prompt()
                 new_devices = devices(guest)
                 expected = list(old_devices)
                 for unit in (0x60, 0xe0):
@@ -54,9 +66,9 @@ def main():
                 if new_devices != sorted(expected) or vector == old_vector or vector != guest.ram(0xbf22, 2):
                     raise RuntimeError(f"device list {new_devices}, driver {vector.hex()}")
                 guest.type('10 PRINT "UTHERNET";7391\rSAVE /PRODOS.2.4.3/NETPROOF\r')
-                guest.run(70000000)
+                guest.wait_prompt()
                 guest.type("NEW\rHOME\rLOAD /PRODOS.2.4.3/NETPROOF\r")
-                guest.run(50000000)
+                guest.wait_prompt()
                 guest.type("RUN\r")
                 guest.wait_for("UTHERNET7391")
         finally:

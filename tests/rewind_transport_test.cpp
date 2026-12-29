@@ -41,6 +41,7 @@
 #include "RewindBuffer.h"
 #include "MachineSnapshot.h"
 #include "SnapshotIO.h"
+#include "TestTimeScale.h"
 
 #include <array>
 #include <cassert>
@@ -260,18 +261,34 @@ int main()
     assert(ctrl.rewindSeek(bareAt) == bareAt);
     const uint64_t bareCycle = frameCycle(ctrl, bareAt);
     assert(liveCycle(ctrl) == bareCycle);
+    // Longer frames: the new timeline's first stamp cannot be the abandoned
+    // one's, so the proof of the cut stays in the ring however late this
+    // thread looks. The larger ring keeps the bare frame at its index.
+    const uint64_t abandonedCycle = frameCycle(ctrl, bareAt + 1);
+    {
+        std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
+        ctrl.rewind().setMaxFrames(2000);
+    }
+    ctrl.setCyclesPerFrame(ctrl.getCyclesPerFrame() * 3);
 
     ctrl.setMode(EmulationController::Mode::Running);   // the toolbar Play path
     assert(!ctrl.rewindScrubbing() && "a bare resume left the scrub flagged live");
 
-    // The first capture from the rewound point drops the future, so the ring
-    // SHRINKS before it grows again — a ring that only ever grows is the bug.
-    bool shrank = false;
-    for (int i = 0; i < 4000 && !shrank; ++i) {
-        if (ringSize(ctrl) < sizeBefore) shrank = true;
-        else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // The first capture from the rewound point drops the future: the frame
+    // after the bare one is then a new one. An old stamp still there is the bug.
+    bool replaced = false;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(10 * pom2test::timeScale());
+    while (!replaced && std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<pom2::StateMutex> lk(ctrl.stateMutex());
+            const pom2::RewindBuffer& rb = ctrl.rewind();
+            replaced = rb.size() > bareAt + 1 && rb.infoAt(bareAt).cycle == bareCycle &&
+                       rb.infoAt(bareAt + 1).cycle != abandonedCycle;
+        }
+        if (!replaced) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    assert(shrank && "the abandoned future was never dropped");
+    assert(replaced && "the abandoned future was never dropped");
 
     // Let the new timeline record a few frames, then check the invariant the
     // seek helpers rely on: stamps strictly increasing, end to end.

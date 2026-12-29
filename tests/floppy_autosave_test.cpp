@@ -15,6 +15,7 @@
 // covering a Disk II card and the //c+ on-board drive with the machine paused.
 
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "Block512Backing.h"   // pom2::mediaWriteEpoch
 #include "Disk35Image.h"
 #include "DiskIICard.h"
@@ -79,10 +80,12 @@ void copyTrack(DiskImage& img, const DiskImage& donor, int t)
         img.writeNibbleAt(t, n, donor.nibbleAt(t, n));
 }
 
+// The deadline only bounds a hang: a full flush takes seconds on a busy disk,
+// and a save that failed is retried 5 s, then 10 s later.
 template <class Pred>
-void waitFor(Pred&& done, int seconds)
+void waitFor(Pred&& done)
 {
-    const auto deadline = Clock::now() + std::chrono::seconds(seconds);
+    const auto deadline = Clock::now() + std::chrono::seconds(30 * pom2test::timeScale());
     while (!done()) {
         assert(Clock::now() < deadline);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -123,7 +126,7 @@ int main()
         assert(readFile(path) == original);
 
         const uint64_t epoch = pom2::mediaWriteEpoch().load();
-        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); }, 5);
+        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); });
         assert(pom2::mediaWriteEpoch().load() != epoch);   // the ring cannot span it
         const auto saved = readFile(path);
         assert(trackBytes(saved, 3) == trackBytes(donorBytes, 3));
@@ -187,7 +190,7 @@ int main()
         assert(!img.persistence().error.empty());
         fs::remove(dir);
         fs::rename(away, dir);
-        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); }, 9);
+        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); });
         assert(trackBytes(readFile(path), 9) == trackBytes(donorBytes, 9));
         assert(img.persistence().error.empty());
 
@@ -259,7 +262,7 @@ int main()
         assert(img.writeBlock(7, block.data()));
         assert(!img.pollAutosave(ex, false));
         assert(readFile(path)[7 * 512] == 0);
-        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); }, 5);
+        waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); });
         assert(readFile(path)[7 * 512] == 0x5A);
         assert(img.persistence().state == "saved");
         // The eject-style capture and the autosave share the ordering.
@@ -298,10 +301,17 @@ int main()
             std::vector<uint8_t> block(512, 0xE1);
             assert(img35.writeBlock(0, block.data()));
         }
+        // Wait on the state, then read each file once: on Windows a reader that
+        // has the file open makes the replacement fail. Not through
+        // floppyPersistence(): it polls the write-back itself and would hide a
+        // dead worker.
         waitFor([&] {
-            return trackBytes(readFile(path525), 17) == trackBytes(donorBytes, 17) &&
-                   readFile(path35)[0] == 0xE1;
-        }, 5);
+            auto st = c.lockState();
+            auto* disk = static_cast<DiskIICard*>(st.memory().slotBus().peripheral(6));
+            return !disk->hasUnsavedChanges(0) && !c.disk35Internal().hasUnsavedChanges();
+        });
+        assert(trackBytes(readFile(path525), 17) == trackBytes(donorBytes, 17));
+        assert(readFile(path35)[0] == 0xE1);
         std::string error;
         assert(c.syncFloppyMedia(error));
         assert(error.empty());
@@ -340,7 +350,7 @@ int main()
         auto prepared = std::make_unique<DiskImage>();   // phase 1, unlocked
         std::string err;
         assert(DiskIICard::prepareDisk(path.string(), true, *prepared, err));
-        waitFor([&] { img.pollAutosave(ex, true); return !img.hasUnsavedChanges(); }, 5);
+        waitFor([&] { img.pollAutosave(ex, true); return !img.hasUnsavedChanges(); });
         assert(trackBytes(readFile(path), 3) == trackBytes(donorBytes, 3));
 
         assert(card->installDisk(0, std::move(*prepared)));   // phase 2

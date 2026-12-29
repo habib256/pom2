@@ -44,6 +44,7 @@
 #include "ProgramLoad.h"
 #include "SystemProfile.h"
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "Utf8Path.h"
 
 #include <cassert>
@@ -306,6 +307,32 @@ void poke(EmulationController& ctrl, uint16_t at, const std::vector<uint8_t>& by
         st.memory().writeRamUnchecked(static_cast<uint16_t>(at + i), bytes[i]);
 }
 
+// Runs until $0300 holds `want` or the guest has had 4 000 000 cycles (~20
+// revolutions of a platter), and returns the byte: a marker that is absent is
+// then absent after that much machine time. The wall clock is only a backstop,
+// and reaching it is a failure.
+uint8_t markerAfterRun(EmulationController& ctrl, uint8_t want)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60 * pom2test::timeScale());
+    uint64_t from = 0;
+    { auto st = ctrl.lockState(); from = st.memory().getCycleCounter(); }
+    for (;;) {
+        uint8_t marker = 0;
+        bool ranOut = false;
+        {
+            auto st = ctrl.lockState();
+            marker = st.memory().peekMainRam(0x0300);
+            ranOut = st.memory().getCycleCounter() - from > 4000000;
+        }
+        if (marker == want || ranOut) return marker;
+        if (std::chrono::steady_clock::now() >= end) {
+            check(false, "the guest had its 4 000 000 cycles before the backstop");
+            return marker;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 void testSessionLoadRunIsOneGesture()
 {
     // Part 4, resident at $6000: LDA #$AA / STA $0300 / INC $0301 / JMP $6005.
@@ -344,12 +371,7 @@ void testSessionLoadRunIsOneGesture()
     acts.push_back(run);
     pom2::runDeferredActions(acts, ctrl);
     check(ctrl.getMode() == EmulationController::Mode::Running, "--run hands the machine back running");
-    bool ran = false;
-    for (int i = 0; i < 100 && !ran; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        auto st = ctrl.lockState();
-        ran = st.memory().peekMainRam(0x0300) == 0xBB;
-    }
+    const bool ran = markerAfterRun(ctrl, 0xBB) == 0xBB;
     ctrl.stop();
     check(ran, "and part 5 runs");
 
@@ -664,16 +686,7 @@ void testMountAfterSessionSwapsTheRestoredDrive()
         pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
         acts.push_back(run);
         pom2::runDeferredActions(acts, ctrl);
-        uint64_t from = 0;
-        { auto st = ctrl.lockState(); from = st.memory().getCycleCounter(); }
-        uint8_t marker = 0;
-        for (int i = 0; i < 400 && !marker; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            auto st = ctrl.lockState();
-            marker = st.memory().peekMainRam(0x0300);
-            // ~20 revolutions of the platter: a run that exists has passed.
-            if (st.memory().getCycleCounter() - from > 4000000) break;
-        }
+        const uint8_t marker = markerAfterRun(ctrl, 1);
         ctrl.stop();
         { auto st = ctrl.lockState(); inDrive = disk->getDiskPath(0); }
         return marker;
@@ -747,15 +760,8 @@ void testReopenDisksPutsTheRebuiltFileBack()
         pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
         acts.push_back(run);
         pom2::runDeferredActions(acts, ctrl);
-        uint64_t from = 0;
-        { auto st = ctrl.lockState(); from = st.memory().getCycleCounter(); }
         Seen seen;
-        for (int i = 0; i < 400 && !seen.marker; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            auto st = ctrl.lockState();
-            seen.marker = st.memory().peekMainRam(0x0300);
-            if (st.memory().getCycleCounter() - from > 4000000) break;
-        }
+        seen.marker = markerAfterRun(ctrl, 1);
         ctrl.stop();
         auto st = ctrl.lockState();
         const DiskImage& image = disk->driveImage(0);

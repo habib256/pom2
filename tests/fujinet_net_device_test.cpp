@@ -45,6 +45,7 @@
 #include "FujiNetNetwork.h"   // the kNetErr* bytes are contract, not detail
 #include "Logger.h"           // the refusal loop counts log lines
 #include "SocketUtil.h"
+#include "TestTimeScale.h"
 
 #include <algorithm>
 #include <atomic>
@@ -158,6 +159,55 @@ struct HttpStub {
         if (th.joinable()) th.join();
     }
 };
+
+/// A loopback port where nothing is ever answered: it listens, never accepts,
+/// and its queue is filled first, so a connect is left hanging or, where the
+/// host still queues it, is followed by silence. The stand-in for a host that
+/// swallows packets, with no route off this machine needed.
+struct MuteStub {
+    int              listenFd = -1;
+    std::vector<int> fillers;
+    uint16_t         port = 0;
+
+    bool start()
+    {
+        listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (listenFd < 0) return false;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::bind(listenFd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) return false;
+        socklen_t al = sizeof a;
+        if (::getsockname(listenFd, reinterpret_cast<sockaddr*>(&a), &al) != 0) return false;
+        port = ntohs(a.sin_port);
+        if (::listen(listenFd, 1) != 0) return false;
+        for (int i = 0; i < 8; ++i) {
+            const int c = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (c < 0) return false;
+            fillers.push_back(c);
+            if (!pom2::setNonBlocking(c)) return false;
+            (void)::connect(c, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        }
+        return true;
+    }
+    std::string spec() const { return "N:HTTP://127.0.0.1:" + std::to_string(port) + "/"; }
+    ~MuteStub()
+    {
+        for (const int c : fillers) ::close(c);
+        if (listenFd >= 0) ::close(listenFd);
+    }
+};
+
+/// Wait for every fetch worker of the process to end; only a hang gives up.
+bool fetchesDrained()
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
 
 /// `open()` STARTS the fetch and returns — it runs on the CPU thread with the
 /// emulator's state mutex held, so it may not do DNS, a connect and an HTTP
@@ -283,7 +333,7 @@ int main()
                             std::chrono::steady_clock::now() - t0).count();
 
         check(!ok, "a stalled server fails the open instead of succeeding short");
-        check(ms < 5000, "the whole fetch is bounded by its deadline");
+        check(ms < 5000 * pom2test::timeScale(), "the whole fetch is bounded by its deadline");
         check(net.available() == 0, "no partial body is left reachable after a failure");
         check(!net.isOpen(), "and the device does not report itself open");
         stub.stop();
@@ -320,18 +370,16 @@ int main()
     // because drawing them needs that same mutex. Against a blackholed host
     // that was the full connect budget, every time.
     {
+        MuteStub mute;
+        if (!mute.start()) { std::printf("FAIL: cannot start the mute stub\n"); return 1; }
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
-        net.setFetchDeadlineMs(4000);
-        const auto t0 = std::chrono::steady_clock::now();
-        const bool started = net.open("N:HTTP://192.0.2.1/");
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now() - t0).count();
+        net.setFetchDeadlineMs(10000);
+        const bool started = net.open(mute.spec());
+        // The proof is an order, not a time: nothing answers at that port, so
+        // an open() that did the connect or the fetch itself comes back with
+        // the verdict already given.
         check(started, "open() accepts a well-formed spec");
-        // One PAL frame is 20 ms. 100 is the slack for a loaded CI box; what
-        // must never happen again is the 4 s connect being paid here.
-        check(ms < 100, "open() returns inside a frame, not after the connect");
-        if (ms >= 100) std::printf("      (took %lld ms)\n", (long long)ms);
         check(net.busy(), "the fetch is in flight, not finished on this thread");
         check(net.isOpen(), "and the session counts as open while it runs");
 
@@ -345,8 +393,9 @@ int main()
         check(net.read(st, 1) == 0, "and nothing is readable yet");
 
         while (net.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        check(!net.isOpen(), "the blackholed host settles as a failure");
-        // A host with no route to TEST-NET-1 fails at once: NOT CONNECTED.
+        check(!net.isOpen(), "the mute host settles as a failure");
+        // GENERAL when the request was sent and never answered, NOT CONNECTED
+        // when the connect itself ran out.
         check(net.lastError() == pom2::kNetErrGeneral ||
               net.lastError() == pom2::kNetErrNotConnected, "reported as GENERAL or NOT CONNECTED");
     }
@@ -356,21 +405,28 @@ int main()
     // ~FujiNetCard runs inside SlotBus::plug(), with the machine lock held, so
     // a destructor that joined the fetch would be the freeze this whole change
     // exists to remove — just moved.
+    //
+    // A destructor that joins always leaves no fetch in flight. One that does
+    // not leaves it for up to a wait slice (100 ms), which a stalled host can
+    // hide: one try that shows it is the proof.
     {
-        const auto t0 = std::chrono::steady_clock::now();
-        {
-            pom2::FujiNetNetDevice net;
-        net.setAllowLoopback(true);    // the stub lives on loopback
-            net.setFetchDeadlineMs(1000);
-            check(net.open("N:HTTP://192.0.2.1/"), "start a fetch, then destroy it");
+        MuteStub mute;
+        if (!mute.start()) { std::printf("FAIL: cannot start the mute stub\n"); return 1; }
+        bool abandoned = false;
+        for (int attempt = 0; attempt < 20 && !abandoned; ++attempt) {
+            check(fetchesDrained(), "no fetch is left from before");
+            {
+                pom2::FujiNetNetDevice net;
+                net.setAllowLoopback(true);    // the stub lives on loopback
+                net.setFetchDeadlineMs(30000);
+                check(net.open(mute.spec()), "start a fetch, then destroy it");
+            }
+            abandoned = pom2::FujiNetNetDevice::inFlightFetches().load() != 0;
         }
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now() - t0).count();
-        check(ms < 100, "the destructor abandons the fetch instead of joining it");
-        if (ms >= 100) std::printf("      (took %lld ms)\n", (long long)ms);
+        check(abandoned, "the destructor abandons the fetch instead of joining it");
         // Let the abandoned worker finish before main() returns: it holds only
         // its own shared block, but tidying up keeps the process exit quiet.
-        std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+        check(fetchesDrained(), "and the abandoned fetch ends on its own");
     }
 
     // ── Specs that must be refused for their NUMBERS, not their scheme ────
@@ -402,7 +458,7 @@ int main()
         if (!stub.start()) { std::printf("FAIL: stub bind\n"); return 2; }
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
-        net.setFetchDeadlineMs(4000);
+        net.setFetchDeadlineMs(30000);
         check(openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/"),
               "an LF-only reply still opens");
         std::vector<uint8_t> got(net.available());
@@ -426,7 +482,7 @@ int main()
         if (!stub.start()) { std::printf("FAIL: stub bind\n"); return 2; }
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
-        net.setFetchDeadlineMs(10000);
+        net.setFetchDeadlineMs(30000);
         check(!openAndSettle(net,
                   "N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/"),
               "a reply over the 512 KB cap fails the open");
@@ -441,34 +497,32 @@ int main()
     // fake status 901 (mgHttpClient.cpp:702-706), NOT CONNECTED (HTTP.cpp
     // :355-357); FILE NOT FOUND is a server's own 404 or 410.
     {
-        HttpStub probe;              // bind, learn the port, then let it go
-        if (!probe.start()) { std::printf("FAIL: stub bind\n"); return 2; }
-        const uint16_t deadPort = probe.port;
-        probe.stop();
-
+        // Port 1 (tcpmux): below every ephemeral range, so no other test gets
+        // it, as a port bound and let go could be.
         pom2::FujiNetNetDevice net;
-        net.setAllowLoopback(true);    // the stub lives on loopback
-        net.setFetchDeadlineMs(2000);
-        check(!openAndSettle(net,
-                  "N:HTTP://127.0.0.1:" + std::to_string(deadPort) + "/"),
+        net.setAllowLoopback(true);
+        net.setFetchDeadlineMs(30000);     // refused at once
+        check(!openAndSettle(net, "N:HTTP://127.0.0.1:1/"),
               "a refused connection fails the open");
         check(net.lastError() == pom2::kNetErrNotConnected,
               "a reachable host with nothing listening is NOT CONNECTED");
     }
     {
-        // RFC 2606 reserves `.invalid` so it can never resolve.
+        // [B] RFC 1035 § 2.3.4: a label is 63 octets or less. This one has 64,
+        // so the host's resolver refuses it without asking any server — some
+        // networks answer even for `.invalid` (RFC 2606).
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
         net.setFetchDeadlineMs(2000);
         const auto t0 = std::chrono::steady_clock::now();
-        check(!openAndSettle(net, "N:HTTP://pom2-no-such-host.invalid/x"),
+        check(!openAndSettle(net, "N:HTTP://" + std::string(64, 'x') + ".invalid/x"),
               "an unresolvable name fails the open");
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - t0).count();
         check(net.lastError() == pom2::kNetErrNotConnected,
               "a name that will not resolve is NOT CONNECTED");
-        check(ms < 8000, "and the lookup is bounded, not the resolver's business");
-        if (ms >= 8000) std::printf("      (took %lld ms)\n", (long long)ms);
+        check(ms < 8000 * pom2test::timeScale(), "and the lookup is bounded, not the resolver's business");
+        if (ms >= 8000 * pom2test::timeScale()) std::printf("      (took %lld ms)\n", (long long)ms);
     }
 
     // ── close() puts a fetched body out of reach ──────────────────────────
@@ -480,7 +534,7 @@ int main()
         if (!stub.start()) { std::printf("FAIL: stub bind\n"); return 2; }
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);    // the stub lives on loopback
-        net.setFetchDeadlineMs(4000);
+        net.setFetchDeadlineMs(30000);
         check(openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/"),
               "fetch for the close() case");
         check(net.available() == stub.body.size(), "body is there before close");
@@ -638,7 +692,7 @@ int main()
             nullptr);
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);
-        net.setFetchDeadlineMs(800);
+        net.setFetchDeadlineMs(30000);
         check(!openAndSettle(net, "N:HTTP://100.100.100.200/latest/meta-data/"),
               "refuses the metadata service 100.100.100.200");
         while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0)
@@ -656,7 +710,7 @@ int main()
             nullptr);
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);
-        net.setFetchDeadlineMs(800);
+        net.setFetchDeadlineMs(30000);
         check(!openAndSettle(net, "N:HTTP://168.63.129.16/"), "refuses 168.63.129.16");
         while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -716,24 +770,27 @@ int main()
     // workers are capped process-wide, and a cancelled connect gives its
     // slot back within a slice. 127.0.0.2 stalls a connect on macOS; where
     // it is refused at once the loop is simply cheap.
+    // Uncancelled, a stalled connect takes its whole 5 s on every try; so one
+    // drain within 2 s is the proof, and a try the host slowed is made again.
     {
         pom2::FujiNetNetDevice net;
         net.setAllowLoopback(true);
         int peak = 0;
-        for (int i = 0; i < 60; ++i) {
-            (void)net.open("N:HTTP://127.0.0.2:9/x");
-            peak = std::max(peak, pom2::FujiNetNetDevice::inFlightFetches().load());
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-            net.close();
+        bool prompt = false;
+        for (int attempt = 0; attempt < 5 && !prompt; ++attempt) {
+            for (int i = 0; i < 60; ++i) {
+                (void)net.open("N:HTTP://127.0.0.2:9/x");
+                peak = std::max(peak, pom2::FujiNetNetDevice::inFlightFetches().load());
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                net.close();
+            }
+            const auto closed = std::chrono::steady_clock::now();
+            check(fetchesDrained(), "every cancelled fetch ends");
+            prompt = std::chrono::steady_clock::now() - closed < std::chrono::seconds(2);
         }
         check(peak <= pom2::FujiNetNetDevice::kMaxInFlightFetches,
               "fetch workers are capped");
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0 &&
-               std::chrono::steady_clock::now() < deadline)
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        check(pom2::FujiNetNetDevice::inFlightFetches().load() == 0,
-              "cancelled fetches drain well inside the connect timeout");
+        check(prompt, "cancelled fetches drain well inside the connect timeout");
     }
 
     if (failures) { std::printf("fujinet_net_device: %d failure(s)\n", failures); return 2; }

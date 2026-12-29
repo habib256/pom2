@@ -26,6 +26,7 @@
 // point so existing controller code (which assumes 6656-wide tracks)
 // stays oblivious.
 
+#include "TestTempPath.h"
 #include "DiskImage.h"
 
 #include <cassert>
@@ -54,7 +55,7 @@ bool runSyntheticLoad()
         }
     }
 
-    const std::string path = "cnib2_synthetic.nib";
+    const std::string path = pom2test::tempPath("cnib2_synthetic.nib");
     std::ofstream wf(path, std::ios::binary | std::ios::trunc);
     if (!wf) {
         std::fprintf(stderr, "synthetic: cannot create temp file\n");
@@ -114,7 +115,7 @@ bool runSyntheticLoad()
 bool runSizeOnlyDetection()
 {
     std::vector<uint8_t> buf(static_cast<std::size_t>(kCNib2TotalBytes), 0xAA);
-    const std::string path = "cnib2_no_ext_hint";   // deliberately no .nib
+    const std::string path = pom2test::tempPath("cnib2_no_ext_hint");   // deliberately no .nib
     std::ofstream wf(path, std::ios::binary | std::ios::trunc);
     if (!wf) return false;
     wf.write(reinterpret_cast<const char*>(buf.data()),
@@ -151,7 +152,7 @@ bool runWriteBackRoundTrip()
             buf[static_cast<std::size_t>(t) * kSrcBytesPerTrack + i] =
                 static_cast<uint8_t>((t * 13 + i) & 0xFF);
 
-    const std::string path = "cnib2_writeback.nib";
+    const std::string path = pom2test::tempPath("cnib2_writeback.nib");
     {
         std::ofstream wf(path, std::ios::binary | std::ios::trunc);
         if (!wf) return false;
@@ -230,7 +231,7 @@ bool runNibSyncWidths()
     put(300, {0xFF, 0xFF, 0x00, 0xFF, 0xD5});          // 3 syncs, $00 transparent
     put(DiskImage::kNibblesPerTrack - 2, {0xFF, 0xFF}); // wraps the seam…
     put(0, {0xFF, 0xD5});                               // …into 3 syncs
-    const std::string path = "pom2_nib_sync.nib";
+    const std::string path = pom2test::tempPath("pom2_nib_sync.nib");
     { std::ofstream f(path, std::ios::binary);
       f.write(reinterpret_cast<const char*>(nib.data()), static_cast<std::streamsize>(nib.size())); }
     DiskImage img;
@@ -252,7 +253,7 @@ bool runNibSyncWidths()
 // write leaves the track alone.
 bool runFormattedTrack()
 {
-    const std::string path = "nib_one_turn.nib";
+    const std::string path = pom2test::tempPath("nib_one_turn.nib");
     {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
         f << std::string(static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, '\xFF');

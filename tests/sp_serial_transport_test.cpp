@@ -29,6 +29,7 @@
 //   6. dropPeer closes, and a new poll reopens.
 
 #include "SpTransport.h"
+#include "TestTimeScale.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
@@ -99,14 +100,14 @@ int main()
     // 3. both directions
     const uint8_t out[] = { 0xC0, 0x01, 0xDB, 0xDC, 0xC0 };   // SLIP-shaped
     expect(t.writeAll(out, sizeof(out)), "writeAll succeeds");
-    expect(masterReads(master, sizeof(out), 2000) ==
+    expect(masterReads(master, sizeof(out), 30000) ==
            std::string(reinterpret_cast<const char*>(out), sizeof(out)),
            "the board receives the frame byte for byte");
     const char in[] = "\xC0\x42\xC0";
     expect(::write(master, in, 3) == 3, "the board sends its reply");
     uint8_t buf[16];
     int got = 0;
-    for (int tries = 0; tries < 20 && got < 3; ++tries) {
+    for (int tries = 0; tries < 300 && got < 3; ++tries) {
         const int r = t.readSome(buf + got, sizeof(buf) - static_cast<std::size_t>(got), 100);
         if (r > 0) got += r;
     }
@@ -117,19 +118,19 @@ int main()
     auto t0 = std::chrono::steady_clock::now();
     const int idle = t.readSome(buf, sizeof(buf), 150);
     const long waited = msSince(t0);
-    expect(idle == 0 && waited >= 100 && waited < 1500,
+    expect(idle == 0 && waited >= 100 && waited < 1500 * pom2test::timeScale(),
            "readSome with nothing to read returns 0 after about its timeout");
 
     // 5. shutdown wakes a parked reader
     auto parked = std::async(std::launch::async, [&] {
         const auto s = std::chrono::steady_clock::now();
-        const int r = t.readSome(buf, sizeof(buf), 5000);
+        const int r = t.readSome(buf, sizeof(buf), 30000);
         return std::make_pair(r, msSince(s));
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     t.shutdown();
     const auto [r, ms] = parked.get();
-    expect(r < 0 && ms < 1000, "shutdown() makes a parked readSome return -1 promptly");
+    expect(r < 0 && ms < 10000, "shutdown() makes a parked readSome return -1 promptly");
 
     // 6. drop and reopen (a fresh transport: shutdown is terminal)
     t.dropPeer();   // the port is exclusive (TIOCEXCL): one holder at a time

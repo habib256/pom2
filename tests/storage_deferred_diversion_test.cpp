@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "Disk35Image.h"
 #include "MediaAutosave.h"
 #include "EmulationController.h"
@@ -65,7 +66,7 @@ void replacementDuringCommand(const fs::path& dir, bool samePath, bool mountRequ
                               : storage.ejectMediaBay(controller, settings, 1, 0);
     });
     bool captured = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30 * pom2test::timeScale());
     while (std::chrono::steady_clock::now() < deadline) {
         {
             auto state = controller.lockState();
@@ -127,7 +128,7 @@ void replacementDuringSmartPortCommand(const fs::path& dir, bool samePath, int a
         else result = storage.setMediaBayType(controller, settings, 1, 0, "");
     });
     bool captured = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30 * pom2test::timeScale());
     while (std::chrono::steady_clock::now() < deadline) {
         {
             auto state = controller.lockState();

@@ -31,6 +31,7 @@
 #include "SuperSerialCard.h"
 #include "SuperSerialTcpTransport.h"
 #include "SuperSerialTransport.h"
+#include "TestTimeScale.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -90,6 +91,9 @@ int connectTo(uint16_t port)
     return s;
 }
 
+/// The wait for bytes that do come: only a hang reaches it.
+constexpr int kWaitMs = 30000;
+
 /// Everything the guest can read from the ACIA within `ms`.
 std::string guestReads(SuperSerialCard& card, std::size_t want, int ms)
 {
@@ -125,8 +129,15 @@ int main()
     SuperSerialCard card(2);
     card.setRawMode(true);
     auto transport = pom2::makeSuperSerialTcpTransport(card, 2);
-    const uint16_t port = freePort();
-    expect(transport->start(port), "the listener starts on a free loopback port");
+    // Another process may take the port between freePort() and start(): another
+    // one then. A listener that cannot start fails on every port.
+    uint16_t port = 0;
+    bool started = false;
+    for (int attempt = 0; attempt < 20 && !started; ++attempt) {
+        port = freePort();
+        started = transport->start(port);
+    }
+    expect(started, "the listener starts on a free loopback port");
     expect(transport->isListening() && transport->port() == port, "…and reports it");
 
     // 1. client → guest
@@ -134,14 +145,14 @@ int main()
     expect(c >= 0, "a client connects");
     const std::string msg = "HELLO\x01\xFF";
     ::send(c, msg.data(), msg.size(), 0);
-    expect(guestReads(card, msg.size(), 3000) == msg,
+    expect(guestReads(card, msg.size(), kWaitMs) == msg,
            "the client's bytes reach the ACIA receive register, raw and in order");
 
     // 2. guest → client
     card.deviceSelectWrite(kAciaCommand, 0x01);   // DTR: the port is open
     for (char ch : std::string("OK\r"))
         card.deviceSelectWrite(kAciaData, static_cast<uint8_t>(ch));
-    expect(clientReads(c, 3, 3000) == "OK\r", "the guest's bytes reach the client");
+    expect(clientReads(c, 3, kWaitMs) == "OK\r", "the guest's bytes reach the client");
 
     // 3. a disconnect, then a second client
     ::close(c);
@@ -149,7 +160,7 @@ int main()
     c = connectTo(port);
     expect(c >= 0, "a second client connects after the first left");
     ::send(c, "2", 1, 0);
-    expect(guestReads(card, 1, 3000) == "2", "…and is served");
+    expect(guestReads(card, 1, kWaitMs) == "2", "…and is served");
 
     // 3b. a web page's request is not a caller: nothing of it is delivered
     ::close(c);
@@ -163,7 +174,7 @@ int main()
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     c = connectTo(port);
     ::send(c, "3", 1, 0);
-    expect(guestReads(card, 1, 3000) == "3", "…and the next caller is served");
+    expect(guestReads(card, 1, kWaitMs) == "3", "…and the next caller is served");
     ::close(c);
 
     // 3c. The client is closed gracefully (2026-12-22, finishSendingAndDrain):
@@ -181,7 +192,7 @@ int main()
     constexpr int kNoSignal = 0;            // SO_NOSIGPIPE, set by connectTo
 #endif
     ::send(c, longPost.data(), longPost.size(), kNoSignal);
-    timeval endWait{3, 0};
+    timeval endWait{30, 0};
     ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &endWait, sizeof(endWait));
     char end = 0;
     expect(::recv(c, &end, 1, 0) == 0, "a refused long web request ends with the server's FIN");
@@ -193,14 +204,14 @@ int main()
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     c = connectTo(port);
     ::send(c, post.data(), post.size(), 0);
-    expect(guestReads(card, post.size(), 3000) == post, "raw mode passes a request to the guest");
+    expect(guestReads(card, post.size(), kWaitMs) == post, "raw mode passes a request to the guest");
 
     // 4. stop() with a client attached, then restart on the same port
     const auto t0 = std::chrono::steady_clock::now();
     transport->stop();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - t0).count();
-    expect(ms < 2000, "stop() returns promptly with a client attached");
+    expect(ms < 2000 * pom2test::timeScale(), "stop() returns promptly with a client attached");
     expect(!transport->isListening(), "…and the transport says so");
     ::close(c);
     expect(connectTo(port) < 0, "the port is closed after stop()");

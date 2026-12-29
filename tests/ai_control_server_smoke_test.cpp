@@ -75,13 +75,9 @@
 
 namespace {
 
-// The port is chosen at run time, never hard-coded: a fixed 36502 collided
-// with the second ctest job on a shared runner (and with anything a dev box
-// happened to have on that port), turning a busy machine into a red suite.
-// Bind :0, read back what the kernel handed out, close, and hand that number
-// to the server. The window between close and re-bind is theoretical on a
-// loopback-only test and the alternative — teaching AiControlServer to
-// report an ephemeral port — is a src/ change this fix does not need.
+// The server binds port 0 and says which port the kernel gave it: a fixed
+// 36502 collided with the second ctest job on a shared runner, and a number
+// picked, closed and handed over could be taken in between.
 uint16_t kTestPort = 0;
 
 // Bind [::1]:port (0: any) on a throwaway socket, V6ONLY as the server's.
@@ -103,31 +99,6 @@ bool bindLoopback6(uint16_t port)
     return ok;
 }
 
-uint16_t pickFreePort()
-{
-    // Free on 127.0.0.1 AND, when the host has one, on [::1]: the server
-    // binds both on this one number, and the [::1] check below must not
-    // fail because some other process happened to hold the v6 side.
-    const bool v6 = bindLoopback6(0);
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (fd < 0) return 0;
-        sockaddr_in addr{};
-        addr.sin_family      = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        addr.sin_port        = 0;
-        uint16_t port = 0;
-        if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-            socklen_t len = sizeof(addr);
-            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0)
-                port = ntohs(addr.sin_port);
-        }
-        ::close(fd);
-        if (port == 0 || !v6 || bindLoopback6(port)) return port;
-    }
-    return 0;
-}
-
 // Connect to [::1]:port; -1 when the host has no IPv6 loopback (the server
 // then runs v4-only, which is allowed) or nothing answers.
 int connectLoopback6(uint16_t port)
@@ -141,6 +112,24 @@ int connectLoopback6(uint16_t port)
     if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) return fd;
     ::close(fd);
     return -1;
+}
+
+// Start the server on a port of the kernel's choosing; 0 on failure. When the
+// host has an IPv6 loopback, another process may hold the same number there:
+// the server then runs v4-only, and another port is tried. A [::1]:port that
+// nobody holds is the server's own failure, left for testStatusEndpoint.
+uint16_t startOnFreePort(pom2::AiControlServer& srv)
+{
+    const bool v6 = bindLoopback6(0);
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        if (!srv.start(0)) return 0;
+        const uint16_t port = pom2::AiControlServer::lastListenPort().load();
+        if (!v6) return port;
+        const int fd6 = connectLoopback6(port);
+        if (fd6 >= 0) { ::close(fd6); return port; }
+        if (bindLoopback6(port)) return port;
+    }
+    return 0;
 }
 
 // Connect to 127.0.0.1:port; returns the socket fd or -1 on failure.
@@ -1268,20 +1257,28 @@ void testStartResumesMode(EmulationController& ctrl)
 
 void testStopInterruptsBlockedResponse(pom2::AiControlServer& srv)
 {
-    const int fd = connectLoopback(kTestPort);
-    assert(fd >= 0);
-    int tiny = 1024;
-    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &tiny, sizeof(tiny));
-    assert(sendAll(fd,
-        "GET /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
-    // Deliberately never read the ~600 KiB response. stop() must shutdown
-    // the accepted client, not merely the listener, before joining.
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    const auto before = std::chrono::steady_clock::now();
-    srv.stop();
-    const auto elapsed = std::chrono::steady_clock::now() - before;
-    assert(elapsed < std::chrono::seconds(1));
-    ::close(fd);
+    // A stop() that does not interrupt waits for the server's send timeout
+    // (seconds) every time: one prompt stop is the proof, a slow try is redone.
+    bool prompt = false;
+    for (int attempt = 0; attempt < 5 && !prompt; ++attempt) {
+        if (attempt > 0) {
+            kTestPort = startOnFreePort(srv);
+            assert(kTestPort != 0);
+        }
+        const int fd = connectLoopback(kTestPort);
+        assert(fd >= 0);
+        int tiny = 1024;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &tiny, sizeof(tiny));
+        assert(sendAll(fd, "GET /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        // Deliberately never read the ~600 KiB response. stop() must shutdown
+        // the accepted client, not merely the listener, before joining.
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const auto before = std::chrono::steady_clock::now();
+        srv.stop();
+        prompt = std::chrono::steady_clock::now() - before < std::chrono::seconds(1);
+        ::close(fd);
+    }
+    assert(prompt);
     std::puts("  stop interrupts blocked response: OK");
 }
 // Stop then Start on the same port after a served connection binds again.
@@ -1595,23 +1592,28 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
     // sixth request lands in the penalty box with a 429 — WITHOUT the server
     // having compared anything, so a grinder learns nothing from it.
     // Re-arm first: the rejections above are real failures and already count
-    // against the window.
-    srv.setAuthToken("correct-horse-battery");
-    int last = 0;
-    for (int i = 0; i < 6; ++i) {
-        const HttpResponse rr = oneShot(kTestPort,
+    // against the window. The window is 5 s of wall clock: a try the host
+    // stretched past it says nothing and is made again.
+    bool insideWindow = false;
+    for (int attempt = 0; attempt < 10 && !insideWindow; ++attempt) {
+        srv.setAuthToken("correct-horse-battery");
+        const auto t0 = std::chrono::steady_clock::now();
+        int last = 0;
+        for (int i = 0; i < 6; ++i) {
+            const HttpResponse rr = oneShot(kTestPort,
+                "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                "X-POM2-Token: guess\r\n\r\n");
+            last = rr.status;
+            if (i < 5) assert(rr.status == 401);
+        }
+        // Even the RIGHT token is refused while the box is armed.
+        r = oneShot(kTestPort,
             "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-            "X-POM2-Token: guess\r\n\r\n");
-        last = rr.status;
-        if (i < 5) assert(rr.status == 401);
+            "X-POM2-Token: correct-horse-battery\r\n\r\n");
+        insideWindow = std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(4500);
+        if (insideWindow) assert(last == 429 && r.status == 429);
     }
-    assert(last == 429);
-
-    // Even the RIGHT token is refused while the box is armed.
-    r = oneShot(kTestPort,
-        "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-        "X-POM2-Token: correct-horse-battery\r\n\r\n");
-    assert(r.status == 429);
+    assert(insideWindow && "seven requests never fitted in the 5 s window");
 
     // Setting a token is an operator action and clears the box — otherwise
     // fixing a typo in the panel locks the operator out of their own machine.
@@ -1964,10 +1966,8 @@ int main()
 
     pom2::AiControlServer srv;
     srv.attach(&ctrl, &display, nullptr);
-    kTestPort = pickFreePort();
-    assert(kTestPort != 0 && "could not obtain an ephemeral loopback port");
-    const bool started = srv.start(kTestPort);
-    assert(started && "AiControlServer failed to bind its ephemeral test port");
+    kTestPort = startOnFreePort(srv);
+    assert(kTestPort != 0 && "AiControlServer failed to bind an ephemeral port");
 
     testSessionEndpoints(ctrl);
     testProgramLoadEndpoint(ctrl);

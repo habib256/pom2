@@ -123,17 +123,26 @@ bool decodePacket(const Bytes& in, std::size_t& at, uint32_t& block, Bytes& byte
     return crc == crc16(bytes.data(), bytes.size());
 }
 
+/// Until `what` holds, at most 30 s: a bound for a loaded machine.
+template <typename What>
+bool waitUntil(What what)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() >= deadline) return what();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
 // Feed, then collect what the server says until it has nothing left and no
 // file work pending (the worker thread answers file requests).
 Bytes talk(pom2::AdtEngine& e, const Bytes& in)
 {
     e.feed(in.data(), in.size());
     Bytes out;
-    for (int i = 0; i < 2000; ++i) {
-        e.take(out, 1 << 20, 0.0);
-        if (e.quiet()) { e.take(out, 1 << 20, 0.0); break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
+    CHECK(waitUntil([&] { e.take(out, 1 << 20, 0.0); return e.quiet(); }));
+    e.take(out, 1 << 20, 0.0);
     return out;
 }
 
@@ -371,7 +380,7 @@ int main()
             if (b == 60) CHECK((talk(e, pkt) == Bytes{0x06}));   // a duplicate
             // A disk written slowly, or read badly: half a minute of silence
             // is not the end ([D] ADTPro's server tries three times 15 s).
-            if (b == 80) { Bytes none; for (int i = 0; i < 30; ++i) e.take(none, 1 << 20, 1.0); CHECK(none.empty()); }
+            if (b == 80) { Bytes none; for (int i = 0; i < 31; ++i) e.take(none, 1 << 20, 1.0); CHECK(none.empty()); }
             // The last ACK was lost: the block comes again, and is answered.
             if (b == 260) CHECK((talk(e, pkt) == Bytes{0x06}));
         }
@@ -475,8 +484,30 @@ int main()
         const Bytes half{0xC1, 0x05};
         e.feed(half.data(), half.size());
         Bytes out;
+        e.take(out, 1 << 20, 0.01);        // the interval it arrived in
+        const uint64_t before = e.status().dropped;
         e.take(out, 1 << 20, 3.0);
+        CHECK(e.status().dropped == before + 1);
         CHECK((talk(e, request(0xDA, "BIG.PO")) == Bytes{0x20, 0x03, 0x00}));   // 800 blocks
+    }
+    // ── A half envelope that arrives while the host stands still for 3 s: that
+    //    time was not its silence. The other half completes it. A call that
+    //    tells no time leaves the interval open; real silence still counts ──
+    for (const bool zeroFirst : {false, true}) {
+        const Bytes whole = request(0xDA, "BIG.PO");
+        const uint64_t before = e.status().dropped;
+        e.feed(whole.data(), 7);
+        Bytes out;
+        if (zeroFirst) e.take(out, 1 << 20, 0.0);
+        e.take(out, 1 << 20, 3.0);
+        CHECK(e.status().dropped == before);
+        CHECK((talk(e, Bytes(whole.begin() + 7, whole.end())) == Bytes{0x20, 0x03, 0x00}));
+        e.feed(whole.data(), 7);
+        e.take(out, 1 << 20, 3.0);
+        e.take(out, 1 << 20, 0.6);
+        CHECK(e.status().dropped == before);
+        e.take(out, 1 << 20, 0.6);
+        CHECK(e.status().dropped == before + 1);
     }
     // ── Get: an ACK is lost, so the client times out and NAKs with the block
     //    it wants NEXT. It stores what comes without looking at the number

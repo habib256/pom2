@@ -36,6 +36,7 @@
 //     while allowing TCP is exactly why the preference order exists.
 
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "TnfsClient.h"
 #include "TnfsMedia.h"
 #include "MediaAutosave.h"
@@ -111,6 +112,7 @@ struct Stub {
     std::atomic<bool>    splitNextRead{false};   ///< TCP: send in two segments
     std::atomic<bool>    splitNextStat{false};   ///< TCP: split a STAT reply
     std::atomic<int>     readDelayMs{0};         ///< TCP: hold each READ reply
+    std::atomic<int>     reads{0};               ///< READs received
     uint32_t             filePos = 0;
     int                  dirIndex = 0;
 
@@ -169,6 +171,7 @@ struct Stub {
         }
         case pom2::kTnfsRead: {
             if (bodyLen < 3) return {0x05};
+            reads.fetch_add(1);
             uint16_t want = static_cast<uint16_t>(body[1] | (body[2] << 8));
             if (filePos >= content.size()) return {0x02};
             const uint32_t avail =
@@ -686,7 +689,34 @@ int main()
             uint16_t port = 0;
             std::thread th;
             std::atomic<bool> stop{false};
+            void closeBoth()
+            {
+                if (listenFd >= 0) ::close(listenFd);
+                if (udpFd >= 0)    ::close(udpFd);
+                listenFd = udpFd = -1;
+            }
+            /// The UDP port of a free TCP one may be taken: another pair then.
             bool start()
+            {
+                for (int attempt = 0; attempt < 50; ++attempt) {
+                    if (bindPair()) break;
+                    closeBoth();
+                }
+                if (udpFd < 0) return false;
+                th = std::thread([this] {
+                    while (!stop.load()) {
+                        const int c = ::accept(listenFd, nullptr, nullptr);
+                        if (c < 0) return;
+                        // Accepted and then ignored: exactly the half-dead
+                        // server the deadline exists for.
+                        while (!stop.load())
+                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                        ::close(c);
+                    }
+                });
+                return true;
+            }
+            bool bindPair()
             {
                 listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
                 if (listenFd < 0) return false;
@@ -708,20 +738,7 @@ int main()
                 udpFd = ::socket(AF_INET, SOCK_DGRAM, 0);
                 if (udpFd < 0) return false;
                 ::setsockopt(udpFd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-                if (::bind(udpFd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0)
-                    return false;
-                th = std::thread([this] {
-                    while (!stop.load()) {
-                        const int c = ::accept(listenFd, nullptr, nullptr);
-                        if (c < 0) return;
-                        // Accepted and then ignored: exactly the half-dead
-                        // server the deadline exists for.
-                        while (!stop.load())
-                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                        ::close(c);
-                    }
-                });
-                return true;
+                return ::bind(udpFd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
             }
             void shutdownStub()
             {
@@ -748,7 +765,8 @@ int main()
         std::printf("      silent-server fetch returned in %lld ms: %s\n",
                     static_cast<long long>(elapsedMs), got.error.c_str());
         check(!got.ok, "a silent server fails the fetch");
-        check(elapsedMs < 5000,
+        // Unbounded, the connect ladder took ~30 s: the scaled bound stays under.
+        check(elapsedMs < std::min<long long>(5000 * pom2test::timeScale(), 20000),
               "and the whole-fetch deadline bounds the CONNECT phase too");
 
         stub.shutdownStub();
@@ -758,20 +776,20 @@ int main()
     // ── The deadline is honoured INSIDE a 64 KiB chunk ──────────────────
     // A server that answers every READ, each just inside the per-request
     // timeout, used to hold the fetch until the chunk ended: `giveUp` ran
-    // only between chunks (bug hunt 2026-10-23). 76 READs x 80 ms is ~6 s
-    // inside one chunk; a 3 s deadline must still be honoured. The per-request
-    // timeout that deadline yields is 375 ms (3 s / 8): the margin over the
-    // stub's 80 ms must absorb a loaded CI runner (150 ms against 250 ms did not).
+    // only between chunks (bug hunt 2026-10-23). 125 READs x 120 ms is 15 s
+    // inside one chunk; an 8 s deadline must still be honoured. The per-request
+    // timeout that deadline yields is 1 s (8 s / 8): the margin over the
+    // stub's 120 ms must absorb a loaded runner (80 ms against 375 ms did not).
     {
         TcpStub stub;
-        stub.s.content = makeContent(40000);
-        stub.s.readDelayMs.store(80);
+        stub.s.content = makeContent(65536);
+        stub.s.readDelayMs.store(120);
         if (!stub.start()) { std::printf("FAIL: cannot start slow stub\n"); return 1; }
         const auto cache = pom2test::tempDir() / "pom2_tnfs_slow_cache";
         std::error_code ec;
         fs::remove_all(cache, ec);
         pom2::TnfsFetchLimits limits;
-        limits.deadlineSeconds = 3;
+        limits.deadlineSeconds = 8;
         const auto t0 = std::chrono::steady_clock::now();
         const auto got = pom2::tnfsFetchImage(
             "tnfs://127.0.0.1:" + std::to_string(stub.port) + "/" + kFileName,
@@ -781,7 +799,12 @@ int main()
         std::printf("      slow-server fetch returned in %lld ms: %s\n",
                     static_cast<long long>(elapsedMs), got.error.c_str());
         check(!got.ok, "a fetch past its deadline fails");
-        check(elapsedMs < 5000, "and the deadline is checked per request");
+        // The chunk is the whole file, so READs left unasked are the proof
+        // that the fetch stopped inside it.
+        constexpr int kAllReads = (65536 + pom2::TnfsClient::kMaxReadChunk - 1) /
+                                  pom2::TnfsClient::kMaxReadChunk;
+        check(stub.s.reads.load() > 0 && stub.s.reads.load() < kAllReads,
+              "and the deadline is checked per request");
         check(got.error.find("gave up") != std::string::npos,
               "with the deadline's own message");
         stub.shutdownStub();
@@ -807,7 +830,7 @@ int main()
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
         check(!got.ok, "an aborted fetch fails");
-        check(elapsedMs < 3000, "and gives up promptly");
+        check(elapsedMs < 3000 * pom2test::timeScale(), "and gives up promptly");
         fs::remove_all(cache, ec);
     }
 

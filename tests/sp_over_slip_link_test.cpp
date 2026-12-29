@@ -63,6 +63,7 @@ int main()
 
 #else
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -239,8 +240,15 @@ void standardHandler(const std::vector<uint8_t>& req, std::vector<uint8_t>& wire
 
 /// Start a link on a free loopback port. CI runs tests in parallel, so a
 /// fixed port would be flaky; walk a small range instead.
+///
+/// The healthy phases run on a wide budget: an answer that a loaded host
+/// delays is not a silent peer. A test about silence lowers it to
+/// kShortBudgetMs when the peer goes mute, not before.
+constexpr int kHealthyBudgetMs = 5000;
+constexpr int kShortBudgetMs   = 120;
 uint16_t startLink(SpOverSlipLink& link)
 {
+    link.setTimeoutMs(kHealthyBudgetMs);
     std::string err;
     for (uint16_t p = 19850; p < 19890; ++p) {
         link.setTcpMode(p);
@@ -251,9 +259,10 @@ uint16_t startLink(SpOverSlipLink& link)
     return 0;
 }
 
-/// Spin until `pred` or the deadline. Returns whether it came true.
+/// Spin until `pred` or the deadline, which only a hang reaches. Returns
+/// whether it came true.
 template <typename F>
-bool waitFor(F pred, int timeoutMs = 4000)
+bool waitFor(F pred, int timeoutMs = 30000)
 {
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(timeoutMs);
@@ -405,7 +414,6 @@ void testLeftoverBytesAreNotAReply()
 void testTimeoutAndRecovery()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(120);
     const uint16_t port = startLink(link);
 
     std::atomic<bool> mute{false};
@@ -418,6 +426,7 @@ void testTimeoutAndRecovery()
     assert(waitFor([&] { return link.deviceCount() == 2; }));
 
     mute.store(true);
+    link.setTimeoutMs(kShortBudgetMs);
     const auto t0 = std::chrono::steady_clock::now();
     const auto bad = link.readBlock(1, 1);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -431,6 +440,7 @@ void testTimeoutAndRecovery()
 
     // The link must still be usable — a timeout is not a teardown.
     mute.store(false);
+    link.setTimeoutMs(kHealthyBudgetMs);
     const auto good = link.readBlock(1, 2);
     assert(good.ok());
     assert(good.data.size() == 512);
@@ -442,7 +452,6 @@ void testTimeoutAndRecovery()
 void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(120);
     const uint16_t port = startLink(link);
     FakePeer peer(port, [&](const std::vector<uint8_t>& req,
                             std::vector<uint8_t>& wire) {
@@ -454,6 +463,7 @@ void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
         standardHandler(req, wire);
     });
     assert(waitFor([&] { return link.deviceCount() == 2; }));
+    link.setTimeoutMs(kShortBudgetMs);         // every reply below takes 350 ms
     const uint8_t host = 1;
     assert(link.control(1, 0xF9, &host, 1).ok());
     assert(link.control(1, 0xF7, &host, 1).ok());
@@ -461,6 +471,7 @@ void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
     assert(link.status(1, 0xF6).ok());
     assert(link.control(1, 0xE4, &host, 1).ok());
     assert(link.control(1, 0xF5, nullptr, 0).ok());
+    link.setTimeoutMs(kHealthyBudgetMs);
     assert(link.readBlock(1, 2).ok());
     peer.stop();
     link.stop();
@@ -473,7 +484,6 @@ void testRemoteFujiDirectoryCanOutlastLocalIoBudget()
 void testPeerNetworkOpenCanOutlastLocalIoBudget()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(120);
     const uint16_t port = startLink(link);
     std::atomic<bool> mute{false};
     FakePeer peer(port, [&](const std::vector<uint8_t>& req,
@@ -488,19 +498,23 @@ void testPeerNetworkOpenCanOutlastLocalIoBudget()
     });
     assert(waitFor([&] { return link.deviceCount() == 2; }));
     const uint8_t spec[] = { 4, 0, 'N', ':', 0 };
+    link.setTimeoutMs(kShortBudgetMs);         // each open takes 350 ms
     for (int i = 0; i < 3; ++i) assert(link.control(2, 'O', spec, sizeof spec).ok());
+    link.setTimeoutMs(kHealthyBudgetMs);
     assert(link.isConnected() && link.readBlock(1, 2).ok());
 
     mute = true;
+    link.setTimeoutMs(kShortBudgetMs);
     const auto t0 = std::chrono::steady_clock::now();
     const auto since = [&t0] {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count();
     };
     // The DIB is answered from memory: the local budget.
-    assert(!link.status(2, 0x03).replied && since() < 3000);
+    assert(!link.status(2, 0x03).replied && since() < 3000 * pom2test::timeScale());
     assert(!link.control(2, 'O', spec, sizeof spec).replied);
-    assert(!link.control(2, 'O', spec, sizeof spec).replied && since() < 3000 &&
+    assert(!link.control(2, 'O', spec, sizeof spec).replied &&
+           since() < 3000 * pom2test::timeScale() &&
            "only the first unanswered call may wait for a remote host");
     assert(!link.isConnected());
     peer.stop();
@@ -510,7 +524,6 @@ void testPeerNetworkOpenCanOutlastLocalIoBudget()
 void testMountedFujiImageCanReadSlowNetworkBlocks()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(120);
     const uint16_t port = startLink(link);
     std::atomic<bool> muteBlocks{false};
     FakePeer peer(port, [&](const std::vector<uint8_t>& req,
@@ -522,6 +535,7 @@ void testMountedFujiImageCanReadSlowNetworkBlocks()
         standardHandler(req, wire);
     });
     assert(waitFor([&] { return link.deviceCount() == 2; }));
+    link.setTimeoutMs(kShortBudgetMs);         // a block takes 350 ms
     const uint8_t image[2] = {0, 1};
     assert(link.control(1, 0xF8, image, sizeof image).ok());
     const auto block = link.readBlock(1, 2);
@@ -535,7 +549,7 @@ void testMountedFujiImageCanReadSlowNetworkBlocks()
     assert(!link.readBlock(2, 0).replied);
     const auto otherMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - t0).count();
-    assert(otherMs < 1000);
+    assert(otherMs < 1000 * pom2test::timeScale());
     muteBlocks = false;
     assert(link.control(1, 0xE9, image, 1).ok());
     muteBlocks = true;
@@ -543,7 +557,7 @@ void testMountedFujiImageCanReadSlowNetworkBlocks()
     assert(!link.readBlock(1, 0).replied);
     const auto unmountedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - t1).count();
-    assert(unmountedMs < 1000);
+    assert(unmountedMs < 1000 * pom2test::timeScale());
     peer.stop();
     link.stop();
 }
@@ -562,7 +576,6 @@ void testMountedFujiImageCanReadSlowNetworkBlocks()
 void testSilentPeerIsDroppedRatherThanPaidForEveryCall()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(120);
     const uint16_t port = startLink(link);
 
     std::atomic<bool> mute{false};
@@ -576,6 +589,7 @@ void testSilentPeerIsDroppedRatherThanPaidForEveryCall()
     assert(link.isConnected());
 
     mute.store(true);
+    link.setTimeoutMs(kShortBudgetMs);
 
     // Each call costs its budget until the link gives up. The threshold is 3,
     // so three calls is the whole price of a dead helper.
@@ -595,12 +609,13 @@ void testSilentPeerIsDroppedRatherThanPaidForEveryCall()
     assert(!link.isConnected() &&
            "a peer that answered nothing three times is still held open");
 
-    const auto t0 = std::chrono::steady_clock::now();
+    // A call that waited its budget out counts a timeout, so an unchanged
+    // count is the proof, however slow the host.
+    const uint64_t timeoutsBefore = link.stats().timeouts;
+    assert(timeoutsBefore >= 3);
     const auto after = link.readBlock(1, 99);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - t0).count();
     assert(!after.replied);
-    assert(ms < 60 * pom2test::timeScale() &&
+    assert(link.stats().timeouts == timeoutsBefore &&
            "a call after the peer was dropped still paid the timeout budget — "
            "every guest block read would freeze the machine again");
 
@@ -617,12 +632,9 @@ void testNoPeer()
     assert(!link.isConnected());
     assert(link.deviceCount() == 0);
 
-    const auto t0 = std::chrono::steady_clock::now();
     const auto r = link.readBlock(1, 0);
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - t0).count();
     assert(!r.replied);
-    assert(ms < 100 * pom2test::timeScale());   // no peer = no wait at all, not a full timeout
+    assert(link.stats().timeouts == 0);   // no peer = no wait at all, not a full timeout
 
     link.stop();
 }
@@ -645,6 +657,15 @@ void testGuestResetNotifiesDevices()
     assert(waitFor([&] { return link.deviceCount() == 2; }));
 
     link.notifyGuestReset();
+    // The courtesy has a budget of its own (400 ms), so it can return before
+    // a slow host lets the peer record the request.
+    const auto resets = [&] {
+        const auto all = peer.seen();
+        return std::count_if(all.begin(), all.end(), [](const std::vector<uint8_t>& req) {
+            return req.size() >= 11 && req[1] == kSpControl && req[6] == 0x00;
+        });
+    };
+    assert(waitFor([&] { return resets() >= 1; }));
 
     // Reset the disk, but never send $00 to FujiNet's own control unit:
     // its firmware treats that as REBOOT and drops the CONFIG boot disk.
@@ -747,6 +768,9 @@ void testStatusReadsAreSafeAgainstStop()
         }
     });
 
+    // The reader is running before the first start: a thread that began after
+    // the last stop would have raced nothing.
+    assert(waitFor([&] { return reads.load() > 0; }));
     for (int cycle = 0; cycle < 12; ++cycle) {
         const uint16_t port = startLink(link);
         (void)port;
@@ -811,6 +835,7 @@ void testStopResetsTheFramer()
 {
     SpOverSlipLink link;
     const uint16_t port = startLink(link);
+    link.setTimeoutMs(250);            // the enumeration below must time out
 
     {
         // A peer that emits half a frame and then stays connected and silent.
@@ -821,7 +846,7 @@ void testStopResetsTheFramer()
         });
         assert(waitFor([&] { return link.isConnected(); }));
         // Let the enumeration time out against the truncated frame.
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        assert(waitFor([&] { return link.stats().timeouts >= 1; }));
         link.stop();
     }
 
@@ -1047,32 +1072,42 @@ void testParamCountAndNetworkUnit()
 void testGuestResetDuringEnumerationDoesNotWait()
 {
     SpOverSlipLink link;
-    link.setTimeoutMs(2000);
     const uint16_t port = startLink(link);
     std::atomic<int> controls{0};
+    std::atomic<bool> initArrived{false}, release{false};
     FakePeer peer(port, [&](const std::vector<uint8_t>& req,
                             std::vector<uint8_t>& wire) {
         if (req.size() >= 11 && req[1] == kSpInit) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            // INIT 1 is held until the reset has come back: the worker is
+            // inside its call for the whole of it.
+            initArrived = true;
+            waitFor([&] { return release.load(); });
             if (req[3] <= 2) pushResponse(wire, req[0], req[3] == 2 ? kSpEndOfChain : kSpOk);
             return;
         }
         if (req.size() >= 11 && req[1] == kSpControl) controls.fetch_add(1);
         standardHandler(req, wire);
     });
-    assert(waitFor([&] { return link.isConnected(); }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // inside INIT 1
-    const auto t0 = std::chrono::steady_clock::now();
+    assert(waitFor([&] { return initArrived.load(); }));           // inside INIT 1
     link.notifyGuestReset();
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - t0).count();
-    assert(ms < 100 && "the reset waited for the worker's call");
+    // The reply is still held, so a reset that waited for the call came back
+    // only once the call had timed out.
+    assert(link.stats().timeouts == 0 && "the reset waited for the worker's call");
     assert(controls.load() == 0 && "and skipped the courtesy sweep");
+    release = true;
     // The enumeration finishes as if nothing happened, and the next reset,
     // with the worker idle, does send the courtesy.
-    assert(waitFor([&] { return link.deviceCount() == 2; }, 5000));
-    link.notifyGuestReset();
-    assert(controls.load() == 2);
+    assert(waitFor([&] { return link.deviceCount() == 2; }));
+    // The sweep has 400 ms for both units; a host too slow for that cuts it
+    // short, which says nothing, and the reset is made again.
+    bool both = false;
+    for (int attempt = 0; attempt < 20 && !both; ++attempt) {
+        const int before = controls.load();
+        link.notifyGuestReset();
+        both = controls.load() - before == 2;
+        assert(link.status(1, 0).replied);     // drains a late reply
+    }
+    assert(both);
     std::puts("[ OK ] a guest reset during enumeration skips the sweep, never waits");
     peer.stop();
     link.stop();
@@ -1105,7 +1140,7 @@ socket_t connectLoopback(uint16_t port)
 bool endedInOrder(socket_t s)
 {
     char b = 0;
-    if (waitSocket(s, SocketWait::Read, 3000) != WaitResult::Ready) return false;
+    if (waitSocket(s, SocketWait::Read, 30000) != WaitResult::Ready) return false;
     if (recvSocket(s, &b, 1) != 0) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     return sendSocket(s, "x", 1) == 1;

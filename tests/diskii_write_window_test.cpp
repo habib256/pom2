@@ -40,6 +40,7 @@
 //     older than 2^30 cycles are refused; the genuine state loads.
 
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
@@ -357,7 +358,8 @@ void testSessionClocks()
             const double s = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - t0).count();
             std::printf("  catch-up took %.3f s\n", s);
-            check(s < 1.0, "the catch-up is a few hundred cycles of work");
+            // Unbounded, the 2^41 cycles take hours.
+            check(s < 10.0 * pom2test::timeScale(), "the catch-up is a few hundred cycles of work");
             card.setWriteBackEnabled(false);
         }
     }

@@ -12,6 +12,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "TestTempPath.h"
+#include "TestTimeScale.h"
 #include "LibretroPreview.h"
 // Match ScreenshotExport.cpp's warning scope for the vendor encoder.
 #if defined(__GNUC__) || defined(__clang__)
@@ -90,9 +91,14 @@ int main(int argc, char**)
     auto job = std::async(std::launch::async, [&] {
         return pom2::thumbnail::loadFrom(pom2::utf8(dir / "game.dsk"), true, dir / "cache", cancel.get());
     });
-    // curl reaching the proxy: the download is under way.
+    // curl reaching the proxy: the download is under way. A job that ends
+    // first never got there (no curl); a slow start is waited for.
     pollfd waiting{listener, POLLIN, 0};
-    if (::poll(&waiting, 1, 4000) != 1) {
+    const auto deadline = start + std::chrono::seconds(30 * pom2test::timeScale());
+    bool reached = false;
+    while (!(reached = ::poll(&waiting, 1, 50) == 1) && Clock::now() < deadline &&
+           job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {}
+    if (!reached) {
         std::fprintf(stderr, "curl did not reach the proxy (not installed?)\n");
         job.wait();
         return 77;
@@ -106,7 +112,8 @@ int main(int argc, char**)
     ::close(listener);
     const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
     // The poll gives the download 15 ms; the stop waits up to 200 ms for curl.
-    if (waited > 1500) {
+    // Not scaled: without the cancel the owner waits for curl's own 6 s.
+    if (waited > 4000) {
         std::fprintf(stderr, "FAIL: the cancelled download held its owner %lld ms (%lld in all)\n",
                      static_cast<long long>(waited), static_cast<long long>(total));
         return 1;

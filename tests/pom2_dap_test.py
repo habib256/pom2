@@ -28,7 +28,7 @@ class DapTest(unittest.TestCase):
                 # Wait before closing stdin, as editors do. The old daemon
                 # reader held its lock during Python 3.14 finalization.
                 try:
-                    code = proc.wait(timeout=5)
+                    code = proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     raise

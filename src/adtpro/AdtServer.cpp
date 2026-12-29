@@ -92,6 +92,8 @@ bool AdtServer::serve(const Config& config, const std::atomic<bool>& stop,
             return false;
         }
         if (n > 0) engine_.feed(buf, static_cast<std::size_t>(n));
+        // Read here, between feed() and take(): a stall before the read is
+        // then in the interval that brought the bytes (AdtEngine::take).
         const auto now = Clock::now();
         const double seconds = std::chrono::duration<double>(now - last).count();
         last = now;

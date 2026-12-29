@@ -95,6 +95,14 @@ cov_dropped_sources() {
 # rather than measured by a real coverage run. See the bootstrap below.
 cov_seed_is_static() { grep -q '^# seeded-statically' "$1" 2>/dev/null; }
 
+# stdin: a ctest log. stdout: the "  N - name (Status)" lines of its closing
+# FAILED list, whatever the status (Failed, Timeout, SEGFAULT, Bus error…).
+cov_casualties() {
+    sed -n '/^The following tests FAILED:/,$p' |
+        grep -E '^[[:space:]]*[0-9]+ - [^ ]+ \(' |
+        grep -vE '^[[:space:]]*[0-9]+ - [^ ]+ \((Skipped|Disabled)\)'
+}
+
 cov_write_linked_file() {   # $1 = measured list, $2 = destination
     {
         cat <<'EOF'
@@ -143,6 +151,26 @@ src/sub/Beta.cpp" \
         "src/Alpha.cpp
 src/Delta.cpp" \
         "$(cov_linked_from_report /repo < "$tmp/rel.txt")"
+
+    # Every failing status is a casualty; a skip is not.
+    cat > "$tmp/ctest.log" <<'EOF'
+99% tests passed, 4 tests failed out of 500
+
+The following tests did not run:
+	  3 - no_rom (Skipped)
+	  4 - off (Disabled)
+
+The following tests FAILED:
+	 10 - plain (Failed)                                    slow
+	 11 - slow_one (Timeout)
+	 12 - crash (SEGFAULT)
+	 13 - aborted (Subprocess aborted)
+	 14 - gone (Not Run)
+Errors while running CTest
+EOF
+    _check "a crash is a casualty like a failure, a skip is not" \
+        "plain slow_one crash aborted gone" \
+        "$(cov_casualties < "$tmp/ctest.log" | awk '{ print $3 }' | paste -sd' ' -)"
 
     # The recorded file may carry prose.
     cat > "$tmp/recorded.txt" <<'EOF'
@@ -289,21 +317,18 @@ if [ "$CTEST_RC" -ne 0 ]; then
     # when re-run below, and the tail may have scrolled its diagnostic away.
     echo "--- original ctest.log ---" >&2
     cat "$BUILD_DIR/ctest.log" >&2
-    # ctest names the casualties as "  N - name (Failed)" / "(Timeout)" —
-    # lower-case, so a grep for FAILED prints the "The following tests
-    # FAILED:" banner and then nothing. CI's log is all anyone gets (this
-    # build tree is not uploaded), so a red run that does not name the test
-    # is a run nobody can act on. Print the banner AND what follows it, plus
-    # the failing tests' own output.
-    grep -E "tests passed|\(Failed\)|\(Timeout\)|\(Subprocess aborted\)" \
-         "$BUILD_DIR/ctest.log" >&2
+    # ctest names the casualties as "  N - name (Failed)", "(Timeout)",
+    # "(SEGFAULT)", "(Not Run)"… after its "The following tests FAILED:"
+    # banner. CI's log is all anyone gets (this build tree is not uploaded),
+    # so a red run that does not name the test is a run nobody can act on.
+    grep "tests passed" "$BUILD_DIR/ctest.log" >&2
+    cov_casualties < "$BUILD_DIR/ctest.log" >&2
     # …and WHY. `tail` shows the end of the log, but a test that fails at
     # number 44 of 246 had its output scrolled past 200 tests ago — which is
     # how a red coverage run came back naming two casualties and giving no
     # reason for either. Re-run just the casualties, serially, and let their
     # own output through.
-    cov_failed_names=$(sed -n 's/^[[:space:]]*[0-9][0-9]* - \([^ ]*\) (\(Failed\|Timeout\|Subprocess aborted\|Not Run\)).*/\1/p' \
-                       "$BUILD_DIR/ctest.log" | sort -u)
+    cov_failed_names=$(cov_casualties < "$BUILD_DIR/ctest.log" | awk '{ print $3 }' | sort -u)
     if [ -n "$cov_failed_names" ]; then
         cov_re="^($(echo "$cov_failed_names" | paste -sd'|' -))$"
         echo "--- re-running the failures with their output: $cov_re ---" >&2

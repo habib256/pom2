@@ -170,6 +170,38 @@ void testFirmwareWaitLoopConverges()
 
 // ── End to end on a real //c ─────────────────────────────────────────────
 
+// Runs in slices until `done`; the budget (instructions) is only the limit.
+template <typename Done>
+void runUntil(M6502& cpu, long budget, const Done& done)
+{
+    for (; budget > 0 && !done(); budget -= 100'000)
+        for (int i = 0; i < 100'000; ++i) cpu.step();
+}
+
+bool shown(const Memory& mem, const char* text)
+{
+    return scrapeText(mem.data()).find(text) != std::string::npos;
+}
+
+// Typed through the paste queue: a key waits while the machine is busy.
+void typeLine(Memory& mem, M6502& cpu, const char* s)
+{
+    for (const char* p = s; *p; ++p) {
+        mem.pasteKeyStream(p, 1);
+        for (int k = *p == '\r' ? 300'000 : 80'000; k > 0; --k) cpu.step();
+    }
+}
+
+// What reached the printer, bit 7 off (COUT sets it on every character).
+std::string printed(const SuperSerialCard& tap)
+{
+    std::vector<uint8_t> bytes;
+    tap.drainPrinterSpoolFrom(0, bytes);
+    std::string text;
+    for (uint8_t b : bytes) text.push_back(static_cast<char>(b & 0x7F));
+    return text;
+}
+
 // Boot `romPath` with DOS 3.3 in slot 6 and an armed printer tap in slot 1,
 // then type `PR#1` and `PRINT "HI"`. Returns 0 on pass/skip, 1 on failure.
 int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
@@ -214,8 +246,7 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
     cpu.hardReset();
 
     // Boot right through HELLO — the bare "]" appears transiently mid-boot,
-    // so wait for the SYSTEM MASTER banner and then let it settle, or the
-    // keystrokes below land in a machine that is still reading sectors.
+    // so wait for the SYSTEM MASTER banner first, then for the prompt.
     bool booted = false;
     for (int i = 0; i < 120'000'000 && !booted; ++i) {
         cpu.step();
@@ -223,24 +254,18 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
             scrapeText(mem.data()).find("DOS VERSION 3.3") != std::string::npos)
             booted = true;
     }
-    for (int i = 0; i < 20'000'000; ++i) cpu.step();
+    runUntil(cpu, 20'000'000, [&] { return shown(mem, "]"); });
     if (!booted) {
         std::printf("FAIL [%s]: DOS 3.3 never reached its banner\nScreen:\n%s",
                     tag, scrapeText(mem.data()).c_str());
         return 1;
     }
 
-    auto typeLine = [&](const char* s) {
-        for (const char* p = s; *p; ++p) {
-            mem.queueKey(static_cast<uint8_t>(*p));
-            for (int k = 0; k < 300'000; ++k) cpu.step();
-        }
-    };
-
     // Pre-fix this wedged inside the printer firmware and never returned:
     // the PC stopped advancing ($C2BA on the 32 KB dump) and "PR#1" was
     // not even echoed.
-    typeLine("PR#1\r");
+    typeLine(mem, cpu, "PR#1\r");
+    runUntil(cpu, 20'000'000, [&] { return shown(mem, "PR#1"); });
     const uint16_t pcAfterPr = cpu.getProgramCounter();
     if (scrapeText(mem.data()).find("PR#1") == std::string::npos) {
         std::printf("FAIL [%s]: PR#1 never echoed — guest wedged in the "
@@ -248,7 +273,9 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
         return 1;
     }
 
-    typeLine("PRINT \"HI\"\r");
+    typeLine(mem, cpu, "PRINT \"HI\"\r");
+    // "HI" and its CR: the program's output, not the echoed command.
+    runUntil(cpu, 20'000'000, [&] { return printed(*tap).find("HI\r") != std::string::npos; });
     // No "PC frozen" heuristic here any more. It sampled the PC at two fixed
     // instants and called equality a hang — but an idle machine sits in the
     // keyboard loop ($FD20) at BOTH instants once the command has run, so the
@@ -257,26 +284,23 @@ int testIIcPrintsThroughPR1(const char* tag, const std::string& romPath,
     // The spool below is the observable; `pcAfterPr` stays for the message.
     (void)pcAfterPr;
 
-    std::vector<uint8_t> spooled;
-    tap->drainPrinterSpoolFrom(0, spooled);
-    if (spooled.empty()) {
+    const std::string text = printed(*tap);
+    if (text.empty()) {
         std::printf("FAIL [%s]: PR#1 + PRINT produced no bytes at the "
                     "printer tap (PC=$%04X)\n", tag, cpu.getProgramCounter());
         return 1;
     }
 
     // The firmware echoes the command line and then the program's output,
-    // so "HI" must be in there. Bit 7 is set on everything COUT emits.
-    std::string text;
-    for (uint8_t b : spooled) text.push_back(static_cast<char>(b & 0x7F));
+    // so "HI" must be in there.
     if (text.find("HI") == std::string::npos) {
         std::printf("FAIL [%s]: spool has %zu bytes but no \"HI\": \"%s\"\n",
-                    tag, spooled.size(), text.c_str());
+                    tag, text.size(), text.c_str());
         return 1;
     }
 
     std::printf("  ok [%s]: PR#1 + PRINT reached the printer spool "
-                "(%zu bytes)\n", tag, spooled.size());
+                "(%zu bytes)\n", tag, text.size());
     return 0;
 }
 
@@ -324,8 +348,7 @@ int testIIcPrintsThroughPort2(const char* tag, const std::string& romPath,
     cpu.hardReset();
 
     // Boot right through HELLO — the bare "]" appears transiently mid-boot,
-    // so wait for the SYSTEM MASTER banner and then let it settle, or the
-    // keystrokes below land in a machine that is still reading sectors.
+    // so wait for the SYSTEM MASTER banner first, then for the prompt.
     bool booted = false;
     for (int i = 0; i < 120'000'000 && !booted; ++i) {
         cpu.step();
@@ -333,45 +356,35 @@ int testIIcPrintsThroughPort2(const char* tag, const std::string& romPath,
             scrapeText(mem.data()).find("DOS VERSION 3.3") != std::string::npos)
             booted = true;
     }
-    for (int i = 0; i < 20'000'000; ++i) cpu.step();
+    runUntil(cpu, 20'000'000, [&] { return shown(mem, "]"); });
     if (!booted) {
         std::printf("FAIL [%s]: DOS 3.3 never reached its banner\nScreen:\n%s",
                     tag, scrapeText(mem.data()).c_str());
         return 1;
     }
 
-    auto typeLine = [&](const char* s) {
-        for (const char* p = s; *p; ++p) {
-            mem.pasteKeyStream(p, 1);   // FIFO: keys wait while it blocks
-            for (int k = 0; k < 300'000; ++k) cpu.step();
-        }
-    };
-
-    typeLine("PR#2\r");
-    typeLine("PRINT \"HI\"\r");
-    auto spoolText = [&] {
-        std::vector<uint8_t> bytes;
-        tap->drainPrinterSpoolFrom(0, bytes);
-        std::string text;
-        for (uint8_t b : bytes) text.push_back(static_cast<char>(b & 0x7F));
-        return text;
-    };
-    if (spoolText().find("HI") == std::string::npos) {
+    typeLine(mem, cpu, "PR#2\r");
+    typeLine(mem, cpu, "PRINT \"HI\"\r");
+    runUntil(cpu, 20'000'000, [&] { return printed(*tap).find("HI\r") != std::string::npos; });
+    if (printed(*tap).find("HI") == std::string::npos) {
         std::printf("FAIL [%s]: PR#2 + PRINT never reached a printer on "
                     "port 2 (PC=$%04X)\n", tag, cpu.getProgramCounter());
         return 1;
     }
     // The printer goes offline: DCD (pin 5) drops, and the port-2 firmware
-    // waits on it exactly as port 1's does.
+    // waits on it exactly as port 1's does. BASIC is back at its prompt first.
+    for (int k = 0; k < 300'000; ++k) cpu.step();
     tap->setCable(SuperSerialCard::Cable::PrinterOffline);
-    typeLine("PRINT \"HO\"\r");
-    if (spoolText().find("HO") != std::string::npos) {
+    typeLine(mem, cpu, "PRINT \"HO\"\r");
+    // Fixed on purpose: the check below proves that nothing comes.
+    for (int k = 0; k < 3'000'000; ++k) cpu.step();
+    if (printed(*tap).find("HO") != std::string::npos) {
         std::printf("FAIL [%s]: port 2 printed with DCD inactive\n", tag);
         return 1;
     }
     tap->setCable(SuperSerialCard::Cable::PrinterReady);
-    for (int k = 0; k < 3'000'000; ++k) cpu.step();
-    if (spoolText().find("HO") == std::string::npos) {
+    runUntil(cpu, 20'000'000, [&] { return printed(*tap).find("HO") != std::string::npos; });
+    if (printed(*tap).find("HO") == std::string::npos) {
         std::printf("FAIL [%s]: port 2 did not resume when the printer "
                     "came back (PC=$%04X)\n", tag, cpu.getProgramCounter());
         return 1;
@@ -429,26 +442,16 @@ int testIIcPort2Unplugged(const char* tag, const std::string& romPath,
             scrapeText(mem.data()).find("DOS VERSION 3.3") != std::string::npos)
             booted = true;
     }
-    // Wait for what is expected, the old fixed times being only the limits.
-    const auto runUntil = [&](int budget, const auto& done) {
-        for (; budget > 0 && !done(); budget -= 100'000) run(100'000);
-    };
-    const auto shown = [&](const char* text) {
-        return scrapeText(mem.data()).find(text) != std::string::npos;
-    };
-    runUntil(20'000'000, [&] { return shown("]"); });
+    runUntil(cpu, 20'000'000, [&] { return shown(mem, "]"); });
     if (!booted) {
         std::printf("FAIL [%s]: DOS 3.3 never reached its banner\n", tag);
         return 1;
     }
-    const auto typeLine = [&](const char* s) {
-        for (const char* p = s; *p; ++p) { mem.pasteKeyStream(p, 1); run(*p == '\r' ? 300'000 : 80'000); }
-    };
-    typeLine("PR#2\r");
-    typeLine("PRINT 6*7\r");
-    typeLine("PR#0\r");
-    typeLine("PRINT 9*9*9\r");
-    runUntil(2'000'000, [&] { return shown("729"); });
+    typeLine(mem, cpu, "PR#2\r");
+    typeLine(mem, cpu, "PRINT 6*7\r");
+    typeLine(mem, cpu, "PR#0\r");
+    typeLine(mem, cpu, "PRINT 9*9*9\r");
+    runUntil(cpu, 2'000'000, [&] { return shown(mem, "729"); });
     if (port2->bytesTx() == 0 ||
         scrapeText(mem.data()).find("729") == std::string::npos) {
         std::printf("FAIL [%s]: PR#2 with nothing plugged did not come back "
@@ -488,7 +491,9 @@ int testIIcPort2Unplugged(const char* tag, const std::string& romPath,
     run(400'000);
     const std::string lines = "\rPRINT 7*11*13\rPRINT 3*37*9\r";
     mem.pasteKeyStream(lines.data(), lines.size());
-    runUntil(12'000'000, [&] { return shown("]ABC") && shown("1001") && shown("999"); });
+    runUntil(cpu, 12'000'000, [&] {
+        return shown(mem, "]ABC") && shown(mem, "1001") && shown(mem, "999");
+    });
     const std::string screen = scrapeText(mem.data());
     if (screen.find("]ABC") == std::string::npos ||
         screen.find("1001") == std::string::npos || screen.find("999") == std::string::npos) {

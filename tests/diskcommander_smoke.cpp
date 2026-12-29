@@ -6,6 +6,7 @@
 #include "FlatVolume.h"
 #include "ProDOSDiskFs.h"
 #include "LineEndings.h"
+#include "TestTimeScale.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <algorithm>
@@ -34,25 +35,40 @@ std::string get(const fs::path& path)
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+// Frames until `done`, within a deadline no loaded machine reaches.
+template <typename Frame, typename Done>
+bool framesUntil(const Frame& nextFrame, const Done& done)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10 * pom2test::timeScale());
+    while (!done()) {
+        if (std::chrono::steady_clock::now() >= end) return false;
+        nextFrame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
 // The window with a host folder in its active pane, and the keys and clicks
 // a person would use on the first file there.
 struct HostPane {
     std::string folder;
     std::string saveAs;            // what the Save dialog answers
+    bool catalogIn = false;        // the image's catalog is in its pane
     pom2::DiskCommander_ImGui window;
 
     explicit HostPane(const fs::path& path, const std::string& image = {})
-        : folder(path.string()), window(host(folder, saveAs))
+        : folder(path.string()), window(host(folder, saveAs, image, catalogIn))
     {
         window.open(image);        // read off the UI thread (CatalogOpenJob.h)
-        for (int i = 0; i < (image.empty() ? 2 : 40); ++i) {
-            frame();
-            if (!image.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        if (!image.empty() && !framesUntil([this] { frame(); }, [this] { return catalogIn; }))
+            std::fprintf(stderr, "%s: its catalog was never listed\n", image.c_str());
+        frame();
+        frame();
         key(ImGuiKey_Tab);         // the restored folder is the other pane
         key(ImGuiKey_Home);        // the first file
     }
-    static pom2::DiskCommanderHost host(const std::string& folder, const std::string& save)
+    static pom2::DiskCommanderHost host(const std::string& folder, const std::string& save,
+                                        const std::string& image, bool& loaded)
     {
         pom2::DiskCommanderHost h;
         h.choose = [&save](pom2::DiskCommanderHost::Dialog, const std::string&, const std::string&,
@@ -61,7 +77,10 @@ struct HostPane {
             return save.empty() ? pom2::DiskCommanderHost::Choice::Cancelled : pom2::DiskCommanderHost::Choice::Selected;
         };
         h.readFavorite = [folder](int slot) { return slot == 11 ? folder : std::string{}; };
-        h.saveFavorite = [](int, const std::string&) {};
+        // A pane is saved as "path|folder" once its catalog is in.
+        h.saveFavorite = [image, &loaded](int, const std::string& value) {
+            if (!image.empty() && value.rfind(image + "|", 0) == 0) loaded = true;
+        };
         h.commit = [](const pom2::DiskFileImport& pending, bool replace, std::string& error) {
             return pending.commit(replace, error);
         };
@@ -515,10 +534,7 @@ bool sortOrder(const fs::path& dir)
         const std::vector<std::string> names{"AFOLDER", "ZFOLDER", "ALPHA", "BETA", "DELTA", "GAMMA"};
         const auto frame = [&] { ImGui::NewFrame(); window.render(); ImGui::Render(); };
         window.open(image.string());
-        for (int i = 0; i < 500 && !fileTable(4); ++i) {
-            frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        framesUntil(frame, [] { return fileTable(4) != nullptr; });
         frame();
         const auto click = [&](int column) {
             auto* t = fileTable(4);
@@ -606,10 +622,7 @@ int main()
         window.open(path.string());
         // The image is read off the UI thread (CatalogOpenJob.h): the pane is
         // saved once its catalog is in, a few frames later.
-        for (int i = 0; i < 500 && location.empty(); ++i) {
-            frame();
-            if (location.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        framesUntil(frame, [&] { return !location.empty(); });
         frame();
         ok = location == path.string() + "|" && window.isOpen() && window.hasFocus() && ImGui::GetDrawData()->TotalVtxCount > 0;
         ImGui::SetWindowFocus(nullptr);

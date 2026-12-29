@@ -449,7 +449,7 @@ void testCommitLockOrder(const fs::path& dir)
     const bool ours = pom2::mediaFileIsOurs(image, mounted);
     const auto waited = std::chrono::steady_clock::now() - t0;
     CHECK(ours);
-    CHECK(waited < std::chrono::seconds(2));
+    CHECK(waited < std::chrono::seconds(5));   // the defect costs kWait, 10 s
     CHECK(!floppyDone.load());   // still behind the hard disk's turn
     blockTurn.reset();
     floppy.join();
@@ -457,6 +457,30 @@ void testCommitLockOrder(const fs::path& dir)
     std::printf("media_file_lock: the hard disk's check waited %lld ms behind a floppy commit\n",
                 static_cast<long long>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(waited).count()));
+}
+
+/// The lock folder removed (a cleaner takes an empty one) between two saves of
+/// one process: the next save makes it again and holds its lock. It used to go
+/// ahead without one, and without a word.
+void testCommitLockAfterFolderRemoved(const fs::path& dir)
+{
+    const std::string key = pom2::mediaPathKey(pom2::utf8(dir / "saved.po"));
+    {
+        pom2::MediaCommitLock before(key);
+        CHECK(before.locked());
+    }
+    // Only when nothing else is in it: another POM2 of this user may be
+    // running, and its files are not this test's to take.
+    const fs::path& folder = pom2::detail::mediaLockDirPath();
+    std::error_code ec;
+    if (!fs::remove(folder, ec) || ec) {   // rmdir: refused when not empty
+        std::printf("media_file_lock: lock folder in use by another POM2 — a commit "
+                    "after its removal not exercised\n");
+        return;
+    }
+    pom2::MediaCommitLock after(key);
+    CHECK(after.locked());
+    CHECK(fs::is_directory(folder, ec));
 }
 
 }  // namespace
@@ -491,6 +515,7 @@ int main(int argc, char** argv)
     testOtherProcessKilled(dir);
     testBothProcessesHold(dir);
     testCommitLockOrder(dir);
+    testCommitLockAfterFolderRemoved(dir);
 #ifndef _WIN32
     testCleanerAndRefresh(dir);
 #endif

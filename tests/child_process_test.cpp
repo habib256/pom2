@@ -133,14 +133,14 @@ void testGracefulCtrlC(int argc, char** argv)
     std::string err;
     assert(p.start(modulePathUtf8(),
                    { "--ctrl-child", stopped, ready }, "", err));
-    assert(waitForFile(ready.c_str(), 5000));
+    assert(waitForFile(ready.c_str(), 30000));
     assert(p.isRunning());
 
     const auto before = std::chrono::steady_clock::now();
     p.stop(2000);
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - before).count();
-    assert(waitForFile(stopped.c_str(), 1000));
+    assert(waitForFile(stopped.c_str(), 30000));
     assert(elapsed < 1500 * pom2test::timeScale()); // hard fallback would consume the full grace period
     assert(!p.isRunning());
 
@@ -184,6 +184,45 @@ using pom2::ChildProcess;
 void sleepMs(int ms)
 { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+/// Until `what` holds, at most 30 s: a bound for a loaded machine, not a
+/// measure of anything.
+template <typename What>
+bool waitUntil(What what)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() >= deadline) return what();
+        sleepMs(5);
+    }
+    return true;
+}
+
+/// The pid a stand-in helper wrote with `echo $$`: its group's id too, as
+/// start() makes it the leader. -1 when it never came.
+pid_t reportedGroup(const std::string& pidFile)
+{
+    pid_t group = -1;
+    waitUntil([&] {
+        if (std::FILE* f = std::fopen(pidFile.c_str(), "r")) {
+            long v = 0;
+            if (std::fscanf(f, "%ld", &v) == 1 && v > 1) group = static_cast<pid_t>(v);
+            std::fclose(f);
+        }
+        return group > 0;
+    });
+    return group;
+}
+
+/// Every process of the group gone (its corpses go to init, which reaps them).
+/// A survivor is killed here: it holds this test's output pipe, and ctest
+/// would wait for it instead of reporting the failure.
+bool groupIsGone(pid_t group)
+{
+    if (waitUntil([&] { return ::kill(-group, 0) != 0 && errno == ESRCH; })) return true;
+    ::kill(-group, SIGKILL);
+    return false;
+}
+
 // ── 1. A short-lived child is noticed, and reaped ────────────────────────
 void testExitIsDetectedAndReaped()
 {
@@ -193,11 +232,7 @@ void testExitIsDetectedAndReaped()
 
     // It must eventually report NOT running. If isRunning() used kill(pid,0)
     // this loop would never end — the zombie answers.
-    bool ended = false;
-    for (int i = 0; i < 200 && !ended; ++i) {
-        if (!p.isRunning()) ended = true;
-        else sleepMs(10);
-    }
+    const bool ended = waitUntil([&] { return !p.isRunning(); });
     assert(ended);
     // And the exit status survived the reap.
     assert(p.lastExitCode() == 3);
@@ -464,10 +499,7 @@ void testChildEnvironmentIsScrubbed()
                      "[ -z \"$DYLD_INSERT_LIBRARIES\" ] && "
                      "[ \"$POM2_CHILD_ENV_KEEP\" = kept ]" },
                    "", err));
-    bool ended = false;
-    for (int i = 0; i < 300 && !ended; ++i) {
-        if (!p.isRunning()) ended = true; else sleepMs(10);
-    }
+    const bool ended = waitUntil([&] { return !p.isRunning(); });
     assert(ended);
     assert(p.lastExitCode() == 0 &&
            "the helper inherited a loader / Ghostscript override");
@@ -599,15 +631,7 @@ void testDrainDetachedKillsTheGroup()
                    "", err));
 
     // Wait for the pid to land.
-    pid_t group = -1;
-    for (int i = 0; i < 200 && group < 0; ++i) {
-        if (std::FILE* f = std::fopen(pidFile.c_str(), "r")) {
-            long v = 0;
-            if (std::fscanf(f, "%ld", &v) == 1 && v > 0) group = static_cast<pid_t>(v);
-            std::fclose(f);
-        }
-        if (group < 0) sleepMs(10);
-    }
+    const pid_t group = reportedGroup(pidFile);
     assert(group > 0 && "the stand-in helper never reported its pid");
     assert(::kill(-group, 0) == 0 && "the process group should exist");
 
@@ -625,13 +649,42 @@ void testDrainDetachedKillsTheGroup()
     // which is the one that holds the loopback port in production. The
     // grandchild is reparented to init after the SIGKILL, so allow the
     // reaper a moment before declaring the group dead.
-    bool gone = false;
-    for (int i = 0; i < 300 && !gone; ++i) {
-        if (::kill(-group, 0) != 0 && errno == ESRCH) gone = true;
-        else sleepMs(10);
-    }
+    const bool gone = groupIsGone(group);
     assert(gone && "the helper's process group outlived drainDetached()");
 
+    ::unlink(pidFile.c_str());
+}
+
+// ── 11. A process forked DURING the SIGKILL sweep does not get away ───────
+//
+// The kill was sent to the group once. A child the shell was forking at that
+// moment could miss it and lived on, with the output pipe and the port
+// (testDrainDetachedKillsTheGroup, once on a macOS runner). Here the shell is
+// starting six jobs when the teardown begins, by both ways out; nothing waits
+// for those forks, which are the race. With one sweep a group survived about
+// one round in two on macOS 15.
+void testForkDuringTheSweepIsKilled()
+{
+    const std::string pidFile = "/tmp/pom2_child_process_fork." + std::to_string(::getpid()) + ".pid";
+    for (int round = 0; round < 24; ++round) {
+        ::unlink(pidFile.c_str());
+        ChildProcess p;
+        std::string err;
+        const bool started = p.start("/bin/sh",
+            { "-c", "echo $$ > " + pidFile + "; trap '' TERM; sleep 60 & sleep 60 & sleep 60 & "
+                    "sleep 60 & sleep 60 & sleep 60" }, "", err);
+        assert(started);
+        const pid_t group = reportedGroup(pidFile);
+        assert(group > 0 && "the stand-in helper never reported its pid");
+        if (round % 2 == 0) {
+            p.stopDetached();
+            ChildProcess::drainDetached(30000);
+        } else {
+            p.stop(0);
+        }
+        const bool gone = groupIsGone(group);
+        assert(gone && "a process forked during the sweep outlived the teardown");
+    }
     ::unlink(pidFile.c_str());
 }
 
@@ -652,7 +705,7 @@ void testRelativeExecutableWithWorkingDirectory()
                                      "work", error);
     fs::current_path(original);
     assert(started && "relative executable was resolved after changing directory");
-    for (int i = 0; i < 200 && child.isRunning(); ++i) sleepMs(10);
+    waitUntil([&] { return !child.isRunning(); });
     assert(!child.isRunning() && child.lastExitCode() == 0);
     assert(fs::is_regular_file(root / "work" / "launched"));
     fs::remove_all(root);
@@ -675,6 +728,7 @@ int main()
     testChildDoesNotInheritListeners();
     testStopDetachedDoesNotWait();
     testDrainDetachedKillsTheGroup();
+    testForkDuringTheSweepIsKilled();
 
     std::puts("child_process: OK");
     return 0;

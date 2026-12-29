@@ -135,6 +135,9 @@ public:
     void feed(const uint8_t* bytes, std::size_t count);
     /// Bytes for the Apple: at most `room` appended to `out`. `seconds` is
     /// the time since the last call (the loader's pauses, the stale rules).
+    /// Read the clock AFTER feed(), just before this call. An interval in
+    /// which feed() brought bytes is not counted as silence; a call with 0
+    /// leaves the interval open.
     void take(std::vector<uint8_t>& out, std::size_t room, double seconds);
     /// A transport that KNOWS where a transmission of the Apple ends — the
     /// audio modem: the tone stopped (AdtAudioCodec.h) — says so. What the
@@ -273,6 +276,7 @@ private:
     bool                    waiting_ = false;          // a job is running
     std::deque<uint8_t>     inbox_;                    // bytes that arrived meanwhile
     double                  silence_ = 0.0;            // seconds since the last byte in
+    bool                    heard_ = false;            // a byte came in since time was last told
 
     // The transfer in hand.
     Context                 ctx_ = Context::None;

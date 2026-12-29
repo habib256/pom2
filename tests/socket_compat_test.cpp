@@ -54,6 +54,7 @@
 
 #include "SocketCompat.h"
 #include "SocketUtil.h"
+#include "TestTimeScale.h"
 
 #include <cassert>
 #include <chrono>
@@ -144,20 +145,17 @@ void testHandleValidity()
 // ─── 2: a refused connect is reported ─────────────────────────────────
 //
 // The failure mode this guards against is a readiness wait that only
-// signals success. Bind a port, learn its number, then close it — nothing
-// is listening there, so the connect is refused.
+// signals success. Port 1 (tcpmux) is outside every ephemeral range, so
+// nothing listens there and the connect is refused; a port bound and closed
+// first could be another process's by then.
 void testConnectRefused()
 {
-    uint16_t port = 0;
-    socket_t dead = makeListener(port);
-    closeHostSocket(dead);
-
     bool inFlight = false;
-    socket_t s = startConnect(port, inFlight);
+    socket_t s = startConnect(1, inFlight);
 
     // Loopback resolves this immediately, but allow real time so the test
     // cannot flake on a loaded machine.
-    const WaitResult wr = waitSocket(s, SocketWait::Write, 2000);
+    const WaitResult wr = waitSocket(s, SocketWait::Write, 30000);
     assert(wr == WaitResult::Ready);      // NOT Timeout: refusal is an event
 
     const int err = connectResult(s);
@@ -349,10 +347,10 @@ void testGracefulCloseDrain()
             shutdownSend(client);
         }
         const auto t0 = clock::now();
-        finishSendingAndDrain(server, peerCloses ? 5000 : 150);
+        finishSendingAndDrain(server, peerCloses ? 30000 : 150);
         const long long ms = msSince(t0);
         // No FIN: the whole bound, and no more. A FIN: long before the bound.
-        assert(peerCloses ? ms < 2000 : (ms >= 100 && ms < 2000));
+        assert(peerCloses ? ms < 10000 : (ms >= 100 && ms < 2000 * pom2test::timeScale()));
         char b = 0;
         assert(recvSocket(client, &b, 1) == 0);   // the client read our FIN
         closeHostSocket(client);

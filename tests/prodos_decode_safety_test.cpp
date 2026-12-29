@@ -213,7 +213,7 @@ void testLinkToFifoIsNeverOpened(const fs::path& dir)
     auto run = std::async(std::launch::async, [&] {
         return pom2::decodeVolumeToFolder(img, dir.string(), nullptr, &sticky, true, names.get());
     });
-    if (run.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+    if (run.wait_for(std::chrono::seconds(30 * pom2test::timeScale())) != std::future_status::ready) {
         std::printf("FAIL: the decode opened a FIFO through a link and blocked\n");
         while (run.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
             const int fd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK);   // release the reader

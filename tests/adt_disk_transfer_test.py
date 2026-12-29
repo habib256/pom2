@@ -65,7 +65,7 @@ def data_packet(data, block):
     return bytes(out)
 
 
-def read(fd, count, timeout=4.0):
+def read(fd, count, timeout=30.0):
     data = b""
     deadline = time.monotonic() + timeout
     while len(data) < count:
@@ -76,11 +76,25 @@ def read(fd, count, timeout=4.0):
     return data
 
 
+def wait_log(process, line, timeout=30.0):
+    """The tool's own log, up to and including this whole line."""
+    data = b""
+    deadline = time.monotonic() + timeout
+    fd = process.stdout.fileno()
+    while line not in data:
+        left = deadline - time.monotonic()
+        assert left > 0 and select.select([fd], [], [], left)[0], \
+            f"timeout waiting for {line!r}, got {data!r}"
+        more = os.read(fd, 4096)
+        assert more, f"pom2_adt ended before {line!r}: {data!r}"
+        data += more
+
+
 def quiet(fd, seconds=0.3):
     assert not select.select([fd], [], [], seconds)[0], "unexpected bytes from the server"
 
 
-def wait_for(path, timeout=4.0):
+def wait_for(path, timeout=30.0):
     deadline = time.monotonic() + timeout
     while not path.exists():
         assert time.monotonic() < deadline, f"{path} never appeared"
@@ -117,7 +131,7 @@ with tempfile.TemporaryDirectory() as work:
     ]
     failures = []
     for args in invalid:
-        result = subprocess.run([tool, *args], capture_output=True, timeout=5)
+        result = subprocess.run([tool, *args], capture_output=True, timeout=30)
         # ONE line that says what is wrong and where the help is — not the
         # whole usage, which hid the reason.
         lines = result.stderr.decode().strip().splitlines()
@@ -127,23 +141,23 @@ with tempfile.TemporaryDirectory() as work:
     assert not failures, failures
     # --help is not an error: the usage on stdout, status 0.
     for flag in ("--help", "-h", "help"):
-        result = subprocess.run([tool, flag], capture_output=True, timeout=5)
+        result = subprocess.run([tool, flag], capture_output=True, timeout=30)
         assert result.returncode == 0 and b"Usage:" in result.stdout and not result.stderr, flag
     # What cannot be served is named before anything opens (status 1).
     result = subprocess.run([tool, "serve", "--udp=127.0.0.1:0", "--dir", str(root / "nowhere")],
-                            capture_output=True, timeout=5)
+                            capture_output=True, timeout=30)
     assert result.returncode == 1 and b"no such folder" in result.stderr, result.stderr
     dos = root / "game.dsk"
     dos.write_bytes(bytes(143360))
     result = subprocess.run([tool, "serve", "--udp=127.0.0.1:0", "--dir", str(root), str(dos)],
-                            capture_output=True, timeout=5)
+                            capture_output=True, timeout=30)
     assert result.returncode == 1 and b"DOS 3.3 sector order" in result.stderr, result.stderr
     # wav / unwav never write over their input, nor an existing file without --force.
     sound = root / "tape.wav"
     payload = root / "payload.bin"
     payload.write_bytes(bytes(range(256)))
     def run(*args):
-        return subprocess.run([tool, *args], capture_output=True, timeout=20)
+        return subprocess.run([tool, *args], capture_output=True, timeout=30)
     assert run("wav", "--file", str(payload), "--out", str(payload)).returncode == 1
     assert payload.read_bytes() == bytes(range(256))
     assert run("wav", "--file", str(payload), "--out", str(sound), "--leader", "400").returncode == 0
@@ -184,7 +198,8 @@ with tempfile.TemporaryDirectory() as work:
     try:
         args = [tool, "serve", "--port", os.ttyname(slave), "--dir", str(folder),
                 "--bootstrap", str(boot), "--speediboot"]
-        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              bufsize=0) as process:
             try:
                 # Speediboot: the loader as Monitor text, CR as $8D, LF dropped,
                 # a pause after each line; what the Apple echoes meanwhile is
@@ -192,7 +207,9 @@ with tempfile.TemporaryDirectory() as work:
                 assert read(master, 10) == b"CALL -151\x8d"
                 os.write(master, b"\xc1\xc3\xc1\xcc")        # "ACAL" echoed: ignored
                 assert read(master, 5) == b"300G\x8d"
-                time.sleep(0.8)                              # the last line's pause
+                # The last line's pause: input is dropped until the tool is back
+                # at the run speed, which it logs after the discard.
+                wait_log(process, b"pom2_adt: 115200 baud\n")
                 os.write(master, envelope(0xC6, b"\xb2"))    # '2': ProDOS
                 reply = read(master, 3 + 300)
                 assert reply[:3] == b"P\x2c\x01" and reply[3:] == bytes([0x42]) * 300, reply[:8]
@@ -228,7 +245,7 @@ with tempfile.TemporaryDirectory() as work:
                 assert not (root / "EVIL.po").exists()
 
                 process.send_signal(signal.SIGTERM)
-                out, err = process.communicate(timeout=10)
+                out, err = process.communicate(timeout=30)
                 assert process.returncode == 0, (out, err)
                 assert b"2 disk(s) moved" in out, out
             finally:

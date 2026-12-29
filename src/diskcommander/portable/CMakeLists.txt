@@ -46,4 +46,5 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_include_directories(diskcommander_smoke PRIVATE "${DISKCOMMANDER_IMGUI_DIR}")
     target_link_libraries(diskcommander_smoke PRIVATE diskcommander)
     add_test(NAME diskcommander_smoke COMMAND diskcommander_smoke)
+    set_tests_properties(diskcommander_smoke PROPERTIES TIMEOUT 180)   # a hang backstop
 endif()

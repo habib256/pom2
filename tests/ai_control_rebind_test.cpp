@@ -32,24 +32,6 @@ namespace {
 int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++g_fail; } } while (0)
 
-// A port free on 127.0.0.1 now: bound, read back, closed. Never connected,
-// so it leaves no TIME_WAIT behind on any platform.
-uint16_t freeLoopbackPort()
-{
-    pom2::socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (!pom2::isValidSocket(s)) return 0;
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    uint16_t port = 0;
-    if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0) {
-        pom2::socklen_c len = sizeof a;
-        if (::getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) == 0) port = ntohs(a.sin_port);
-    }
-    pom2::closeHostSocket(s);
-    return port;
-}
-
 // One request, read to the server's close. The status code, or 0.
 int getStatus(uint16_t port)
 {
@@ -70,7 +52,7 @@ int getStatus(uint16_t port)
     }
     std::string reply;
     char buf[4096];
-    while (pom2::waitSocket(s, pom2::SocketWait::Read, 5000) == pom2::WaitResult::Ready) {
+    while (pom2::waitSocket(s, pom2::SocketWait::Read, 30000) == pom2::WaitResult::Ready) {
         const pom2::iolen_t n = pom2::recvSocket(s, buf, sizeof buf);
         if (n <= 0) break;                                  // the server's FIN
         reply.append(buf, static_cast<std::size_t>(n));
@@ -90,16 +72,30 @@ int main()
     pom2::AiControlServer srv;
     srv.attach(&ctrl, nullptr, nullptr);
 
-    const uint16_t port = freeLoopbackPort();
-    CHECK(port != 0);
-    for (int round = 0; port != 0 && round < 3; ++round) {
-        const bool bound = srv.start(port);
-        CHECK(bound && "the server could not re-bind its own port after a served connection");
-        if (!bound) break;
-        CHECK(getStatus(port) == 200);
-        CHECK(getStatus(port) == 200);                      // two clients a round
-        srv.stop();
+    // The first round takes a port from the kernel, the next ones that same
+    // port. Between a stop and the start another process may take it, once in
+    // a while; a server that cannot re-bind fails on every port.
+    bool rebound = false;
+    for (int attempt = 0; attempt < 4 && !rebound; ++attempt) {
+        uint16_t port = 0;
+        rebound = true;
+        for (int round = 0; rebound && round < 3; ++round) {
+            const bool bound = srv.start(port);
+            if (round == 0) {
+                CHECK(bound);
+                if (!bound) break;
+                port = pom2::AiControlServer::lastListenPort().load();
+                CHECK(port != 0);
+            } else if (!bound) {
+                rebound = false;
+                break;
+            }
+            CHECK(getStatus(port) == 200);
+            CHECK(getStatus(port) == 200);                  // two clients a round
+            srv.stop();
+        }
     }
+    CHECK(rebound && "the server could not re-bind its own port after a served connection");
 
     if (g_fail) {
         std::fprintf(stderr, "ai_control_rebind: %d failure(s)\n", g_fail);
