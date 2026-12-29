@@ -836,6 +836,39 @@ clock, the expected duration in this model is 320 ticks. Advancing by
 820 ticks. All five now give 320. Probe TxD against the control write
 to determine the physical start edge.
 
+### Passport receive parity and framing
+
+[B] [Motorola MC6850, Table 1 and pp. 8–9](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=8)
+defines the word formats, first stop check and parity of the received
+word. In `testAciaReceiveSamples` the start has already been accepted.
+Each row covers all 1,024 possible ten-bit patterns after that start.
+Bit 0 arrives first. The oracle counts ones including the parity sample.
+
+| CR4:2 | Format | Parity sample | First stop | Data mask |
+|---|---|---|---|---|
+| 000 | 7E2 | 7 | 8 | `$7F` |
+| 001 | 7O2 | 7 | 8 | `$7F` |
+| 010 | 7E1 | 7 | 8 | `$7F` |
+| 011 | 7O1 | 7 | 8 | `$7F` |
+| 100 | 8N2 | none | 8 | `$FF` |
+| 101 | 8N1 | none | 8 | `$FF` |
+| 110 | 8E1 | 8 | 9 | `$FF` |
+| 111 | 8O1 | 8 | 9 | `$FF` |
+
+9. Slot readback in 7E1 with RX IRQ enabled. Isolated MIDI `$81` and
+   `$01` both yield data `$01`. Status must distinguish `$83` and `$C3`.
+   The second assertion failed before this change.
+10. State continuity. In 8E1 with RX IRQ disabled, data `$01` with a low
+    parity bit and low stop produces `$53`. Switching to 8N1 with RX IRQ
+    enabled and losing another character leaves `$D3` across save/load.
+    The first read yields `$01` and exposes overrun (`$A3`).
+
+[F] The model clears FE and PE when the character is consumed. Measure
+status between that read and the next transfer, including during visible
+overrun. For an isolated 8N1 MIDI byte the extra sample in 8E1 or 8O1 is
+assumed high. Back-to-back starts, clock mismatch and start detection
+require a timed line source. The desktop has no live input.
+
 ### Passport PTM
 
 [B] [MC6840 Table 1, PDF p. 7](https://www.limpulsion.fr/upload/docs/6840.PDF#page=7)

@@ -6931,6 +6931,11 @@ A waiting byte starts on release of BREAK under the same idle-transfer
 assumption. [B] [Motorola pp. 8–9](docs/audits/sources-research-2026-12-28/decisions.md#passport-receive-overflow-and-break)
 defer OVRN until the valid RDR byte has been read. Two completed frames
 via `receiveMidi` without an intervening read lose the second frame.
+[B] [MC6850 receive formats](docs/audits/sources-research-2026-12-28/decisions.md#passport-receive-parity-and-framing)
+determine data width, parity and the first stop sample. `receiveSamples`
+takes a completed word following a valid start bit. `receiveMidi` supplies
+an isolated 8N1 byte with [F] idle high after the stop. PE and FE follow
+the unread character across control changes, lost frames and snapshots.
 The separate `Mc6850Acia::receive` helper buffers unpaced host bursts.
 The desktop has no live MIDI input.
 

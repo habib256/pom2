@@ -91,7 +91,9 @@ public:
     uint8_t readData();
     void    writeControl(uint8_t v);
     void    writeData(uint8_t v);
-    /// One completed frame, at its arrival time on the wire.
+    /// Samples after a valid start, data LSB first, optional parity, first stop.
+    void    receiveSamples(uint16_t samples);
+    /// One already decoded, error-free character at its arrival time.
     void    receiveFrame(uint8_t v);
     /// Unpaced host input. Excess bytes wait outside the RDR.
     void    receive(uint8_t v);
@@ -122,6 +124,7 @@ public:
     bool loadState(const uint8_t* data, std::size_t len);
 
 private:
+    void acceptData(uint8_t v, uint8_t errors);
     void startShift(double at);
     double bitTicks() const;
     int frameBits() const;
@@ -136,6 +139,7 @@ private:
     uint8_t shiftByte_ = 0;
     double  shiftEnd_ = 0.0;
     uint8_t rdr_ = 0;
+    uint8_t rxErrors_ = 0;  // FE and PE for the unread character
     bool    rdrf_ = false;
     enum class Overrun : uint8_t { None, Pending, Visible };
     Overrun overrun_ = Overrun::None;

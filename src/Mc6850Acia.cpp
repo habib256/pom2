@@ -26,6 +26,8 @@ namespace pom2 {
 
 namespace {
 constexpr uint8_t kRdrf = 0x01, kTdre = 0x02, kOvrn = 0x20, kIrq = 0x80;
+constexpr uint8_t kFe = 0x10, kPe = 0x40;
+constexpr uint8_t kSavedFe = 0x80, kSavedPe = 0x40; // ACI1 offset 8
 constexpr uint8_t kExactTimes = 0x10;   // record flag: the two times follow
 constexpr uint8_t kPendingLoss = 0x20;  // ACI1 flag, not the live status byte
 constexpr char kMagic[4] = { 'A', 'C', 'I', '1' };
@@ -36,6 +38,14 @@ constexpr Word kWords[8] = {
     {7, 1, 2}, {7, 2, 2}, {7, 1, 1}, {7, 2, 1},
     {8, 0, 2}, {8, 0, 1}, {8, 1, 1}, {8, 2, 1},
 };
+
+int paritySample(uint8_t data, int mode)
+{
+    if (!mode) return 1; // stop
+    int bit = mode == 2 ? 1 : 0;
+    for (; data; data &= uint8_t(data - 1)) bit ^= 1;
+    return bit;
+}
 } // namespace
 
 void Mc6850Acia::setTiming(double busTicksPerTxClock)
@@ -50,6 +60,7 @@ void Mc6850Acia::powerOn()
     tdrFull_ = shifting_ = false;
     rdrf_ = false;
     overrun_ = Overrun::None;
+    rxErrors_ = 0;
     rdr_ = tdr_ = 0;
     rx_.clear();
 }
@@ -76,9 +87,7 @@ Mc6850Acia::Sent Mc6850Acia::wireByte(uint8_t v, double at) const
 {
     const Word& w = kWords[(control_ >> 2) & 7];
     const uint8_t data = w.data == 7 ? uint8_t(v & 0x7F) : v;
-    int ones = 0;
-    for (uint8_t d = data; d; d &= uint8_t(d - 1)) ++ones;
-    const int parityBit = w.parity == 1 ? (ones & 1) : w.parity == 2 ? !(ones & 1) : 1;
+    const int parityBit = paritySample(data, w.parity);
     if (w.data == 7) return { at, uint8_t(data | (parityBit << 7)), true };
     return { at, data, w.parity == 0 || parityBit == 1 };
 }
@@ -86,7 +95,7 @@ Mc6850Acia::Sent Mc6850Acia::wireByte(uint8_t v, double at) const
 uint8_t Mc6850Acia::status() const
 {
     if (inReset()) return 0;                    // master reset clears the status
-    uint8_t st = 0;
+    uint8_t st = rxErrors_;
     if (!tdrFull_) st |= kTdre;
     if (rdrf_) st |= kRdrf;
     if (overrun_ == Overrun::Visible) st |= kOvrn;
@@ -99,6 +108,7 @@ uint8_t Mc6850Acia::status() const
 uint8_t Mc6850Acia::readData()
 {
     const uint8_t v = rdr_;
+    rxErrors_ = 0; // [F] no associated character once read
     if (overrun_ == Overrun::Pending) {
         // [B] MC6850 pp. 8–9: acknowledge the valid byte first. Leave
         // RDRF set for the error before promoting the next host byte.
@@ -111,7 +121,27 @@ uint8_t Mc6850Acia::readData()
     return v;
 }
 
+void Mc6850Acia::receiveSamples(uint16_t samples)
+{
+    // [B] MC6850 pp. 8–9. Only the first stop sample determines FE.
+    const Word& w = kWords[(control_ >> 2) & 7];
+    const uint8_t data = uint8_t(samples & ((1u << w.data) - 1));
+    int pos = w.data;
+    uint8_t errors = 0;
+    if (w.parity) {
+        if (((samples >> pos) & 1) != paritySample(data, w.parity)) errors |= kPe;
+        ++pos;
+    }
+    if (!(samples & (1u << pos))) errors |= kFe;
+    acceptData(data, errors);
+}
+
 void Mc6850Acia::receiveFrame(uint8_t v)
+{
+    acceptData(v, 0);
+}
+
+void Mc6850Acia::acceptData(uint8_t v, uint8_t errors)
 {
     if (inReset()) return;
     if (rdrf_) {
@@ -121,6 +151,7 @@ void Mc6850Acia::receiveFrame(uint8_t v)
     // [B] Motorola 1983 8-Bit data book p. 3-500 (text layer), Table 1: received
     // "data bit will be zero in 7-bit plus parity modes".
     if (!(control_ & 0x10)) v &= 0x7F;
+    rxErrors_ = errors;
     rdr_ = v;
     rdrf_ = true;
 }
@@ -140,6 +171,7 @@ void Mc6850Acia::writeControl(uint8_t v)
         // Master reset: status cleared, transmitter and receiver initialised.
         tdrFull_ = shifting_ = false;
         rdrf_ = false;
+        rxErrors_ = 0;
         overrun_ = Overrun::None;
         rx_.clear();
     } else if (wasReset) {
@@ -194,6 +226,8 @@ void Mc6850Acia::appendState(std::vector<uint8_t>& out) const
     out.push_back(uint8_t((tdrFull_ ? 1 : 0) | (shifting_ ? 2 : 0) | (rdrf_ ? 4 : 0) |
                           (overrun_ == Overrun::Visible ? 8 : 0) |
                           (overrun_ == Overrun::Pending ? kPendingLoss : 0) |
+                          (rxErrors_ & kFe ? kSavedFe : 0) |
+                          (rxErrors_ & kPe ? kSavedPe : 0) |
                           (legacyTime_ ? 0 : kExactTimes)));
     const double left = shifting_ ? std::max(0.0, shiftEnd_ - now_) : 0.0;
     const uint32_t q = uint32_t(std::min(left * 16.0, 4.0e9));   // 1/16 bus tick
@@ -212,6 +246,9 @@ bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
     const uint8_t loss = data[8] & (8 | kPendingLoss);
     if (loss && (loss == (8 | kPendingLoss) || !(data[8] & 4) || (data[4] & 3) == 3))
         return false;
+    const uint8_t errors = (data[8] & kSavedFe ? kFe : 0) |
+                           (data[8] & kSavedPe ? kPe : 0);
+    if (errors && (!(data[8] & 4) || (data[4] & 3) == 3 || loss == 8)) return false;
     const bool exact = (data[8] & kExactTimes) != 0;
     double times[2] = {};
     if (exact) {
@@ -229,6 +266,7 @@ bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
     tdr_ = data[5];
     shiftByte_ = data[6];
     rdr_ = data[7];
+    rxErrors_ = errors;
     tdrFull_ = data[8] & 1;
     shifting_ = (data[8] & 2) != 0;
     rdrf_ = (data[8] & 4) != 0;

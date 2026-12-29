@@ -75,7 +75,10 @@ dropping its cards and disks.
   bit 5 marks an overrun waiting for the valid receive byte to be read.
   Bit 3 marks an overrun already visible to software. They are mutually
   exclusive and require RDRF (bit 2) outside master reset. Older builds
-  cannot preserve a pending loss. The host input queue is excluded.
+  cannot preserve a pending loss. Bits 6 and 7 store parity and framing
+  errors respectively for an unread character. They require RDRF outside
+  reset and are incompatible with visible overrun. Old records have both
+  bits clear. Older readers ignore them. The host input queue is excluded.
   Bytes already sent are host output and are
   not replayed; the byte being shifted out is machine state and is delivered
   after the load. On the desktop a load first silences the host MIDI port
