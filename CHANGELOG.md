@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Passport MIDI reception
+
+- The MC6850 checks parity and the first stop bit on sampled input.
+  A lost frame leaves the unread character's error flags intact. Saves
+  preserve both flags. [Receive checks](docs/audits/sources-research-2026-12-28/decisions.md#passport-receive-parity-and-framing)
+
 ## 2026-12-29 — Epson FX-80 nine-pin graphics
 
 - `ESC ^` now prints all nine wires at 60 and 120 dpi. Graphics stop

@@ -111,7 +111,9 @@ void PassportMidiCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void PassportMidiCard::receiveMidi(uint8_t b)
 {
-    acia_.receiveFrame(b);
+    // Isolated 8N1 MIDI byte. [F] Assume idle high after the stop if
+    // an 8-bit parity mode samples one more bit.
+    acia_.receiveSamples(uint16_t(b) | 0x300u);
     updateIrq();
 }
 

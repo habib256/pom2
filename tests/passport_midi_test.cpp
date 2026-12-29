@@ -276,6 +276,78 @@ void testPtmHoldAndModes()
     std::printf("  ok: 6840 CR10 hold, CRX4, measurement modes idle, snapshot\n");
 }
 
+void testAciaReceiveSamples()
+{
+    Mc6850Acia chip;
+    chip.receiveSamples(0);
+    assert(chip.status() == 0);
+    // Motorola Table 1 and pp. 8–9. Count ones over the whole protected
+    // word, including its parity sample. The first stop is D8 or D9.
+    for (int format = 0; format < 8; ++format) {
+        chip.writeControl(uint8_t(0x81 | (format << 2)));
+        for (int bits = 0; bits < 1024; ++bits) {
+            const int stop = format >= 6 ? 9 : 8;
+            int ones = 0;
+            for (int i = 0; i < stop; ++i) ones += (bits >> i) & 1;
+            const bool pe = (format < 4 || format >= 6) && (ones % 2 != format % 2);
+            const bool fe = !(bits & (1 << stop));
+            const int expected = 0x83 | (pe ? 0x40 : 0) | (fe ? 0x10 : 0);
+            chip.receiveSamples(uint16_t(bits));
+            assert(chip.status() == expected);
+            assert(chip.readData() == (bits & (format < 4 ? 127 : 255)));
+            assert(chip.status() == 2);
+        }
+    }
+
+    for (int bits : {0, 1, 512, 513}) {
+        chip.writeControl(0x19); // 8E1, RX IRQ disabled
+        chip.receiveSamples(uint16_t(bits));
+        std::vector<uint8_t> saved;
+        chip.appendState(saved);
+        assert((saved[8] & 0xC0) == ((bits & 1 ? 0x40 : 0) | (bits & 512 ? 0 : 0x80)));
+        Mc6850Acia restored;
+        assert(restored.loadState(saved.data(), saved.size()));
+        assert(restored.status() == chip.status());
+        assert(restored.readData() == chip.readData());
+        saved[4] = 3;
+        if (saved[8] & 0xC0) assert(!restored.loadState(saved.data(), saved.size()));
+    }
+    chip.writeControl(0x19); // 8E1, RX IRQ disabled
+    chip.receiveSamples(1);   // wrong parity, no stop
+    assert(chip.status() == 0x53);
+    chip.writeControl(0x95); // enable IRQ, change to 8N1 with data pending
+    chip.receiveSamples(0x1FF);
+    assert(chip.status() == 0xD3);
+    std::vector<uint8_t> state;
+    chip.appendState(state);
+    assert((state[8] & 0xE0) == 0xE0);
+    Mc6850Acia copy;
+    assert(copy.loadState(state.data(), state.size()));
+    assert(copy.status() == 0xD3);
+    for (int flags : {0xC0, 0xCC, 0x60}) {
+        auto bad = state;
+        bad[8] = uint8_t(flags | 0x10);
+        assert(!copy.loadState(bad.data(), bad.size()));
+        assert(copy.status() == 0xD3);
+    }
+    assert(copy.readData() == 1);
+    assert(copy.status() == 0xA3);
+    (void)copy.readData();
+    copy.receiveFrame(0xFF);
+    copy.receiveSamples(0); // lost frame must not change the first FE
+    assert(copy.status() == 0x83);
+    assert(copy.readData() == 0xFF);
+    chip.writeControl(3);
+    chip.writeControl(0x95);
+    assert(chip.status() == 2);
+    chip.receiveSamples(0);
+    chip.receive(0xEA);
+    assert(chip.status() == 0x93);
+    assert(chip.readData() == 0);
+    assert(chip.status() == 0x83);
+    assert(chip.readData() == 0xEA);
+}
+
 void testAciaTiming()
 {
     Mc6850Acia a;
@@ -478,6 +550,15 @@ void testCardOnABus()
     assert(card->ptm().latch(2) == 0x1234);
     assert(card->deviceSelectRead(6) == 0x12 && card->deviceSelectRead(7) == 0x34);
     assert(card->deviceSelectRead(9) == 0x55);
+    // A MIDI 8N1 byte presents D7 as parity to a 7E1 receiver.
+    card->deviceSelectWrite(8, 0x89);
+    card->receiveMidi(0x81);
+    assert(card->deviceSelectRead(8) == 0x83);
+    assert(card->deviceSelectRead(9) == 1);
+    card->receiveMidi(0x01);
+    assert(card->deviceSelectRead(8) == 0xC3);
+    assert(card->deviceSelectRead(9) == 1);
+    assert(card->deviceSelectRead(8) == 2);
     // Two completed wire frames without a read between them. The real
     // MC6850 has only one RDR, even when the host can buffer a burst.
     card->deviceSelectWrite(8, 0x95);
@@ -1167,6 +1248,7 @@ int main()
     testPtm16Bit();
     testPtmDual8AndPrescaler();
     testPtmHoldAndModes();
+    testAciaReceiveSamples();
     testAciaTiming();
     testCardOnABus();
     testMidCharacterRecord();
