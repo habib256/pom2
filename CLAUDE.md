@@ -133,7 +133,7 @@ What each keeps, and the keys → [machine reference](docs/machine-reference.md#
 
 ## Version string locations
 
-Current release: **v1.3.4**.
+Current release: **v1.3.5**.
 `project(VERSION)` in `CMakeLists.txt` drives all code; the prose files to bump
 by hand → [distribution](docs/distribution.md#version-string-locations).
 
