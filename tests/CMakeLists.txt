@@ -8939,7 +8939,8 @@ if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
         add_test(NAME guest_${scenario} COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/card_scenarios.py" ${scenario}
             $<TARGET_FILE:card_scenario_machine> $<TARGET_FILE:${utility}>)
-        set_tests_properties(guest_${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        # wget and telnet run at the Apple's pace, 25 s at best: 240 s is the hang bound.
+        set_tests_properties(guest_${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
     endforeach()
 endif()
 

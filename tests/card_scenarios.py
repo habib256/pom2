@@ -17,6 +17,7 @@ class Guest:
     # Set while a host process answers the guest: its time then runs no faster
     # than the Apple's, so the guest's own timeouts leave the host time to answer.
     paced = False
+    due = 0.0   # when the paced slices run so far should have ended
 
     def __init__(self, tool, mode, disk, argument=0, *extra):
         self.proc = subprocess.Popen([tool, mode, disk, str(argument), *extra], stdin=subprocess.PIPE,
@@ -45,9 +46,13 @@ class Guest:
             return
         while cycles > 0:
             part = min(cycles, 20000)
-            due = time.monotonic() + part / 1022727  # card_scenario_machine.cpp's clock
+            # A late sleep is made up by the next slices, up to 100 ms: a busy
+            # host oversleeps every one, and the lateness must not add up.
+            self.due = max(self.due, time.monotonic() - 0.1) + part / 1022727  # the machine's clock
             self.command(f"run {part}")
-            time.sleep(max(0, due - time.monotonic()))
+            ahead = self.due - time.monotonic()
+            if ahead > 0:
+                time.sleep(ahead)
             cycles -= part
 
     def type(self, keys, pace=50000):
@@ -321,9 +326,9 @@ def wget(tool, prodos, tmp):
         try:
             with Guest(tool, "network", disk) as guest:
                 guest.run(12000000)
-                guest.paced = True
                 guest.type("-WGET65\r")
                 guest.wait_for("URL?")
+                guest.paced = True   # the host's server answers from here on
                 guest.type(f"http://127.0.0.1:{server.server_port}/proof.bin\r")
                 guest.wait_for("File?")
                 guest.type("PROOF\r")
@@ -350,11 +355,11 @@ def telnet(tool, unused, tmp):
         listener.settimeout(30)
         with Guest(tool, "network", disk) as guest:
             guest.run(12000000)
-            guest.paced = True
             guest.type("-TELNET65\r")
             guest.wait_for("Hostname", 80)
             guest.type("127.0.0.1\r")
             guest.wait_for("Port Num", 80)
+            guest.paced = True   # the host's listener answers from here on
             guest.type(str(listener.getsockname()[1]) + "\r")
             guest.wait_until(lambda: select.select([listener], [], [], 0)[0], "the connection", 80)
             with listener.accept()[0] as peer:
