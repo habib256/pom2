@@ -129,7 +129,10 @@ through the delayed talk latch suggested waiting for the frame boundary
 in both cases. We follow the C part's explicit host status rule in §2.2.4.
 [F] Pin-level timing and a STOP exactly coincident with BE would require
 a logic trace. POM2 gives BE priority as drawn and resolves it within
-the sample that reads the last bit.
+the sample that reads the last bit. `checkStopAtEmpty` places STOP in
+bits 69–72 of a nine-byte stream at all four fixed rates, both live and
+after restore. It checks immediate `$60` status and command acceptance.
+This records the model choice only.
 
 On `ab5bd8a5`, `$60` followed by `$0F` and 15 zeros left the chip reporting
 `$00` with 16 bytes still counted. Nine zero bytes instead gave `$E0`
@@ -379,13 +382,70 @@ and after the changes.
 | 9 | Does direct data I/O consume a register selection? [p. 3-6](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=31) | Confirmed. The channels share a pointer. A direct read and a direct write preserve it until the next control access, which consumes it. |
 | 10 | Does the residue code vary in asynchronous mode? [§7.2.2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Confirmed. RR1 D3–D1 stay `011` before and after the data read for all 192 asynchronous WR4 encodings. |
 
-[F] Local loopback assumes matching transmit and receive lengths and
-stable format during a character. The byte interface cannot supply a
-ninth bit for checking parity on eight data bits. The SDLC transport
-still exchanges whole bytes. The short-word test checks when the
+### Z8530 asynchronous reception
+
+[B] [§§5.1.1–2 and Table 5-1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=50)
+give independent word lengths and one stop sample at the receiver.
+[WR1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=79)
+specifies the pending and held conditions. The following ten checks
+run in `scc8530_smoke`.
+
+| Case | Expected result |
+|---|---|
+| 1. WR5 shorter than WR3 | An isolated word continues with stop and idle ones. A one-bit zero with even parity reads `$FC` at eight bits. |
+| 2. WR5 longer than WR3 | The receiver can sample a data bit as parity or stop. `checkIndependentWidths` covers 8 × 4 lengths, three parity modes and five patterns, live and restored. |
+| 3. WR5 changes during transmission | `checkWidthRestore` changes both channels after the first bit and restores both original widths. |
+| 4. Eight bits with even parity | For payload `$01`, `receiveAsyncFrame` accepts `$301` and flags `$201`. `receiveByte` makes no claim about unavailable samples. |
+| 5. Stop length | `checkSampledFrames` tests one, one and a half and two stops at ×16. Only the first sample counts. |
+| 6. Simultaneous errors | `$001` sets RR1 D6 and D4. Only parity stays latched after the character leaves the FIFO. |
+| 7. Interrupt modes | With parity special, all four WR1 modes distinguish interrupt requests from FIFO locking. |
+| 8. Error behind good data | The special-only interrupt appears at the head, survives restore and clears on Error Reset with another good byte waiting. |
+| 9. Disabled transmitter | `checkDisabledEom` tests WR1, WR9 and WR15 masks on both channels. The EOM latch stays set while the interrupt copy shows D6 clear. |
+| 10. Pending status | A pending CTS report survives `$C0`. Combined `$D0` releases it and presents the disabled-transmitter report. |
+
+[B] [WR0, p. 7-2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=77)
+explicitly describes the disabled-transmitter command. The ordinary
+falling edge of the enabled transmitter's latch generates no interrupt.
+[F] The number of status resets needed for the disabled case remains
+unmeasured. The test checks the live latch after two resets.
+
+[F] Loopback assumes stable WR4, isolated words and a common bit rate.
+It does not sample the next start bit when lengths differ. The SDLC
+transport still exchanges whole bytes. The short-word test checks when the
 shifter finishes, without asserting bit packing across a frame.
-The mid-character WR11 clock switch remains open. Table 6-2 tests
-steady rates only.
+[B] [§6.1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=66)
+requires a final clock selection before enabling the circuits. A live
+switch can produce arbitrarily narrow pulses. [F] Their effect on the
+current character is unknown. `checkClockAfterSwitch` covers the next
+word only. A pending BRG divider write used to override WR11 even after
+the previous word finished. The next 8N1 word now takes 3,840 clocks at
+9,600 bit/s on /RTxC. Selecting the BRG again while idle gives 38,400.
+
+## CS8900A loopback check sequence
+
+[B] Cirrus [DS271F2 §4.4.22](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=67)
+connects the encoder to the decoder. [Table 36 and note 8](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=106)
+leave padding independent of automatic CRC generation.
+[RxCFG, RxEvent and RxCTL](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=54)
+specify CRC buffering, error status, admission and the eight-byte minimum.
+
+`testLoopbackFcs` failed with an invalid check sequence accepted as
+good. It uses the 60-byte reference frame from `testReceiveBufferCrc`
+and changes the last check byte from `$7B` to `$7A`.
+
+| Test in `uthernet_cs8900_smoke` | Observed after correction |
+|---|---|
+| Good FCS, individual address | RxEvent and RxStatus `$0504`. |
+| Bad FCS, CRCerrorA clear | No frame queued, TxEvent `$0108`. |
+| Bad FCS, CRCerrorA set | `$1004`. BufferCRC selects 64 or 60 bytes. The last byte with BufferCRC remains `$7A`. |
+| 20 supplied bytes, InhibitCRC | With padding, 60 wire bytes and 56 before FCS. Without padding, 20 and 16. The test frames have both errors (`$3004`). |
+| No padding, InhibitCRC | Seven bytes always drop. Eight can pass with promiscuous reception and both error enables. |
+
+`session_cards_net` checks the received octets after changing RxCFG
+and restoring a queued frame. [C8S flag 7](../../session-format.md)
+marks the explicit FCS. [F] The combined error gates are inferred from
+the two discard rules. The external host interface still omits valid
+FCS bytes and cannot preserve malformed wire traffic in general.
 
 ## CS8900A collisions and counter reports
 
@@ -436,6 +496,33 @@ on reset. Those are model choices. Words 57–58 still report the full
 image capacity for CFFA firmware compatibility, including a partial
 last cylinder. This differs from §7.15.25.
 
+## W5100 receive capacity
+
+[B] [W5100 v1.2.8 p. 36](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=37)
+defines the received size from two pointers and gives a 2,048-byte
+example. [C] [WIZnet ioLibrary for W5100](https://github.com/Wiznet/ioLibrary_Driver/blob/86f8d55b885b82482833134e3a667b17d99b17e2/Ethernet/W5100/w5100.h#L543-L573)
+specifies OPEN initialization, the RX allocation as the upper bound
+and wrap at 16 bits. [F] Neither settles the conflicting initial
+values of Sn_RX_RD. POM2 uses zero. The internal write pointer stays
+private. The register map reserves `$042A`, which the DNS extension uses.
+
+`testFullReceiveRing` in `w5100_socket_seam` failed on the first
+exact fill. POM2 reserved a byte and stopped polling with 32 bytes
+of payload room left. The checks now cover all four allocations
+from 1 to 8 KiB in TCP and UDP, including these boundaries.
+
+- A whole turn can be pending with equal physical offsets. RECV with
+  an unchanged read pointer keeps all bytes. Advancing by one turn
+  empties the ring only on RECV, including across `$FFFF`.
+- A partial read frees exactly that many bytes. One TCP byte or a
+  zero-length UDP datagram with its eight-byte header can fit. An
+  oversized datagram leaves the ring untouched.
+- [Session version 3](../../session-format.md) preserves the difference
+  before and after the pointer write. Reopening starts with no data.
+
+These are tests against a fake socket. A card capture would establish
+the maximum usable payload for a given allocation and protocol.
+
 ## W5100 PTIMER and PMAGIC
 
 [B] WIZnet [W5100 v1.2.8 p. 25](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=26)
@@ -473,6 +560,158 @@ one byte at a time to the FX and RX models. Modes 2 and 3 print
 2, 1, 2, 6, 2 strikes. Modes 0 and 1 retain the input. [F] POM2 starts
 each command with every pin available. Check recovery across two contiguous
 commands on paper by splitting a run after the first fired column.
+
+## FX-80 nine-pin graphics
+
+[B] The [1983 FX-80 manual, pp. 149–150](https://www.bitsavers.org/pdf/epson/printer/P8294014-0_FX80_Users_Manual_1983.pdf#page=180)
+and [FX Series volume 1, pp. 152–154](https://files.support.epson.com/pdf/fx80__/fx80__uv.pdf#page=169)
+assign wire nine to D7 of the second byte. The
+[printed program, Fig. 11-6](https://files.support.epson.com/pdf/fx80__/fx80__uv.pdf#page=171)
+uses 128 to fire it. [ESC/P C-191](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=198)
+instead names D0. For the FX-80 the model manuals agree with each
+other and the sample output. POM2 follows D7. [Volume 2, App. B](https://files.support.epson.com/pdf/fx80__/fx80__u1.pdf#page=45)
+names the FX and RX-100. The [command matrix](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=371)
+also leaves the 1983 RX-80 entry empty.
+
+On `0710f6fe`, `ESC ^` consumed the whole image without entering
+graphics mode. `imagewriter_escape` now exercises these ten cases.
+
+| Pass | Observable result |
+|---|---|
+| 1. Single density | 60 columns advance one inch. |
+| 2. Double density | The same count advances half an inch. |
+| 3. Count | `00 01` takes 256 pairs. The head waits for each second byte. |
+| 4. Ninth wire | With eight upper pins set, all 256 second-byte values produce eight strikes for 0–127 and nine for 128–255. |
+| 5. Vertical position | Fig. 11-6 matches separate eight-wire passes offset by 24/216 inch, pixel for pixel with both round and square dots. |
+| 6. Adjacent columns | The 256-column run fires every upper pin consecutively, including at 120 dpi. |
+| 7. Spacing | `ESC 0` after a zero-width run sets the next feed to 9/72 inch. |
+| 8. Travel | In draft simulation a 240-column run takes the same time as `ESC *` mode 0 or 1 within 20 ms. |
+| 9. Margin | Reassigning K leaves `^` independent. A two-column pica margin permits twelve 60 dpi columns. Extra control bytes stay data. A rounding error previously printed column thirteen. |
+| 10. Recovery | Hard reset abandons half a pair. The RX-80 and both MX models skip the body and resume at the next text byte. |
+
+[F] Skipping an unsupported body is a parser choice. The timing check
+compares simulated passes. No mechanical duration was measured.
+
+## ThunderClock Plus firmware
+
+[B] Thunderware [ThunderClock Plus](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/clocks/ThunderClock%20Plus.pdf#page=27),
+chapters IV–V, and [ProDOS User’s Guide, RATE](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/clocks/ThunderClock%20-%20ProDOS%20User%27s%20Guide.pdf#page=10).
+[C] We ran the local 2 KB Thunderware U9 v1.3 EPROM
+(SHA-256 `ecca793179427fdd193373080bf23e49a95743bd7b5e0b218c747663938b6c03`)
+in slot 4 with the Apple II Plus Monitor. The test calls `$Cn0B` with A
+holding a character and `$Cn08` to read the result in `$0200`. The fixed
+time of Saturday 9 May 2026 at 14:37:42 distinguishes the 12-hour
+and 24-hour formats. No host clock changes are involved.
+
+| Pass | Evidence | Result in `testFirmwareInterface` |
+| --- | --- | --- |
+| 1 | [B] IV pp. 4-1–2 | `#` returns six two-digit fields, including weekday 06 and day 09. |
+| 2 | [B] IV p. 4-1, [C] U9 | X is the character count before CR. The fallback used to restore incoming X (`$57` in this test). It now returns 17. |
+| 3 | [C] U9 | The manual transcription gives `$80` for CR. The EPROM writes `$8D` after the digits and returns that byte in A. The caller's Y survives. |
+| 4 | [B] V p. 5-4, [C] U9 | Comma selects 64 Hz after 2,048 Hz. |
+| 5 | [B] V p. 5-4, [C] U9 | Period selects 256 Hz after 64 Hz. |
+| 6 | [B] V p. 5-4 and ProDOS guide PDF p. 10 | Slash selects 2,048 Hz. TUT restricts its own RATE command to 64 and 256 Hz due to overhead. |
+| 7 | [C] U9 | Both seven-bit and high-bit ASCII select the same rates. Write returns the caller's A, X and Y. |
+| 8 | [B] V pp. 5-2–3, [C] U9 | Rate writes disable requests. Selecting `#` preserves enable. Reading the time disables requests and preserves the selected frequency. |
+| 9 | [B] IV p. 4-1, [C] U9 | The EPROM prefixes `%` and `&` with a quote and `<` and `>` with a space. Verify 12/24 hour formats and lengths. |
+| 10 | [B] IV p. 4-2 and V p. 5-4, [C] U9 | The EPROM's `!` time-setting sequence returns TP to 64 Hz. This is firmware behaviour. The bare chip's TIME_SET command leaves a normal TP setting alone. |
+
+The old fallback ignored every write. It now generates a low-high-low
+strobe for the three rate selectors. Checks 1–8 run against the fallback
+in slots 1, 4 and 7. The EPROM path requires the full dump and Monitor.
+The fallback still implements numeric reads only. POM2 assumes SET on
+the physical write-protect switches. [F] The timing pulse phase at a
+rate change would need a pin trace.
+
+```sh
+cmake --build build --target test_clock_card test_clock_card_dos_driver
+ctest --test-dir build -R '^clock_card_(smoke|dos_driver)$' --output-on-failure
+```
+
+## TMS9918A ports and sprites
+
+[B] TI [TMS9918A, TMS9928A and TMS9929A Video Display Processors Data Manual](https://www.bitsavers.org/components/ti/TMS9900/TMS9918A_TMS9928A_TMS9929A_Video_Display_Processors_Data_Manual_Nov82.pdf),
+November 1982. The tests in `ezcolor_card` use the TMS9918A.
+Printed page 2-11 corresponds to PDF page 20.
+
+| Pass | Evidence [B] | Decision and regression |
+| --- | --- | --- |
+| 1 | §2.1.2 | A status read after a single control byte allows a fresh register pair. Verify R7 receives `$4F`. |
+| 2 | §2.1.3, Table 2-1 | The write address increments through the carry from `$12FF` to `$1300`. |
+| 3 | §2.1.5 | Read setup fetches the first byte. Three spaced reads return the three written bytes without a dummy read. |
+| 4 | §§2.1.6, 2.3.1 | F can be pending with IE off. Enabling IE asserts /INT immediately. Disabling IE preserves F. Reading status clears F and /INT. |
+| 5 | §§2.1.7, 2.3 | Pin reset clears R0, R1, the status flags and the interrupt. |
+| 6 | pp. 2-26–28, Fig. 2-21 | A 16 × 16 sprite uses 32 bytes. Check all four quadrants through both rendering paths. |
+| 7 | pp. 2-26–27 | Early Clock in byte four moves X from 72 to 40. Magnification turns each set bit into a 2 × 2 block. |
+| 8 | §2.3.2 and p. 2-27 | A Y byte of 208 ends the list. Replacing it with 39 exposes a transparent sprite whose last bit alone overlaps. Removing the overlap clears coincidence on the next scan after acknowledgement. |
+| 9 | §2.3.3 | Indices 0, 2, 3, 4 and 5 on one line produce `$45`. The index is 5, and fifth-sprite status alone does not raise /INT. A pending F suppresses a new fifth-sprite flag. |
+| 10 | §2.3.3, pp. 2-26–27 | After acknowledging F, scanning the next picture must report the same fifth sprite however the host divides the time advance. |
+
+`testTiPorts` covers 1–5 with and without VRAM access windows.
+`testTiSpriteFields` covers 6–8. The size paragraph on p. 2-27 says
+31 bytes and then 32. Figure 2-21 lists offsets `$00` through `$1F`,
+A above B on the left and C above D on the right. The tests isolate
+bit zero of byte `$1F` in both the picture and the collision detector.
+
+`testTiFifthSprite` covers 9–10. On `8d694e99` a call crossing the end
+of the picture reset scan progress and returned before processing the
+elapsed lines in the new picture. Splitting at rollover returned `$45`.
+POM2 now finishes the current frame and processes the remainder before
+returning. Without intervening writes a whole additional frame settles
+the raster and sticky flags. The test also compares seven frames plus
+a quarter with separate calls.
+
+[F] The status-read guarantee says nothing about a data-port transfer
+between control bytes. POM2 follows [D] openMSX `VDP.cc` at `a0a4f24199`
+for that case. A hardware test would interpose a data read or write and
+check whether the second control byte still selects a register.
+The [border-only collision question](../sources-research-2026-12-10/video_report.md)
+also remains open. The transparent overlap above is wholly on screen.
+The [slot 3 comparison](#ez-color-card-comparison) exercises both questions.
+
+```sh
+cmake --build build --target test_ezcolor_card
+ctest --test-dir build -R '^ezcolor_card$' --output-on-failure
+```
+
+### EZ Color card comparison
+
+[F] [The NMOS 6502 probe](ezcolor-probe.s) uses only the two card
+ports. The result below is POM2's prediction in both timing modes.
+It is not a measurement of TI silicon.
+
+```sh
+R=docs/audits/sources-research-2026-12-28
+work=$(mktemp -d)
+ca65 "$R/ezcolor-probe.s" -o "$work/probe.o"
+ld65 -t none -S 0x2000 -o "$work/probe.bin" "$work/probe.o"
+cmake --build build --target test_ezcolor_card
+build/tests/test_ezcolor_card "$work/probe.bin"
+```
+
+For a comparison use an E-Z Color in slot 3 at 1 MHz with its VDP
+interrupt disabled. Use a fresh machine state. The program overwrites
+RAM `$0300–030C`, scratch VRAM and display registers and leaves the
+card blanked. Load the raw bytes at `$2000`, call `2000G` from the
+Apple II monitor and examine `300.30C`. Record the chip marking and
+all thirteen bytes. The last byte must be `5A` for a complete run.
+
+```text
+0300  00 20 00 00   00 A5 A5 A5   A5 00 00 00   5A
+```
+
+- `$0300–0303` isolate the collision bit after two or more frames.
+  First, two single dots one pixel apart, then two at the same visible
+  position. Expect `00 20`. The next pairs overlap only at x = −1
+  (early clock) and x = 256. A `20` indicates a border collision.
+- `$0304–0307` and `$0308–030B` are two VRAM sentinels, respectively
+  `$2040` and `$0060`. Each column inserts one operation between
+  control bytes. In order, no transfer, status read, data read, data
+  write. A reset of the byte pair makes `40 60` a fresh write address,
+  so `A5` appears only in the first sentinel. A retained pair makes
+  `40` finish the previous command and `60` replace the low address,
+  predicting `A5` only in the second. A different signature merits an
+  address trace. The two controls must work before comparing data ports.
 
 ## MC6840 timer registers
 

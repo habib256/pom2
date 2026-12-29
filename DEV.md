@@ -766,6 +766,13 @@ PAL machine, which this paragraph used to give as an assumed 60 Hz.
 
 ### E-Z Color Graphics Interface (`EzColorCard`)
 
+[B] The [TMS9918A checks](docs/audits/sources-research-2026-12-28/decisions.md#tms9918a-ports-and-sprites)
+cover CPU transfers, F and IE, sprite layout, coincidence and the fifth
+sprite. TI Fig. 2-21 gives 32 bytes for a large sprite, including `$1F`.
+An advance across frame rollover now scans and paints the elapsed lines
+of the new frame before returning. A pending F inhibits a fresh fifth
+sprite flag until the program reads status (TI §2.3.3).
+
 An NMOS `STA $C0n0,X` reaches the card twice, read then write. With the access
 window on, the write merges into the access the read scheduled: the byte lands
 at the unmoved pointer and counts as a drop. With the window off it lands one
@@ -12908,7 +12915,11 @@ EPROM dump is present): signature bytes `$08, $28, $58, $70` at offsets
 0/2/4/6, falling into `$Cn08` = `SEC` (read entry) and `$Cn0B` = `CLC`
 (write entry), the Thunderware convention; the routine at `$Cn10` runs
 TIME_READ → SHIFT → 40 CLK pulses over the emulated uPD1990AC and writes
-`mo,dw,dd,hh,mm,ss` to `$0200`. Until 2026-10-20 the page held only the
+`mo,dw,dd,hh,mm,ss` to `$0200`. [B] ThunderClock Plus ch. IV and
+[C] U9 v1.3 return X = 17 before the carriage return (A = `$8D`).
+The fallback accepts the three [rate selectors](docs/audits/sources-research-2026-12-28/decisions.md#thunderclock-plus-firmware)
+at `$Cn0B`, comma, period and slash. Its only read format is numeric.
+Until 2026-10-20 the page held only the
 signature and an `RTS` at `$Cn08`, so a card without its dump read no time.
 
 **uPD1990AC bit-bang at `$C0C0`**:
@@ -14163,7 +14174,11 @@ caught it (Rx 8 / Tx 7 sent `$C1` in 10 bit times instead of `$41` in 9).
 The [ten manual checks](docs/audits/sources-research-2026-12-28/decisions.md#z8530-ten-checks-against-the-1986-manual)
 cover the shared pointer, vector layout, clocks and parity. With fewer
 than eight async data bits and parity enabled, `receiveByte` takes parity
-immediately above the payload. Loopback generates that bit internally.
+immediately above the payload. `receiveAsyncFrame` accepts explicit
+parity even at eight bits and checks the first stop sample. Local loopback
+builds the transmitted word at WR5 width, then samples it at WR3 width.
+The [isolated character tests](docs/audits/sources-research-2026-12-28/decisions.md#z8530-asynchronous-reception)
+assume idle after the stop bit.
 `AMONT FAUX`, pinned by `scc8530_smoke`. *WR14 reset*: two primary readings. [B] Zilog's SCC User's
 Manual (1992) Table 2-7 p. 2-15 and UM010902-0609 p. 35 give `XX110000` after
 a hardware reset: Local Loopback is set, and a channel reset clears it. [B]
@@ -14355,8 +14370,9 @@ Zilog SCC User's Manual 1992 and 00-2057-03 (page images):
   The host gets the frame then. A byte written during the CRC replaces it with a
   flag and starts the next frame (p. 2-27): the first frame, bad at any receiver,
   is dropped; the flag's own time is not modelled.
-* *Reset Tx Underrun/EOM* does nothing with the transmitter disabled (p. 5-3).
-  [F] The interrupt the manual promises with it is not modelled.
+* *Reset Tx Underrun/EOM* preserves the latch with the transmitter
+  disabled (p. 5-3). An enabled external/status interrupt can still
+  present D6 low in the latched copy. See `checkDisabledEom`.
 
 Pinned by `tests/scc8530_smoke_test.cpp` (`scc8530_smoke`): reset values, the
 two-step register pointer including Point High, the card firmware's RR3 poll,
@@ -15353,7 +15369,10 @@ the ISQ when wrong (round 3):
   raises BufEvent's SWint, which reaches the ISQ without an enable;
   ResetRxDMA empties the receive buffers (p. 66).
 - **TestCTL's ENDECloop keeps the frame inside the chip** ([B] DS271F2 p. 67,
-  Table 37 p. 107). In 10BASE-T mode FDX receives the frame. Half duplex
+  Table 37 p. 107). In 10BASE-T mode FDX receives the frame.
+  [InhibitCRC](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-loopback-check-sequence)
+  lets the driver supply an incorrect FCS. CRCerrorA controls its
+  admission. BufferCRC returns the received bytes. Half duplex
   stops on the first collision with Onecoll, otherwise on the sixteenth.
   [Counter reports](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-collisions-and-counter-reports)
   enter the ISQ on an enabled 511 to 512 transition. RxMISS precedes TxCOL.
@@ -15558,6 +15577,10 @@ reachable from the stock driver:
   *(2026-12-25)*: only CLOSE frees such a socket ([C] Spectranet ROM and
   WIZnet's ioLibrary). `SEND_OK` does not wait for the peer's ACK.
 * `SEND_MAC` (`$21`) and `SEND_KEEP` (`$22`) are handled, not `default:`.
+* [Receive capacity](docs/audits/sources-research-2026-12-28/decisions.md#w5100-receive-capacity)
+  uses the full RX allocation. The chip's write counter wraps at 16
+  bits. Only buffer accesses use the physical offset. Sessions retain
+  the counter across a full turn in `W5S` 3.
 * `Sn_RX_RSR` pulls a packet on one byte read only (no tearing), and
   `RTR`/`RCR`/`IMR`/`PMAGIC` writes land.
   [B] [W5100 v1.2.8 p. 25](docs/audits/sources-research-2026-12-28/decisions.md#w5100-ptimer-and-pmagic)
@@ -16183,8 +16206,12 @@ opposite of the C. Itoh spelling; `bitGraph_.msbTop` carries that. Getting it
 backwards mirrors every image vertically in 8-pixel stripes and still looks
 like a picture, so it is pinned by a round trip rather than by eye.
 
-Commands POM2 does not implement (user-defined characters, VFU channels 1-7,
-nine-pin graphics) are CONSUMED WITH THEIR PARAMETERS. That is the
+The [FX-80 nine-wire mode](docs/audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)
+takes two bytes per column. D7 of the second byte drives wire nine.
+The RX-80 and MX profiles skip the body.
+
+Commands POM2 does not implement (user-defined characters, VFU channels 1-7)
+are CONSUMED WITH THEIR PARAMETERS. That is the
 difference between a missing feature and gibberish on the page. And
 `resetPrinter()` clears the ESC/P collector, or a reset mid-command leaves the
 parser eating the start of the next job.

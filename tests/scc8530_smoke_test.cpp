@@ -1907,6 +1907,10 @@ void testUnusedReceiveBitsReadOne()
 int main()
 {
     checkShortSync();
+    checkIndependentWidths();
+    checkWidthRestore();
+    checkSampledFrames();
+    checkDisabledEom();
     checkLoopParity();
     checkWireParity();
     checkCrystalSync();
@@ -1914,6 +1918,7 @@ int main()
     checkPendingChannels();
     checkExternalEnables();
     checkBaudTable();
+    checkClockAfterSwitch();
     checkSharedPointer();
     checkAsyncResidue();
     testHardwareResetValues();

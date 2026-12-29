@@ -178,6 +178,8 @@ public:
     /// eight data bits the next bit carries parity. A ninth wire bit is
     /// outside this interface. WR3 D0 must enable the receiver.
     void receiveByte(int channel, uint8_t data);
+    /// Async only. From bit 0 up: data LSB first, optional parity, first stop.
+    void receiveAsyncFrame(int channel, uint16_t samples);
 
     // ─── SDLC (datasheet, not MAME) ──────────────────────────────────────
 
@@ -334,6 +336,7 @@ private:
 
         // Byte-granular transmit shift register (POM2's diserial stand-in).
         uint8_t txShiftData = 0;
+        uint8_t txWidth = 0;  ///< WR5 and short-word tag at load, before masking
         int txHalfBits = 0;     ///< half-bit periods left in the frame
         uint64_t txAcc = 0;     ///< PCLK accumulator for the half-bit clock
         /// SDLC (datasheet, not MAME): the shifter holds the CRC of `txFrame`
@@ -393,7 +396,7 @@ private:
     void channelReset(int index);                     ///< z80scc.cpp:1125 @ mame0289
     uint8_t registerRead(int index, uint8_t reg);      ///< z80scc.cpp:1656 @ mame0289
     void registerWrite(int index, uint8_t reg, uint8_t data); ///< z80scc.cpp:2287 @ mame0289
-    void receiveData(int index, uint8_t data);        ///< z80scc.cpp:2559 @ mame0289
+    void receiveData(int index, uint16_t samples, bool complete = false);        ///< z80scc.cpp:2559 @ mame0289
     void rxFifoRpStep(int index);                     ///< z80scc.cpp:2422 @ mame0289
     /// SDLC (datasheet, not MAME): move as much of `rxPending` into the
     /// receive FIFO as there is room for. Runs whenever a slot frees.
@@ -430,7 +433,7 @@ private:
     void raiseTxUnderrun(int index);
     /// `receiveByte`'s inner form. `loopback` marks the byte as coming from
     /// this channel's own transmitter rather than the external pin.
-    void receiveByteFrom(int index, uint8_t data, bool loopback);
+    void receiveByteFrom(int index, uint16_t samples, bool loopback, bool complete = false);
     /// SDLC (datasheet, not MAME): close the frame in flight and hand it
     /// over. Called from the transmit underrun.
     void closeTxFrame(int index);

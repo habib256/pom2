@@ -6,6 +6,8 @@ collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions]
 cover Sony tach pulses, CS8900A link and receive status,
 [collision counters](decisions.md#cs8900a-collisions-and-counter-reports),
 [CFFA geometry](decisions.md#cffa-drive-geometry),
+[ThunderClock firmware](decisions.md#thunderclock-plus-firmware),
+[TMS9918A video](decisions.md#tms9918a-ports-and-sprites),
 [MC6840 timer registers](decisions.md#mc6840-timer-registers),
 [SN76489 transfers](decisions.md#sn76489-transfers-and-timing),
 [AY envelope curves](decisions.md#ay-envelope-curves),
@@ -14,8 +16,11 @@ cover Sony tach pulses, CS8900A link and receive status,
 6551 interrupts, the IIc
 keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II
 recordings, the W5100, the MOS 6522 timers and the IIc serial clocks.
-The combined [source list](sources.tsv) contains **266 files** across
+The combined [source list](sources.tsv) contains **268 files** across
 ten topics. See [Using the catalogue](#using-the-catalogue) for offline search.
+
+The [FX-80 nine-pin checks](decisions.md#fx-80-nine-pin-graphics)
+use both volumes of Epson's FX Series manual, including the printed pattern.
 
 On 29 December the [CCS handshake article](decisions.md#ccs-7710-receive-word-length) joined the collection.
 The other additions include 11 [Sony controller records](decisions.md#sony-sense-lines),
@@ -153,7 +158,7 @@ maxima as typical values would misrepresent the evidence.
 | `MockingboardCard::resetCard` | [B] [Arnold's schematic](https://wiki.reactivemicro.com/images/4/4a/Mockingboard_Schematic_Arnold.pdf) shows D1/D2 between RST and PB2 on U1/U4 pin 21. The [2019 kit guide](https://wiki.reactivemicro.com/images/2/24/Mockingboard_Assembly_Guide_2019.pdf) pp. 1, 5 identifies the 1N4148s. | Clone only. The December 1983 CALL-A.P.P.L.E. article was unavailable. Check original Sweet Micro revisions separately. |
 | `CffaCard::deviceSelectRead/Write` | [B] [CFFA Manual 2.11, Table 9 pp. 38–39](https://dreher.net/projects/CFforAppleII/downloads/CFFA_Manual_2.11.pdf#page=38). Read low at `$C0n8` then latched high at `$C0n0`. Write high first and commit with low. | Undriven bytes during masked reads remain [F]. |
 | `Cs8900aDevice.cpp` | [B] [DS271F2, Table 12](decisions.md#cs8900a-interface-selection) resolves interface selection. [Table 13](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=42) pp. 42–43 and Table 18 p. 75 locate the frame buffers and I/O words. Figs. 16 and 18, pp. 49 and 76, give the event and PacketPage pointer fields. | The first appearance of 10BT after reset and auto-increment on a lone byte access need hardware checks. |
-| `W5100Device.cpp` | [B] [W5100 v1.2.8](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=37) pp. 24, 34, 36 gives the `$55` allocation defaults and RECV updating `Sn_RX_RSR`. The `Sn_RX_RD` heading says zero and the prose says random. | POM2 starts at zero as in [D] AppleWin `d3c98bae`. [F] Compare reads immediately after reset and after OPEN. |
+| `W5100Device.cpp` | [B] [W5100 v1.2.8](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=37) pp. 24, 34, 36 gives the `$55` allocation defaults and RECV updating `Sn_RX_RSR`. The `Sn_RX_RD` heading says zero and the prose says random. | [C] [WIZnet’s driver](decisions.md#w5100-receive-capacity) confirms initialization on OPEN. POM2 starts at zero as in [D] AppleWin `d3c98bae`. [F] Compare reads immediately after reset and after OPEN. |
 
 ## Verification
 

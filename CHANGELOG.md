@@ -10,6 +10,50 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Epson FX-80 nine-pin graphics
+
+- `ESC ^` now prints all nine wires at 60 and 120 dpi. Graphics stop
+  at the right margin even when accumulated dot positions fall just
+  short of it. [Ten checks against Epson's examples](docs/audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)
+
+## 2026-12-29 — Uthernet I internal loopback
+
+- The CS8900A checks the guest's Ethernet frame check sequence when
+  automatic CRC generation is disabled in internal loopback. Drivers
+  can now inspect the original erroneous bytes after a session reload.
+  [Tests and compatibility](docs/audits/sources-research-2026-12-28/decisions.md#cs8900a-loopback-check-sequence)
+
+## 2026-12-29 — Uthernet II receive capacity
+
+- TCP and UDP can fill the last bytes of a W5100 receive buffer.
+  The read command distinguishes a full ring from an empty one across
+  pointer wrap and session restore. Older readers reject sessions that
+  require the extended counter. [Evidence and tests](docs/audits/sources-research-2026-12-28/decisions.md#w5100-receive-capacity)
+
+## 2026-12-29 — Z8530 asynchronous reception
+
+- Local loopback now respects independent transmit and receive lengths.
+  A sampled character can report bad parity on eight data bits and a
+  missing stop bit. A pending divider change respects the selected clock
+  for the following word. Error Reset releases a pending special interrupt
+  when a good byte follows. The disabled transmitter's EOM command now
+  reports the interrupt copy described by Zilog.
+  [Checks and limits](docs/audits/sources-research-2026-12-28/decisions.md#z8530-asynchronous-reception)
+
+## 2026-12-29 — ThunderClock Plus fallback
+
+- With no EPROM installed, a numeric clock read now returns the string
+  length in X. Programs can select 64, 256 or 2,048 Hz through the write
+  entry. [Ten firmware checks](docs/audits/sources-research-2026-12-28/decisions.md#thunderclock-plus-firmware)
+  compare the 6502 interface with the manuals and Thunderware U9 v1.3.
+
+## 2026-12-29 — E-Z Color sprites
+
+- E-Z Color now processes the first lines of a new frame when a single
+  time advance crosses the frame boundary. A status read could miss
+  the fifth sprite on those lines. [Ten TI checks](docs/audits/sources-research-2026-12-28/decisions.md#tms9918a-ports-and-sprites)
+  cover the ports, interrupts and sprite engine.
+
 ## 2026-12-29 — Passport MIDI timers
 
 - Writing a frequency measurement preset now preserves the live MC6840

@@ -522,7 +522,10 @@ void TMS9918::executeCpuVramAccess()
 void TMS9918::writeData(uint8_t value, int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // before the shared buffer changes
-    latchIsSecond = false;  // [F] TI § 2.1.2 (OCR): only a status read resets it; [D] openMSX VDP.cc:814, :1303 @ a0a4f24199: this too. Settled by: control byte, data access, control byte on a 9918A
+    // [B] TI §2.1.2 guarantees resynchronisation on a status read.
+    // [D] openMSX VDP.cc:814, :1303 @ a0a4f24199 also does it here.
+    // [F] Test a data transfer between control bytes on a 9918A.
+    latchIsSecond = false;
     readAheadBuffer = value;                  // cpuVramData = write (shared buffer)
 
     if (!siliconStrictMode) {                 // tolerant: latch immediately
@@ -653,6 +656,27 @@ uint8_t TMS9918::readControl()
 // --------------------------------------------------------------------------
 void TMS9918::advanceCycles(int cycles)
 {
+    if (cycles <= 0) return;
+    // Finish this frame before scanning the part of the next one that
+    // elapsed in the same call. Otherwise 5S, C and live pixels lag a read.
+    const int remaining = kCyclesPerFrame - frameCycleCounter;
+    if (cycles <= remaining) {
+        advanceFrameSlice(cycles);
+        return;
+    }
+    advanceFrameSlice(remaining);
+    cycles -= remaining;
+    // With no intervening host access the next complete frame settles
+    // the raster and sticky flags. Further identical frames add nothing.
+    if (cycles >= kCyclesPerFrame) {
+        advanceFrameSlice(kCyclesPerFrame);
+        cycles %= kCyclesPerFrame;
+    }
+    if (cycles) advanceFrameSlice(cycles);
+}
+
+void TMS9918::advanceFrameSlice(int cycles)
+{
     // Fire a deferred CPU↔VRAM access when its scheduled slot is reached
     // (openMSX: the syncCpuVramAccess sync-point callback runs executeCpuVramAccess).
     if (pendingCpuAccess && pendingDrainCycles > 0) {
@@ -665,50 +689,14 @@ void TMS9918::advanceCycles(int cycles)
     const int prevCounter = frameCycleCounter;
     frameCycleCounter += cycles;
 
-    // F flag (bit 7) and the per-frame sprite-engine status scan fire one
-    // line into VBlank — as the beam enters line 193, not line 192
-    // (sources: kFrameFlagCycles, TMS9918.h).
-    // The 6502 idiom for VBlank-synced VRAM
-    // bursts depends on this:
-    //
-    //     @wait_vbl: BIT $CC01      ; clear stale F + N := bit 7
-    //                BPL @wait_vbl  ; spin until fresh F set
-    //     ; ... ~4429c of free 2c-gate VRAM bandwidth before active display ...
-    //
-    // Per-scanline sprite scan (Bug N°5/N°6/N°10) AND per-scanline progressive
-    // rendering: walk every active scanline the simulated raster has just
-    // crossed since the previous advanceCycles. Each crossing both updates
-    // statusReg bits 5/6/0..4 silicon-correctly AND writes the active 256
-    // pixels of the line into the live framebuffer using LIVE state — so
-    // mid-frame R7/R1/VRAM changes propagate progressively (rainbow demos /
-    // raster split). Top border is painted at frame start, bottom at line 192.
-    {
-        // The cycle→line division lives in the shared beam clock now, not in a
-        // hand-rolled copy here. rawLineAt clamps frameCycleCounter to one
-        // frame where this used to run past it (the wrap happens further down),
-        // which is invisible: both answers are then folded onto kScreenHeight
-        // by the std::min just below.
-        const int totalScanlineNow = pom2::tms::rawLineAt(beamGeometry(), frameCycleCounter);
-        const int activeNow = std::min(totalScanlineNow, kScreenHeight);
+    // [B] TI §§2.3.2–3. Scan sprites and render completed lines before
+    // raising F, since a pending F inhibits fifth-sprite detection.
+    const int line = pom2::tms::rawLineAt(beamGeometry(), frameCycleCounter);
+    const int active = std::min(line, kScreenHeight);
+    advanceSpriteScanTo(active);
+    renderUpToBeam(active, 0);
 
-        advanceSpriteScanTo(activeNow);
-        // Progressive render: commit COMPLETE active lines up to the current
-        // beam line. Sub-scanline commits (mid-line register/VRAM splits) are
-        // driven separately by renderBeamCatchUp() from the MMIO write path.
-        // Top + bottom borders are handled inside renderUpToBeam (Étape 0).
-        renderUpToBeam(activeNow, 0);
-    }
-
-    // Count frame flags (boundaries at kFrameFlagCycles + n*kCyclesPerFrame)
-    // at or below an absolute counter value: the count before and after this
-    // slice detects an entry even when one oversized advanceCycles() spans a
-    // whole frame (an edge test dropped F when prevCounter was already past it).
-    auto vblankEntriesUpTo = [](int x) -> int {
-        return x < kFrameFlagCycles ? 0
-             : (x - kFrameFlagCycles) / kCyclesPerFrame + 1;
-    };
-    const int entries = vblankEntriesUpTo(frameCycleCounter) - vblankEntriesUpTo(prevCounter);
-    if (entries > 0) {
+    if (prevCounter < kFrameFlagCycles && frameCycleCounter >= kFrameFlagCycles) {
         // F flag rises (kFrameFlagCycles). Per-scanline scan above has already
         // updated bits 5/6/0..4 progressively; if display was blanked the
         // whole active period (no scanSpritesForLine work happened),
@@ -724,19 +712,13 @@ void TMS9918::advanceCycles(int cycles)
         // 5S/collision bits above still update — only F (bit 7) is withheld.
         // A status read inside this slice already raised (and cleared) this
         // frame's F: syncFrameFlagToBeam.
-        if (!frameFlagHostile && entries > (frameFlagEarly ? 1 : 0))
+        if (!frameFlagHostile && !frameFlagEarly)
             statusReg |= 0x80;
         frameFlagEarly = false;
     }
 
-    // Frame counter rollover at the END of VBlank (== start of next active
-    // display). No flag side-effect — the F flag stays sticky-set until
-    // software reads $CC01 to clear it. Loop with `while` so a single huge
-    // advanceCycles (e.g. tickFrame test passing 2M cycles) can rollover
-    // multiple times instead of leaving frameCycleCounter stuck above
-    // kCyclesPerFrame for the next call.
-    while (frameCycleCounter >= kCyclesPerFrame) {
-        frameCycleCounter -= kCyclesPerFrame;
+    if (frameCycleCounter == kCyclesPerFrame) {
+        frameCycleCounter = 0;
         lastScanlineProcessed = -1;               // reset per-line scan progress
         scanSpritesForLine(0, true);              // line 0's sprites are picked on line 261
         lastScanlineRendered  = -1;               // reset per-line render progress
@@ -1630,6 +1612,7 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
                 if (!doubleSize) {
                     addr = (sprPatternBase + (uint16_t)patName * 8 + rowInSpr) & mask;
                 } else {
+                    // [B] TI Fig. 2-21: offsets $00..$1F, A/B left, C/D right.
                     int quadrant = (rowInSpr < 8) ? half * 2 : half * 2 + 1;
                     addr = (sprPatternBase + (uint16_t)(patName + quadrant) * 8 + (rowInSpr & 7)) & mask;
                 }

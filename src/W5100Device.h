@@ -391,7 +391,7 @@ private:
         uint16_t receiveSize     = 0;
         uint16_t registerAddress = 0;
 
-        /// Write cursor into the RX ring. The chip owns this one; the
+        /// Free-running RX write counter. The chip owns this one; the
         /// guest only moves the matching read cursor (SN_RX_RD).
         uint16_t rxWrite = 0;
         /// Bytes currently staged in the RX ring (SN_RX_RSR).
@@ -535,7 +535,7 @@ public:
         (kW5100MemSize - kW5100TxBase) + kSocketCount * 6;
     void appendSessionState(std::vector<uint8_t>& out) const;
     /// Strict: the exact length, only the statuses a session can carry,
-    /// ring cursors inside the geometry RMSR gives. False = refused; the
+    /// bounded staged lengths and versioned RX counters. False = refused; the
     /// chip is then memory-safe but unspecified, so validate on a detached
     /// device first (SessionCardsNet.cpp does). Host sockets are closed.
     bool loadSessionState(const uint8_t* data, std::size_t len);

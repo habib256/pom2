@@ -241,10 +241,11 @@ spacing (`0/1/2`, `3 n` at n/216, `A n` at n/72, `J n`, `j n`), form length
 (`C n`, `N n`, `O`), `R n` international sets, and graphics — `ESC K/L/Y/Z` and
 the generic `ESC * m n1 n2`, with **two binary count bytes and bit 7 as the top
 dot**, both the opposite of the C. Itoh spelling.
+The FX-80 also prints [nine-wire graphics](audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)
+with `ESC ^` at 60 or 120 dpi.
 
-Deliberately NOT implemented, and consumed with their parameters so a stray
-byte never prints as text: user-defined characters (`ESC &`, `%`, `:`), the
-vertical forms unit's channels (`b`, `/`) and nine-pin graphics (`^`). Tab lists
+The parser consumes parameters for user-defined characters (`ESC &`, `%`,
+`:`) and extra vertical forms channels (`b`, `/`) without rendering them. Tab lists
 (`D`, `B`), margins (`l`, `Q`) and graphics-letter reassignment (`?`) were on
 this list and are implemented since. That
 consumption is the difference between "a missing feature" and "gibberish on the

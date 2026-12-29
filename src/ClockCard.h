@@ -175,8 +175,8 @@ public:
     /// True when the INTERRUPT CONTROL REGISTER enable bit ($C0n0 bit 6)
     /// is set, i.e. TP edges currently reach the slot IRQ line.
     bool interruptsEnabled() const { return irqEnabled_; }
-    /// True while a TP-driven interrupt request is latched (cleared by any
-    /// device-select access). Mirrors the bit-5 "interrupt asserted" flag.
+    /// True while a TP-driven interrupt request is latched (read bit 5).
+    /// [A] Rev. 880-02 trace: a read with A3 high clears the request.
     bool interruptPending() const { return irqPending_; }
     /// Currently-selected TP rate in Hz (0 = TP timer stopped). One of
     /// 64 / 256 / 2048 once a TP/REGISTER_HOLD mode has been latched, or 32

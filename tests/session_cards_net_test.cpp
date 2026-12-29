@@ -473,9 +473,9 @@ struct Cs {
         const uint8_t lo = m.memRead(0xC0BC);
         return uint16_t(lo | (m.memRead(0xC0BD) << 8));
     }
-    void transmit(uint8_t seed)
+    void transmit(uint8_t seed, uint16_t cmd = 0x00C9)
     {
-        io16(0x04, 0x00C9);                                   // TxCMD: after the whole frame
+        io16(0x04, cmd);                                   // TxCMD: after the whole frame
         io16(0x06, 64);                                       // TxLength
         (void)ppRead(0x0138);                                 // BusST: Rdy4TxNOW
         for (int i = 0; i < 64; i += 2) {
@@ -579,6 +579,32 @@ void uthernet1()
         assert(capture(*copy).slots[3].state[8] == 3);
         pending.slots[3].state[4 + 4193] = 8;
         requireRefused(*copy, pending, "reserved CS8900A report bit");
+    }
+
+    // The local decoder saw an incorrect FCS. Keep the four bytes
+    // through a session even if BufferCRC changes before the host read.
+    {
+        g.pp(0x0118, 0x4219);
+        g.pp(0x0102, 0x0803);
+        g.pp(0x0104, 0x1085);
+        g.transmit(0x20, 0x10C9);
+        assert(chip->queuedFrames() == 1);
+        g.pp(0x0102, 3);
+        auto local = capture(*source);
+        auto copy = machine(SystemProfile::AppleIIe);
+        requireLoad(*copy, local);
+        assert(encode(capture(*copy)) == encode(local));
+        Cs other{copy->memory()};
+        for (Cs* side : {&g, &other}) {
+            assert(side->ppRead(0x0124) == 0x1004);
+            assert(side->ppRead(0x0402) == 64);
+            assert(side->ppRead(0x0440) == 0x5D5C);
+            assert(side->ppRead(0x0442) == 0x5F5E);
+        }
+        auto& bytes = local.slots[3].state;
+        bytes[bytes.size() - 68] = 7;
+        bytes.resize(bytes.size() - 57);
+        requireRefused(*copy, local, "short frame with an explicit FCS");
     }
 
     // A session saved before 2026-12-22: the blob is v2 (4193 bytes) and the

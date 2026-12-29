@@ -138,8 +138,11 @@ constexpr size_t kCs8900aBlobV2Bytes =
 void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 {
     // W5S 1 used zero as the virtual DNS marker. Only a guest-written
-    // zero needs the second encoding. All other records keep version 1.
-    const uint8_t version = mem(kW5100Ptimer) == 0 ? 2 : 1;
+    // zero needs the second encoding. W5S 3 keeps PTIMER verbatim and
+    // permits a 16-bit write counter beyond the physical ring.
+    uint8_t version = mem(kW5100Ptimer) == 0 ? 2 : 1;
+    for (const Socket& s : sockets_)
+        if (s.receiveSize && s.rxWrite >= s.receiveSize) version = 3;
     const uint8_t magic[4] = { 'W', '5', 'S', version };
     out.insert(out.end(), magic, magic + 4);
     out.push_back(modeRegister_);
@@ -164,7 +167,7 @@ void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
 {
     if (!data || len != kSessionStateBytes || std::memcmp(data, "W5S", 3) != 0) return false;
-    if (data[3] != 1 && (data[3] != 2 || data[kSessionPtimer] != 0)) return false;
+    if (data[3] != 1 && data[3] != 3 && (data[3] != 2 || data[kSessionPtimer] != 0)) return false;
     const uint8_t mode = data[4];
     // MR bit 7 is the soft reset: it resets the chip and is never stored.
     if (mode & kW5100MrRst) return false;
@@ -193,19 +196,18 @@ bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
     // Geometry is derived from the registers just restored, as on a rewind.
     setRxSizes(memory_[kW5100Rmsr]);
     setTxSizes(memory_[kW5100Tmsr]);
+    bool wideCursor = false;
     for (size_t i = 0; i < kSocketCount; ++i, p += 6) {
         Socket& s = sockets_[i];
         const uint16_t cursor = le16(data + p), staged = le16(data + p + 2);
-        // The ring cursors are the chip's own, never the guest's: they must
-        // lie inside the ring RMSR carves (a clamp would hide a forged one).
-        if (s.receiveSize == 0 ? (cursor != 0 || staged != 0)
-                               : (cursor >= s.receiveSize || staged > s.receiveSize))
-            return false;
+        if (staged > s.receiveSize || (!s.receiveSize && cursor)) return false;
+        if (s.receiveSize && cursor >= s.receiveSize) wideCursor = true;
         s.rxWrite = cursor;
         s.rxSize  = staged;
         setSocketStatus(i, data[p + 4]);
         s.interrupt = data[p + 5];
     }
+    if (wideCursor != (data[3] == 3)) return false;
     arpCache_.clear();
     reattachPending_ = true;
     return true;
@@ -260,7 +262,8 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
         const bool flip = f.hashedUnicast() && f.iaHash != recvHashFilter_;
         out.push_back(static_cast<uint8_t>((f.hashed ? 0x01 : 0) | (f.correctMac ? 0x02 : 0) |
                                            (f.broadcast ? 0x04 : 0) | (f.multicast ? 0x08 : 0) |
-                                           (f.bufferCrc ? 0x10 : 0) | (flip ? 0x20 : 0)));
+                                           (f.bufferCrc ? 0x10 : 0) | (flip ? 0x20 : 0) |
+                                           (f.withFcs ? 0x80 : 0)));
         out.push_back(static_cast<uint8_t>(f.hashIndex));
         out.insert(out.end(), f.bytes.begin(), f.bytes.end());
     }
@@ -288,10 +291,12 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         p += 4;
         // Each a frame the backend could have handed over, all of them within
         // the chip's buffer memory (pumpBackend's own bounds).
-        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & ~0x3F) || hash > 0x3F ||
+        if (n == 0 || n > static_cast<size_t>(kMaxEthFrame) || (flags & 0x40) || hash > 0x3F ||
             len - p < n || (bytes += n) > kMaxFrameQueueBytes)
             return false;
         QueuedFrame f;
+        f.withFcs = (flags & 0x80) != 0;
+        if (f.withFcs && n < 8) return false;
         f.bytes.assign(data + p, data + p + n);
         f.hashed     = (flags & 0x01) != 0;
         f.correctMac = (flags & 0x02) != 0;
@@ -299,7 +304,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         f.multicast  = (flags & 0x08) != 0;
         f.bufferCrc  = (flags & 0x10) != 0;
         f.iaHash     = (flags & 0x20) != 0;  // relative to RxCTL until the chip is loaded
-        if (f.iaHash && (!f.hashedUnicast() || n < 6 || (f.bytes[0] & 1))) return false;
+        if (f.iaHash && (!f.hashedUnicast() || n < (f.withFcs ? 10u : 6u) || (f.bytes[0] & 1))) return false;
         f.hashIndex = hash;
         frames.push_back(std::move(f));
         p += n;

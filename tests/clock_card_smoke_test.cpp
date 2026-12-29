@@ -123,6 +123,68 @@ std::string runProDosClockCall(std::unique_ptr<ClockCard> card)
     return out;
 }
 
+// [B] ThunderClock Plus chapters IV–V. Exercise the firmware entries
+// via the emulated 6502 with nontrivial incoming X/Y and both ASCII forms.
+void testFirmwareInterface(bool dump, int slot)
+{
+    auto owned = ClockCard::makeForTest(slot, &fixedTime_2026_05_09_14_37_42, dump);
+    auto* card = owned.get();
+    if (dump && (!card->romFromDump() || !card->takesC800())) return;
+    assert(!card->romLayoutError());
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    const auto rom = pom2::findResource("roms/apple2p.rom");
+    if (dump && rom.empty()) return;
+    if (!rom.empty()) mem.loadAppleIIRom(rom.c_str());
+    mem.slotBus().plug(slot, std::move(owned));
+    cpu.hardReset();
+    auto call = [&](uint8_t offset, uint8_t value) {
+        const uint8_t program[] = {0xA9, value, 0x20, offset, uint8_t(0xC0 + slot)};
+        for (unsigned i = 0; i < sizeof(program); ++i) mem.memWrite(uint16_t(0x300 + i), program[i]);
+        cpu.setProgramCounter(0x300);
+        cpu.setXRegister(0x57);
+        cpu.setYRegister(0x26);
+        for (int n = 0; n < 400000 && cpu.getProgramCounter() != 0x305; ++n) cpu.run(1);
+        assert(cpu.getProgramCounter() == 0x305);
+        assert(cpu.getYRegister() == 0x26);
+        if (offset == 11) assert(cpu.getXRegister() == 0x57 && cpu.getAccumulator() == value);
+    };
+    auto read = [&](const std::string& expected) {
+        call(8, 0);
+        assert(cpu.getXRegister() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i)
+            assert(mem.memRead(uint16_t(0x200 + i)) == (expected[i] | 0x80));
+        assert(mem.memRead(uint16_t(0x200 + expected.size())) == 0x8D);
+        assert(cpu.getAccumulator() == 0x8D && !card->interruptsEnabled());
+    };
+    for (int high : {0, 0x80}) {
+        for (char code : {'/', ',', '.'}) {
+            card->deviceSelectWrite(0, 0x40);
+            call(11, uint8_t(high | code));
+            const int hz = code == '/' ? 2048 : code == ',' ? 64 : 256;
+            assert(card->tpRateHz() == hz && !card->interruptsEnabled());
+            card->deviceSelectWrite(0, 0x40);
+            call(11, uint8_t(high | '#'));
+            assert(card->interruptsEnabled());
+            read("05,06,09,14,37,42");
+            assert(card->tpRateHz() == hz);
+        }
+    }
+    // [C] Thunderware U9 v1.3. Text modes and the time-setting parser
+    // are EPROM features. The fallback implements numeric reads only.
+    if (dump) {
+        call(11, 0xA5); read("\"SAT MAY  9  2:37:42 PM");
+        call(11, 0xA6); read("\"SAT MAY  9 14:37:42");
+        call(11, 0xBC); read(" SAT MAY  9 14:37:42");
+        call(11, 0xBE); read(" SAT MAY  9  2:37:42 PM");
+        call(11, 0xAF);
+        assert(card->tpRateHz() == 2048);
+        for (char ch : std::string("!12 2 24 11 22 33\r")) call(11, uint8_t(0x80 | ch));
+        assert(card->tpRateHz() == 64);
+    }
+}
+
 void testProDosClockCall()
 {
     // 2026-05-09 14:37:42, a Saturday: "MM,DW,DD,HH,MN,SS" (TN ProDOS #1).
@@ -170,7 +232,7 @@ uint8_t readByteLsbFirst(ClockCard& card, uint8_t baseline)
 }
 
 // End-to-end of the read path: latch host time via STB+MODE_TIME_READ,
-// shift out 6 bytes, and check each one against the fixed timestamp.
+// shift out the time fields and check them against the fixed timestamp.
 void testTimeReadProtocol()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -1197,6 +1259,8 @@ int main()
     std::printf("ProDOS detection signature: OK\n");
 
     testProDosClockCall();
+    testFirmwareInterface(true, 4);
+    for (int slot : {1, 4, 7}) testFirmwareInterface(false, slot);
     std::printf("ProDOS clock call (JSR $Cn0B / $Cn08 → $200): OK\n");
 
     testTimeReadProtocol();
@@ -1252,7 +1316,7 @@ int main()
 
     testResetStopsIrqButNotTp();
     testFreshCardTicksAt64HzOnEnable();
-    std::printf("RESET stops TP timer + disables interrupts: OK\n");
+    std::printf("RESET preserves TP and disables interrupts: OK\n");
 
     std::printf("clock_card_smoke OK\n");
     return 0;

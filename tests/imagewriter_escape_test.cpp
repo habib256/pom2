@@ -112,11 +112,11 @@ void testEpsonControlsAndLists()
         assert(near(iw->status().headX, home + 1.0));
         assert(near(iw->status().headY, run({})->status().headY));
     }
-    // ESC ^ / ESC & bodies and ESC ? / ESC % parameters never print.
+    // ESC ^ prints two graphics columns. The following parameters never print as text.
     {
         auto iw = run({ 0x1B, '^', 0, 2, 0, 1, 2, 3, 4, 0x1B, '?', 'K', 3,
                         0x1B, '&', 0, 'A', 'A', 0,1,2,3,4,5,6,7,8,9,10,11, 'X' });
-        assert(near(iw->status().headX, home + cell));
+        assert(near(iw->status().headX, home + 2.0 / 60 + cell));
     }
     // LF returns the carriage too (ESC/P C-27).
     assert(near(run({ 'A', 'B', 0x0A })->status().headX, home));
@@ -666,6 +666,13 @@ void testEpsonAgainstTheManuals()
     };
     assert(std::fabs(pass(0, 480) - 0.5) < 0.02 && std::fabs(pass(1, 960) - 1.0) < 0.02);
     assert(std::fabs(pass(2, 960) - 0.5) < 0.02 && std::fabs(pass(5, 576) - 8.0 / 12.0) < 0.02);
+    // FX Series vol. 1 p. 152: a nine-wire pass takes about as long
+    // as the corresponding eight-wire pass, despite twice the byte count.
+    for (uint8_t mode : {0, 1}) {
+        Bytes nine = {E, '^', mode, 240, 0};
+        nine.insert(nine.end(), 480, 0x80);
+        assert(std::fabs(seconds(nine) - pass(mode, 240)) < 0.02);
+    }
     Bytes text(64, 'X'), bold = { E, 'E' };
     bold.insert(bold.end(), text.begin(), text.end());
     assert(std::fabs(seconds(text) - 0.4) < 0.02 && std::fabs(seconds(bold) - 0.8) < 0.02);
@@ -780,6 +787,89 @@ void testAppleDmpManual()
 
 // [B] FX-80 manual pp. 144, 148 and ESC/P Reference pp. R-67–68.
 // A wire fired in the preceding column cannot fire again in modes 2/3.
+// [B] FX Series vol. 1, pp. 152–154. Compare the manual's pattern
+// with two separate eight-pin passes offset by exactly eight wires.
+void testEpsonNinePins()
+{
+    using M = pom2::IwModel;
+    using Bytes = std::vector<uint8_t>;
+    using Shape = ImageWriter::DotShape;
+    constexpr uint8_t E = 27;
+    const auto home = ImageWriter::kHomeX;
+    auto init = [](ImageWriter& iw, M m, Shape shape) {
+        iw.setModel(m);
+        iw.setAutoFeed(false);
+        iw.setDotShape(shape);
+        iw.setEighthDataBit(true);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+    };
+    auto print = [](ImageWriter& iw, const Bytes& data) { iw.printBytes(data.data(), data.size()); };
+    for (auto shape : {Shape::Round, Shape::Square})
+    for (uint8_t mode : {0, 1}) {
+        ImageWriter iw(144, ImageWriter::PaperSize::Letter);
+        init(iw, M::EpsonFX80, shape);
+        print(iw, {E, '^', mode, 60, 0});
+        const int dpi = mode ? 120 : 60;
+        assert(iw.status().inGraphics && iw.status().graphicsDpi == dpi);
+        for (int i = 0; i < 60; ++i) {
+            print(iw, {uint8_t(i & 1 ? 170 : 85)});
+            assert(iw.status().inGraphics);
+            assert(std::fabs(iw.status().headX - home - double(i) / dpi) < 1e-6);
+            print(iw, {uint8_t(i & 1 ? 128 : 0)});
+        }
+        assert(!iw.status().inGraphics);
+        assert(std::fabs(iw.status().headX - home - 60.0 / dpi) < 1e-6);
+        ImageWriter ref(144, ImageWriter::PaperSize::Letter);
+        init(ref, M::EpsonFX80, shape);
+        print(ref, {E, '*', mode, 60, 0});
+        for (int i = 0; i < 30; ++i) print(ref, {85, 170});
+        print(ref, {13, E, 'J', 24, E, '*', mode, 60, 0});
+        for (int i = 0; i < 30; ++i) print(ref, {0, 128});
+        assert(iw.currentPage().pix == ref.currentPage().pix);
+    }
+    struct Strikes final : PrinterSoundSink {
+        std::vector<int> counts;
+        void strike(int pins) override { counts.push_back(pins); }
+        void carriageReturn(double) override {}
+        void paperFeed(double) override {}
+        void power(bool) override {}
+    } trace;
+    ImageWriter iw(144, ImageWriter::PaperSize::Letter);
+    init(iw, M::EpsonFX80, Shape::Round);
+    iw.setSoundSink(&trace);
+    print(iw, {E, '^', 1, 0, 1});
+    for (int i = 0; i < 256; ++i) print(iw, {255, uint8_t(i)});
+    assert(!iw.status().inGraphics && trace.counts.size() == 256);
+    for (int i = 0; i < 256; ++i) assert(trace.counts[i] == 8 + (i >= 128));
+    assert(std::fabs(iw.status().headX - home - 256.0 / 120) < 1e-6);
+    print(iw, {E, '^', 0, 0, 0, E, '0', 10});
+    assert(std::fabs(iw.status().headY - 9.0 / 72) < 1e-6);
+    print(iw, {E, '^', 0, 1, 0, 255});
+    assert(iw.status().inGraphics);
+    iw.resetPrinterHard();
+    assert(!iw.status().inGraphics);
+    ImageWriter narrow(144, ImageWriter::PaperSize::Letter);
+    init(narrow, M::EpsonFX80, Shape::Square);
+    // ESC ? reassigns K, not ^. Set a two-character right margin,
+    // feed extra graphics containing control codes, then print text.
+    print(narrow, {E, '?', 'K', 3, E, 'Q', 2, E, '^', 0, 14, 0});
+    assert(narrow.status().graphicsDpi == 60);
+    print(narrow, Bytes(24, 0xFF));
+    const auto full = narrow.currentPage().pix;
+    print(narrow, {12, 10, 13, E});
+    assert(!narrow.status().inGraphics && narrow.status().headY == 0);
+    assert(narrow.currentPage().pix == full);
+    print(narrow, {13, 'X'});
+    assert(std::fabs(narrow.status().headX - home - 0.1) < 1e-6);
+    for (M m : {M::EpsonRX80, M::EpsonMX80, M::EpsonMX80Graftrax}) {
+        ImageWriter other(144, ImageWriter::PaperSize::Letter);
+        init(other, m, Shape::Round);
+        print(other, {E, '^', 0, 2, 0, 12, 10, 13, E, 'X'});
+        assert(std::fabs(other.status().headX - home - 0.1) < 1e-6);
+        assert(other.status().headY == 0 && !other.status().inGraphics);
+    }
+}
+
 void testEpsonConsecutiveDots()
 {
     using M = pom2::IwModel;
@@ -894,6 +984,7 @@ int main()
 {
     testAppleDmpManual();
     testEpsonEighthBit();
+    testEpsonNinePins();
     testEpsonConsecutiveDots();
     testTabCancelAndPageFloor();
     testEpsonAgainstTheManuals();

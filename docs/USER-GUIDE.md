@@ -2250,6 +2250,11 @@ the real date, a network or serial connection talks to the real world, and
 MIDI notes sent to the computer's synthesiser follow the tempo but not the
 pitch.
 
+Without a Thunderware ROM, the ThunderClock+ card supports numeric
+reads (`#`) and the rate commands `,` (64 Hz), `.` (256 Hz) and `/`
+(2,048 Hz). The ProDOS TUT utility supports only 64 and 256 Hz. Text
+formats and setting the time with `!` require the full Thunderware ROM.
+
 In **Audio Mixer → MIDI out**, **Record .mid** starts the exported timeline
 at the first MIDI channel message or SysEx event. MIDI clock messages alone
 leave the recorder armed. On the Passport card, a byte waiting during

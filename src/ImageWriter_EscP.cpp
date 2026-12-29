@@ -33,7 +33,7 @@ constexpr uint8_t kSwitchACharsetMask = 0x07;   // A-1..A-3, ImageWriter::charse
 //
 // WHAT IS NOT IMPLEMENTED, deliberately and visibly: user-defined characters
 // (ESC &, ESC %, ESC :), the vertical forms unit's other channels (ESC b,
-// ESC /) and nine-pin graphics (ESC ^). CAN and DEL are dropped: they edit the
+// ESC /). CAN and DEL are dropped: they edit the
 // printer's line buffer (FX Series vol. 2 p. 290), which this head has not.
 // Each command is CONSUMED with its
 // parameters where the length is knowable, so a stray parameter never prints
@@ -187,7 +187,7 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         execEpsonEscape();
         return true;
     }
-    if (epsonSkip_ > 0) { --epsonSkip_; return true; }       // ESC ^ / ESC & data
+    if (epsonSkip_ > 0) { --epsonSkip_; return true; }       // unsupported ESC ^ / ESC & data
     if (epsonListCmd_)  { epsonListByte(ch); return true; }  // ESC D / B / b list
 
     // ── ESC selects the command ─────────────────────────────────────────
@@ -312,8 +312,8 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         // never print: ESC / c (VFU channel), ESC % n 0 (RAM characters),
         // ESC $ / ESC \ (later ESC/P), ESC : 0 0 0 (copy ROM to RAM); ESC ? s n
         // (graphics letter), ESC e m n and ESC f m n (RX-80 tabbing / skip)
-        // are acted on; ESC ^ d n1 n2 (nine-pin graphics, 2n data bytes) and
-        // ESC & 0 c1 c2 (user characters, 12 bytes each) swallow their body.
+        // are acted on. ESC ^ d n1 n2 prints 2n bytes on the FX.
+        // ESC & 0 c1 c2 (user characters, 12 bytes each) skips the body.
         case 0x2F:
             epsonNeed_ = 1;
             return true;
@@ -704,10 +704,19 @@ void ImageWriter::execEpsonEscape()
                 epsonVTabs_.push_back(l * lineSpacing_);
         }
         break;
-    case 0x5E:                                     // ESC ^ d n1 n2: 2n data bytes
-        epsonSkip_ = 2u * (static_cast<uint32_t>(epsonParams_[1]) |
-                           (static_cast<uint32_t>(epsonParams_[2]) << 8));
+    case 0x5E: {                                   // ESC ^ d n1 n2
+        // [B] FX Series vol. 1 pp. 152–154 and vol. 2 App. B:
+        // FX and RX-100, not RX-80. Density is independent of ESC ?.
+        const uint32_t cols = epsonParams_[1] | (uint32_t(epsonParams_[2]) << 8);
+        if (model_ == IwModel::EpsonFX80 && p0 <= 1) {
+            setupEpsonBitImage(p0, cols);
+            bitGraph_.bytesColumn = 2;
+            bitGraph_.remBytes = 2 * cols;
+        } else {
+            epsonSkip_ = 2 * cols;
+        }
         break;
+    }
     case 0x26:                                     // ESC & 0 c1 c2: 12 bytes a char
         if (epsonParams_[2] >= epsonParams_[1])
             epsonSkip_ = 12u * (epsonParams_[2] - epsonParams_[1] + 1u);

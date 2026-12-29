@@ -495,11 +495,11 @@ void ClockCard::programTpTimer(uint8_t mode)
         dataOutCycles_ = 0;
     }
 
-    // TP rate = XTAL / divider. [D] MAME upd1990a.cpp:313-323 (TP modes) and
-    // :222-228 (REGISTER_HOLD default) @ mame0289 — divider values 512/128/16 for
-    // 64/256/2048 Hz against the 32.768 kHz crystal. Only these modes touch
-    // TP; SHIFT / TIME_SET / TIME_READ leave it running at its prior rate in
-    // normal (non-test) mode, matching MAME.
+    // [B] ThunderClock Plus p. 5-4 and ProDOS guide, RATE (PDF p. 10):
+    // 64/256/2048 Hz. TUT restricts the choice to the first two.
+    // [D] MAME upd1990a.cpp:313-323 @ mame0289 uses crystal divisors
+    // 512/128/16. Normal time commands preserve TP. The 64 Hz after
+    // setting time through '!' is a firmware effect [C] U9 v1.3.
     switch (mode) {
     case kModeRegisterHold:
         // A group-0 command does not touch TP — [B] NEC p. 796: "Groups "0"
@@ -701,9 +701,10 @@ void ClockCard::buildRom()
     // padding.
     //
     // Same entry convention as the Thunderware EPROM ([C] v1.3, +$08/+$0B): $Cn08 = SEC (read a
-    // string), $Cn0B = CLC (write a character — the format; only `#`, the
-    // numeric one ProDOS asks for, exists here, so it is accepted and
-    // ignored). The read talks to the emulated uPD1990AC exactly as a
+    // string), $Cn0B = CLC (write a character). [B] ThunderClock Plus
+    // ch. IV and pp. 5-4–5: numeric reads and three TP rate selectors.
+    // The full text formats and time-setting parser require the EPROM.
+    // The read talks to the emulated uPD1990AC exactly as a
     // program would: TIME_READ with an STB pulse loads the time into the
     // shift register, SHIFT mode, then 40 CLK pulses, LSB first —
     // seconds, minutes, hours, date (BCD), then month (binary, high
@@ -728,13 +729,11 @@ void ClockCard::buildRom()
              0x70, 0x00 });      // BVS +0     — signature; falls into $Cn08
     a.region("entries", 0x08, 0x10)
      .emit({ 0x38 })             // $Cn08 SEC  — read
-     .branch(0xB0, "dispatch")   //       BCS dispatch
-     .emit({ 0x18 })             // $Cn0B CLC  — write (the format char)
-     .label("dispatch")
      .branch(0xB0, "read")       //       BCS read
-     .emit({ 0x60 });            //       RTS  — `#` accepted
+     .emit({ 0x18 })             // $Cn0B CLC  — write a character
+     .jmp("write");
     a.region("read", 0x10, 0xC0)
-     .emit({ 0x8A, 0x48, 0x98, 0x48,            // TXA PHA TYA PHA
+     .emit({ 0x98, 0x48,                        // TYA PHA
              0xA9, modeRead,                    // LDA #TIME_READ
              0x8D, dev, 0xC0,                   // STA $C0n0
              0x09, kBitStb,                     // ORA #STB
@@ -803,8 +802,34 @@ void ClockCard::buildRom()
              0x8D, dev, 0xC0,                   // STA $C0n0 — STB high
              0xA9, 0x00,                        // LDA #REGISTER_HOLD
              0x8D, dev, 0xC0,                   // STA $C0n0 — latched; IRQs off too
-             0x68, 0xA8, 0x68, 0xAA,            // PLA TAY PLA TAX
+             // [B] ch. IV, [C] U9 v1.3: X excludes CR, A holds CR.
+             0x68, 0xA8,                        // PLA TAY
+             0xA2, 0x11,                        // LDX #17
+             0xA9, 0x8D,                        // LDA #CR
              0x60 });                           // RTS
+
+    // [C] U9 v1.3 accepts either ASCII convention and preserves A/X/Y.
+    // Only a rate selector pulses STB. A format selection such as '#'
+    // leaves the interrupt enable alone until the actual read.
+    a.region("rate", 0xC0, 0xF8)
+     .label("write")
+     .emit({ 0x48, 0x29, 0x7F,                  // PHA / AND #$7F
+             0xC9, ',' }).branch(0xF0, "rate64")
+     .emit({ 0xC9, '.' }).branch(0xF0, "rate256")
+     .emit({ 0xC9, '/' }).branch(0xD0, "done")
+     .emit({ 0xA9, kModeTp2048Hz << 3 }).branch(0xD0, "pulse")
+     .label("rate64")
+     .emit({ 0xA9, kModeTp64Hz << 3 }).branch(0xD0, "pulse")
+     .label("rate256")
+     .emit({ 0xA9, kModeTp256Hz << 3 })
+     .label("pulse")
+     .emit({ 0x8D, dev, 0xC0,                   // STA $C0n0 — STB low
+             0x09, kBitStb,                     // ORA #STB
+             0x8D, dev, 0xC0,                   // latch the TP mode
+             0x49, kBitStb,                     // EOR #STB
+             0x8D, dev, 0xC0 })
+     .label("done")
+     .emit({ 0x68, 0x60 });                     // PLA RTS
     romLayoutError_ = !a.finish();
 }
 

@@ -485,10 +485,12 @@ private:
     void renderUpToBeam(int targetLine, int targetX);
     // Étape 3 — this chip's NTSC raster geometry for the shared BeamClock seam.
     pom2::tms::BeamGeometry beamGeometry() const;
+    // Advance no further than the end of the current frame.
+    void advanceFrameSlice(int cycles);
     // Étape 1 — run the per-line sprite-status scan up to active line
     // `activeNow` (exclusive), latching 5S/collision/index. No per-frame
     // status reset: F/5S/C are sticky-until-read, as silicon. Shared by
-    // advanceCycles and syncSpriteScanToBeam.
+    // advanceFrameSlice and syncSpriteScanToBeam.
     void advanceSpriteScanTo(int activeNow);
     void paintTopBorder();
     void paintBottomBorder();
@@ -781,7 +783,7 @@ inline void TMS9918::syncFrameFlagToBeam(int inFlightCycles)
 {
     if (frameFlagHostile || frameFlagEarly || frameCycleCounter >= kFrameFlagCycles) return;
     if (frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0) < kFrameFlagCycles) return;
-    statusReg |= 0x80;   // the crossing advanceCycles counts (vblankEntriesUpTo)
+    statusReg |= 0x80;   // advanceFrameSlice skips this acknowledged edge
     frameFlagEarly = true;
 }
 
