@@ -44,9 +44,10 @@
 // /DCD <- 75154 <- DTR (DB-25 pin 20), /CTS <- 75154 <- RTS (pin 4); the
 // receivers give "fail-safe operation should your interface cable short or
 // disconnect". [B] TI SN75154 data sheet SLLS083B: in fail-safe mode an open
-// or zero input drives the output HIGH. So with NOTHING on the DB-25 the
-// two would read 1, and a high /CTS inhibits TDRE (MC6850) — not modelled:
-// POM2's card always has its far end (the spool) and keeps both low, even
+// or zero input drives the output HIGH. With threshold pins tied to VCC1,
+// a zero input instead preserves the previous level. [F] Verify the board's
+// threshold connections before predicting open-cable levels. A high /CTS
+// inhibits TDRE (MC6850). POM2 models a ready spool and keeps both low, even
 // with the cable unplugged at a session restore (SessionCardsCpu.cpp).
 // [B] CCS Model 7710A manual (asimov `CCS ASI-7710 Manual_alt.pdf`, page
 // images): p. 4-2 "Failsafe Input Circuits (Shorts and Opens)"; p. 3-14 "For
@@ -122,6 +123,7 @@ public:
 private:
     void buildOwnFirmware();
     void masterReset();
+    void fillReceiver();
     void spoolByte(uint8_t v);
     void updateIrq();
 

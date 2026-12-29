@@ -252,6 +252,73 @@ are described separately on [p. 10](https://www.apple2.robcraig.com/resources/pa
 or reset levels. Page 34 says MIDI does not use CTS or DCD. Measure pins
 23 and 24 to establish the physical levels.
 
+## Motorola serial and timer checks, 29 December
+
+The local copies of `mc6850.pdf` and `mc6840.pdf` match the
+[manifest](sources.tsv). Page references below use the PDF page index.
+
+### CCS 7710 receive word length
+
+[B] Motorola [MC6850 pp. 6–8, Table 1 and Word Select](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=6)
+specifies zero on D7 for a seven-bit receive word. CR4 selects seven or
+eight data bits across the eight CR4–2 combinations. A received `$C1`
+therefore reads as `$41` in the first four formats and `$C1` in the last
+four. The CCS path previously returned `$C1` in both cases.
+`ccs7710_card` checks all eight formats at reset release, on direct
+arrival and when an RDR read admits the next queued character. POM2
+samples the format when a queued byte enters the register. [F] The host
+queue has no serial bit timing. To resolve a mid-frame format change,
+vary the control write against RxCLK on a board.
+
+[B] [Sam Bassett, COMPUTE! 17, October 1981, p. 82](https://www.atarimagazines.com/compute/issue17/157_1_INTERFACING_THE_CCS_7710A_ASYNCHRONOUS_SERIAL_CARD.php)
+describes the DT-127 printer driving the 7710A’s DB-25 pin 4 to control
+transmission. Pin 20 signals presence. The primary evidence concerns a
+driven line. [B] [TI SN75154 p. 1](https://www.ti.com/lit/ds/symlink/sn75154.pdf#page=1)
+distinguishes two threshold configurations. An open cable can retain
+the prior state in normal mode. Only fail-safe mode guarantees a high
+output. [F] Verify the receiver threshold connections before assigning
+a definite unplugged status. POM2 models a connected, ready printer.
+
+### Passport receive overflow and BREAK
+
+[B] [MC6850 pp. 8–9, Receiver Overrun](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=8)
+separates the loss of a character from the appearance of OVRN. With
+receive IRQ enabled, an empty transmitter and active CTS and DCD, the
+test sees `$83` while the valid byte waits. Reading it exposes `$A3`
+with RDRF still set. A further data read acknowledges the error. With
+no more bytes, status becomes `$02`. Reading status alone consumes nothing.
+The test also restores the register on both sides of the first data read.
+
+`PassportMidiCard::receiveMidi` now takes one completed frame. The slot
+test delivers `$56` and `$57` 320 ticks apart without a data read. It
+gets `$56`, an error and no second character. The slot IRQ stays asserted
+through the first data read. The separate `Mc6850Acia::receive` helper
+buffers unpaced bursts for up to 4,096 waiting bytes. It signals loss
+when that queue fills and another byte is dropped. Queued characters
+remain available after acknowledgement.
+The host queue is excluded from snapshots. [F] The value returned by
+the error acknowledgement and the IRQ sequence if software never polls
+status still need a pin trace. See the [IRQ discussion on p. 6](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=6).
+
+[B] [MC6850 p. 8, Transmit Control](https://www.theoddys.com/acorn/semiconductor_datasheets/MC6850.pdf#page=8)
+defines BREAK and transmit interrupt selection. [F] With a byte waiting
+in an idle transmitter, POM2 starts shifting on release of BREAK, using
+the same edge as an idle data write. At `$35`, 8N1 and two bus ticks per
+clock, the expected duration in this model is 320 ticks. Advancing by
+1, 10, 100, 320 or 500 ticks formerly produced 321, 330, 420, 640 or
+820 ticks. All five now give 320. Probe TxD against the control write
+to determine the physical start edge.
+
+### Passport PTM
+
+[B] [MC6840 Table 1, PDF p. 7](https://www.limpulsion.fr/upload/docs/6840.PDF#page=7)
+lists RS0 read as a no-operation. It cannot replace the status read at
+RS1 in the interrupt acknowledgement sequence. [F] Its bus value remains
+unverified. [B] [Single-shot mode, PDF p. 13](https://www.limpulsion.fr/upload/docs/6840.PDF#page=13)
+keeps timing out every clock at zero even when the output stays low.
+`passport_midi` tests eight consecutive acknowledgements for both
+16-bit and dual 8-bit zero latches. It makes no claim about output wiring.
+
 ## ImageWriter II recordings
 
 [A] Scott Lawrence's [three recorded passes](https://github.com/BleuLlama/ImageWriterIISimulator/tree/e7c6df5346084e252371240220d8d8616652b4e7/Sounds)
@@ -328,9 +395,9 @@ cmake --build build --parallel 5 --target test_smartport_35 test_uthernet_cs8900
 ctest --test-dir build --output-on-failure \
   -R '^(smartport_35_smoke|uthernet_cs8900_smoke|ssc_acia_smoke|session_cards_net|smartport_liron_parity)$'
 cmake --build build --parallel 5 --target test_passport_midi test_imagewriter_escape \
-  test_printer_sound test_uthernet2_w5100
+  test_printer_sound test_uthernet2_w5100 test_ccs7710_card
 ctest --test-dir build --output-on-failure \
-  -R '^(passport_midi|imagewriter_escape|printer_sound|uthernet2_w5100_smoke)$'
+  -R '^(passport_midi|ccs7710_card|imagewriter_escape|printer_sound|uthernet2_w5100_smoke)$'
 python3 docs/audits/sources-research-2026-12-28/printer_spectrum.py
 cmake --build build --parallel 3 --target test_via_t2_timing
 build/tests/test_via_t2_timing .cache/pom2-evidence

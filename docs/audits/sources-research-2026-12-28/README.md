@@ -6,10 +6,11 @@ collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions]
 cover Sony tach pulses, CS8900A link and receive status, 6551 interrupts, the IIc
 keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II
 recordings, the W5100, the MOS 6522 timers and the IIc serial clocks.
-The combined [source list](sources.tsv) contains **265 files** across
+The combined [source list](sources.tsv) contains **266 files** across
 ten topics. See [Using the catalogue](#using-the-catalogue) for offline search.
 
-The latest additions include 11 [Sony controller records](decisions.md#sony-sense-lines),
+On 29 December the [CCS handshake article](decisions.md#ccs-7710-receive-word-length) joined the collection.
+The other additions include 11 [Sony controller records](decisions.md#sony-sense-lines),
 13 [IIc serial sources](decisions.md#iic-serial-clocks) and 22
 [VIA references](decisions.md#6522-shift-clock-and-pb7) with six
 binary reference traces. After downloading the collection,

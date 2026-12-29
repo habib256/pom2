@@ -10,6 +10,14 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — CCS 7710 and Passport MIDI
+
+- The CCS 7710 clears the parity bit on seven-bit receive words.
+- Passport MIDI resumes a waiting transmission when BREAK ends. Receive
+  overflow becomes visible after the valid byte is read. The [Motorola
+  checks](docs/audits/sources-research-2026-12-28/decisions.md#motorola-serial-and-timer-checks-29-december)
+  cover the timer and both serial cards.
+
 ## 2026-12-28 — 6522 timers, Epson graphics and Ethernet
 
 - The 6522 now reloads the low byte of timer 2 when it clocks the shift

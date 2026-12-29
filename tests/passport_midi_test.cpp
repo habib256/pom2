@@ -82,6 +82,7 @@ void testPtm16Bit()
     p.tick(1);                        // N + 1: Time Out
     assert(p.peekStatus() == 0x81 && p.irq());
     assert(p.counter(0) == 9);        // reloaded from the latch
+    (void)p.read(0);                 // RS0 is not a status read (Table 1)
     // RS-RT: a counter read clears the flag only after a status read saw it.
     (void)p.read(2);
     assert(p.peekStatus() == 0x81);
@@ -130,6 +131,18 @@ void testPtmDual8AndPrescaler()
 
 void testPtmHoldAndModes()
 {
+    // [B] MC6840, Single-Shot Timer Mode: the zero-count special
+    // case suppresses output pulses, but still times out every clock.
+    for (uint8_t mode : {0x62, 0x66}) {
+        Mc6840Ptm single;
+        programT1(single, 0, mode);
+        for (int i = 0; i < 8; ++i) {
+            assert(single.clocksToNextTimeOut() == 1 && !single.irq());
+            single.tick(1);
+            assert(single.read(1) == 0x81);
+            (void)single.read(2);
+        }
+    }
     Mc6840Ptm p;
     programT1(p, 3, 0x42);
     p.tick(2);
@@ -209,13 +222,60 @@ void testAciaTiming()
     a.writeControl(0x15);
     a.receive(0xC1);
     assert(a.readData() == 0xC1);
-    // The host-side queue is bounded, and a byte past it is an overrun.
-    for (std::size_t i = 0; i <= Mc6850Acia::kMaxQueued; ++i) a.receive(0x90);
+    // [B] MC6850 pp. 8–9. OVRN becomes visible only after the valid
+    // RDR has been read. The host backlog is separate from the chip.
+    a.writeControl(0x95);
+    a.receive(0x42);
+    for (std::size_t i = 0; i < Mc6850Acia::kMaxQueued; ++i) a.receive(0x90);
     assert((a.status() & 0x21) == 0x01);
     a.receive(0x91);
-    assert((a.status() & 0x21) == 0x21);
+    a.receive(0x92);
+    assert(a.status() == 0x83);
+    std::vector<uint8_t> waiting;
+    a.appendState(waiting);
+    Mc6850Acia restored;
+    assert(restored.loadState(waiting.data(), waiting.size()));
+    assert(restored.status() == 0x83 && restored.readData() == 0x42);
+    assert(restored.status() == 0xA3 && restored.irq());
+    std::vector<uint8_t> visible;
+    restored.appendState(visible);
+    assert((visible[8] & 0x28) == 8);  // original ACI1 visible error flag
+    restored.powerOn();
+    assert(restored.loadState(visible.data(), visible.size()));
+    assert(restored.status() == 0xA3);
+    (void)restored.readData();
+    assert(restored.status() == 2 && !restored.irq());
+    assert(restored.loadState(waiting.data(), waiting.size()));
+    restored.writeControl(3);
+    restored.writeControl(0x95);
+    assert(restored.status() == 2);
+    for (uint8_t flags : {0x20, 0x2C}) { // no valid byte, or both loss phases
+        auto bad = waiting;
+        bad[8] = uint8_t(0x10 | flags);
+        assert(!restored.loadState(bad.data(), bad.size()));
+        assert(restored.status() == 2);
+    }
+    assert(a.readData() == 0x42 && a.status() == 0xA3);
     (void)a.readData();
-    assert((a.status() & 0x21) == 0x01 && "reading the data clears OVRN");
+    for (std::size_t i = 0; i < Mc6850Acia::kMaxQueued; ++i)
+        assert(a.status() == 0x83 && a.readData() == 0x90);
+    assert(a.status() == 2);
+    // Removing BREAK with a waiting TDR starts the idle transmitter
+    // on POM2's write edge, independently of the next tick size.
+    a.writeControl(0x75);
+    a.writeData(0x55);
+    out.clear();
+    a.tick(1000, out);
+    assert(out.empty() && !a.shifting());
+    for (int step : {1, 10, 100, 320, 500}) {
+        auto tx = a;
+        out.clear();
+        const double release = tx.now();
+        tx.writeControl(0x35);
+        assert(tx.shifting() && tx.irq());
+        for (int elapsed = 0; elapsed < 320; elapsed += step) tx.tick(step, out);
+        assert(out.size() == 1 && out[0].byte == 0x55 && out[0].at == release + 320);
+    }
     a.writeControl(0x03);
     a.writeControl(0x19);
     // Master reset drops what was waiting.
@@ -314,6 +374,19 @@ void testCardOnABus()
     assert(card->ptm().latch(2) == 0x1234);
     assert(card->deviceSelectRead(6) == 0x12 && card->deviceSelectRead(7) == 0x34);
     assert(card->deviceSelectRead(9) == 0x55);
+    // Two completed wire frames without a read between them. The real
+    // MC6850 has only one RDR, even when the host can buffer a burst.
+    card->deviceSelectWrite(8, 0x95);
+    card->receiveMidi(0x56);
+    card->advanceCycles(320);
+    card->receiveMidi(0x57);
+    assert(card->deviceSelectRead(8) == 0x83);
+    assert(card->deviceSelectRead(9) == 0x56);
+    assert(card->deviceSelectRead(8) == 0xA3);
+    assert(cpu.getIrqSourceMask() & (1u << M6502::IRQ_SRC_SLOT2));
+    (void)card->deviceSelectRead(9);
+    assert(card->deviceSelectRead(8) == 2);
+    assert(!(cpu.getIrqSourceMask() & (1u << M6502::IRQ_SRC_SLOT2)));
     // [F] Current readback only.
     assert(card->deviceSelectRead(0xA) == 0 && card->deviceSelectRead(0xF) == 0);
     std::printf("  ok: card on a bus: a 6502 sends a Note On 320 bus ticks a byte, OR'd IRQ, reset\n");

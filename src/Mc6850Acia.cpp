@@ -27,6 +27,7 @@ namespace pom2 {
 namespace {
 constexpr uint8_t kRdrf = 0x01, kTdre = 0x02, kOvrn = 0x20, kIrq = 0x80;
 constexpr uint8_t kExactTimes = 0x10;   // record flag: the two times follow
+constexpr uint8_t kPendingLoss = 0x20;  // ACI1 flag, not the live status byte
 constexpr char kMagic[4] = { 'A', 'C', 'I', '1' };
 // CR4:2 -> data bits, parity (0 none, 1 even, 2 odd), stop bits. [B] the
 // data sheet's word-select table.
@@ -47,7 +48,8 @@ void Mc6850Acia::powerOn()
     control_ = 0x03;
     legacyTime_ = false;
     tdrFull_ = shifting_ = false;
-    rdrf_ = overrun_ = false;
+    rdrf_ = false;
+    overrun_ = Overrun::None;
     rdr_ = tdr_ = 0;
     rx_.clear();
 }
@@ -87,9 +89,9 @@ uint8_t Mc6850Acia::status() const
     uint8_t st = 0;
     if (!tdrFull_) st |= kTdre;
     if (rdrf_) st |= kRdrf;
-    if (overrun_) st |= kOvrn;
+    if (overrun_ == Overrun::Visible) st |= kOvrn;
     const bool txIrq = (control_ & 0x60) == 0x20 && !tdrFull_;
-    const bool rxIrq = (control_ & 0x80) && (rdrf_ || overrun_);
+    const bool rxIrq = (control_ & 0x80) && rdrf_;
     if (txIrq || rxIrq) st |= kIrq;
     return st;
 }
@@ -97,21 +99,37 @@ uint8_t Mc6850Acia::status() const
 uint8_t Mc6850Acia::readData()
 {
     const uint8_t v = rdr_;
+    if (overrun_ == Overrun::Pending) {
+        // [B] MC6850 pp. 8–9: acknowledge the valid byte first. Leave
+        // RDRF set for the error before promoting the next host byte.
+        overrun_ = Overrun::Visible;
+        return v;
+    }
     rdrf_ = false;
-    overrun_ = false;
-    if (!rx_.empty() && !inReset()) { rdr_ = rx_.front(); rx_.pop_front(); rdrf_ = true; }
+    overrun_ = Overrun::None;
+    if (!rx_.empty() && !inReset()) { receiveFrame(rx_.front()); rx_.pop_front(); }
     return v;
+}
+
+void Mc6850Acia::receiveFrame(uint8_t v)
+{
+    if (inReset()) return;
+    if (rdrf_) {
+        if (overrun_ == Overrun::None) overrun_ = Overrun::Pending;
+        return;
+    }
+    // [B] Motorola 1983 8-Bit data book p. 3-500 (text layer), Table 1: received
+    // "data bit will be zero in 7-bit plus parity modes".
+    if (!(control_ & 0x10)) v &= 0x7F;
+    rdr_ = v;
+    rdrf_ = true;
 }
 
 void Mc6850Acia::receive(uint8_t v)
 {
     if (inReset()) return;
-    // [B] Motorola 1983 8-Bit data book p. 3-500 (text layer), Table 1: received
-    // "data bit will be zero in 7-bit plus parity modes".
-    if (!(control_ & 0x10)) v &= 0x7F;
-    if (!rdrf_) { rdr_ = v; rdrf_ = true; return; }
-    if (rx_.size() >= kMaxQueued) { overrun_ = true; return; }
-    rx_.push_back(v);
+    if (rdrf_ && rx_.size() < kMaxQueued) rx_.push_back(v);
+    else receiveFrame(v);
 }
 
 void Mc6850Acia::writeControl(uint8_t v)
@@ -121,10 +139,14 @@ void Mc6850Acia::writeControl(uint8_t v)
     if (inReset()) {
         // Master reset: status cleared, transmitter and receiver initialised.
         tdrFull_ = shifting_ = false;
-        rdrf_ = overrun_ = false;
+        rdrf_ = false;
+        overrun_ = Overrun::None;
         rx_.clear();
     } else if (wasReset) {
         tdrFull_ = false;   // out of reset: the TDR is empty
+    } else if (tdrFull_ && !shifting_ && (control_ & 0x60) != 0x60) {
+        // BREAK ended. Use the same idle-transfer edge as writeData.
+        startShift(now_);
     }
 }
 
@@ -148,14 +170,15 @@ void Mc6850Acia::writeData(uint8_t v)
 
 void Mc6850Acia::tick(double busTicks, std::vector<Sent>& out)
 {
+    // Older snapshots can still have an idle, unblocked TDR.
+    if (!shifting_ && tdrFull_ && !inReset() && (control_ & 0x60) != 0x60)
+        startShift(now_);
     if (busTicks > 0.0) now_ += busTicks;
     while (shifting_ && shiftEnd_ <= now_) {
         out.push_back(wireByte(shiftByte_, shiftEnd_));
         shifting_ = false;
         if (tdrFull_ && (control_ & 0x60) != 0x60) startShift(shiftEnd_);
     }
-    if (!shifting_ && tdrFull_ && !inReset() && (control_ & 0x60) != 0x60)
-        startShift(now_);   // a break just ended with a character waiting
 }
 
 // The layout is in the header (appendState). The 1/16 remainder stays in
@@ -168,7 +191,9 @@ void Mc6850Acia::appendState(std::vector<uint8_t>& out) const
     out.push_back(tdr_);
     out.push_back(shiftByte_);
     out.push_back(rdr_);
-    out.push_back(uint8_t((tdrFull_ ? 1 : 0) | (shifting_ ? 2 : 0) | (rdrf_ ? 4 : 0) | (overrun_ ? 8 : 0) |
+    out.push_back(uint8_t((tdrFull_ ? 1 : 0) | (shifting_ ? 2 : 0) | (rdrf_ ? 4 : 0) |
+                          (overrun_ == Overrun::Visible ? 8 : 0) |
+                          (overrun_ == Overrun::Pending ? kPendingLoss : 0) |
                           (legacyTime_ ? 0 : kExactTimes)));
     const double left = shifting_ ? std::max(0.0, shiftEnd_ - now_) : 0.0;
     const uint32_t q = uint32_t(std::min(left * 16.0, 4.0e9));   // 1/16 bus tick
@@ -184,6 +209,9 @@ void Mc6850Acia::appendState(std::vector<uint8_t>& out) const
 bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < 13 || std::memcmp(data, kMagic, 4) != 0) return false;
+    const uint8_t loss = data[8] & (8 | kPendingLoss);
+    if (loss && (loss == (8 | kPendingLoss) || !(data[8] & 4) || (data[4] & 3) == 3))
+        return false;
     const bool exact = (data[8] & kExactTimes) != 0;
     double times[2] = {};
     if (exact) {
@@ -204,7 +232,7 @@ bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
     tdrFull_ = data[8] & 1;
     shifting_ = (data[8] & 2) != 0;
     rdrf_ = (data[8] & 4) != 0;
-    overrun_ = (data[8] & 8) != 0;
+    overrun_ = loss == kPendingLoss ? Overrun::Pending : loss ? Overrun::Visible : Overrun::None;
     uint32_t q = 0;
     for (int i = 0; i < 4; ++i) q |= uint32_t(data[9 + i]) << (8 * i);
     legacyTime_ = !exact;

@@ -184,8 +184,9 @@ bool Ccs7710Card::loadProms(const std::vector<uint8_t>& hi, const std::vector<ui
 
 uint8_t Ccs7710Card::status() const
 {
-    // /DCD and /CTS low: wired (an open DB-25 reads high: Ccs7710Card.h,
-    // the fail-safe 75154).
+    // /DCD and /CTS low: ready printer. [B] Bassett, COMPUTE! 17 p. 82,
+    // describes driven DB-25 pins 20 and 4. [F] The open-cable levels
+    // depend on the 75154 threshold wiring (Ccs7710Card.h).
     // [B] Motorola MC6850, Control Register, Counter Divide Select:
     // CR1:0 = 11 clears status except the external CTS and DCD conditions.
     // TDRE therefore reads clear while the ACIA is held in master reset.
@@ -211,14 +212,20 @@ void Ccs7710Card::masterReset()
     rdr_ = 0;
 }
 
+void Ccs7710Card::fillReceiver()
+{
+    if (rdrf_ || rx_.empty() || (control_ & 3) == 3) return;
+    // [B] MC6850 pp. 6–8, Table 1: the receiver strips parity in all
+    // four seven-bit formats. The queued host bytes are still on the line.
+    rdr_ = rx_.front() & ((control_ & 0x10) ? 0xFF : 0x7F);
+    rx_.pop_front();
+    rdrf_ = true;
+}
+
 void Ccs7710Card::receive(uint8_t b)
 {
     rx_.push_back(b);
-    if (!rdrf_ && (control_ & 0x03) != 0x03) {
-        rdr_ = rx_.front();
-        rx_.pop_front();
-        rdrf_ = true;
-    }
+    fillReceiver();
     updateIrq();
 }
 
@@ -228,11 +235,7 @@ uint8_t Ccs7710Card::deviceSelectRead(uint8_t low4)
     const uint8_t v = rdr_;
     rdrf_ = false;
     overrun_ = false;
-    if (!rx_.empty() && (control_ & 0x03) != 0x03) {   // the next byte arrives
-        rdr_ = rx_.front();
-        rx_.pop_front();
-        rdrf_ = true;
-    }
+    fillReceiver();
     updateIrq();
     return v;
 }
@@ -249,11 +252,7 @@ void Ccs7710Card::deviceSelectWrite(uint8_t low4, uint8_t v)
     }
     control_ = v;
     if ((v & 0x03) == 0x03) masterReset();
-    else if (!rdrf_ && !rx_.empty()) {
-        rdr_ = rx_.front();
-        rx_.pop_front();
-        rdrf_ = true;
-    }
+    else fillReceiver();
     updateIrq();
 }
 
