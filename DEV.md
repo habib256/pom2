@@ -766,6 +766,13 @@ PAL machine, which this paragraph used to give as an assumed 60 Hz.
 
 ### E-Z Color Graphics Interface (`EzColorCard`)
 
+[B] The [TMS9918A checks](docs/audits/sources-research-2026-12-28/decisions.md#tms9918a-ports-and-sprites)
+cover CPU transfers, F and IE, sprite layout, coincidence and the fifth
+sprite. TI Fig. 2-21 gives 32 bytes for a large sprite, including `$1F`.
+An advance across frame rollover now scans and paints the elapsed lines
+of the new frame before returning. A pending F inhibits a fresh fifth
+sprite flag until the program reads status (TI §2.3.3).
+
 An NMOS `STA $C0n0,X` reaches the card twice, read then write. With the access
 window on, the write merges into the access the read scheduled: the byte lands
 at the unmoved pointer and counts as a drop. With the window off it lands one

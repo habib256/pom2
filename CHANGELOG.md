@@ -10,6 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — E-Z Color sprites
+
+- E-Z Color now processes the first lines of a new frame when a single
+  time advance crosses the frame boundary. A status read could miss
+  the fifth sprite on those lines. [Ten TI checks](docs/audits/sources-research-2026-12-28/decisions.md#tms9918a-ports-and-sprites)
+  cover the ports, interrupts and sprite engine.
+
 ## 2026-12-29 — Passport MIDI timers
 
 - Writing a frequency measurement preset now preserves the live MC6840

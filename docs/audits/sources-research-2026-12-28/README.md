@@ -6,6 +6,7 @@ collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions]
 cover Sony tach pulses, CS8900A link and receive status,
 [collision counters](decisions.md#cs8900a-collisions-and-counter-reports),
 [CFFA geometry](decisions.md#cffa-drive-geometry),
+[TMS9918A video](decisions.md#tms9918a-ports-and-sprites),
 [MC6840 timer registers](decisions.md#mc6840-timer-registers),
 [SN76489 transfers](decisions.md#sn76489-transfers-and-timing),
 [AY envelope curves](decisions.md#ay-envelope-curves),

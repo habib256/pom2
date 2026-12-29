@@ -474,6 +474,51 @@ one byte at a time to the FX and RX models. Modes 2 and 3 print
 each command with every pin available. Check recovery across two contiguous
 commands on paper by splitting a run after the first fired column.
 
+## TMS9918A ports and sprites
+
+[B] TI [TMS9918A, TMS9928A and TMS9929A Video Display Processors Data Manual](https://www.bitsavers.org/components/ti/TMS9900/TMS9918A_TMS9928A_TMS9929A_Video_Display_Processors_Data_Manual_Nov82.pdf),
+November 1982. The tests in `ezcolor_card` use the TMS9918A.
+Printed page 2-11 corresponds to PDF page 20.
+
+| Pass | Evidence [B] | Decision and regression |
+| --- | --- | --- |
+| 1 | §2.1.2 | A status read after a single control byte allows a fresh register pair. Verify R7 receives `$4F`. |
+| 2 | §2.1.3, Table 2-1 | The write address increments through the carry from `$12FF` to `$1300`. |
+| 3 | §2.1.5 | Read setup fetches the first byte. Three spaced reads return the three written bytes without a dummy read. |
+| 4 | §§2.1.6, 2.3.1 | F can be pending with IE off. Enabling IE asserts /INT immediately. Disabling IE preserves F. Reading status clears F and /INT. |
+| 5 | §§2.1.7, 2.3 | Pin reset clears R0, R1, the status flags and the interrupt. |
+| 6 | pp. 2-26–28, Fig. 2-21 | A 16 × 16 sprite uses 32 bytes. Check all four quadrants through both rendering paths. |
+| 7 | pp. 2-26–27 | Early Clock in byte four moves X from 72 to 40. Magnification turns each set bit into a 2 × 2 block. |
+| 8 | §2.3.2 and p. 2-27 | A Y byte of 208 ends the list. Replacing it with 39 exposes a transparent sprite whose last bit alone overlaps. Removing the overlap clears coincidence on the next scan after acknowledgement. |
+| 9 | §2.3.3 | Indices 0, 2, 3, 4 and 5 on one line produce `$45`. The index is 5, and fifth-sprite status alone does not raise /INT. A pending F suppresses a new fifth-sprite flag. |
+| 10 | §2.3.3, pp. 2-26–27 | After acknowledging F, scanning the next picture must report the same fifth sprite however the host divides the time advance. |
+
+`testTiPorts` covers 1–5 with and without VRAM access windows.
+`testTiSpriteFields` covers 6–8. The size paragraph on p. 2-27 says
+31 bytes and then 32. Figure 2-21 lists offsets `$00` through `$1F`,
+A above B on the left and C above D on the right. The tests isolate
+bit zero of byte `$1F` in both the picture and the collision detector.
+
+`testTiFifthSprite` covers 9–10. On `8d694e99` a call crossing the end
+of the picture reset scan progress and returned before processing the
+elapsed lines in the new picture. Splitting at rollover returned `$45`.
+POM2 now finishes the current frame and processes the remainder before
+returning. Without intervening writes a whole additional frame settles
+the raster and sticky flags. The test also compares seven frames plus
+a quarter with separate calls.
+
+[F] The status-read guarantee says nothing about a data-port transfer
+between control bytes. POM2 follows [D] openMSX `VDP.cc` at `a0a4f24199`
+for that case. A hardware test would interpose a data read or write and
+check whether the second control byte still selects a register.
+The [border-only collision question](../sources-research-2026-12-10/video_report.md)
+also remains open. The transparent overlap above is wholly on screen.
+
+```sh
+cmake --build build --target test_ezcolor_card
+ctest --test-dir build -R '^ezcolor_card$' --output-on-failure
+```
+
 ## MC6840 timer registers
 
 [B] Motorola [MC6840 DS9802R3](https://www.limpulsion.fr/upload/docs/6840.PDF).

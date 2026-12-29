@@ -265,8 +265,156 @@ void testTooFastStreams()
     CHECK(r.vdp().vramAddress() == 0x0001);
 }
 
+// [B] TI TMS9918A Data Manual (Nov 1982), §§2.1.2–7, 2.3 and Fig. 2-21.
+void testTiPorts()
+{
+    for (bool strict : {false, true}) {
+        TMS9918 v;
+        v.setSiliconStrictMode(strict);
+        v.setIrqStrapped(true);
+        vreg(v, 1, 0x80);
+        // A status read between control bytes starts a fresh pair.
+        v.writeControl(0x55);
+        (void)v.readControl();
+        vreg(v, 7, 0x4F);
+        CHECK(v.regsData()[7] == 0x4F);
+        // Spaced transfers, across the carry into the high six address bits.
+        v.writeControl(0xFE); v.writeControl(0x52);
+        for (auto value : {0xCA, 0xFE, 0x31}) {
+            v.writeData(uint8_t(value));
+            v.advanceCycles(64);
+        }
+        CHECK(v.vramAddress() == 0x1301 && v.vramData()[0x1300] == 0x31);
+        v.writeControl(0xFE); v.writeControl(0x12);
+        for (auto value : {0xCA, 0xFE, 0x31}) {
+            v.advanceCycles(64);
+            CHECK(v.readData() == value); // no dummy byte
+        }
+        v.advanceCycles(64);
+        CHECK(v.vramAddress() == 0x1302); // one byte ahead
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        CHECK((v.statusRegister() & 0x80) && !v.irqAsserted());
+        vreg(v, 1, 0xA0);
+        CHECK(v.irqAsserted());
+        vreg(v, 1, 0x80);
+        CHECK(!v.irqAsserted() && (v.statusRegister() & 0x80));
+        vreg(v, 1, 0xA0);
+        CHECK((v.readControl() & 0x80) && !v.irqAsserted());
+        CHECK(!(v.readControl() & 0x80));
+        vreg(v, 0, 2);
+        v.resetPin();
+        CHECK(v.regsData()[0] == 0 && v.regsData()[1] == 0);
+        CHECK(!(v.statusRegister() & 0xE0) && !v.irqAsserted());
+    }
+}
+
+void testTiSpriteFields()
+{
+    // Pattern base $1800, attribute base $1B00. Put one bit in each
+    // quadrant, including the last bit of the last byte ($1F).
+    for (int scale : {1, 2}) {
+        TMS9918 v;
+        v.setSiliconStrictMode(false);
+        vreg(v, 1, 0x80);
+        vreg(v, 5, 0x36); vreg(v, 6, 3); vreg(v, 7, 1);
+        // Keep the Graphics I background black even with noisy power-up VRAM.
+        for (int i = 0; i < 0x4000; ++i) v.editorPokeVram(uint16_t(i), 0);
+        v.editorPokeVram(0x1800, 0x80); // A (0,0)
+        v.editorPokeVram(0x1809, 0x40); // B (1,9)
+        v.editorPokeVram(0x1812, 0x20); // C (10,2)
+        v.editorPokeVram(0x181F, 0x01); // D (15,15)
+        v.editorPokeVram(0x183F, 0x01); // second sprite, D only
+        auto sprite = [&](int i, int x, int name, int tag) {
+            const uint16_t a = uint16_t(0x1B00 + 4 * i);
+            v.editorPokeVram(a, 39);
+            v.editorPokeVram(a + 1, uint8_t(x));
+            v.editorPokeVram(a + 2, uint8_t(name));
+            v.editorPokeVram(a + 3, uint8_t(tag));
+        };
+        sprite(0, 72, 0, 0x8F); // EC shifts X to 40
+        sprite(1, 40, 4, 0);    // transparent, still contributes to C
+        v.editorPokeVram(0x1B04, 0xD0);
+        v.editorPokeVram(0x1B08, 0xD0);
+        vreg(v, 1, uint8_t(0xC2 | (scale - 1)));
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        CHECK(!(v.readControl() & 0x20)); // terminator excludes sprite 1
+        v.editorPokeVram(0x1B04, 39);
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        CHECK(v.readControl() & 0x20);
+        CHECK(!(v.readControl() & 0x20));
+        TMS9918::Snapshot snapshot;
+        v.copySnapshot(snapshot);
+        std::vector<uint32_t> still(256 * 192), live(256 * 192);
+        TMS9918::renderToBuffer(still.data(), snapshot);
+        v.copyActiveFramebuffer(live.data());
+        for (int y = 0; y < 16 * scale; ++y)
+        for (int x = 0; x < 16 * scale; ++x) {
+            const int col = x / scale, row = y / scale;
+            const bool dot = (col == 0 && row == 0) || (col == 1 && row == 9) ||
+                             (col == 10 && row == 2) || (col == 15 && row == 15);
+            const int offset = (40 + y) * 256 + 40 + x;
+            CHECK((still[offset] == TMS9918::kPalette[15]) == dot);
+            CHECK((live[offset] == TMS9918::kPalette[15]) == dot);
+        }
+        v.editorPokeVram(0x181F, 0);
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        CHECK(!(v.readControl() & 0x20)); // no other overlap
+    }
+}
+
+void testTiFifthSprite()
+{
+    TMS9918 v;
+    v.setSiliconStrictMode(false);
+    v.setIrqStrapped(true);
+    vreg(v, 1, 0x80);
+    vreg(v, 5, 0x36); vreg(v, 6, 3);
+    for (int i = 0; i < 6; ++i) {
+        const uint16_t a = uint16_t(0x1B00 + 4 * i);
+        v.editorPokeVram(a, i == 1 ? 120 : 39);
+        v.editorPokeVram(a + 1, uint8_t(24 * i));
+        v.editorPokeVram(a + 2, 0);
+        v.editorPokeVram(a + 3, 15);
+    }
+    v.editorPokeVram(0x1B18, 0xD0);
+    vreg(v, 1, 0xE0);
+    v.advanceCycles(TMS9918::kActiveDisplayCycles / 2);
+    CHECK(v.statusRegister() == 0x45); // indices 0, 2, 3, 4, 5
+    CHECK(!v.irqAsserted()); // 5S alone cannot drive /INT
+    CHECK(v.readControl() == 0x45);
+    v.advanceCycles(TMS9918::kCyclesPerFrame);
+    CHECK(v.irqAsserted());
+    CHECK((v.readControl() & 0xC0) == 0x80); // pending F inhibited 5S
+    v.advanceCycles(TMS9918::kCyclesPerFrame / 2);
+    (void)v.readControl();
+    // The next advance crosses the frame boundary and reaches line 40.
+    // Compare with a split exactly at the boundary, before any port sync.
+    const int toWrap = TMS9918::kCyclesPerFrame - TMS9918::kFrameFlagCycles
+                       - v.cyclesSinceFrameFlag();
+    const int duration = TMS9918::kActiveDisplayCycles / 2;
+    CHECK(toWrap > 0 && toWrap < duration);
+    auto split = std::make_unique<TMS9918>(v);
+    split->advanceCycles(toWrap);
+    split->advanceCycles(duration - toWrap);
+    v.advanceCycles(duration);
+    CHECK(split->statusRegister() == 0x45);
+    CHECK(v.readControl() == split->readControl());
+    // Oversized advances must still process a complete frame in between.
+    constexpr int frames = 7;
+    const int partial = TMS9918::kCyclesPerFrame / 4;
+    for (int i = 0; i < frames; ++i) split->advanceCycles(TMS9918::kCyclesPerFrame);
+    split->advanceCycles(partial);
+    v.advanceCycles(frames * TMS9918::kCyclesPerFrame + partial);
+    CHECK(v.statusRegister() == split->statusRegister());
+    CHECK(v.cyclesSinceFrameFlag() == split->cyclesSinceFrameFlag());
+    CHECK(v.irqAsserted() && split->irqAsserted());
+}
+
 int main()
 {
+    testTiPorts();
+    testTiSpriteFields();
+    testTiFifthSprite();
     testTableMasks();
     testAccessAtItsCycle();
     testTooFastStreams();
