@@ -561,6 +561,37 @@ one byte at a time to the FX and RX models. Modes 2 and 3 print
 each command with every pin available. Check recovery across two contiguous
 commands on paper by splitting a run after the first fired column.
 
+## FX-80 nine-pin graphics
+
+[B] The [1983 FX-80 manual, pp. 149–150](https://www.bitsavers.org/pdf/epson/printer/P8294014-0_FX80_Users_Manual_1983.pdf#page=180)
+and [FX Series volume 1, pp. 152–154](https://files.support.epson.com/pdf/fx80__/fx80__uv.pdf#page=169)
+assign wire nine to D7 of the second byte. The
+[printed program, Fig. 11-6](https://files.support.epson.com/pdf/fx80__/fx80__uv.pdf#page=171)
+uses 128 to fire it. [ESC/P C-191](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=198)
+instead names D0. For the FX-80 the model manuals agree with each
+other and the sample output. POM2 follows D7. [Volume 2, App. B](https://files.support.epson.com/pdf/fx80__/fx80__u1.pdf#page=45)
+names the FX and RX-100. The [command matrix](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=371)
+also leaves the 1983 RX-80 entry empty.
+
+On `0710f6fe`, `ESC ^` consumed the whole image without entering
+graphics mode. `imagewriter_escape` now exercises these ten cases.
+
+| Pass | Observable result |
+|---|---|
+| 1. Single density | 60 columns advance one inch. |
+| 2. Double density | The same count advances half an inch. |
+| 3. Count | `00 01` takes 256 pairs. The head waits for each second byte. |
+| 4. Ninth wire | With eight upper pins set, all 256 second-byte values produce eight strikes for 0–127 and nine for 128–255. |
+| 5. Vertical position | Fig. 11-6 matches separate eight-wire passes offset by 24/216 inch, pixel for pixel with both round and square dots. |
+| 6. Adjacent columns | The 256-column run fires every upper pin consecutively, including at 120 dpi. |
+| 7. Spacing | `ESC 0` after a zero-width run sets the next feed to 9/72 inch. |
+| 8. Travel | In draft simulation a 240-column run takes the same time as `ESC *` mode 0 or 1 within 20 ms. |
+| 9. Margin | Reassigning K leaves `^` independent. A two-column pica margin permits twelve 60 dpi columns. Extra control bytes stay data. A rounding error previously printed column thirteen. |
+| 10. Recovery | Hard reset abandons half a pair. The RX-80 and both MX models skip the body and resume at the next text byte. |
+
+[F] Skipping an unsupported body is a parser choice. The timing check
+compares simulated passes. No mechanical duration was measured.
+
 ## ThunderClock Plus firmware
 
 [B] Thunderware [ThunderClock Plus](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/clocks/ThunderClock%20Plus.pdf#page=27),

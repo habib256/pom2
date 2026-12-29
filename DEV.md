@@ -16206,8 +16206,12 @@ opposite of the C. Itoh spelling; `bitGraph_.msbTop` carries that. Getting it
 backwards mirrors every image vertically in 8-pixel stripes and still looks
 like a picture, so it is pinned by a round trip rather than by eye.
 
-Commands POM2 does not implement (user-defined characters, VFU channels 1-7,
-nine-pin graphics) are CONSUMED WITH THEIR PARAMETERS. That is the
+The [FX-80 nine-wire mode](docs/audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)
+takes two bytes per column. D7 of the second byte drives wire nine.
+The RX-80 and MX profiles skip the body.
+
+Commands POM2 does not implement (user-defined characters, VFU channels 1-7)
+are CONSUMED WITH THEIR PARAMETERS. That is the
 difference between a missing feature and gibberish on the page. And
 `resetPrinter()` clears the ESC/P collector, or a reset mid-command leaves the
 parser eating the start of the next job.

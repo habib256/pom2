@@ -1440,7 +1440,7 @@ double ImageWriter::byteCost(uint8_t ch) const
     // Epson / Diablo binary parameters too: a parameter of 12 used to be
     // charged a form-feed slew, so every `ESC A 12` held the drain (and a
     // Grappler+'s BUSY) for ~2.2 s. So are DATA streams the parser swallows
-    // whole — a custom-font download, an ESC/P `ESC ^` / `ESC &` body, an
+    // whole — a custom-font download, a skipped ESC/P body, an
     // `ESC D`/`B`/`b` list: their $0C/$0A/$0D bytes were charged a slew, a
     // line feed or a return each (bug hunt 2026-11-07; [B] ImageWriter II
     // Technical Reference ch. 7: download data are dot columns).
@@ -1649,10 +1649,10 @@ void ImageWriter::setupBitImage(uint8_t dens, uint32_t numCols)
 
 void ImageWriter::printBitGraph(uint8_t ch)
 {
-    // [B] FX-80 (1983) Fig. 13-1 p. 144, ESC/P Reference R-68. In
-    // these one-byte modes each wire needs one column to retract. Keep
-    // the dots actually fired so a solid row prints on columns 1, 3, 5…
-    // Apply this before the sound sink and both raster paths.
+    // [B] FX-80 (1983) p. 150, FX Series vol. 1 Fig. 11-6. In ESC ^
+    // only D7 of byte two fires wire nine, for sound and both raster paths.
+    if (bitGraph_.bytesColumn == 2 && bitGraph_.readBytesColumn == 1) ch &= 0x80;
+    // [B] FX-80 Fig. 13-1, ESC/P R-68. Retract only pins actually fired.
     if (!bitGraph_.adjacent) ch &= ~bitGraph_.column[0];
     bitGraph_.column[bitGraph_.readBytesColumn++] = ch;
     --bitGraph_.remBytes;
@@ -1738,6 +1738,7 @@ void ImageWriter::printBitGraph(uint8_t ch)
     curY_ = oldY;
     bitGraph_.readBytesColumn = 0;
     curX_ += colW;
+    if (std::fabs(curX_ - rightMargin_) < 1e-10) curX_ = rightMargin_; // accumulated fractions of a dot
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -1274,7 +1274,7 @@ private:
     uint8_t  epsonNeed_  = 0;
     // ESC/P lists and bodies (ImageWriter_EscP.cpp, FX vol. 2 App. B):
     // ESC D / ESC B / ESC b collect bytes until NUL or a value not above the
-    // previous one; ESC ^ and ESC & are followed by data the head swallows.
+    // previous one. Skip ESC & data and unsupported ESC ^ bodies.
     uint8_t  epsonListCmd_     = 0;       // 'D', 'B', 'b' while collecting
     bool     epsonListChannel_ = false;   // ESC b: the channel byte comes first
     int      epsonListPrev_    = -1;

@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Epson FX-80 nine-pin graphics
+
+- `ESC ^` now prints all nine wires at 60 and 120 dpi. Graphics stop
+  at the right margin even when accumulated dot positions fall just
+  short of it. [Ten checks against Epson's examples](docs/audits/sources-research-2026-12-28/decisions.md#fx-80-nine-pin-graphics)
+
 ## 2026-12-29 — Uthernet I internal loopback
 
 - The CS8900A checks the guest's Ethernet frame check sequence when

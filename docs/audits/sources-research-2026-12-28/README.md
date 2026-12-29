@@ -16,8 +16,11 @@ cover Sony tach pulses, CS8900A link and receive status,
 6551 interrupts, the IIc
 keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II
 recordings, the W5100, the MOS 6522 timers and the IIc serial clocks.
-The combined [source list](sources.tsv) contains **267 files** across
+The combined [source list](sources.tsv) contains **268 files** across
 ten topics. See [Using the catalogue](#using-the-catalogue) for offline search.
+
+The [FX-80 nine-pin checks](decisions.md#fx-80-nine-pin-graphics)
+use both volumes of Epson's FX Series manual, including the printed pattern.
 
 On 29 December the [CCS handshake article](decisions.md#ccs-7710-receive-word-length) joined the collection.
 The other additions include 11 [Sony controller records](decisions.md#sony-sense-lines),
