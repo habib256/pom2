@@ -6,6 +6,9 @@ collision, delayed SERVEMOUSE and Epson bit 7 handling. The [hardware decisions]
 cover Sony tach pulses, CS8900A link and receive status,
 [collision counters](decisions.md#cs8900a-collisions-and-counter-reports),
 [CFFA geometry](decisions.md#cffa-drive-geometry),
+[SN76489 transfers](decisions.md#sn76489-transfers-and-timing),
+[AY envelope curves](decisions.md#ay-envelope-curves),
+[Echo+ speech](decisions.md#echo-and-the-tms5220c),
 [ten Z8530 checks](decisions.md#z8530-ten-checks-against-the-1986-manual),
 6551 interrupts, the IIc
 keyboard, Liron unit numbers, Epson graphics, Passport MIDI, ImageWriter II

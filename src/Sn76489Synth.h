@@ -33,19 +33,19 @@
 // [B] TI SN76489AN data sheet, "Tone generators": f = N / (32 n), N the
 // reference clock, n the 10-bit number. [D] MAME sn76496.cpp @ mame0289
 // (f34f0250) gets the same /16 from a stream at clock/2 (:234) ticking
-// every `m_clock_divider` = 8 samples (:403-409). The
-// noise counter is the same kind of counter with a fixed reload of 32, 64 or
-// 128 ticks (NF1 NF0 = 00, 01, 10: the data sheet's N/512, N/1024, N/2048
-// shift rates) or, for NF = 11, twice tone 3's divider — the shift register
-// then steps once per tone-3 output cycle.
+// every `m_clock_divider` = 8 samples (:403-409).
+// [B] SN76489AN Table 3 prints 00 twice. TI Applications Report Example 3
+// orders NF0 NF1 (D1 D0) as 00, 01, 10 from fastest to slowest, so use
+// N/512, N/1024, N/2048 respectively (32, 64, 128 ticks). Code 11
+// follows tone 3, one shift per full cycle of twice its divider.
 //
 // ─── Output ──────────────────────────────────────────────────────────────
 //
 // A channel contributes its attenuator's level while its flip-flop (or the
 // shift register's bit 0) is high, nothing while it is low: a unipolar
 // output, like the AY's, AC-coupled on the card (`ay::DcBlocker`). The
-// attenuator is 2 dB a step, 15 = off ([B] data sheet, A0-A3 = 2, 4, 8,
-// 16 dB). Levels are in channel units: one channel at attenuation 0 is 1.0.
+// attenuator is 2 dB a step, 15 = off ([B] TI Table 1, A0–A3 in TI
+// order weigh 16, 8, 4, 2 dB). One channel at attenuation 0 is 1.0.
 // [D] MAME @ mame0289 scales that by 1/4 (:263-278, MAX_OUTPUT / 4, "four
 // channels, each gets 1/4") and negates the SN76489's sum (:463); the card
 // applies its own gain.
@@ -180,8 +180,8 @@ struct ChipSynth {
         }
     }
 
-    /// The summed level of the four channels at the current tick state,
-    /// in channel units, with the variant's polarity.
+    /// [B] TI SN76489AN §3: the output amplifier sums all four channels.
+    /// The emulator uses channel units and the variant's polarity.
     float mix() const
     {
         float out = 0.0f;

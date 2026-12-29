@@ -10,6 +10,26 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — A.L.F. register and timing checks
+
+- [Ten checks against TI examples](docs/audits/sources-research-2026-12-28/decisions.md#sn76489-transfers-and-timing)
+  cover the SN76489 transfer protocol, divider sweeps, noise rates, output
+  levels and the shared latch on the MC1. The audio model is unchanged.
+
+## 2026-12-29 — AY envelope checks
+
+- The shared AY mixer now has tests for all [ten rows of the GI envelope chart](docs/audits/sources-research-2026-12-28/decisions.md#ay-envelope-curves)
+  on the 8910 and 8913, plus tone, noise and fixed amplitude checks.
+  The rendered sound is unchanged.
+
+## 2026-12-29 — Echo+ speech
+
+- Echo+ drops leftover speech bytes at the end of a phrase and accepts
+  commands as soon as the FIFO runs dry. A refill during the final fade
+  could restart speech and swallow the next command. The
+  [ten TMS5220C checks](docs/audits/sources-research-2026-12-28/decisions.md#echo-and-the-tms5220c)
+  also cover rate selection, frame lengths, interrupts and reset.
+
 ## 2026-12-29 — Z8530, Uthernet I and CFFA
 
 - The Workstation Card SCC now honours short synchronous words, returns

@@ -6,6 +6,169 @@ and [F] to outstanding measurements. The device tests run in POM2.
 The [A] evidence comes from published captures and existing recordings.
 No new measurements were made on a physical Apple II.
 
+## SN76489 transfers and timing
+
+[B] TI [SN76489AN data sheet](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf)
+and [SN76489A Applications Report](https://prof-80.fr/images/ChromaTrs/ChromaTrs/SN76489A_ApplicationsReport.pdf).
+The documents describe the A part. The A.L.F. MC1 carries SN76489N chips.
+We use the common programming interface and test both synth profiles.
+The MC1 clock comes from the board. The report's 4 MHz is an example.
+
+| Pass | Evidence [B] | Decision and check in `alf_music_card` |
+| --- | --- | --- |
+| 1 | Sheet §§5–6, report Ex. 2 | TI numbers bits from the left. `$A8 $13` selects tone 2 with divider 312. The low nibble arrives first. |
+| 2 | Sheet §1, report Ex. 2 | At 4 MHz that gives about 400.64 Hz. Count 624 ticks of 16 clocks between rising edges. |
+| 3 | Sheet §4 | The register address survives successive high-byte writes. Sweep all 1,023 nonzero dividers per tone using one latch per low nibble. |
+| 4 | Sheet §6 | D6 of the second byte is unused. Both values must give the same divider throughout the sweep. |
+| 5 | Sheet Table 1, report Ex. 4 pp. 5–6 | TI A0 through A3 weigh 16, 8, 4, 2 dB in that order. `$D2` selects 4 dB for tone 3 and `$F9` selects 18 dB for noise. Check all 16 codes on all four channels, including off. |
+| 6 | Sheet §3 | The amplifier sums all four outputs. Test the magnitude for all 16 active subsets with distinct levels. |
+| 7 | Sheet §6, report Ex. 3 | D3 of the noise latch is unused. D2 selects feedback. Verify all eight control codes with D3 set. |
+| 8 | Sheet Table 3, report Ex. 3 | Fixed shift intervals are 512, 1,024 and 2,048 input clocks. Count shifts in both feedback modes. |
+| 9 | Same two sources | Code 11 follows tone 3. Divider 37 gives one shift every 1,184 clocks, including with white noise. |
+| 10 | Sheet §7, report p. 7 and MC1 schematic | A nominal 32 input clocks at two per bus cycle gives a 16-cycle load. Writes to an empty socket share the latch. Only a gap of 15 trips the collision counter in the 15/16/17 test. |
+
+[B] The [scan of Table 3](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf#page=3)
+prints 00 for both of the first two rows. The [report, Example 3](https://prof-80.fr/images/ChromaTrs/ChromaTrs/SN76489A_ApplicationsReport.pdf#page=4)
+orders NF0 NF1 as 00, 01, 10 from fastest to slowest. That resolves the
+second row as 01. The existing reload values agree. Section 4 explicitly
+describes successive frequency data bytes, strengthening the previous
+[D] MAME `sn76496.cpp` at `mame0289` attribution for that case only.
+
+[F] A scope on the N part would settle divider zero and exact READY
+timing. A write during a shared-latch collision would need simultaneous
+data, READY and output traces. The tests cover the diagnostic threshold.
+No inference about the power-up latches, tap positions, output polarity
+or absolute gain follows from the A report.
+
+```sh
+cmake --build build --target test_alf_music_card
+ctest --test-dir build -R '^alf_music_card$' --output-on-failure
+```
+
+## AY envelope curves
+
+[B] General Instrument, [AY-3-8910/12/13, pp. 5-21–22](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/Mockingboard_A/Datasheet/AY-3-8913%20Data%20Sheet%20v2.pdf#page=5)
+and [another scan of the same figures](https://amigan.yatho.com/AY-3-8910.pdf#page=5).
+GI numbers registers in octal, so R15 is decimal 13 in POM2. Figure 1
+has ten rows for sixteen codes. Two pairs of rows produce identical
+levels. Figure 2 shows the two adjacent zeros where a falling ramp
+turns upward. Figure 3 shows how to isolate the envelope by disabling
+both sound sources.
+
+The earlier check compared internal state against [D] MAME `ay8910.cpp`
+at `a2b6ba2d`. The new `giEnvelopeCurves` test uses literal sequences
+derived from the figures. Each ramp visits all sixteen levels, including
+both endpoints. The table gives four successive cycles. Codes are hex.
+
+| Pass | R13 | First | Second | Third | Fourth |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0–3 | fall | 0 | 0 | 0 |
+| 2 | 4–7 | rise | 0 | 0 | 0 |
+| 3 | 8 | fall | fall | fall | fall |
+| 4 | 9 | fall | 0 | 0 | 0 |
+| 5 | A | fall | rise | fall | rise |
+| 6 | B | fall | 15 | 15 | 15 |
+| 7 | C | rise | rise | rise | rise |
+| 8 | D | rise | 15 | 15 | 15 |
+| 9 | E | rise | fall | rise | fall |
+| 10 | F | rise | 0 | 0 | 0 |
+
+[B] One ramp takes 256 × EP input clocks. At eight clocks per POM2
+tick this gives two ticks per unit of EP per step. The test samples
+every tick on each channel for EP 1, 3 and 257, covering both bytes of
+the period register. It compares the mixer result to the existing table
+entry for the expected level. All 288 combinations pass without an audio
+change. In a temporary build, flipping Attack for codes 0 and 4 or Hold
+for codes 8–F individually made each of the ten checks fail at step 0
+or 16 respectively.
+
+[B] Page 5-21 also gives the nonzero tone and noise divisors.
+`giDividers` checks tone periods 1, 2, 15, 255, 256, 257 and 4095 and
+all 31 nonzero noise periods. `giMixer` covers all 64 source masks,
+16 tone/noise input combinations and 16 fixed amplitude codes on A, B and C.
+The checks run as part of `ay_mame_parity` or separately as follows.
+
+```sh
+cmake --build build --target test_ay_mame_parity
+build/tests/test_ay_mame_parity gi
+```
+
+The [B] result covers the level sequence and cadence. Initial phase
+on the 8913 uses the existing output delay described in `AyPsgSynth.h`.
+[F] Measuring the voltage at each code under a known load on an 8913
+would establish its DAC curve. These checks cannot calibrate that voltage.
+
+## Echo+ and the TMS5220C
+
+The 1984 board traced by [Mark Aikens](https://markadev.github.io/AppleII-RevEng/)
+has a C part. These checks use the [TI TMS5220C manual](https://www.sprow.co.uk/bbc/hardware/speech/tms5220c84.pdf)
+[B]. Page numbers below count PDF pages. TS means Talk Status, BL means
+Buffer Low and BE means Buffer Empty. The first six rows failed against
+`ab5bd8a5`. The last four preserve existing behaviour with focused tests.
+
+| Pass | Evidence [B] | Decision and regression |
+| --- | --- | --- |
+| 1 | §§2.2.2, 2.3.2–3, Fig. 2-5 (11, 15–17) | STOP finishes at the frame boundary and purges the FIFO. `checkStopPurge` starts with 9 through 16 bytes, including a half-used first byte. |
+| 2 | §2.3.3, Fig. 2-5 (16–17) | A ninth byte during the final ramp cannot start a second phrase. `checkStopRefill` repeats the transition across save and restore. |
+| 3 | §2.2.4 (11–12) | The last bit raises BE and clears TS immediately. `checkEmptyExit` covers all four rates. `checkTruncatedFrame` cuts off a voiced frame inside K3. |
+| 4 | §2.2.4, Fig. 2-5 (12, 17) | `checkCommandAfterEmpty` sends `$60` immediately. The next eight bytes leave BL set and the ninth starts speech. |
+| 5 | Table 2-2, Fig. 2-7 (13, 20) | `checkRateAliases` compares all 64 encodings. D7, D5 and D3 are ignored. D2 selects a prefix, in which case D1–D0 are also ignored. `checkLegacyRateSnapshot` preserves old saved bits. |
+| 6 | §§2.3.3, 3.2.3 (16, 29) | `checkInterruptLatch` checks entry, BL rising, TS falling, status acknowledgement and software reset at the chip. See the discrepancy below. |
+| 7 | Table 2-3 (19) | `checkFixedPeriods` counts 200, 150, 100 and 50 samples between frame reads, checking each last sample before the read. |
+| 8 | Table 2-4 (19) | `checkVariablePeriods` alternates prefixes 11, 00, 10, 01 within one stream and checks the cursor at each transition. |
+| 9 | Table 4-1, Fig. 4-1 (31–32) | `checkFrameWidths` chains voiced, repeat, unvoiced, silence and stop. It checks consumption of 50, 11, 29, 4 and 4 bits, then repeats with two extra bits per frame and checks STOP decoding. |
+| 10 | §§2.3.7, 3.4 (20, 29) | `checkResetRouting` verifies that `$70` is data during Speak External and resets in command mode. Hardware clear is a separate operation. |
+
+### Two ways to end a phrase
+
+[B] The [external speech flowchart](https://www.sprow.co.uk/bbc/hardware/speech/tms5220c84.pdf#page=17)
+joins the paths at the FIFO purge. The stop path waits for completion.
+The empty path halts synthesis. [B] A reading of
+[US 4,335,277, Fig. 8f](https://patents.google.com/patent/US4335277A/en)
+through the delayed talk latch suggested waiting for the frame boundary
+in both cases. We follow the C part's explicit host status rule in §2.2.4.
+[F] Pin-level timing and a STOP exactly coincident with BE would require
+a logic trace. POM2 gives BE priority as drawn and resolves it within
+the sample that reads the last bit.
+
+On `ab5bd8a5`, `$60` followed by `$0F` and 15 zeros left the chip reporting
+`$00` with 16 bytes still counted. Nine zero bytes instead gave `$E0`
+at sample 3826 and `$60` at 4001. That extra wait of 175 samples is
+21.875 ms at nominal 8 kHz. These are emulator observations.
+Both exits now give `$60`. In `echoplus_tms5220`, `checkExternalTermination`
+reads the port twice per poll, as [C] Street SOUND2 `$5BD5–$5BE7` does.
+The card returns `$7F` on the second read, then `$5F` after eight new
+bytes and `$9F` after nine.
+
+### Conflicting labels and silicon variants
+
+- [B] The [C manual, Fig. 4-1](https://www.sprow.co.uk/bbc/hardware/speech/tms5220c84.pdf#page=32)
+  labels unvoiced frames 31 and 33 bits. Its lines end at K4.
+  Table 4-1 and the accompanying text give
+  `4 + 1 + 6 + 5 + 5 + 4 + 4 = 29`, or 31 with the prefix.
+  The [1981 TMS5220 manual, Fig. 5](https://cdn.hackaday.io/files/21000898464000/tms5220.pdf#page=12)
+  also ends at K4. We use the fields. Adding two padding bits would
+  shift the next energy code.
+- [B] The older §3.3 note 2 conditions the entry interrupt on BE
+  previously being low. C §2.3.3 explicitly describes an interrupt
+  at entry, even though its §3.2.3 lists only TS falling and BL rising.
+  POM2 follows the command description on entry and §3.2.3 thereafter.
+  [F] Probe /INT on an already empty C part to settle the ambiguity.
+  [A] Aikens' trace leaves this pin unconnected to the Apple II.
+- [B] §3.4 specifies /WS and /RS low for 1 ms at power-up. [D] POM2
+  follows MAME `a2mockingboard.cpp` at `mame0289` for bus reset.
+  [F] A trace of both strobes during a held write and a read would
+  settle overlap. [B] §3.1 allows RC, an external clock or a
+  mask-selected resonator. [A] The traced board uses R19 and RV3.
+  [F] Count ROMCLK to measure the trim (nominal 160 kHz).
+
+Reproduce with assertions enabled in the test build.
+
+```sh
+cmake --build build --parallel 3 --target test_tms5220 test_echoplus_tms5220
+ctest --test-dir build -R '^(echoplus_tms5220|tms5220)$' --output-on-failure
+```
+
 ## Sony 800K tachometer
 
 [B] Apple [699-0321, sheet 21](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/699-0321_800K_Double-Sided_ERS_Aug85.pdf#page=19)

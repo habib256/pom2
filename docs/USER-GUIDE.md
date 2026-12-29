@@ -158,7 +158,9 @@ still describe the 6502.
 
 Select **Echo+ (TMS5220 + 2xAY)** in a free slot for the real Street
 Electronics speech/music card. Its TMS5220C speech is distinct from the
-**SSI263 speech card**; both music chips and speech appear in the mixer.
+**SSI263 speech card**. Both music chips and speech appear in the mixer.
+If a program runs out of speech data, the card immediately accepts commands
+again. A new Speak External command needs nine bytes before speech starts.
 
 Native IWM drives can now write GCR WOZ/MOOF captures while retaining flux
 timing and unrelated tracks/metadata. Header and file write protection still

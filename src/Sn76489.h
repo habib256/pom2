@@ -27,7 +27,7 @@
 //   R0 tone 1 divider (10 bits)   R1 tone 1 attenuation (4 bits)
 //   R2 tone 2 divider             R3 tone 2 attenuation
 //   R4 tone 3 divider             R5 tone 3 attenuation
-//   R6 noise control (3 bits: FB, NF1, NF0)   R7 noise attenuation
+//   R6 noise control (3 bits: FB, NF0, NF1 in TI order)   R7 noise attenuation
 //
 // The write protocol — [B] TI SN76489AN data sheet, "Data formats" (the
 // first byte `1 R2 R1 R0 F3 F2 F1 F0`, the second `0 x F9-F4`; [B] data
@@ -37,10 +37,12 @@
 // @ mame0289 (f34f0250) :333-389:
 //   * A byte with bit 7 set LATCHES a register (bits 6-4) and writes its
 //     low four bits (bits 3-0).
-//   * A byte with bit 7 clear goes to the latched register: a tone divider
-//     takes it as its HIGH six bits; an attenuator or the noise control
-//     takes its low four bits (MAME; the data sheet only documents the
-//     two-byte tone form).
+//   * [B] SN76489AN §§4, 6: successive data bytes replace the HIGH six
+//     bits of the same tone divider. D6 is unused. TI Applications Report
+//     Example 2 sends $A8 $13 for tone 2, divider 312.
+//     [D] MAME also accepts data bytes on an attenuator or noise control
+//     and uses the low bits there. TI describes only single-byte writes
+//     for those registers.
 //   * Tones and attenuation: [B] data sheet, "Operation" 1 (page image): the
 //     counters run at N/16, f = N/32n; attenuator weights 2, 4, 8 and 16 dB,
 //     all four = off. It states no power-on value and no meaning for divider 0.

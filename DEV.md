@@ -5076,9 +5076,12 @@ fill and after a timeline break), releases, and synthesises lock-free while
 replaying them. The generators, mixer
 and band-limiting live in **`AyPsgSynth.h`, shared with `PhasorCard`**
 (extracted 2026-08-01 — the two cards had carried verbatim copies and
-drifted). 17-bit LFSR `x^17 + x^14 + 1`; MAME's 4-flag envelope
-state machine (all 16 shapes pinned against MAME's step sequence); its period
-counter follows the die since 2026-12-14 (below).
+drifted). The noise generator uses a 17-bit LFSR `x^17 + x^14 + 1`.
+[B] GI pp. 5-21–22, Figs. 1–3 give the [ten envelope rows](docs/audits/sources-research-2026-12-28/decisions.md#ay-envelope-curves)
+for all 16 R13 codes. Tests check the digital levels through the mixer
+on both voicings. [D] The internal step representation follows MAME
+`ay8910.cpp` at `mame0289`. The period counter follows the die since
+2026-12-14 (below).
 Both chips sit on the stereo bus — AY1 left, AY2 right, matching
 MAME `a2mockingboard.cpp:161-165 @ mame0289` → [§ Stereo bus](#stereo-bus-2026-08-01).
 
@@ -6265,9 +6268,14 @@ rewind witness.
 `Tms5220.cpp` ports MAME's TMS5220C interpolation, chirp/noise excitation,
 10-stage lattice and analog DAC clipping. The 16-byte FIFO starts at the
 ninth byte and advances at 8 kHz independently of the host audio backend.
-Rate control, repeat, silence and stop frames are supported. Echo+ has no
-external VSM, so ROM reads float high. Command writes use MAME's immediate
-host interface; physical /WS-/READY pin delay is not modeled.
+[B] The [TMS5220C checks](docs/audits/sources-research-2026-12-28/decisions.md#echo-and-the-tms5220c)
+cover fixed and per-frame rates, speech fields, interrupts and reset.
+A stop code ramps down to the frame boundary. Exhausting the FIFO drops
+Talk Status at the last bit, even within a coefficient. Both exits purge
+the FIFO and restore command writes. The chip then reports `$60`, seen as
+`$7F` on the second port read. [A] The speech interrupt pin is unwired.
+Echo+ has no external VSM, so ROM reads float high. [D] Command writes use
+MAME's immediate host interface. [F] Physical /WS-/READY delays remain open.
 
 Both AYs use the shared band-limited synthesis core. CPU-cycle stamps drive
 sample production; each AY also reaches the other side at 68/200 (-9.4 dB),
@@ -6688,6 +6696,11 @@ The chip (`Sn76489.h` registers + write protocol on the CPU thread,
 | A | SMS Power "SN76489" (Maxim), BBC Micro and ColecoVision samples (TI parts): "bits 0 and 1 ($0003), fed back into bit 14" | the 15-bit noise register — the data sheet gives no taps |
 | D | MAME `sn76496.cpp` @ mame0289 (f34f0250): :191 `sn76489_device` (0x4000, 0x01, 0x02, negate, /8), :333-389 `write`, :356-358 divider 0 = 0x400, :386 any R6 write re-seeds, :403-440 the counters, :263-278 the 2 dB table, :238-253 power-on | the edge cases: a data byte with no latch → R0's high bits, a data byte to an attenuator or R6 → its low nibble, a latch byte updates a divider at once; polarity (inaudible behind the coupling) |
 | F | — | divider 0 = 1024 on a real SN76489N (MAME's claim names no measurement; ALF's software never writes 0) |
+
+[B] The [TI transfer and timing checks](docs/audits/sources-research-2026-12-28/decisions.md#sn76489-transfers-and-timing)
+resolve the duplicated noise code in Table 3 and the bit numbering of
+the attenuator. Section 4 explicitly allows successive high-byte writes
+to a tone divider. Data-only writes to noise and attenuation remain [D].
 
 The SN76489N is not the SN76494: the TI sheet's footnote puts the
 "divide-by-eight" difference on the SN76494 (500 kHz, 4 clocks per load), not
@@ -21475,10 +21488,10 @@ The speech chips keep their own clocks, none of them the 6502's: the Porte
 Parole's MEA8000 a 4 MHz quartz ([B] its manual, Annexe 5), the SSI263s XCK
 = the slot bus's phase 0 on every Apple card ([B] SSI 263A data sheet p. 2-3
 for the frame formula; [D] AppleWin's log formula for the wiring), the
-Echo+'s TSP5220C 640 kHz ([D] MAME `a2mockingboard.cpp` @ a2b6ba2d; [B] TI
-TMS5220 VSP Data Manual (June 1981, OCR) App. A: an RC oscillator, 640 kHz
-nominal, 576-704 kHz, trimmed, no crystal option; [F] the board's own trim,
-settled by the Echo+ schematic or a counter on ROMCLK). Under an accelerator they
+Echo+'s TMS5220C at nominal 640 kHz ([B] TI TMS5220C §3.1, ROMCLK at
+160 kHz for 8 kHz speech). The C supports an external clock and an optional
+mask-selected ceramic resonator. [A] The traced 1984 board uses RC with
+R19 and trimmer RV3. [F] Measuring ROMCLK would establish its actual trim. Under an accelerator they
 keep real time; under the HOST's pacing the whole emulated machine is scaled
 together, so they keep the guest's time — the machine clock, not the paced
 one. Until then they counted the paced clock: at x2 a phoneme or an LPC frame

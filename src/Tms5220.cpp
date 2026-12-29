@@ -25,18 +25,23 @@ void Tms5220::reset()
     s_.m_RNG = 0x1FFF;
     s_.m_command_register = 0xFF;
 }
+void Tms5220::clearFifo()
+{
+    std::fill(std::begin(s_.m_fifo), std::end(s_.m_fifo), 0);
+    s_.m_fifo_head = s_.m_fifo_tail = s_.m_fifo_count = s_.m_fifo_bits_taken = 0;
+    s_.m_buffer_low = s_.m_buffer_empty = true;
+}
 void Tms5220::update_fifo_status_and_ints()
 {
-    // [B] TI TMS5220 Data Manual (June 1981) § 3.3 p. 3: /INT when TS falls,
-    // BL rises or BE rises, released by a status read or the Reset command.
-    // § 3.3 note 2: Speak External raises /INT if BE was low (the FIFO
-    // clear's BE edge). The status transitions are detected independently.
+    // [B] TI TMS5220C §§2.3.3, 3.2.3. Besides entry to Speak External,
+    // latch /INT on falling TS or rising BL. A status read or reset clears it.
     const bool low = s_.m_fifo_count <= 8, empty = s_.m_fifo_count == 0;
-    if ((low && !s_.m_buffer_low) || (empty && !s_.m_buffer_empty)) s_.m_irq_pin = true;
+    if (low && !s_.m_buffer_low) s_.m_irq_pin = true;
     s_.m_buffer_low = low; s_.m_buffer_empty = empty;
     if (empty && s_.m_DDIS) s_.m_TALK = s_.m_SPEN = false;
     if (s_.m_previous_talk_status && !talk_status()) {
         s_.m_irq_pin = true;
+        if (s_.m_DDIS) clearFifo(); // [B] §2.2.2, Fig. 2-5, including unused bits after STOP
         s_.m_DDIS = false;
         if ((s_.m_command_register & 0x70) == 0x10) {   // a held Read Byte
             s_.m_command_register = 0xFF;
@@ -93,7 +98,8 @@ void Tms5220::write(uint8_t value)
         // it will interpolate from. A late refill used to resume from the
         // half-parsed frame of the phrase that ran dry. Not taken: MAME's
         // FAST_START_HACK (TALK with SPEN), which "does not match the patent".
-        if (!s_.m_SPEN && wasLow && !s_.m_buffer_low) {
+        // A refill during STOP interpolation still belongs to the ending phrase.
+        if (!s_.m_SPEN && !s_.m_TALKD && wasLow && !s_.m_buffer_low) {
             zeroNewFrame();
             s_.m_SPEN = true;
         }
@@ -109,7 +115,11 @@ void Tms5220::write(uint8_t value)
     // lands at once, as MAME's default (non true-timing) data_w does.
     s_.m_command_register = 0xFF;
     switch (value & 0x70) {
-    case 0x00: case 0x20: s_.m_c_variant_rate = value & 15; break;
+    case 0x00: case 0x20:
+        // [B] Table 2-2 and Fig. 2-7. D2 selects a two-bit prefix per
+        // frame. Only fixed mode uses the command's low two bits.
+        s_.m_c_variant_rate = (value & 4) ? 4 : (value & 3);
+        break;
     case 0x10:
         // Read Byte while talking is HELD in the command register and run when
         // talk status falls ([D] MAME tms5220.cpp:1395-1415, :794-807 @ mame0289). Executed at
@@ -121,8 +131,9 @@ void Tms5220::write(uint8_t value)
         s_.m_DDIS = (value & 0x70) == 0x60;
         s_.m_SPEN = !s_.m_DDIS;
         if (s_.m_DDIS) {
-            std::fill(std::begin(s_.m_fifo), std::end(s_.m_fifo), 0);
-            s_.m_fifo_head = s_.m_fifo_tail = s_.m_fifo_count = s_.m_fifo_bits_taken = 0;
+            clearFifo();
+            s_.m_irq_pin = true; // §2.3.3, even if already empty
+            s_.m_previous_talk_status = false; // discard the prior command's edge
         }
         zeroNewFrame();
         s_.m_RDB_flag = false;
@@ -160,6 +171,14 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 
 				/* Parse a new frame into the new_target_energy, new_target_pitch and new_target_k[] */
 				parse_frame();
+				// [B] §2.2.4: starvation ends TS immediately. Finish the field
+				// read first so remaining bits cannot come from the absent VSM.
+				if (s_.m_DDIS && s_.m_buffer_empty)
+				{
+					s_.m_TALKD = false;
+					update_fifo_status_and_ints();
+					continue; // render this sample once, through the idle path
+				}
 
 				/* if the new frame is a stop frame, unset both TALK and SPEN (via TCON). TALKD remains active while the energy is ramping to 0. */
 				if (new_frame_stop_flag())
@@ -466,16 +485,8 @@ void Tms5220::parse_frame()
 	*/
 	s_.m_uv_zpar = s_.m_zpar = 0;
 
-	/* We actually don't care how many bits are left in the FIFO here;
-	the frame subpart will be processed normally, and any bits extracted
-	'past the end' of the FIFO will be read as zeroes; the FIFO being emptied
-	will set the /BE latch which will halt speech exactly as if a stop frame
-	had been encountered (instead of whatever partial frame was read).
-	[B] US patent 4,335,277 (Google Patents text): 232a or 232b resets the talk latches
-	on "energy equals 15" (stop frame) or on buffer empty with the command decoder
-	disabled (DDIS, active during speak external). [D] MAME :1574-1581 @ mame0289.
-	*/
-
+	// read_bits pads a truncated field with zeros. process() discards
+	// the result on BE before any interpolation or synthesis.
 	/* if the chip is a tms5220C, and the rate mode is set to that each frame (0x04 bit set)
 	has a 2 bit rate preceding it, grab two bits here and store them as the rate; */
 	if ((TMS5220_HAS_RATE_CONTROL) && (s_.m_c_variant_rate & 0x04))
