@@ -356,13 +356,24 @@ void testEchoPlusTms5220Registers()
     EchoPlusTMS5220Card b(2); b.loadSnapshotState(state.data(), state.size());
     assert(b.snapshot().ayRegs[0][7] == 0x3E);
     assert(b.snapshot().ayRegs[1][11] == 0xC4);
-    // Two reads: the first finds the undriven bus, the second the chip.
-    for (int i = 0; i < 2; ++i) assert(b.deviceSelectRead(0) == a.deviceSelectRead(0));
+    // Compare before reading the port. The debugger snapshots above are passive.
     std::vector<uint8_t> roundTrip; b.appendSnapshotState(roundTrip); assert(state == roundTrip);
     b.loadSnapshotState(state.data(), state.size() - 1);
     roundTrip.clear(); b.appendSnapshotState(roundTrip); assert(state == roundTrip);
     state[3] = 99; b.loadSnapshotState(state.data(), state.size());
     std::vector<uint8_t> refused; b.appendSnapshotState(refused); assert(refused == roundTrip);
+    // [B] TI TMS5220C §§2.3.3, 3.2.3. The second read reaches the
+    // status register and acknowledges /INT on both original and copy.
+    constexpr size_t irq = 4 + 27; // ETS v2 prefix, then Tms5220::appendSnapshot
+    assert(roundTrip.at(irq) == 1);
+    roundTrip[irq] = 0;
+    for (auto* card : {&a, &b}) {
+        assert(card->deviceSelectRead(0) == 0xFF);
+        assert(card->deviceSelectRead(0) == 0x9F);
+        std::vector<uint8_t> acknowledged;
+        card->appendSnapshotState(acknowledged);
+        assert(acknowledged == roundTrip);
+    }
     std::printf("  ok: Echo+ TMS5220 FIFO + VIA + both AY banks round-trip\n");
 }
 
