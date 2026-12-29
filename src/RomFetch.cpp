@@ -1033,9 +1033,9 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
                                 RomFetchSources sources)
 {
     RomFetchResult r;
-    r.destDir = pom2::utf8(destRoot);
 
 #if defined(__EMSCRIPTEN__)
+    (void)destRoot;
     (void)progress;
     (void)cancelled;
     (void)sources;

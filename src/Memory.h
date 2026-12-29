@@ -158,7 +158,6 @@ public:
         iwmAuthoritative = on;
         if (iicProfile_) iicProfile_->setIwmAuthoritative(on);
     }
-    bool isIWMAuthoritative() const   { return iwmAuthoritative; }
 
     /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG ($CCxx/$CExx) changes
     /// can call `recalc_active_device` ([D] MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
@@ -174,7 +173,6 @@ public:
         externalSmartPort_ = port;
         if (iicProfile_) iicProfile_->setExternalSmartPort(port);
     }
-    pom2::SmartPortBusPort* getExternalSmartPort() const { return externalSmartPort_; }
     /// True on a //c+ whose own firmware is serving the external SmartPort
     /// device: an explicit boot of slot 5 must go through the ROM's reset
     /// scan ([C] apple2cp.rom bank 1 $F223), because its $C500 page entered directly never probes
@@ -222,7 +220,6 @@ public:
             intC8Rom = false;
         }
     }
-    bool iicSmartPortArmed() const     { return iicSmartPortArmed_; }
     /// Whether a card on the //c internal expansion connector has been woken
     /// by a write into its page (see iicExpansionAwake_).
     bool iicExpansionAwake() const     { return iicExpansionAwake_; }
@@ -238,7 +235,6 @@ public:
     /// address space to behave as RAM. Must NOT be enabled in normal
     /// emulation; no safety checks remain.
     void setTestMode(bool enabled) { testMode = enabled; refreshBusFlags(); }
-    bool isTestMode() const        { return testMode; }
 
     // ── Foreign bus (a coprocessor card's private address space) ─────────
     // POM2 has exactly one 6502 core, and `M6502` reaches memory through
@@ -574,7 +570,6 @@ public:
     }
     bool    auxShadowText() const { return auxShadowText_; }
     bool    auxShadowHgr()  const { return auxShadowHgr_; }
-    uint8_t auxShadowByte() const { return auxShadowByte_; }
 
     // ── Video write log: beam-time RAM for the display ──────────────────
     // The scanner fetches RAM DURING the scan ([B] Sather, Understanding the

@@ -57,15 +57,11 @@ public:
         int fujiNetSlot = -1;
         int uthernetSlot = -1;
         int uthernetIISlot = -1;
-        int printerSlot = -1;
-        int grapplerSlot = -1;
         int clockSlot = -1;
         bool clockRomFromDump = false;
-        std::vector<int> serialSlots;
 
         bool chatMauvePlugged() const noexcept { return chatMauveSlot >= 0; }
         bool fujiNetPlugged() const noexcept { return fujiNetSlot >= 0; }
-        bool grapplerPlugged() const noexcept { return grapplerSlot >= 0; }
         bool clockPlugged() const noexcept { return clockSlot >= 0; }
         bool ethernetPlugged() const noexcept
         {

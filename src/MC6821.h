@@ -91,10 +91,6 @@ public:
     /// up where DDR=0). What an external observer would see on the pins.
     uint8_t getPortAOutput() const;
     uint8_t getPortBOutput() const;
-    /// Current driven CA2 / CB2 levels (only meaningful when configured
-    /// as outputs — otherwise these float per MAME's `*_output_z`).
-    bool    getCA2Output() const { return out_ca2; }
-    bool    getCB2Output() const { return out_cb2; }
     /// Active-low IRQ output lines. true = asserted.
     bool    irqA() const { return irq_a_state; }
     bool    irqB() const { return irq_b_state; }
@@ -114,7 +110,6 @@ public:
     uint8_t getDdrB() const { return ddr_b; }
     uint8_t getCRA()  const { return ctl_a; }
     uint8_t getCRB()  const { return ctl_b; }
-    uint8_t getOutA() const { return out_a; }
     uint8_t getOutB() const { return out_b; }
 
     /// Snapshot surface (raw, no magic — the owning card wraps it).

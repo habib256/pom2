@@ -57,7 +57,6 @@ public:
     bool open(const std::string& name, uint32_t rate, std::string& error);
     /// Stop and close. Safe when not open; joins the audio thread.
     void close();
-    bool        isOpen() const;
     uint32_t    sampleRate() const;
     std::string deviceName() const;
 
@@ -71,9 +70,6 @@ public:
     /// At least kSilenceSeconds were captured and every sample was exactly
     /// zero (see the file comment).
     bool onlyDigitalSilence() const;
-    uint64_t framesCaptured() const;
-    /// Samples the reader was too slow to take.
-    uint64_t framesDropped() const;
 
     static constexpr double kStallSeconds = 2.0;
     static constexpr double kSilenceSeconds = 2.0;

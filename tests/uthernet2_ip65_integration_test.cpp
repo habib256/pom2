@@ -73,7 +73,6 @@ public:
             if (!isValidSocket(peer_)) return;
             require(setNonBlocking(peer_), "nonblocking peer");
             received.clear();
-            ++connections;
             if (onAccept) onAccept();
         }
         char buffer[4096];
@@ -108,7 +107,6 @@ public:
         }
     }
     uint16_t port = 0;
-    int connections = 0;
     bool echo = false, finish = false;
     std::string received, outgoing;
     std::function<void()> onAccept, onRead;

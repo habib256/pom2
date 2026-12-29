@@ -402,8 +402,7 @@ AiControlServer::~AiControlServer()
 
 void AiControlServer::attach(EmulationController* ctrl,
                              Apple2Display*       display,
-                             DiskIICard*          disk6,
-                             ProDOSHardDiskCard*  hdv5)
+                             DiskIICard*          disk6)
 {
     // attach() runs again on every slot rebuild and session-load rebuild
     // while the worker reads these two unlocked: a re-attach with the same
@@ -411,30 +410,28 @@ void AiControlServer::attach(EmulationController* ctrl,
     // when the value is unchanged).
     if (ctrl_ != ctrl)       ctrl_    = ctrl;
     if (display_ != display) display_ = display;
-    // Release stores: the card objects were fully constructed before this
+    // Release store: the card object was fully constructed before this
     // call, and the server thread's acquire load must not be allowed to see
     // the pointer ahead of the object it points at. Plain assignment made
     // this a data race with the worker even when the caller honoured the
     // stateMutex contract above — the worker reads `disk6_` outside the lock
     // in the null-check that precedes it.
     disk6_.store(disk6, std::memory_order_release);
-    hdv5_ .store(hdv5,  std::memory_order_release);
 }
 
 void AiControlServer::detach()
 {
     // Pointer-only clear under caller-held stateMutex. Concurrent
     // handlers either (a) blocked waiting on the lock and will see the
-    // nulls when they unblock and re-check, or (b) already past their
+    // null when they unblock and re-check, or (b) already past their
     // null-check and inside the lock — in which case the caller is
     // blocked behind them and applyProfile's actual card teardown
     // hasn't happened yet, so the still-alive cards are safe to use.
     // ctrl_ and display_ live across profile switches (members of
     // MainWindow / EmulationController, not re-created) — only the
-    // slot cards get torn down and rebuilt, so only their pointers
-    // need clearing.
+    // slot cards get torn down and rebuilt, so only the Disk II's
+    // pointer needs clearing.
     disk6_.store(nullptr, std::memory_order_release);
-    hdv5_ .store(nullptr, std::memory_order_release);
 }
 
 bool AiControlServer::start(uint16_t port)

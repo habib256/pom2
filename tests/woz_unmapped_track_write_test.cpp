@@ -30,7 +30,6 @@
 #include <vector>
 
 namespace {
-namespace fs = std::filesystem;
 
 int failures = 0;
 void expect(bool ok, const char* what)

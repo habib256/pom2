@@ -87,7 +87,6 @@ public:
     explicit FourPlayCard(int slot);
 
     std::string_view name() const override { return "4play Joystick Card (rev. B)"; }
-    int getSlot() const { return slot_; }
 
     uint8_t deviceSelectRead(uint8_t low4) override;
     void    onReset() override;
@@ -105,7 +104,6 @@ public:
     static uint8_t pack(const Player& p);
 
 private:
-    int slot_;
     // Written by the UI thread, read by the CPU worker — the same
     // arrangement `PaddleInputs` uses, and for the same reason.
     std::array<std::atomic<uint8_t>, kPlayers> state_;

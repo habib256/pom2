@@ -213,7 +213,6 @@ def head(bands):
 
 
 # ── the latch probe picture (spec § 1.1) ──────────────────────────────────────
-LPP_HELP = ("L M SOLID=COL140, L M", "STRIPES=BW560")
 
 
 def lpp(y0=40, y1=176, aux=PG_H1AUX, main=PG_H1):
@@ -591,7 +590,7 @@ def t_of(std, f, L, h):
 PREFIX = 16          # PRE's VBL disarm: 4 accesses, cycles 0-15 (machine_iic.s)
 
 
-def timed_list(std, entries, start, store=False, o=None, jump=None):
+def timed_list(std, entries, start, o=None, jump=None):
     """entries [(f, L, h, op, addr, dst)] -> the 6502 list for one standard.
     op: 'R' read (LDA abs), 'W' write (STA abs); dst: result slot (STA abs
     after a read) or None. Returns (rows, T_end): rows are

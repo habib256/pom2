@@ -500,7 +500,6 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             total += length;
             if (kind == kKindRsrcFork) {
                 rec.hasResourceFork = true;
-                rec.resourceFork = std::move(expanded);
             } else {
                 rec.data = std::move(expanded);
             }

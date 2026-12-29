@@ -355,7 +355,7 @@ void MainWindow::initializeControlServer()
                                          pom2::AiControlServer::kDefaultPort);
     aiTokenInput  = settings->getString("ai_control_token",  "");
     aiEnvToken_   = pom2::AiControlServer::environmentToken();   // beats it, every start
-    aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
+    aiServer->attach(controller.get(), display.get(), primaryDiskII());
     aiServer->setAuthToken(aiEnvToken_.empty() ? aiTokenInput : aiEnvToken_);
     aiServer->setProfileLabel(std::string(pom2::profileConfig(activeProfile).displayName));
     if (settings->getBool("ai_control_enable", false) &&

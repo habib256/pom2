@@ -70,7 +70,7 @@ void PassportMidiCard::syncTo(uint64_t cpuCycle)
         const double behind = behindBus * cpuPerBus;
         const uint64_t back = behind > 0.0 ? uint64_t(std::llround(behind)) : 0;
         const uint64_t backBus = behindBus > 0.0 ? uint64_t(std::llround(behindBus)) : 0;
-        if (pending_.size() == kMaxPending) { pending_.pop_front(); ++dropped_; }
+        if (pending_.size() == kMaxPending) pending_.pop_front();
         pending_.push_back({ cpuCycle > back ? cpuCycle - back : 0, s.byte,
                              busTicks_ > backBus ? busTicks_ - backBus : 0 });
     }

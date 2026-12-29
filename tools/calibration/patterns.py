@@ -223,7 +223,6 @@ def std_frame(pages=(PG_H1,), split=False):
 
 
 BARS5 = (GRN, VIO, ORG, BLU, WH0)
-BARS5_NAMES = "GRN VIO ORG BLU WH0"
 
 
 def bars5(pg, y0, y1, label):
@@ -453,9 +452,6 @@ def bars_body(p):
     p.picture += std_frame() + bars5(PG_H1, 40, 192, "pic_bars_40_192")
 
 
-B_HELP2 = "FIRST GREY LINE, FIRST COLOUR"
-
-
 def group_b():
     o = -3
     n = 0
@@ -585,25 +581,25 @@ def group_d():
     # with bit 7 set (delayed); text page even inverse '@' (TEXT white, LORES
     # black) odd '*' ($AA: TEXT black-ish, LORES grey); aux HGR white;
     # aux text black.
-    def pages(p, lores_text=False):
+    def pages(p):
         p.picture += std_frame((PG_H1, PG_H2), split=True)
         p.picture += FILL(PG_H1, 40, 192, 4, 35, (0x00, 0x7F))
         p.picture += FILL(PG_H2, 40, 192, 4, 35, (0xFF, 0x80))
         p.picture += FILL(PG_T1, 5, 24, 4, 35, (0x00, 0xAA))
 
     pairs = [
-        ("HR>LR", "HIRES ON > OFF", [(20, HIRES)], LORES, False, False, 1),
-        ("LR>HR", "HIRES OFF > ON", [(20, LORES)], HIRES, False, False, 1),
-        ("P1>P2", "PAGE2 OFF > ON", [(20, P1)], P2, False, False, 0),
-        ("P2>P1", "PAGE2 ON > OFF", [(20, P2)], P1, False, False, 0),
-        ("HR>TX", "TEXT OFF > ON", [(4, GR)], TXT, False, False, 0),
-        ("TX>HR", "TEXT ON > OFF", [(18, TXT)], GR, False, False, 0),
-        ("LR>TX", "LORES > TEXT ON", [(4, GR), (8, LORES)], TXT, False, False, 1),
-        ("TX>LR", "TEXT > LORES", [(8, LORES), (18, TXT)], GR, False, False, 0),
-        ("HR>DH", "AN3 ON > OFF", [(20, AN3_ON)], DHGR_ON, True, False, 0),
-        ("DH>HR", "AN3 OFF > ON", [(20, DHGR_ON)], AN3_ON, True, False, 0),
-        ("40>80", "80COL OFF > ON", [(18, TXT), (22, C40)], C80, True, True, 0),
-        ("80>40", "80COL ON > OFF", [(18, TXT), (22, C80)], C40, True, True, 2),
+        ("HR>LR", "HIRES ON > OFF", [(20, HIRES)], LORES, False, False),
+        ("LR>HR", "HIRES OFF > ON", [(20, LORES)], HIRES, False, False),
+        ("P1>P2", "PAGE2 OFF > ON", [(20, P1)], P2, False, False),
+        ("P2>P1", "PAGE2 ON > OFF", [(20, P2)], P1, False, False),
+        ("HR>TX", "TEXT OFF > ON", [(4, GR)], TXT, False, False),
+        ("TX>HR", "TEXT ON > OFF", [(18, TXT)], GR, False, False),
+        ("LR>TX", "LORES > TEXT ON", [(4, GR), (8, LORES)], TXT, False, False),
+        ("TX>LR", "TEXT > LORES", [(8, LORES), (18, TXT)], GR, False, False),
+        ("HR>DH", "AN3 ON > OFF", [(20, AN3_ON)], DHGR_ON, True, False),
+        ("DH>HR", "AN3 OFF > ON", [(20, DHGR_ON)], AN3_ON, True, False),
+        ("40>80", "80COL OFF > ON", [(18, TXT), (22, C40)], C80, True, True),
+        ("80>40", "80COL ON > OFF", [(18, TXT), (22, C80)], C40, True, True),
     ]
     # What each side of the seam shows: the left = the line's start mode,
     # the right = the mode after the seam (the seam sits in columns 6-24).
@@ -612,7 +608,7 @@ def group_d():
         5: ("HGR", "TEXT"), 6: ("TEXT", "HGR"), 7: ("LORES", "TEXT"), 8: ("TEXT", "LORES"),
         9: ("HGR", "DHGR"), 10: ("DHGR", "HGR"), 11: ("TEXT", "TEXT80"), 12: ("TEXT80", "TEXT"),
     }
-    for short, title, start, seam_sw, aux, text80, margin_style in pairs:
+    for short, title, start, seam_sw, aux, text80 in pairs:
         n += 1
         p = P('D', n, short, title, f"SEAM HPOS {H0}-{H0 + 18}",
               "CLOSE-UP: WHICH BYTE", "AT SEAM, LEFTOVER DOT?", "PHOTO",
@@ -1127,8 +1123,6 @@ def write_doc(path):
             segs.append("(hook: the 8 page-2 lines move down 2 lines a frame, 40-191, wrapping)")
         # burst states for the lines with TEXT edges
         bs = []
-        text_end = False
-        prev_text = False
         # state at start of frame: after line 192's TEXT access
         vtxt = [sw for c, sw in p.kinds[p.vbl_first].acc if sw in (GR, TXT)]
         t0 = (vtxt[-1] == TXT) if vtxt else False

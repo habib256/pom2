@@ -106,14 +106,13 @@ struct FakeNet {
     std::deque<uint8_t> toGuest;          // what the TCP "peer" sends next
     Blob fromGuest;
     int opened = 0, bound = 0, listened = 0, connected = 0;
-    uint32_t lastConnect = 0;
 };
 class FakeSocket final : public W5100HostSocket {
 public:
     FakeSocket(FakeNet& net, W5100SocketKind kind) : net_(net), kind_(kind) {}
-    W5100ConnectResult connect(uint32_t address, uint16_t /*port*/) override
+    W5100ConnectResult connect(uint32_t /*address*/, uint16_t /*port*/) override
     {
-        ++net_.connected; net_.lastConnect = address;
+        ++net_.connected;
         return W5100ConnectResult::Connected;
     }
     W5100ConnectResult pollConnect() override { return W5100ConnectResult::Connected; }
@@ -651,12 +650,12 @@ void uthernet1()
 
 // ── Super Serial Card in slot 2 of a ][+: $C0A8-$C0AB. ──────────────────────
 struct SscLink {
-    int starts = 0, stops = 0;
+    int stops = 0;
 };
 class FakeSscTransport final : public SuperSerialTransport {
 public:
     FakeSscTransport(SuperSerialCard& card, SscLink& link) : card_(card), link_(link) {}
-    bool start(uint16_t) override { ++link_.starts; listening_ = true; card_.onTransportConnected(); return true; }
+    bool start(uint16_t) override { listening_ = true; card_.onTransportConnected(); return true; }
     void stop() override   // counts the stops that stopped something
     {
         if (!listening_) return;

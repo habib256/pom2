@@ -238,7 +238,6 @@ public:
     uint16_t getDE() const { return pair(st.d, st.e); }
     uint16_t getHL() const { return pair(st.h, st.l); }
     uint16_t getIX() const { return st.ix; }
-    uint16_t getIY() const { return st.iy; }
 
 private:
     // Index-register substitution mode for the current instruction:

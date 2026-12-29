@@ -84,7 +84,7 @@ void Block512Backing::swapSessionMedia(Block512Backing& prepared)
     swap(path_, prepared.path_); swap(mountId_, prepared.mountId_);
     swap(mountHold_, prepared.mountHold_);
     detachedSession_ = true; supportsWriteBack_ = false;
-    headerBytes_.clear(); dataOffset_ = 0; dataLength_ = image_.size();
+    dataOffset_ = 0; dataLength_ = image_.size();
     synth_ = folderSync_ = false; hostTextConversion_ = false; hostFolder_.clear();
     hasMountTime_ = false; preserved_.reset();
     ++mountGeneration_; persistenceError_.clear(); nextWriteBack_ = {};

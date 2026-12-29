@@ -137,7 +137,6 @@ struct Layout {
     std::size_t info = 0, infoLen = 0, tmap = 0, trks = 0, trksLen = 0;
     bool found = false;
     bool usedFixedPositions = false;
-    bool chunkWalkBroken = false;
 };
 
 bool isChunk(const std::vector<uint8_t>& f, std::size_t at, const char* id)
@@ -158,7 +157,7 @@ Layout locate(const std::vector<uint8_t>& f)
         if (isChunk(f, at, "INFO")) { l.info = data; l.infoLen = len; i = true; }
         else if (isChunk(f, at, "TMAP")) { l.tmap = data; m = true; }
         else if (isChunk(f, at, "TRKS")) { l.trks = data; l.trksLen = len; k = true; }
-        if (len > f.size() - data) { l.chunkWalkBroken = !(i && m && k); break; }
+        if (len > f.size() - data) break;
         at = data + len;
     }
     if (i && m && k) { l.found = true; return l; }
@@ -237,7 +236,6 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
     for (std::size_t idx = 0; idx < kTmapEntries; ++idx) {
         if (firstQt[idx] < 0) continue;                     // nothing maps it
         TrackReport t;
-        t.trksIndex = static_cast<int>(idx);
         t.firstQuarterTrack = firstQt[idx];
 
         std::size_t dataAt = 0, dataBytes = 0, recordAt = 0;

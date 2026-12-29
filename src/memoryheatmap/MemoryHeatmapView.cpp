@@ -119,17 +119,6 @@ float countScale(const HeatData::PlaneCopy& copy, uint32_t lo, uint32_t hi, cons
     return most ? std::log2(static_cast<float>(most) + 1.0f) : 0.0f;
 }
 
-void paintPlane(int plane, const HeatData::PlaneCopy& copy, const uint8_t* values,
-                uint32_t now, const Style& style, float logMax, std::vector<uint32_t>& rgba)
-{
-    std::vector<HeatCell> cells;
-    heatCells(plane, copy, values, now, style, logMax, cells);
-    rgba.resize(0x10000);
-    const uint32_t lo = static_cast<uint32_t>(firstRow(plane)) << 8;
-    std::fill(rgba.begin(), rgba.begin() + lo, 0u);
-    for (uint32_t a = lo; a < 0x10000; ++a) rgba[a] = compose(cells[a - lo], style);
-}
-
 // ── Cells, max-pooling, composition ───────────────────────────────────────
 
 void heatCells(int plane, const HeatData::PlaneCopy& copy, const uint8_t* values, uint32_t now,

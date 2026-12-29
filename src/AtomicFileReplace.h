@@ -180,7 +180,6 @@ inline void syncParentDirectory(const std::filesystem::path& p) noexcept
 #ifdef _WIN32
     (void)p;
 #else
-    std::error_code ignored;
     const std::filesystem::path dir =
         p.has_parent_path() ? p.parent_path() : std::filesystem::path(".");
 #  ifdef O_DIRECTORY

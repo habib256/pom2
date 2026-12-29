@@ -152,16 +152,6 @@ void drawRecGlyph(ImDrawList* dl, ImVec2 p0, float s, float cx, float cy, float 
 
 } // namespace
 
-void CassetteDeck_ImGui::reset()
-{
-    transport_   = Transport::Stopped;
-    paused_      = false;
-    counter_     = 0;
-    counterResetSec_ = counterPositionSec_;   // the counter shows 000 from here
-    hubAngle_    = 0.0f;
-    rewEndsAt_   = 0.0;
-}
-
 CassetteDeck_ImGui::FrameResult
 CassetteDeck_ImGui::render(const char* title,
                            bool& open,

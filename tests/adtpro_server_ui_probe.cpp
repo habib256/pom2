@@ -334,7 +334,6 @@ int main(int argc, char** argv)
             link.folder = pom2::utf8(folder);
             link.volumes[0] = work;
             link.sending = s.stage == Stage::Playing;
-            link.sendingFile = link.sending;
             link.sendSeconds = 100.0;
             link.sentSeconds = 42.0;
             link.packetsIn = 12;

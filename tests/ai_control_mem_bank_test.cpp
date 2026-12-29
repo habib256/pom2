@@ -174,7 +174,7 @@ int main()
     ctrl.setMode(EmulationController::Mode::Stopped);
 
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, &display, nullptr, nullptr);
+    srv.attach(&ctrl, &display, nullptr);
     kPort = pickFreePort();
     assert(kPort != 0 && "could not obtain an ephemeral loopback port");
     assert(srv.start(kPort) && "AiControlServer failed to bind its test port");

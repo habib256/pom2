@@ -423,7 +423,6 @@ bool ChildProcess::start(const std::string& exePath,
     }
 
     pid_      = static_cast<int>(pid);
-    path_     = exePath;
     exitCode_ = -1;
     return true;
 }
@@ -903,7 +902,6 @@ bool ChildProcess::start(const std::string& exePath,
     CloseHandle(pi.hThread);
     handle_   = pi.hProcess;
     job_      = job;
-    path_     = exePath;
     exitCode_ = -1;
     return true;
 }

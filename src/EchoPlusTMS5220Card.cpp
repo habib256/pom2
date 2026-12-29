@@ -43,7 +43,7 @@ struct EchoPlusTMS5220Card::AudioSrc : AudioSource, RateAware {
         return true;
     }
 };
-EchoPlusTMS5220Card::EchoPlusTMS5220Card(int slot) : audio_(std::make_unique<AudioSrc>(*this)), slot_(slot) { resetCard(true); }
+EchoPlusTMS5220Card::EchoPlusTMS5220Card(int /*slot*/) : audio_(std::make_unique<AudioSrc>(*this)) { resetCard(true); }
 EchoPlusTMS5220Card::~EchoPlusTMS5220Card() = default;
 AudioSource* EchoPlusTMS5220Card::audioSource() { return audio_.get(); }
 void EchoPlusTMS5220Card::onReset() { resetCard(false); }

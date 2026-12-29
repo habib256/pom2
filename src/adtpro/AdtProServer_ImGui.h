@@ -129,7 +129,6 @@ struct AdtMachineLink {
     // Cassette only (AdtCassetteLine::Status).
     uint64_t                   packetsIn = 0, packetsOut = 0, checksumErrors = 0;
     bool                       sending = false;   ///< a transmission waits for the Apple II or is being read
-    bool                       sendingFile = false;   ///< …and it is a bootstrap file
     double                     sendSeconds = 0.0, sentSeconds = 0.0;   ///< its length, how much was read (machine time)
 };
 

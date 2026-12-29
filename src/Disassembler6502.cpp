@@ -195,12 +195,6 @@ OpcodeInfo describeOpcode6502(uint8_t opcode, Cpu6502Set set)
     }
 }
 
-OpcodeInfo describeOpcode6502(uint8_t opcode, bool cmos)
-{
-    return describeOpcode6502(opcode, cmos ? Cpu6502Set::Superset65C02
-                                           : Cpu6502Set::Nmos6502);
-}
-
 std::string disassemble6502(const uint8_t* mem, uint16_t pc, int& instrLen, bool cmos)
 {
     return disassemble6502(mem, pc, instrLen,

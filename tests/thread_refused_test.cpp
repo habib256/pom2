@@ -118,7 +118,7 @@ int main()
         EmulationController controller(AudioDevice::OutputMode::Offline);
         controller.setMode(EmulationController::Mode::Stopped);
         pom2::AiControlServer server;
-        server.attach(&controller, nullptr, nullptr, nullptr);
+        server.attach(&controller, nullptr, nullptr);
         std::uint16_t port = 0;
         for (std::uint16_t p = 47611; p < 47651 && !port; ++p) if (server.start(p)) port = p;
         check(port != 0, "a free port");

@@ -857,7 +857,7 @@ size_t FujiNetCard::drainSpoolFrom(size_t from, std::vector<uint8_t>& out) const
 {
     std::lock_guard<std::mutex> lk(printerMtx_);
     // Absolute indices let the UI keep streaming while old preview bytes are
-    // evicted. A cursor from before clear() resynchronises at the new front.
+    // evicted. A cursor past the total resynchronises at the new front.
     const size_t absolute = (from > printerSpoolTotal_)
         ? printerSpoolBase_ : std::max(from, printerSpoolBase_);
     const size_t start = absolute - printerSpoolBase_;
@@ -865,14 +865,6 @@ size_t FujiNetCard::drainSpoolFrom(size_t from, std::vector<uint8_t>& out) const
                printerSpool_.begin() + static_cast<std::ptrdiff_t>(start),
                printerSpool_.end());
     return printerSpoolTotal_;
-}
-
-void FujiNetCard::clearPrinterSpool()
-{
-    std::lock_guard<std::mutex> lk(printerMtx_);
-    printerSpool_.clear();
-    printerSpoolBase_ = 0;
-    printerSpoolTotal_ = 0;
 }
 
 void FujiNetCard::answerDeviceCount(uint16_t payloadAddr)

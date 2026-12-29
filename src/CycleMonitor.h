@@ -144,7 +144,6 @@ public:
         case kIrqStop:
             if (!irq_.open || cycle < irq_.start) { ++orphanStops_; irq_.open = false; break; }
             irqStats_.add(cycle - irq_.start, video - irq_.startVideo);
-            irqHistory_.push(video - irq_.startVideo);
             if (section_.open) irqInside_ += cycle - irq_.start;
             irq_.open = false;
             break;
@@ -158,7 +157,6 @@ public:
     const Stats& section() const { return sectionStats_; }
     const Stats& irq() const { return irqStats_; }
     const History& sectionHistory() const { return sectionHistory_; }
-    const History& irqHistory() const { return irqHistory_; }
     /// CPU cycles of the IRQ spans closed inside the last finished section.
     uint64_t irqInLastSection() const { return irqInLastSection_; }
     bool sectionOpen() const { return section_.open; }
@@ -201,7 +199,7 @@ private:
     struct Open { bool open = false; uint64_t start = 0, startVideo = 0; };
     Open section_, irq_;
     Stats sectionStats_, irqStats_;
-    History sectionHistory_, irqHistory_;
+    History sectionHistory_;
     uint64_t irqInside_ = 0, irqInLastSection_ = 0;
     uint64_t marks_ = 0, orphanStops_ = 0;
 };

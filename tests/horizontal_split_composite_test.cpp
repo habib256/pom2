@@ -312,8 +312,7 @@ int main()
     };
     struct Case {
         const char* what;
-        bool hiResLeft;       // HGR (else LORES, or TEXT with `text`) before the switch
-        bool text;            // TEXT on the other side
+        bool hiResLeft;       // HGR (else LORES) before the switch
         uint8_t hgr, lores;   // the row's HGR bytes; its LORES/TEXT bytes
         uint16_t sw, back;    // the switch at hpos 44, and the one that undoes it
         int flightCol;
@@ -323,19 +322,19 @@ int main()
     const Case cases[] = {
         // HIRES -> LORES: $55 = dots 1 0 1 0 1 0 1, the ROM's eighth dot dark;
         // squeezed: b0 b0 b1 b1 b2 b3 b4 b5 b6 (b7) b0 b1 b2 b3.
-        {"HIRES->LORES", true, false, 0x55, 0x00, 0xC056, SET_HIRES, 19,
+        {"HIRES->LORES", true, 0x55, 0x00, 0xC056, SET_HIRES, 19,
          "11001010101010", "11001100110011"},
         // [F] the same byte delayed (bit 7): tick 0 holds the dot last sent
         // (the previous $D5 ends lit), loaded at tick 1, shifted 3 .. 13.
-        {"HIRES->LORES delayed", true, false, 0xD5, 0x00, 0xC056, SET_HIRES, 19,
+        {"HIRES->LORES delayed", true, 0xD5, 0x00, 0xC056, SET_HIRES, 19,
          "11101010101010", "11100110011001"},
         // LORES -> HIRES: nibble 3 in column 19 (odd: rotated two bits) is
         // the pattern 0 0 1 1 0 0 1 1, stretched after its first two dots.
-        {"LORES->HIRES", false, false, 0x00, 0x33, SET_HIRES, 0xC056, 19,
+        {"LORES->HIRES", false, 0x00, 0x33, SET_HIRES, 0xC056, 19,
          "00111100001111", "00110011001100"},
         // LORES -> TEXT: TEXT's column is hpos - 23, so the column in flight
         // is the one before it, column 20 (even: 1 1 0 0 1 1 0 0).
-        {"LORES->TEXT", false, true, 0x00, 0x33, SET_TEXT, CLR_TEXT, 20,
+        {"LORES->TEXT", false, 0x00, 0x33, SET_TEXT, CLR_TEXT, 20,
          "11000011110000", "11001100110011"},
     };
     for (const Case& c : cases) {

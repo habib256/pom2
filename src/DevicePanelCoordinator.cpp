@@ -22,8 +22,6 @@
 #include "LeChatMauveCard.h"
 #include "NetworkBackend.h"
 #include "OwnListenerPorts.h"
-#include "GrapplerCard.h"
-#include "PrinterCard.h"
 #include "Logger.h"
 #include "Settings.h"
 #include "SlirpNetworkBackend.h"
@@ -86,17 +84,6 @@ DevicePanelCoordinator::captureInventory() const
         snapshot.uthernetIISlot = card->getSlot();
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         const auto* peripheral = bus.peripheral(slot);
-        if (dynamic_cast<const SuperSerialCard*>(peripheral))
-            snapshot.serialSlots.push_back(slot);
-        if (snapshot.printerSlot < 0) {
-            if (dynamic_cast<const PrinterCard*>(peripheral))
-                snapshot.printerSlot = slot;
-        }
-        if (snapshot.grapplerSlot < 0) {
-            if (dynamic_cast<const GrapplerCard*>(peripheral)) {
-                snapshot.grapplerSlot = slot;
-            }
-        }
         if (const auto* card = dynamic_cast<const ClockCard*>(peripheral)) {
             // Slots are visited ascending; keep overwriting to preserve the
             // former last-plugged/highest-slot alias semantics.

@@ -78,7 +78,6 @@ public:
     /// on boards 820-0087-C and later. Off by default, as in
     /// [D] MAME `apple2e.cpp` `kbd_shift_mod` L4104-4107 @ mame0289.
     void setShiftKeyMod  (bool on)   { shiftMod_.store(on,     std::memory_order_relaxed); }
-    bool shiftKeyMod() const         { return shiftMod_.load(std::memory_order_relaxed); }
 
     /// The ][ / ][+ modifications: Shift (and, for some word processors,
     /// Control) wired to a game-I/O input. [D] MAME `apple2.cpp` "Shift key

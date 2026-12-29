@@ -79,7 +79,6 @@ struct GLFWwindow;
 
 class Apple2Display;
 class AudioSource;
-class ClockCard;
 class DiskIICard;
 class EmulationController;
 // The state-lock handle (EmulationController.h). Forward-declared rather
@@ -101,17 +100,7 @@ namespace pom2 { class SlotProvisioningCoordinator; }
 namespace pom2 { class DebugCoordinator; }
 namespace pom2 { class NetworkCoordinator; }
 class JoystickInput;
-class LeChatMauveCard;
-class EchoPlusCard;
-class EchoPlusTMS5220Card;
-class GrapplerCard;
-class MockingboardCard;
-class MouseCard;
-class MouseCardAppleWin;
-class PhasorCard;
-class PrinterCard;
 class ProDOSHardDiskCard;
-class SlotPeripheral;
 class SuperSerialCard;
 
 namespace pom2 {
@@ -122,12 +111,10 @@ namespace pom2 {
     class NtscPostProcessor;
     class CrtEffectStack;
     class Voxel3DRenderer;
-    struct NtscParams;
     namespace crt { class Overrides; }
     class DiskController_ImGui;
     class DiskLibrary_ImGui;
     class DiskCommander_ImGui;
-    class CffaCard;
     class ProDOSBlockCard;
     class HdvController_ImGui;
     class JoystickPanel_ImGui;
@@ -141,9 +128,6 @@ namespace pom2 {
     class FloppyEmu_ImGui;
     class ImageWriter;
     class ImageWriter_ImGui;
-    class UthernetCard;
-    class UthernetIICard;
-    class FujiNetCard;
     class Uthernet_ImGui;
     class Toolbar_ImGui;
     class CommandPalette_ImGui;
@@ -154,7 +138,6 @@ namespace pom2 {
     class MachineHold;
     enum class CharRomLocale : uint8_t;
 }
-class MemoryViewer_ImGui;
 namespace pom2 { class Debugger_ImGui; class MemoryHeatmap_ImGui; }
 namespace pom2 { class ScreenInspector_ImGui; }
 class Pom2HgrPaintHost;
@@ -253,7 +236,6 @@ public:
     /// Release: Ctrl+Alt+G, middle click, focus loss, or card unplug.
     void setMouseGrab(bool on);
     void toggleMouseGrab();
-    bool mouseGrabbed() const { return mouseGrabbed_; }
 
     /// Window drops are queued until visible drive targets have been drawn.
     /// A drop on a drive mounts there without rebooting; other drops and
@@ -979,10 +961,6 @@ private:
     // speed and the floppy mechanical sounds (the turbo collapses
     // wall-clock to zero, which mutes the seek/spindle audio).
     bool        diskTurboWhileMotor = false;
-    // Speed to restore when turbo disengages. NTSC 1× at construction;
-    // applyProfile re-seeds it with the profile's defaultCyclesPerFrame
-    // (20280 PAL) so the restore never underclocks.
-    int         diskSavedCyclesPerFrame = POM2_TIMING_NTSC.cyclesPerFrame;
     bool        diskTurboActive = false;
 
     // ProDOS hard disk / HDV state. The default mounted image is whatever
@@ -1236,10 +1214,9 @@ private:
     int  loggedJoyHost_    = -2;   // -2 = never logged
     bool loggedJoyGamepad_ = false;
 
-    // In-game D-pad → Apple II arrow-key auto-repeat (IIe-style: fire on press,
-    // then repeat while held). Index 0..3 = up/down/left/right.
+    // In-game D-pad → Apple II arrow keys: what is held. The keyboard's own
+    // auto-repeat repeats them. Index 0..3 = up/down/left/right.
     bool   padArrowHeld_[4]  = { false, false, false, false };
-    double padArrowNextT_[4] = { 0.0, 0.0, 0.0, 0.0 };
 
     // Slot of the HDV card auto-plugged by ensureHdvCardForBoot for a CLI
     // `POM2 <image.hdv>` boot (-1 = none). Session-local: NOT persisted, so

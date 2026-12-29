@@ -404,7 +404,6 @@ void guestBackend(const fs::path& dir)
     {
         sendUdp(request(0xDA, "GUEST.PO"), AdtGuestUdpBackend::kServiceIp, 80);
         CHECK(innerRaw->queued() == 0);
-        Bytes got;
         cycles += 2048;
         net.poll();
         CHECK(net.receive(buf, sizeof buf) == 0);

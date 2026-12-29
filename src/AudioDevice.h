@@ -93,7 +93,6 @@ public:
     /// saved, so a quit or an autosave in the middle of a tape cannot leave
     /// the next launch muted, which setting `master_muted` itself would do.
     void  setOutputHeld(bool h) { outputHeld_.store(h, std::memory_order_relaxed); }
-    bool  isOutputHeld() const  { return outputHeld_.load(std::memory_order_relaxed); }
 
     /// Silence the machine, not the host's own tools (the AY keyboard, the
     /// SFX preview): speed MAX, set by EmulationController with the speed.

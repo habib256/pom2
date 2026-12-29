@@ -268,16 +268,6 @@ public:
     /// Lo-res in the card's IIGS Video Mode: the same sixteen.
     static const uint32_t* iigsLoResPalette();
 
-    /// $0RGB little-endian word → 0xAABBGGRR, each 4-bit component × 17
-    /// (pom2gs VGC.cpp `rgb12`).
-    static uint32_t rgb12(uint8_t lo, uint8_t hi)
-    {
-        const uint32_t r = (hi & 0x0Fu) * 17u;
-        const uint32_t g = ((lo >> 4) & 0x0Fu) * 17u;
-        const uint32_t b = (lo & 0x0Fu) * 17u;
-        return 0xFF000000u | (b << 16) | (g << 8) | r;
-    }
-
     // ─── SlotPeripheral ─────────────────────────────────────────────────
     std::string_view name() const override { return "VidHD"; }
     uint8_t deviceSelectRead(uint8_t /*low4*/) override { return openBus(); }

@@ -35,7 +35,7 @@
 //
 // Safety: opt-in. MainWindow only routes the framebuffer through this while
 // the "CRT effects" switch (top of CRT Settings) is on; if the shader fails to
-// compile / GL entry points are missing, available() stays false and the
+// compile / GL entry points are missing, the stack stays not ready and the
 // caller presents the raw framebuffer unchanged (graceful passthrough).
 
 #ifndef POM2_CRT_EFFECT_STACK_H
@@ -83,13 +83,11 @@ public:
 
     // Compile the shader + allocate the fullscreen-quad VAO. Lazy texture/
     // FBO allocation happens on the first process() (we need the source
-    // dimensions). Returns true on success; on any GL failure available()
-    // stays false and process() becomes a no-op (returns 0).
+    // dimensions). Returns true on success; on any GL failure the stack
+    // stays not ready and process() becomes a no-op (returns 0).
     bool initialize();
-    bool available() const { return ready; }
 
     void setParams(const NtscParams& p) { params = p; }
-    const NtscParams& getParams() const { return params; }
     /// Host time since the previous present, and the emulated machine's
     /// refresh rate (crtRetention). The defaults keep one pass = one frame.
     /// The pass about to run is on host frame `frame` (ImGui's count). When
@@ -115,7 +113,7 @@ public:
     // render the result at the target size dstW × dstH. Rendering at the
     // target's size, not the source's, lets the scanline/mask patterns be
     // analytically anti-aliased (no barrel moiré). Returns a GL texture name
-    // (dstW × dstH), or 0 when not available().
+    // (dstW × dstH), or 0 when not ready.
     //
     // [F] Known limit, HiDPI: MainWindow passes the screen widget's size in
     // ImGui units (MainWindow_Screen.cpp, `dstW`/`dstH`). ImGui's GLFW

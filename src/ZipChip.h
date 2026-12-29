@@ -366,7 +366,6 @@ public:
     uint8_t speedRegister() const { return speed_; }
     double  setSpeedHz() const { return speedHzFor(speed_); }
     uint8_t slotSpeakerMask() const { return slotSpk_; }
-    uint8_t gameIo() const { return gameIo_; }
     bool    delayActive(uint64_t now) const { return now < slowUntil_; }
 
 private:

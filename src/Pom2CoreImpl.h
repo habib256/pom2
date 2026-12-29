@@ -160,10 +160,6 @@ public:
     ::VideoStandard    videoStandard = ::VideoStandard::NTSC;
     double cpuClockHz = static_cast<double>(POM2_CPU_CLOCK_HZ);
     std::uint32_t audioSampleRate = 44100;
-    std::vector<float> speakerScratch;
-    std::vector<float> cassetteScratch;
-    std::vector<float> leftScratch;
-    std::vector<float> rightScratch;
     /// The bus this core mixes into — the same law the emulator's own audio
     /// device plays through (`AudioMix.h`). `mixList` is refilled per buffer
     /// and keeps its capacity, so the audio path stays allocation-free.

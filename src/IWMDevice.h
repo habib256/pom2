@@ -120,7 +120,6 @@ public:
     /// `Sony35Drive` for 3.5"). Setting one clears the other.
     void setFloppy(DiskImage* disk, int qt);
     DiskImage* getFloppy() const { return disk_; }
-    void       setQuarterTrack(int qt) { qt_ = qt; }
 
     /// 3.5" Sony drive variant. Called by `SmartPortHub::recalcActiveDevice`
     /// after [D] MAME `apple2e.cpp:743-784 @ mame0289 recalc_active_device` resolves

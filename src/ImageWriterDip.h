@@ -15,7 +15,9 @@
 //   SW1-6/1-7   pitch: open/open 10 cpi (Pica), closed/open 12 cpi (Elite),
 //               open/closed 17 cpi (Ultracondensed), closed/closed 160 dpi
 //               (Elite proportional)
-//   SW1-8       line feed after CR: open no, closed yes
+//   SW1-8       line feed after CR: open no, closed yes. In POM2 the host's
+//               `AutoFeed` setting stands in for it (Auto, On = closed,
+//               Off = open), so the panel does not store this bit
 //   SW2-1/2-2   rate: open/open 300, closed/open 1200, open/closed 2400,
 //               closed/closed 9600 baud
 //   SW2-3       protocol: open hardware handshake, closed XON/XOFF
@@ -66,9 +68,6 @@ struct ImageWriterDip {
     bool  form12()     const { return (sw1 & 0x08) != 0; }
     bool  perfSkip()   const { return (sw1 & 0x10) != 0; }
     Pitch pitch()      const { return static_cast<Pitch>((sw1 >> 5) & 0x03); }
-    /// SW1-8. In POM2 the host's `AutoFeed` setting stands in for it (Auto,
-    /// On = closed, Off = open), so this bit is not stored by the panel.
-    bool  lfAfterCr()  const { return (sw1 & 0x80) != 0; }
     int   baud()       const
     {
         static constexpr int kRates[4] = { 300, 1200, 2400, 9600 };

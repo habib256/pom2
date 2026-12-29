@@ -56,11 +56,10 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string, uint16_t,
 
 void FujiNetNetDevice::harvest() {}
 
-bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t, uint8_t)
+bool FujiNetNetDevice::open(const std::string&, uint8_t, uint8_t)
 {
     close();
     error_       = kNetErrGeneral;
-    description_ = devicespec + " — no host network in this build";
     log().warn("FujiNet", "built-in N: unavailable — this build has no host sockets");
     return false;
 }
@@ -514,15 +513,12 @@ void FujiNetNetDevice::harvest()
     if (translation_ == 2) std::replace(body_.begin(), body_.end(), uint8_t{'\n'}, uint8_t{'\r'});
     if (translation_ == 3) body_.erase(std::remove(body_.begin(), body_.end(), uint8_t{'\n'}), body_.end());
 
-    description_ = spec_ + (ok ? " — " + std::to_string(body_.size()) + " B"
-                               : " — failed");
     if (ok) {
         log().info("FujiNet", "built-in N: fetched " + spec_ + " (" +
                               std::to_string(body_.size()) + " bytes)");
     } else if (!(fetchWarned_ & kFetchSaidFailed)) {
         // This runs on the CPU thread under stateMutex, and a refused fetch
-        // comes back in microseconds: once per device, the panel's
-        // description_ keeps the latest.
+        // comes back in microseconds: once per device.
         fetchWarned_ |= kFetchSaidFailed;
         log().info("FujiNet", "built-in N: failed " + spec_ + " (said once)");
     }
@@ -541,8 +537,6 @@ bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
     // Translation 4 (PETSCII) is refused the same way.
     if ((mode != 4 && mode != 12) || translation > 3) {
         error_       = kNetErrNotImplemented;
-        description_ = devicespec + " — open mode " + std::to_string(mode) +
-                       (translation > 3 ? ", text translation" : "") + " not served";
         return false;
     }
 
@@ -550,9 +544,8 @@ bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
     uint16_t port = 80;
     if (!parseSpec(devicespec, host, port, path)) {
         error_ = kErrGeneral;
-        description_ = devicespec + " — unsupported (plain http:// only)";
         // Once per device: the guest's OPEN retry loop runs on the CPU thread
-        // under stateMutex, and the panel's description_ keeps the latest.
+        // under stateMutex.
         if (!specWarned_)
             log().warn("FujiNet", "built-in N: cannot open \"" + devicespec +
                                   "\" — only plain http:// is served here "
@@ -576,13 +569,11 @@ bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
     // connect makes a matter of ~100 ms (bug hunt 2026-09-29).
     if (inFlightFetches().load() >= kMaxInFlightFetches) {
         error_       = kErrGeneral;
-        description_ = devicespec + " — busy (earlier requests still closing)";
         return false;
     }
     spec_        = devicespec;
     translation_ = translation;
     error_       = kErrSuccess;   // nothing has gone wrong yet
-    description_ = devicespec + " — fetching";
     auto f = std::make_shared<Fetch>();
     f->quiet = fetchWarned_;   // before the worker exists: no lock needed
     const int budget = deadlineMs_;
@@ -608,7 +599,6 @@ bool FujiNetNetDevice::open(const std::string& devicespec, uint8_t mode,
         // the CPU thread in the middle of a SmartPort call.
         inFlightFetches().fetch_sub(1);
         error_       = kErrGeneral;
-        description_ = devicespec + " — no worker available";
         return false;
     }
     fetch_ = f;

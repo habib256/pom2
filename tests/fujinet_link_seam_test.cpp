@@ -56,7 +56,6 @@ using namespace pom2;
 /// enumeration-is-live case depends on mutating the fake mid-test.
 struct Rig {
     NullFujiNetTransport  transport;
-    NullFujiNetNetwork*   network = nullptr;   // owned by the card
     test::FakeFujiNetLink* fake   = nullptr;   // owned by the card
     std::unique_ptr<FujiNetCard> card;
 
@@ -64,10 +63,8 @@ struct Rig {
     {
         auto link = std::make_unique<test::FakeFujiNetLink>();
         fake = link.get();
-        auto net = std::make_unique<NullFujiNetNetwork>();
-        network = net.get();
         card = std::make_unique<FujiNetCard>(slot, std::move(link), transport,
-                                             std::move(net));
+                                             std::make_unique<NullFujiNetNetwork>());
     }
 };
 

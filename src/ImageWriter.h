@@ -492,10 +492,6 @@ public:
     }
     /// Deselected by the guest's DC3 with switch A-5 open (ImageWriter_LineBuffer.cpp).
     bool softDeselected() const { return softDeselected_; }
-    /// A guest `ESC c` came while a printed sheet was on the platen: the next
-    /// job is continuing on it (no paper moves at ESC c, TR p. 87). Cleared
-    /// when the sheet leaves. For the panel.
-    bool continuingSheet() const { return continuingSheet_; }
     /// Seconds of mechanism work still queued, at the rate of the face in use
     /// now — an estimate for the panel ([F]: a job that changes face or
     /// prints graphics takes another time).
@@ -511,10 +507,10 @@ public:
 
     /// What the mechanism last saw at the cable (PrinterMechanism.h), for the
     /// panel: is a card feeding, does it honour the printer's handshake, is
-    /// it serial, is the handshake on, and is the Apple II being held now.
+    /// it serial, and is the Apple II being held now.
     struct CableView {
         bool fed = false, handshakes = false, serial = false;
-        bool handshakeOn = false, held = false;
+        bool held = false;
     };
     void setCableView(const CableView& v) { cableView_ = v; }
     const CableView& cableView() const { return cableView_; }
@@ -784,7 +780,6 @@ public:
     /// panel). Cheap: an append to a capped vector per byte.
     static constexpr size_t kRawCaptureBytes = 256 * 1024;
     const std::vector<uint8_t>& rawStream() const { return raw_; }
-    void clearRawStream() { raw_.clear(); }
 
     // ─── Front panel ─────────────────────────────────────────────────────
     /// PRINT QUALITY button: walks draft → standard (correspondence) → NLQ
@@ -867,7 +862,7 @@ public:
     /// (`formTop` may be negative: the form began on the sheet above).
     struct PaperView {
         double sheetH = 11.0, headY = 0.0, formTop = 0.0, formLength = 11.0;
-        bool hasPrevious = false, noPaper = false;
+        bool noPaper = false;
     };
     PaperView paperView() const;
     /// Power cycle: every setting back to factory defaults, sheet cleared.
@@ -979,6 +974,9 @@ private:
     std::vector<uint8_t> lineBand_;              // its pixels before the first dot
     bool                 softDeselected_ = false;
     bool                 hexDump_ = false;       // powerOn(PowerOnHold::Select)
+    /// A guest `ESC c` came while a printed sheet was on the platen: the next
+    /// job is continuing on it (no paper moves at ESC c, TR p. 87). Cleared
+    /// when the sheet leaves. For the panel.
     bool                 continuingSheet_ = false;
     std::vector<GlyphRecord>* glyphTap_ = nullptr;
     size_t               lineGlyphMark_ = 0;     // tap size at the line's start

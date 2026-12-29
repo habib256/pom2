@@ -60,7 +60,6 @@ namespace pom2 {
 namespace woz {
 
 struct TrackReport {
-    int      trksIndex = 0;           ///< the TRK record
     /// Where it sits: the whole-track TMAP entry mapping it (track * 4) when
     /// there is one, else the lowest entry (a track recorded between tracks).
     int      firstQuarterTrack = 0;

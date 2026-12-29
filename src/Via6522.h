@@ -781,12 +781,6 @@ struct Via6522
         if ((pcr & 0x01) == 0) { latchPortAOnCa1(); ifr |= IFR_CA1; }
     }
 
-    /// Symmetric helper for cards that need the opposite polarity.
-    inline void setCa1PositiveEdge()
-    {
-        if ((pcr & 0x01) != 0) { latchPortAOnCa1(); ifr |= IFR_CA1; }
-    }
-
     /// MAME `6522via.cpp:1107-1110 @ mame0289` (`ca1_w`): an active CA1 transition
     /// freezes port A into the input latch when ACR bit 0 is set. Done
     /// BEFORE IFR.CA1 is raised so `latchedPortA()` cannot return a

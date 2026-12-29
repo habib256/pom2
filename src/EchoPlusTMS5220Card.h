@@ -31,7 +31,6 @@ public:
     static constexpr int kDefaultSlot = 2;
     explicit EchoPlusTMS5220Card(int slot = kDefaultSlot);
     ~EchoPlusTMS5220Card() override;
-    int getSlot() const { return slot_; }
     std::string_view name() const override { return "Echo+ (TMS5220 + 2×AY)"; }
     uint8_t slotRomRead(uint8_t offset) override;
     void slotRomWrite(uint8_t offset, uint8_t value) override;
@@ -77,7 +76,6 @@ private:
     struct AudioSrc;
     void resetCard(bool powerCycle);
     std::unique_ptr<AudioSrc> audio_;
-    int slot_;
     mutable std::mutex mtx_;
     M6502* cpu_ = nullptr;
     uint64_t lastCycle_ = 0;

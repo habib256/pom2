@@ -105,22 +105,20 @@ public:
     {
         record(Operation::Read, unit, 0, address, nullptr, byteCount);
         lastParamCount = paramCount;
-        requestedByteCount = byteCount;
         return takeResponse();
     }
 
-    Response write(uint8_t unit, uint16_t byteCount, uint32_t address,
+    Response write(uint8_t unit, uint16_t /*byteCount*/, uint32_t address,
                    const uint8_t* data, std::size_t n,
                    uint8_t paramCount = kSpCharRwParams) override
     {
         record(Operation::Write, unit, 0, address, data, n);
         lastParamCount = paramCount;
-        requestedByteCount = byteCount;
         return takeResponse();
     }
 
-    void notifyGuestReset() override { ++guestResetCount; }
-    void resync() override { ++resyncCount; }
+    void notifyGuestReset() override {}
+    void resync() override {}
 
     bool connected = true;
     std::vector<SpDevice> deviceList;
@@ -129,13 +127,10 @@ public:
     uint8_t lastUnit = 0;
     uint8_t lastCode = 0;
     uint32_t lastAddressOrBlock = 0;
-    uint16_t requestedByteCount = 0;
     uint8_t lastParamCount = 0;
     uint8_t lastNetUnit = 0;
     std::vector<uint8_t> lastPayload;
     int callCount = 0;
-    int guestResetCount = 0;
-    int resyncCount = 0;
 
 private:
     Response takeResponse()

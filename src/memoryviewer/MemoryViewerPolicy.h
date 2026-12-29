@@ -81,8 +81,6 @@ inline constexpr int kWheelRowsPerNotch = 3;
 // A row holds a power of two of bytes (4 to 64), so rows tile the 64 KiB
 // exactly and a view that wraps past $FFFF lands on $0000 on a row boundary.
 
-/// The widths offered; 0 is "fit the window".
-inline constexpr int kRowWidths[] = {8, 16, 32};
 /// Smallest and largest row "fit" may choose.
 inline constexpr int kFitMin = 4;
 inline constexpr int kFitMax = 64;

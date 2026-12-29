@@ -20,8 +20,7 @@
 
 namespace pom2 {
 
-FourPlayCard::FourPlayCard(int slot)
-    : slot_(slot)
+FourPlayCard::FourPlayCard(int /*slot*/)
 {
     releaseAll();
 }

@@ -191,8 +191,6 @@ public:
     /// included (defence in depth: FujiNet-PC's does not dial; see
     /// handleSmartPortCall). The built-in N: has its own copy of the key.
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
-    bool allowLoopback() const        { return allowLoopback_; }
-    bool builtInNetwork() const     { return builtInNetwork_; }
     /// The built-in N: itself, for the host's settings (its loopback fence).
     FujiNetNetwork& network() { return *net_; }
 
@@ -222,7 +220,6 @@ public:
                              std::size_t& next) const override
     { if (!hasPrinterUnit()) return false; next = drainSpoolFrom(from, out); return true; }
     const char* printerSpoolCard() const override { return "fujinet"; }
-    void   clearPrinterSpool();
     /// Whether a printer unit was found in the peer's enumeration. Drives the
     /// panel's hint and lets MainWindow skip the card as a printer source.
     bool   hasPrinterUnit() const;

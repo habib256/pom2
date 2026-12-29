@@ -30,9 +30,6 @@
 #include <string>
 #include <vector>
 
-class DiskIICard;
-class EmulationController;
-
 namespace pom2 {
 
 class DiskController_ImGui

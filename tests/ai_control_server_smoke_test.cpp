@@ -743,7 +743,7 @@ void testJsonUnicodeEscapes(EmulationController& /*ctrl*/, pom2::AiControlServer
 void testEjectEmptyBay(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Display& display)
 {
     DiskIICard card(6);
-    srv.attach(&ctrl, &display, &card, nullptr);
+    srv.attach(&ctrl, &display, &card);
     const std::string body = "{\"drive\":0}";
     char req[512];
     std::snprintf(req, sizeof(req),
@@ -751,7 +751,7 @@ void testEjectEmptyBay(EmulationController& ctrl, pom2::AiControlServer& srv, Ap
         body.size(), body.c_str());
     const HttpResponse r = oneShot(kTestPort, req);
     assert(r.status == 400 && contains(r.body, "holds no medium"));
-    srv.attach(&ctrl, &display, nullptr, nullptr);
+    srv.attach(&ctrl, &display, nullptr);
     std::puts("  eject of an empty bay is refused: OK");
 }
 
@@ -779,7 +779,7 @@ void testDuplicateDiskInsertRefused(EmulationController& ctrl, pom2::AiControlSe
         card = dynamic_cast<DiskIICard*>(st.memory().slotBus().peripheral(6));
     }
     assert(card);
-    srv.attach(&ctrl, &display, card, nullptr);
+    srv.attach(&ctrl, &display, card);
     auto insert = [&](int drive) {
         const std::string body = "{\"drive\":" + std::to_string(drive) +
                                  ",\"path\":\"" + name + "\"}";
@@ -801,7 +801,7 @@ void testDuplicateDiskInsertRefused(EmulationController& ctrl, pom2::AiControlSe
     r = insert(0);
     assert(r.status == 200 && "re-inserting a disk into its own drive was refused");
 
-    srv.attach(&ctrl, &display, nullptr, nullptr);
+    srv.attach(&ctrl, &display, nullptr);
     {
         auto st = ctrl.lockState();
         st.memory().slotBus().unplug(6);
@@ -1079,7 +1079,7 @@ void testScreenText(EmulationController& ctrl, pom2::AiControlServer& srv,
                     Apple2Display& display)
 {
     // RAM text remains available with no renderer attached.
-    srv.attach(&ctrl, nullptr, nullptr, nullptr);
+    srv.attach(&ctrl, nullptr, nullptr);
     {
         auto st = ctrl.lockState();
         auto& m = st.memory();
@@ -1111,7 +1111,7 @@ void testScreenText(EmulationController& ctrl, pom2::AiControlServer& srv,
         "GET /screen/text HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 200 && r.body.find("\"text\":\"\"") != std::string::npos);
     assert(r.body.find("\"rows\":0") != std::string::npos);
-    srv.attach(&ctrl, &display, nullptr, nullptr);
+    srv.attach(&ctrl, &display, nullptr);
     std::puts("  screen text: OK");
 }
 
@@ -1231,7 +1231,7 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
         if (const char* rom=std::getenv("POM2_TEST_SC01A")) assert(board->loadSc01a(rom));
         m.slotBus().plug(4,std::move(board));
         auto d=std::make_unique<DiskIICard>(6);
-        srv.attach(&ctrl,&display,d.get(),nullptr);
+        srv.attach(&ctrl,&display,d.get());
         m.slotBus().plug(6,std::move(d));
     }
     call("disk","{\"path\":\""+file+"\"}");
@@ -1241,7 +1241,7 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     assert(contains(call("wait_text",R"({"text":"HI","timeout_ms":100})"),"HI"));
     {
         auto st=ctrl.lockState();
-        srv.attach(&ctrl,&display,nullptr,nullptr);
+        srv.attach(&ctrl,&display,nullptr);
         st.memory().slotBus().unplug(6);
         st.memory().slotBus().unplug(4);
     }
@@ -1963,7 +1963,7 @@ int main()
     ctrl.setMode(EmulationController::Mode::Stopped);
 
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, &display, nullptr, nullptr);
+    srv.attach(&ctrl, &display, nullptr);
     kTestPort = pickFreePort();
     assert(kTestPort != 0 && "could not obtain an ephemeral loopback port");
     const bool started = srv.start(kTestPort);

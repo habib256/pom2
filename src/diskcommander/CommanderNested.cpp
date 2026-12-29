@@ -87,18 +87,4 @@ void DiskCommander_ImGui::State::CatalogPane::reopenPartition(const VolumePlace&
     }
 }
 
-void DiskCommander_ImGui::State::CatalogPane::renderCatalogLocation()
-{
-    if (catalogParents_.empty()) return;
-    // The path above says where this catalog was found; Close goes back there.
-    const std::string back = catalogParents_.back().location;
-    if (ImGui::Button("Close")) {
-        closeNestedCatalog();
-        return;
-    }
-    ImGui::SetItemTooltip("Back to %s", back.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled(catalog_.place() ? "A partition of %s" : "Opened from the catalog of %s, read only", back.c_str());
-}
-
 } // namespace pom2

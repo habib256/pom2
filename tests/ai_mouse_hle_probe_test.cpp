@@ -169,7 +169,7 @@ int main()
     ctrl.setMode(EmulationController::Mode::Stopped);
 
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, nullptr, nullptr, nullptr);
+    srv.attach(&ctrl, nullptr, nullptr);
     kTestPort = pickFreePort();
     assert(kTestPort != 0 && "could not obtain an ephemeral loopback port");
     const bool started = srv.start(kTestPort);

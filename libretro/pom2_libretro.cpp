@@ -118,7 +118,6 @@ struct DiskState {
     bool controllerAttached = false;
     bool smartPortAttached = false;
     bool hardDiskAttached = false;
-    int smartPortSlot = 0;
     int hardDiskSlot = 0;
     std::array<bool, 8> slotUsed{};
     bool appleDiskFirmware = true;
@@ -1206,7 +1205,6 @@ bool attachController(pom2::Core& target, DiskState& state, MediaKind kind)
                 return false;
             }
             if (!target.attachSmartPort(slot)) break;
-            state.smartPortSlot = slot;
             state.slotUsed[slot] = true;
         }
         state.smartPortAttached = true;

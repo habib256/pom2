@@ -14,9 +14,7 @@ CassetteDeck_ImGui::DeckSnapshot captureCassetteDeck(EmulationController& ctrl)
     snap.playbackArmed       = d.isPlaybackArmed();
     snap.rewinding           = d.isRewinding();
     snap.audioAvailable      = d.isAudioAvailable();
-    snap.playbackPaused      = d.isPlaybackPaused();
     snap.audioStreamMode     = d.isAudioStreamMode();
-    snap.playbackPositionSec = d.getPlaybackPositionSeconds();
     snap.playbackTotalSec    = d.getPlaybackTotalSeconds();
     snap.tapePositionSec     = d.tapePositionSeconds();
     snap.recordedSec         = d.recordedSeconds();

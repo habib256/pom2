@@ -44,8 +44,6 @@
 #include <string>
 #include <vector>
 
-namespace fs = std::filesystem;
-
 namespace {
 constexpr size_t kBlockBytes = 512;
 constexpr size_t kBlocks     = 1600;       // 800 K 3.5"

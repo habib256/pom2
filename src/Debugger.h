@@ -167,7 +167,6 @@ public:
         uint8_t  value = 0;
         uint32_t ignore = 0;          ///< qualifying passes let go by
         bool disabled = false;
-        bool plain() const { return !beam && !valueOn && ignore == 0; }
     };
     struct GateState {
         Gate     gate;
@@ -245,7 +244,6 @@ public:
     /// and re-syncs the hook (EmulationController::syncDebugHook). The sink
     /// must outlive its attachment.
     void setInstructionTrace(InstructionTraceSink* sink) { trace_ = sink; }
-    InstructionTraceSink* instructionTrace() const { return trace_; }
     bool profiling() const { return profiling_; }
     struct Caller { DebugAddress site; uint8_t slot; };
     void trackCalls(bool enabled);

@@ -252,7 +252,6 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     romLoaded_ = r.romLoaded;
     if (r.romLoaded) romPath = r.romPath;
     charRomPath = r.charRomPath;
-    diskSavedCyclesPerFrame = cfg.defaultCyclesPerFrame;
     // The internal //c drive is a Sony mechanism that spins up faster.
     controller->floppySound525().setMotorPitch(floppyMotorPitchForProfile(p));
     updateDriveSoundBank();

@@ -17933,7 +17933,7 @@ survives a topology rebuild.
   device scan, helper program paths, status line).
 * **`DevicePanelCoordinator`** — the frontend's immutable view of
   slot devices: an `InventorySnapshot` of which slot holds Chat Mauve /
-  SmartPort / FujiNet / Uthernet I & II / printer / Grappler / clock / serial,
+  SmartPort / FujiNet / Uthernet I & II / clock,
   captured under `lockState()` so an ImGui panel sees only Snapshot +
   FrameResult and never a raw card pointer.
 * **`MouseCoordinator`** — the renderer-free host-mouse boundary:

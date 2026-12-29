@@ -403,7 +403,6 @@ public:
     /// Default ready: nothing changes unless the printer's real handshake is
     /// on (`imagewriter_backpressure`).
     void setPrinterDtr(bool ready);
-    bool printerDtr() const;
     /// Characters the printer sends back (XON / XOFF, the `ESC ?` answer):
     /// delivered to the receiver one character time apart at the programmed
     /// rate, in MACHINE cycles (advanceCycles), like a machine peer's.

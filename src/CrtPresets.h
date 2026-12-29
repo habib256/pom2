@@ -108,17 +108,6 @@ inline const char* monitorKey(Monitor m)
     return k[static_cast<std::size_t>(m)];
 }
 
-inline const char* monitorName(Monitor m)
-{
-    static const char* const k[kMonitors] = {
-        "Color NTSC", "Color (medium)", "Color (4-bit)", "Le Chat Mauve RGB",
-        "Composite (OpenEmulator)", "Composite (OpenEmulator, CPU)",
-        "Monochrome white", "Monochrome green", "Monochrome amber",
-        "AppleWin NTSC",
-    };
-    return k[static_cast<std::size_t>(m)];
-}
-
 inline bool isMonochrome(Monitor m)
 {
     return m == Monitor::MonoWhite || m == Monitor::MonoGreen || m == Monitor::MonoAmber;

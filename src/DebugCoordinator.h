@@ -54,8 +54,6 @@ public:
     /// The viewer the entry points elsewhere talk to: the one focused last
     /// when it is open, else the first one open, else viewer 1.
     MemoryViewer_ImGui& memoryViewer() noexcept;
-    const MemoryViewer_ImGui& memoryViewer() const noexcept;
-    MemoryViewer_ImGui& memoryViewer(int index) noexcept;
 
     /// The viewers' "open" flags live in the panel registry (catalog rows
     /// MemViewer … MemViewer8); bound once, by MainWindow.

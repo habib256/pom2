@@ -88,7 +88,7 @@ int main()
     EmulationController ctrl(AudioDevice::OutputMode::Offline);
     ctrl.setMode(EmulationController::Mode::Stopped);
     pom2::AiControlServer srv;
-    srv.attach(&ctrl, nullptr, nullptr, nullptr);
+    srv.attach(&ctrl, nullptr, nullptr);
 
     const uint16_t port = freeLoopbackPort();
     CHECK(port != 0);

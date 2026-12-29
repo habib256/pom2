@@ -127,7 +127,7 @@ int main(int argc, char** argv)
               std::string job(2100, 'X');
               iw.queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
               IW::CableView v;
-              v.fed = v.handshakes = v.serial = v.handshakeOn = v.held = true;
+              v.fed = v.handshakes = v.serial = v.held = true;
               iw.setCableView(v);
           } },
     };

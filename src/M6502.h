@@ -163,7 +163,6 @@ public:
     /// this machine (Memory::syncSocketCpu). Dispatch is CMOS while either
     /// source is set, the machine's own mode once both are clear.
     void    setSocketCmos(bool on) { setSubstituteSource(socketCmos_, on); }
-    bool    socketCmos() const { return socketCmos_; }
     /// The 65C02 Apple documents: the NCR65C02 ([B] IIc Technical Reference
     /// (1984), Appendix A, the NCR data sheet). It has neither the
     /// Rockwell bit instructions ($x7 RMB/SMB, $xF BBR/BBS) nor WDC's WAI /
@@ -172,7 +171,6 @@ public:
     /// own CPU; card coprocessors keep the superset. A stray $DB used to
     /// halt the machine, and a $07 executed as data ate two bytes.
     void    setNcr65C02(bool on) { ncr_ = on; applyDispatch(substituted() ? CpuMode::CMOS : ownCpuMode); }
-    bool    ncr65C02() const { return ncr_; }
     /// The core the program runs on right now — what a disassembler wants.
     CpuMode effectiveCpuMode() const { return cpuMode; }
     /// The instruction set `opcodeTable` dispatches right now, NCR included:

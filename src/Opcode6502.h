@@ -44,6 +44,4 @@ constexpr bool hasBitOps(Cpu6502Set set)
 { return set == Cpu6502Set::Superset65C02 || set == Cpu6502Set::Rockwell65C02; }
 
 OpcodeInfo describeOpcode6502(uint8_t opcode, Cpu6502Set set);
-/// `cmos` true = Superset65C02, false = Nmos6502 (the historical switch).
-OpcodeInfo describeOpcode6502(uint8_t opcode, bool cmos);
 }

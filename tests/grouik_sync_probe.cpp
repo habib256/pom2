@@ -97,10 +97,8 @@ struct Sink : pom2::MemoryWatchSink {
     std::vector<std::pair<uint64_t, uint8_t>> c019;
     // 2
     std::map<uint8_t, int> t1cl, t2cl;
-    uint16_t lastTimerRead = 0;
     // 3: entry position per timer, keyed by the IFR bit the handler reads
     std::map<std::pair<int,int>, int> entryT1, entryT2;
-    uint64_t lastEntry = 0;
     bool entryPending = false;
     Pos entryPos{};
     // 4

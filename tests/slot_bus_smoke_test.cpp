@@ -60,7 +60,6 @@ public:
         lastWriteValue = v;
     }
     uint8_t slotRomRead(uint8_t low8) override {
-        ++slotRomReads;
         return static_cast<uint8_t>(low8 ^ sig);
     }
     uint8_t expansionRomRead(uint16_t offset) override {
@@ -72,7 +71,6 @@ public:
     /// `grappler.cpp:64 @ mame0289`).
     bool takesC800() const override { return true; }
     void expansionRomWrite(uint16_t offset, uint8_t v) override {
-        ++expansionWrites;
         lastExpOffset = offset;
         lastExpValue  = v;
     }
@@ -82,9 +80,7 @@ public:
 
     int deviceReads     = 0;
     int deviceWrites    = 0;
-    int slotRomReads    = 0;
     int expansionReads  = 0;
-    int expansionWrites = 0;
     int plugCount       = 0;
     int unplugCount     = 0;
     int resetCount      = 0;
@@ -105,10 +101,8 @@ public:
     explicit RomlessCard(uint8_t signature) : sig(signature) {}
     std::string_view name() const override { return "RomlessCard"; }
     uint8_t slotRomRead(uint8_t low8) override {
-        ++slotRomReads;
         return static_cast<uint8_t>(low8 ^ sig);
     }
-    int slotRomReads = 0;
     uint8_t sig;
 };
 
