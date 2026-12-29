@@ -71,6 +71,110 @@ void programT1(Mc6840Ptm& p, uint16_t latch, uint8_t cr1)
     p.write(0, cr1);                  // CR1
 }
 
+// [B] Motorola MC6840 DS9802R3 pp. 7–10, 12 and Table 8 (PDF 11).
+void testPtmTransfers()
+{
+    Mc6840Ptm p;
+    // The three MSB addresses all feed one write buffer. Odd writes
+    // choose the destination. Each counter read captures the common LSB.
+    p.write(6, 0x12); p.write(3, 0xA1);
+    p.write(2, 0x34); p.write(5, 0xB2);
+    p.write(4, 0x56); p.write(7, 0xC3);
+    assert(p.latch(0) == 0x12A1 && p.latch(1) == 0x34B2 && p.latch(2) == 0x56C3);
+    p.write(1, 3); p.write(0, 2);
+    assert(p.read(2) == 0x12);
+    p.tick(5);
+    assert(p.read(7) == 0xA1 && p.read(5) == 0xA1);
+    assert(p.read(4) == 0x34 && p.read(3) == 0xAD);
+    p.write(0, 3); // CR10 presets all counters without changing latches
+    for (int i = 0; i < 3; ++i) assert(p.counter(i) == p.latch(i));
+    assert(p.control(1) == 3 && p.clocksToNextTimeOut() == UINT64_MAX);
+    p.reset();
+    for (int i = 0; i < 3; ++i) assert(p.latch(i) == 0xFFFF && p.counter(i) == 0xFFFF);
+}
+
+void testPtmInterruptSequence()
+{
+    Mc6840Ptm p;
+    p.write(0, 2); // CR3 before selecting CR1
+    p.write(1, 3);
+    p.write(2, 0);
+    for (auto rs : {3, 5, 7}) p.write(rs, 3);
+    p.write(0, 2);
+    p.tick(4);
+    assert(p.peekStatus() == 7 && !p.irq());
+    p.write(1, 0x43);
+    assert(p.peekStatus() == 0x87 && p.irq());
+    p.write(0, 0x42);
+    assert(p.read(1) == 0x87);
+    (void)p.read(3); // buffer read alone cannot acknowledge
+    assert(p.peekStatus() == 0x87);
+    (void)p.read(4);
+    assert(p.peekStatus() == 0x85);
+    (void)p.read(2);
+    assert(p.peekStatus() == 4 && !p.irq());
+    p.tick(4); // T3 already had a pending flag at the previous status read
+    (void)p.read(6);
+    assert(p.peekStatus() == 0x87); // preserve the new timeout
+    p.write(4, 0x12);
+    assert(p.peekStatus() == 0x87);
+    p.write(5, 0x34);
+    assert(p.peekStatus() == 0x85);
+}
+
+void testPtmModeWrites()
+{
+    // Table 8: writing a measurement latch clears the counter enable.
+    // Only a gate fall or reset can initialise the measurement counter.
+    for (int timer = 0; timer < 3; ++timer)
+    for (int mode = 0; mode < 8; ++mode)
+    for (int flags : {0, 4, 0x80, 0x84}) {
+        Mc6840Ptm p;
+        const uint8_t cr = uint8_t(0x42 | (mode << 3) | flags);
+        const uint8_t msb = uint8_t(2 + 2 * timer);
+        p.write(0, timer == 2 ? cr : 2);
+        p.write(1, timer == 1 ? cr | 1 : 3);
+        p.write(msb, 1); p.write(msb + 1, 5);
+        p.write(0, timer == 0 ? cr : 2);
+        p.tick(2);
+        const bool measure = mode & 1;
+        const uint16_t before = measure ? 0x105 : 0x103;
+        assert(p.counter(timer) == before);
+        p.write(msb, 2); p.write(msb + 1, 7);
+        assert(p.latch(timer) == 0x207);
+        assert(p.counter(timer) == ((mode == 0 || mode == 4) ? 0x207 : before));
+        if (measure) {
+            p.tick(900);
+            assert(p.counter(timer) == before && !(p.peekStatus() & (1 << timer)));
+            p.write(0, 3);
+            assert(p.counter(timer) == 0x207);
+        }
+    }
+}
+
+void testPtmPrescaleContinuation()
+{
+    for (unsigned phase = 0; phase < 8; ++phase) {
+        Mc6840Ptm p;
+        p.write(0, 0x43);
+        p.write(6, 0); p.write(7, 2);
+        p.write(1, 0x0B); p.write(0, 0x0A); // only T3 runs
+        p.tick(phase);
+        assert(p.clocksToNextTimeOut() == 24 - phase);
+        std::vector<uint8_t> saved;
+        p.appendState(saved);
+        Mc6840Ptm split;
+        assert(split.loadState(saved.data(), saved.size()));
+        // One large skip must agree with two smaller, representable skips.
+        p.tick(UINT64_MAX);
+        split.tick(UINT64_MAX - 8);
+        split.tick(8);
+        assert(p.peekStatus() == 0x84 && p.peekStatus() == split.peekStatus());
+        assert(p.counter(2) == split.counter(2));
+        assert(p.clocksToNextTimeOut() == split.clocksToNextTimeOut());
+    }
+}
+
 void testPtm16Bit()
 {
     Mc6840Ptm p;
@@ -1056,6 +1160,10 @@ void testPacedFanOutKeepsTheCarry()
 
 int main()
 {
+    testPtmTransfers();
+    testPtmInterruptSequence();
+    testPtmModeWrites();
+    testPtmPrescaleContinuation();
     testPtm16Bit();
     testPtmDual8AndPrescaler();
     testPtmHoldAndModes();

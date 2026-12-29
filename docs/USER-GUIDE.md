@@ -2253,8 +2253,10 @@ pitch.
 In **Audio Mixer → MIDI out**, **Record .mid** starts the exported timeline
 at the first MIDI channel message or SysEx event. MIDI clock messages alone
 leave the recorder armed. On the Passport card, a byte waiting during
-BREAK starts transmitting when the program releases BREAK. The desktop
-supports MIDI output only.
+BREAK starts transmitting when the program releases BREAK. In the timer's
+frequency measurement mode, writing a new preset leaves the current count
+unchanged. POM2 models the gates as fixed low. The desktop supports MIDI
+output only.
 
 For the CCS 7710 serial card, seven-bit receive formats strip the parity
 bit. Select an eight-bit format when the program needs all eight bits.
