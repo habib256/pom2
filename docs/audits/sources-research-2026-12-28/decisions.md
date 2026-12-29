@@ -470,6 +470,33 @@ on reset. Those are model choices. Words 57–58 still report the full
 image capacity for CFFA firmware compatibility, including a partial
 last cylinder. This differs from §7.15.25.
 
+## W5100 receive capacity
+
+[B] [W5100 v1.2.8 p. 36](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=37)
+defines the received size from two pointers and gives a 2,048-byte
+example. [C] [WIZnet ioLibrary for W5100](https://github.com/Wiznet/ioLibrary_Driver/blob/86f8d55b885b82482833134e3a667b17d99b17e2/Ethernet/W5100/w5100.h#L543-L573)
+specifies OPEN initialization, the RX allocation as the upper bound
+and wrap at 16 bits. [F] Neither settles the conflicting initial
+values of Sn_RX_RD. POM2 uses zero. The internal write pointer stays
+private. The register map reserves `$042A`, which the DNS extension uses.
+
+`testFullReceiveRing` in `w5100_socket_seam` failed on the first
+exact fill. POM2 reserved a byte and stopped polling with 32 bytes
+of payload room left. The checks now cover all four allocations
+from 1 to 8 KiB in TCP and UDP, including these boundaries.
+
+- A whole turn can be pending with equal physical offsets. RECV with
+  an unchanged read pointer keeps all bytes. Advancing by one turn
+  empties the ring only on RECV, including across `$FFFF`.
+- A partial read frees exactly that many bytes. One TCP byte or a
+  zero-length UDP datagram with its eight-byte header can fit. An
+  oversized datagram leaves the ring untouched.
+- [Session version 3](../../session-format.md) preserves the difference
+  before and after the pointer write. Reopening starts with no data.
+
+These are tests against a fake socket. A card capture would establish
+the maximum usable payload for a given allocation and protocol.
+
 ## W5100 PTIMER and PMAGIC
 
 [B] WIZnet [W5100 v1.2.8 p. 25](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=26)

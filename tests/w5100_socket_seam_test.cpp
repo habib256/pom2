@@ -82,6 +82,100 @@ void connectTo(W5100Device& device, int index, uint32_t ipBigEndian,
     device.writeValueAt(socketReg(index, kW5100SnCr), kW5100SnCrConnect);
 }
 
+// W5100 §4.2, p. 36, and WIZnet w5100.h. Equal physical offsets
+// can mean one full turn. Only RECV commits the guest's read pointer.
+void testFullReceiveRing()
+{
+    for (unsigned bits = 0; bits < 4; ++bits)
+    for (bool udp : {false, true}) {
+        W5100Device device;
+        auto factory = std::make_unique<test::FakeW5100SocketFactory>();
+        auto* fake = factory.get();
+        device.setSocketFactory(std::move(factory));
+        device.reset(true);
+        device.writeValueAt(kW5100Rmsr, bits);
+        const unsigned capacity = 1024u << bits;
+        const unsigned header = udp ? 8 : 0;
+        auto put = [&](uint8_t reg, uint8_t value) { device.writeValueAt(socketReg(0, reg), value); };
+        auto word = [&](uint8_t reg) {
+            const unsigned hi = device.readValueAt(socketReg(0, reg));
+            return hi * 256 + device.readValueAt(socketReg(0, reg + 1));
+        };
+        auto readPointer = [&](unsigned offset) {
+            put(kW5100SnRxRd0, uint8_t(offset >> 8));
+            put(kW5100SnRxRd1, uint8_t(offset));
+        };
+        put(kW5100SnMr, udp ? kW5100SnMrUdp : kW5100SnMrTcp);
+        readPointer(0xBEEF);
+        put(kW5100SnCr, kW5100SnCrOpen);
+        assert(word(kW5100SnRxRd0) == 0);
+        if (!udp) connectTo(device, 0, 0x0A000001u, 8080);
+        auto feed = [&](unsigned n, uint8_t value) {
+            test::FakeW5100HostSocket::Packet packet;
+            packet.result = {W5100IoStatus::Ok, 0, 0, 0};
+            packet.data.assign(n, value);
+            fake->lastSocket->packets.push_back(std::move(packet));
+            device.poll();
+        };
+        if (udp) {
+            feed(capacity - header + 1, 0xFF);
+            assert(word(kW5100SnRxRsr0) == 0);
+        }
+        // Cross the 16-bit boundary and return to the same ring position.
+        for (unsigned base = 0; base <= 65536; base += capacity) {
+            feed(capacity - header, 0xA5);
+            assert(word(kW5100SnRxRsr0) == capacity);
+            put(kW5100SnCr, kW5100SnCrRecv);
+            assert(word(kW5100SnRxRsr0) == capacity);
+            readPointer(base + capacity);
+            assert(word(kW5100SnRxRsr0) == capacity);
+            put(kW5100SnCr, kW5100SnCrRecv);
+            assert(word(kW5100SnRxRsr0) == 0);
+        }
+        feed(capacity - header - 16, 0x11);
+        feed(16 - header, 0x22);
+        assert(word(kW5100SnRxRsr0) == capacity);
+        assert(device.readValueAt(kW5100RxBase + capacity - 1) == 0x22);
+        if (!udp) {
+            // Same physical address both before and after the guest's
+            // write, but persistent state must tell the two cases apart.
+            for (unsigned advance : {0u, capacity}) {
+                readPointer(capacity + advance);
+                std::vector<uint8_t> saved;
+                device.appendSessionState(saved);
+                assert(saved[3] == 3);
+                W5100Device restored;
+                assert(restored.loadSessionState(saved.data(), saved.size()));
+                restored.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrRecv);
+                assert(restored.socketInfo(0).rxPending == capacity - advance);
+                saved[3] = 1;
+                assert(!restored.loadSessionState(saved.data(), saved.size()));
+            }
+        }
+        readPointer(2 * capacity + 16);
+        put(kW5100SnCr, kW5100SnCrRecv);
+        assert(word(kW5100SnRxRsr0) == capacity - 16);
+        feed(16 - header, 0x33);
+        assert(word(kW5100SnRxRsr0) == capacity);
+        assert(device.readValueAt(kW5100RxBase + 15) == 0x33);
+        assert(device.readValueAt(kW5100RxBase + 16) == 0x11);
+        // As little as a single TCP byte or only the UDP header fits.
+        readPointer(2 * capacity + 16 + (udp ? 8 : 1));
+        put(kW5100SnCr, kW5100SnCrRecv);
+        feed(udp ? 0 : 1, 0x44);
+        assert(word(kW5100SnRxRsr0) == capacity);
+        if (udp) {
+            assert(device.readValueAt(kW5100RxBase + 22) == 0);
+            assert(device.readValueAt(kW5100RxBase + 23) == 0);
+        } else {
+            assert(device.readValueAt(kW5100RxBase + 16) == 0x44);
+        }
+        put(kW5100SnCr, kW5100SnCrClose);
+        put(kW5100SnCr, kW5100SnCrOpen);
+        assert(word(kW5100SnRxRd0) == 0 && word(kW5100SnRxRsr0) == 0);
+    }
+}
+
 // ── Case 1: OPEN goes through the factory, and the kind follows SnMR ──────
 void testOpenUsesInjectedFactory()
 {
@@ -1026,6 +1120,7 @@ void testRefusalsWarnOncePerCause()
 int main()
 {
     std::printf("W5100 host-socket seam\n");
+    testFullReceiveRing();
     testOpenUsesInjectedFactory();
     testConnectInProgressParksInSynSent();
     testConnectRefusedClosesSocket();

@@ -15574,6 +15574,10 @@ reachable from the stock driver:
   *(2026-12-25)*: only CLOSE frees such a socket ([C] Spectranet ROM and
   WIZnet's ioLibrary). `SEND_OK` does not wait for the peer's ACK.
 * `SEND_MAC` (`$21`) and `SEND_KEEP` (`$22`) are handled, not `default:`.
+* [Receive capacity](docs/audits/sources-research-2026-12-28/decisions.md#w5100-receive-capacity)
+  uses the full RX allocation. The chip's write counter wraps at 16
+  bits. Only buffer accesses use the physical offset. Sessions retain
+  the counter across a full turn in `W5S` 3.
 * `Sn_RX_RSR` pulls a packet on one byte read only (no tearing), and
   `RTR`/`RCR`/`IMR`/`PMAGIC` writes land.
   [B] [W5100 v1.2.8 p. 25](docs/audits/sources-research-2026-12-28/decisions.md#w5100-ptimer-and-pmagic)

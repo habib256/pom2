@@ -138,8 +138,11 @@ constexpr size_t kCs8900aBlobV2Bytes =
 void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 {
     // W5S 1 used zero as the virtual DNS marker. Only a guest-written
-    // zero needs the second encoding. All other records keep version 1.
-    const uint8_t version = mem(kW5100Ptimer) == 0 ? 2 : 1;
+    // zero needs the second encoding. W5S 3 keeps PTIMER verbatim and
+    // permits a 16-bit write counter beyond the physical ring.
+    uint8_t version = mem(kW5100Ptimer) == 0 ? 2 : 1;
+    for (const Socket& s : sockets_)
+        if (s.receiveSize && s.rxWrite >= s.receiveSize) version = 3;
     const uint8_t magic[4] = { 'W', '5', 'S', version };
     out.insert(out.end(), magic, magic + 4);
     out.push_back(modeRegister_);
@@ -164,7 +167,7 @@ void W5100Device::appendSessionState(std::vector<uint8_t>& out) const
 bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
 {
     if (!data || len != kSessionStateBytes || std::memcmp(data, "W5S", 3) != 0) return false;
-    if (data[3] != 1 && (data[3] != 2 || data[kSessionPtimer] != 0)) return false;
+    if (data[3] != 1 && data[3] != 3 && (data[3] != 2 || data[kSessionPtimer] != 0)) return false;
     const uint8_t mode = data[4];
     // MR bit 7 is the soft reset: it resets the chip and is never stored.
     if (mode & kW5100MrRst) return false;
@@ -193,19 +196,18 @@ bool W5100Device::loadSessionState(const uint8_t* data, std::size_t len)
     // Geometry is derived from the registers just restored, as on a rewind.
     setRxSizes(memory_[kW5100Rmsr]);
     setTxSizes(memory_[kW5100Tmsr]);
+    bool wideCursor = false;
     for (size_t i = 0; i < kSocketCount; ++i, p += 6) {
         Socket& s = sockets_[i];
         const uint16_t cursor = le16(data + p), staged = le16(data + p + 2);
-        // The ring cursors are the chip's own, never the guest's: they must
-        // lie inside the ring RMSR carves (a clamp would hide a forged one).
-        if (s.receiveSize == 0 ? (cursor != 0 || staged != 0)
-                               : (cursor >= s.receiveSize || staged > s.receiveSize))
-            return false;
+        if (staged > s.receiveSize || (!s.receiveSize && cursor)) return false;
+        if (s.receiveSize && cursor >= s.receiveSize) wideCursor = true;
         s.rxWrite = cursor;
         s.rxSize  = staged;
         setSocketStatus(i, data[p + 4]);
         s.interrupt = data[p + 5];
     }
+    if (wideCursor != (data[3] == 3)) return false;
     arpCache_.clear();
     reattachPending_ = true;
     return true;

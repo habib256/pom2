@@ -864,7 +864,7 @@ void W5100Device::clampRingState(size_t i)
         s.rxSize  = 0;
         return;
     }
-    s.rxWrite = static_cast<uint16_t>(s.rxWrite % s.receiveSize);
+    // rxWrite is a free-running 16-bit counter. Mask only at memory access.
     if (s.rxSize > s.receiveSize) s.rxSize = s.receiveSize;
 }
 
@@ -927,9 +927,10 @@ void W5100Device::resetRxTxBuffers(size_t i)
         setMem(static_cast<uint16_t>(s.registerAddress + r), 0x00);
 }
 
-// [B] W5100 v1.2.8 p. 36 (page image). RECV updates Sn_RX_RSR from Sn_RX_RD
-// and Sn_RX_WR. [D] AppleWin `Uthernet2.cpp:520-547` @ d3c98bae and POM2
-// treat equal masked offsets as empty here.
+// [B] W5100 v1.2.8 p. 36, [C] WIZnet w5100.h @ 86f8d55b, lines 543–573.
+// RECV commits Sn_RX_RD. Equal physical offsets can be a whole turn
+// apart. Older snapshots store a masked write offset and never fill
+// the ring, so keep accepting masked differences for partial reads.
 void W5100Device::updateRsr(size_t i)
 {
     Socket& s = sockets_[i];
@@ -937,13 +938,11 @@ void W5100Device::updateRsr(size_t i)
     if (size == 0) { s.rxSize = 0; return; }
     const uint16_t mask = static_cast<uint16_t>(size - 1);
 
-    const int rd = readNetworkWord(
-        static_cast<uint16_t>(s.registerAddress + kW5100SnRxRd0)) & mask;
-    const int wr = s.rxWrite & mask;
-
-    int present = wr - rd;
-    if (present < 0) present += size;
-    s.rxSize = static_cast<uint16_t>(present);
+    const uint16_t rd = readNetworkWord(
+        static_cast<uint16_t>(s.registerAddress + kW5100SnRxRd0));
+    const uint16_t unread = static_cast<uint16_t>(s.rxWrite - rd);
+    if (s.rxSize == size && unread == size) return;
+    s.rxSize = static_cast<uint16_t>(unread & mask);
 }
 
 // ── RX ring writers ([D] AppleWin `Uthernet2.cpp:119-180` @ d3c98bae) ───────────
@@ -952,8 +951,8 @@ void W5100Device::ringWrite8(size_t i, uint8_t v)
 {
     Socket& s = sockets_[i];
     if (s.receiveSize == 0) return;
-    setMem(static_cast<uint16_t>(s.receiveBase + s.rxWrite), v);
-    s.rxWrite = static_cast<uint16_t>((s.rxWrite + 1) % s.receiveSize);
+    setMem(static_cast<uint16_t>(s.receiveBase + (s.rxWrite % s.receiveSize)), v);
+    ++s.rxWrite;
     ++s.rxSize;
 }
 
@@ -972,9 +971,7 @@ void W5100Device::ringWriteData(size_t i, const uint8_t* data, size_t len)
 bool W5100Device::ringHasRoomFor(size_t i, size_t len) const
 {
     const Socket& s = sockets_[i];
-    // Strictly less than: a completely full ring is indistinguishable
-    // from an empty one, since rxWrite would meet the read pointer.
-    return s.rxSize + len + s.headerSize < s.receiveSize;
+    return s.rxSize + s.headerSize <= s.receiveSize && len <= ringFreeRoom(i);
 }
 
 uint16_t W5100Device::ringFreeRoom(size_t i) const
@@ -1020,25 +1017,10 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
     const bool isUdp = (s.status == kW5100SnSrUdp);
 
     const uint16_t freeRoom = ringFreeRoom(i);
-    // Never fill the ring: rxWrite meeting the read pointer reads as empty
-    // (see ringHasRoomFor). Below a couple of bytes the read is not worth
-    // the syscall either.
-    //
-    // For UDP this gate does NOT keep a datagram safe, and an earlier comment
-    // here claiming it did was wrong: the read below is sized at a whole
-    // datagram, so any freeRoom above 32 consumes one, and a datagram too big
-    // for the remaining room is then dropped by ringHasRoomFor — gone from the
-    // host socket too.
-    //
-    // That is faithful, and deliberately kept. A real W5100 has nowhere to
-    // put a frame that does not fit its ring either; it loses it on the wire,
-    // and a guest streaming MTU-sized datagrams into the 2 KB power-on carve
-    // loses them on real hardware for the same reason. Peeking first so the
-    // host socket holds the datagram until the ring drains was tried
-    // (2026-08-22) and rejected twice over: it emulates a buffer the chip does
-    // not have, and leaving datagrams queued across socket teardown made the
-    // receive-path tests flaky (20/20 -> 17/20). See TODO § [Network].
-    if (freeRoom <= 32) return;
+    // TCP can fill the last byte. A zero-length UDP datagram still
+    // needs its eight-byte header. Read a complete datagram, dropping
+    // it if it cannot fit, as on the wire (see TODO § [Network]).
+    if (isUdp ? !ringHasRoomFor(i, 0) : freeRoom == 0) return;
 
     uint8_t buffer[kMaxDatagram];
     // A DATAGRAM read must be sized against a whole datagram, NOT against
@@ -1053,7 +1035,7 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
     // the socket and then dropped would tear a hole in it.
     const size_t want = isUdp
         ? sizeof(buffer)
-        : std::min<size_t>(static_cast<size_t>(freeRoom) - 1, sizeof(buffer));
+        : std::min<size_t>(freeRoom, sizeof(buffer));
 
     // The source address and port come back in the result. No sockaddr at
     // this layer: that belongs to the host socket implementation.
