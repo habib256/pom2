@@ -474,6 +474,51 @@ one byte at a time to the FX and RX models. Modes 2 and 3 print
 each command with every pin available. Check recovery across two contiguous
 commands on paper by splitting a run after the first fired column.
 
+## MC6840 timer registers
+
+[B] Motorola [MC6840 DS9802R3](https://www.limpulsion.fr/upload/docs/6840.PDF).
+This scan puts printed page 13 (Table 8) at PDF page 11. The checks
+exercise the register interface directly inside `passport_midi`. W means
+writing the low byte to complete a timer latch write. The latch stores
+the next preset. The counter is the live value a program can read.
+
+| Pass | Evidence [B] | Decision and check |
+| --- | --- | --- |
+| 1 | Table 1, p. 7 and latch description p. 8 | All three high-byte addresses write the same buffer. The low-byte address selects which latch receives the pair. |
+| 2 | Table 1 | Reading a counter's high byte captures its low byte. Reading any of the three low-byte ports still returns that sample five ticks later. |
+| 3 | Reset, pp. 6–7 | CR10 presets all counters and preserves programmed latches and CR2. External reset restores `$FFFF`. |
+| 4 | Status register, p. 8 | With three pending flags, enabling one timer's interrupt changes `$07` to `$87` immediately. |
+| 5 | Status register, p. 8 | A low-byte buffer read leaves flags intact. After status, reading T2 then T1 high bytes gives `$85` then `$04` with T3 masked. |
+| 6 | RS-RT sequence, p. 8 | A timeout between status and a counter read must survive the old acknowledgement. The regression includes a previously pending T3 flag. |
+| 7 | Individual flag clear, p. 8 | Staging the high byte leaves `$87`. Completing W for T2 clears its own flag only, leaving `$85`. |
+| 8 | Tables 3 and 5, pp. 8, 10 | In continuous and single-shot synthesis, W loads the counter when CRX4 is clear and defers the load when it is set. |
+| 9 | Wave measurement, p. 12 and Table 8 | Frequency and pulse-width comparisons require a qualifying gate fall or reset to initialise. W clears the counter enable. |
+| 10 | Table 2 and prescaler note, p. 7 | Configure CR3 before the T3 latch. All eight prescaler phases survive save and restore with the correct number of clocks remaining. |
+
+Passes 1–3 run in `testPtmTransfers`, 4–7 in `testPtmInterruptSequence`,
+8–9 in `testPtmModeWrites` and 10 in `testPtmPrescaleContinuation`.
+
+Two failures reproduced on `220f8aa5`. The [measurement table](https://www.limpulsion.fr/upload/docs/6840.PDF#page=11)
+puts W in the enable reset column. The old code used CRX4 alone to decide
+whether to reload. In frequency mode that changed the counter from `$0105`
+to `$0207` on W. The new latch reads internally as `$0207` while the
+counter stays at `$0105` until reset in the fixed-gate model. The test
+covers 96 combinations of timer, mode, width and output enable.
+
+The second failure was arithmetic. Adding a nonzero phase to a skip
+of `UINT64_MAX` clocks wrapped before division by eight and lost timeouts.
+Combining the remainders now gives the same register values, interrupt
+and next deadline as splitting the advance eight clocks before the end.
+This extreme value tests the emulator API.
+
+[F] The timer 3 gate wiring on the Passport board still needs a continuity
+check. No physical gate waveform or external clock latency was measured.
+
+```sh
+cmake --build build --target test_passport_midi
+ctest --test-dir build -R '^passport_midi$' --output-on-failure
+```
+
 ## Passport MIDI control words
 
 [B] The example on [Passport MH-02 p. 22](https://www.apple2.robcraig.com/resources/passportmidi.pdf#page=22)

@@ -10,6 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Passport MIDI timers
+
+- Writing a frequency measurement preset now preserves the live MC6840
+  counter. Timer 3 also keeps its divide-by-eight phase across very large
+  time advances. [Ten timer checks](docs/audits/sources-research-2026-12-28/decisions.md#mc6840-timer-registers)
+  cover these cases, shared byte buffers and interrupt acknowledgement.
+
 ## 2026-12-29 — A.L.F. register and timing checks
 
 - [Ten checks against TI examples](docs/audits/sources-research-2026-12-28/decisions.md#sn76489-transfers-and-timing)

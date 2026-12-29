@@ -34,7 +34,8 @@
 //     or a Counter Initialization of its timer, and by reading its counter
 //     after the status was read with the flag set (the RS-RT sequence).
 //   * Counter Initialization (latches -> counter, flag cleared) on RESET,
-//     CR10 = 1, a Write Timer Latches when CRX4 = 0, or a gate fall.
+//     CR10 = 1, a Write Timer Latches in synthesis with CRX4 = 0, or
+//     a qualifying gate fall. Table 8 excludes latch writes in measurement.
 //   * A Time Out is the first clock after the counter reached zero: the
 //     flag sets and the counter reloads. 16-bit: every N+1 clocks. Dual
 //     8-bit: every (L+1)(M+1) — the LSB counts L..0, then reloads as the

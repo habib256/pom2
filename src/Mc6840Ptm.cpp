@@ -26,7 +26,7 @@ namespace pom2 {
 namespace {
 constexpr uint8_t kCrDual8   = 0x04;   // CRX2
 constexpr uint8_t kCrMeasure = 0x08;   // CRX3: frequency / pulse-width comparison
-constexpr uint8_t kCrNoWInit = 0x10;   // CRX4: a latch write does not initialise
+constexpr uint8_t kCrNoWInit = 0x10;   // CRX4 in synthesis: defer reload
 constexpr uint8_t kCrIrqEn   = 0x40;   // CRX6
 constexpr uint8_t kCr10Hold  = 0x01;   // CR1 bit 0: every timer held preset
 constexpr uint8_t kCr20Sel1  = 0x01;   // CR2 bit 0: RS0 writes CR1 (else CR3)
@@ -99,9 +99,11 @@ void Mc6840Ptm::tickTimer(int t, uint64_t clocks)
 {
     Timer& x = t_[t];
     if (t == 2 && (x.cr & kCr30Div8)) {
-        const uint64_t total = x.prescale + clocks;
-        x.prescale = uint8_t(total % 8);
-        clocks = total / 8;
+        // [B] Motorola MC6840 Table 2: one T3 clock per eight inputs.
+        // Combine only the remainders so even UINT64_MAX fits.
+        const unsigned phase = x.prescale + unsigned(clocks % 8);
+        x.prescale = uint8_t(phase % 8);
+        clocks = clocks / 8 + phase / 8;
     }
     if (clocks == 0) return;
     const bool dual = (x.cr & kCrDual8) != 0;
@@ -176,7 +178,10 @@ void Mc6840Ptm::write(uint8_t rs, uint8_t v)
     t_[t].latch = uint16_t(msbBuffer_ << 8 | v);
     flags_ &= uint8_t(~(1u << t));
     readWithFlag_ &= uint8_t(~(1u << t));
-    if (!(t_[t].cr & kCrNoWInit) || (t_[0].cr & kCr10Hold)) initializeCounter(t);
+    // [B] Motorola MC6840 Tables 3, 5 and 8. In measurement modes
+    // W resets counter enable. Only a gate fall or reset loads the count.
+    if ((t_[0].cr & kCr10Hold) || !(t_[t].cr & (kCrMeasure | kCrNoWInit)))
+        initializeCounter(t);
 }
 
 void Mc6840Ptm::appendState(std::vector<uint8_t>& out) const

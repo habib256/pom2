@@ -6897,8 +6897,11 @@ the first clock after zero: N+1 clocks in 16-bit mode, (L+1)(M+1) in dual
 prescaler. Flags clear on a timer reset, on Write Timer Latches, on a Counter
 Initialization, and on a counter read that FOLLOWS a status read which saw
 the flag (the RS-RT sequence). Time is skipped arithmetically, not tick by
-tick. The gates are held low ([A] board photos, `Mc6840Ptm.h`), so the two
-measurement modes (which count only after a gate fall) never time out.
+tick. [B] The [MC6840 register checks](docs/audits/sources-research-2026-12-28/decisions.md#mc6840-timer-registers)
+distinguish latch writes from counter loads. In measurement modes the
+new preset waits for a qualifying gate fall or reset (Motorola Table 8).
+POM2 holds the gates low, so those modes never time out. [A] Board photos
+show Passport G1/G2 tied low. [F] Passport G3 still needs a continuity test.
 [B] Passport MH-02 pp. 20, 24, 26, 28 reserves timer 3 for software.
 Offsets +6/+7 still reach it through the shared high-byte latch. Drum Sync
 SET/CLEAR use +E/+F. [F] The wiring of O1–O3 needs a schematic or continuity test.
