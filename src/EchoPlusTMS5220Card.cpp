@@ -60,12 +60,10 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     const uint64_t now = cpu_ ? cpu_->getCycleCountNow() -
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     if (cpu_ && !powerCycle) syncAt(now);
-    // The TMS5220C has no RESET pin — only its software Reset command ($70)
-    // and power-up reset it. [B] TI TMS5220 VSP Data Manual (June 1981, page
-    // image) § 11.2 p. 13: the pinout has no reset input; § 7 p. 7: Power-Up
-    // Clear. [D] MAME tms5220.cpp:28-46 (pinout) and a2mockingboard.cpp:273-280
-    // (reset_from_bus: the VIA and the AYs only) @ mame0289. Ctrl-Reset used
-    // to cut an utterance mid-word and clear its FIFO and status.
+    // [B] TI TMS5220C §§2.3.7, 3.4: software Reset ($70 in command mode)
+    // or hardware clear (/WS and /RS low for 1 ms at power-up). There is
+    // no dedicated RESET pin. [D] MAME a2mockingboard.cpp:273-280
+    // @ mame0289 also resets only the VIA and AYs on a bus reset.
     if (powerCycle) {
         speech_.reset();
         pcm_.clear(); speechPhase_ = samplePhase_ = 0; clearSampleInProgress();
@@ -172,17 +170,11 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         via_.advance(batch); left -= uint64_t(batch);
     }
     assertIrq(via_.irqOut());
-    // The TSP5220C keeps its own time: [D] MAME a2mockingboard.cpp:217 @
-    // mame0289 clocks it at a fixed 640 kHz (8 kHz samples), not from the bus or the
-    // 6502. [B] TI TMS5220 VSP Data Manual (preliminary, June 1981; OCR),
-    // "System Clock" and App. A (printed p. 14): an internal RC oscillator
-    // completed by an external R (120-200 kOhm + 10 pF for 8 kHz), 640 kHz
-    // nominal, 576-704 kHz allowed (recommended conditions), trimmed by
-    // reading ROMCLK = 160 kHz; the manual shows no crystal option. So the
-    // 8 kHz is trimmed, not crystal-exact. [A] The 1984 board's own R, by its
-    // schematic and photo: R19 390k in parallel with the trimmer RV3 500k
-    // ("FREQ"), to -5 V. [F] The frequency it was set to: settled by a
-    // counter on ROMCLK of an untouched card.
+    // [B] TI TMS5220C §3.1: nominal 640 kHz, 8 kHz samples, ROMCLK
+    // 160 kHz. The C also supports external clock and resonator options.
+    // [A] The 1984 Echo+ uses RC (schematic and photo): R19 390k in
+    // parallel with RV3 500k ("FREQ") to -5 V. [F] Actual trim requires
+    // counting ROMCLK on an untouched board.
     // So its 8 kHz steps count the MACHINE clock — an accelerator's, never
     // the speed menu's pacing (2026-11-30: under x2 the chip ran at half the
     // guest's time, and a session saved at one pacing was another timeline at
@@ -301,7 +293,7 @@ uint8_t EchoPlusTMS5220Card::deviceSelectRead(uint8_t) {
     // disk, SOUND2 $5BD5-$5BE7). [D] MAME a2echoii.cpp @ mame0289, the same
     // latch on the Echo II.
     // [C] D4-D0 read 1: SOUND2 $5B49-$5B4E takes the second read of an idle
-    // card, AND #$9F / CMP #$1F. [B] TI manual § 5.4 p. 5: three status bits
+    // card, AND #$9F / CMP #$1F. [B] TI TMS5220C §2.2.4: three status bits
     // (TS/BL/BE). [F] $FF for the first read: a 4.7k pack is fitted on that bus
     // on one photographed board and absent on another; settled by a read.
     std::lock_guard<std::mutex> lock(mtx_); sync();

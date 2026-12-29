@@ -10,6 +10,14 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Echo+ speech
+
+- Echo+ drops leftover speech bytes at the end of a phrase and accepts
+  commands as soon as the FIFO runs dry. A refill during the final fade
+  could restart speech and swallow the next command. The
+  [ten TMS5220C checks](docs/audits/sources-research-2026-12-28/decisions.md#echo-and-the-tms5220c)
+  also cover rate selection, frame lengths, interrupts and reset.
+
 ## 2026-12-29 — Z8530, Uthernet I and CFFA
 
 - The Workstation Card SCC now honours short synchronous words, returns

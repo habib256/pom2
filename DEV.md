@@ -6265,9 +6265,14 @@ rewind witness.
 `Tms5220.cpp` ports MAME's TMS5220C interpolation, chirp/noise excitation,
 10-stage lattice and analog DAC clipping. The 16-byte FIFO starts at the
 ninth byte and advances at 8 kHz independently of the host audio backend.
-Rate control, repeat, silence and stop frames are supported. Echo+ has no
-external VSM, so ROM reads float high. Command writes use MAME's immediate
-host interface; physical /WS-/READY pin delay is not modeled.
+[B] The [TMS5220C checks](docs/audits/sources-research-2026-12-28/decisions.md#echo-and-the-tms5220c)
+cover fixed and per-frame rates, speech fields, interrupts and reset.
+A stop code ramps down to the frame boundary. Exhausting the FIFO drops
+Talk Status at the last bit, even within a coefficient. Both exits purge
+the FIFO and restore command writes. The chip then reports `$60`, seen as
+`$7F` on the second port read. [A] The speech interrupt pin is unwired.
+Echo+ has no external VSM, so ROM reads float high. [D] Command writes use
+MAME's immediate host interface. [F] Physical /WS-/READY delays remain open.
 
 Both AYs use the shared band-limited synthesis core. CPU-cycle stamps drive
 sample production; each AY also reaches the other side at 68/200 (-9.4 dB),
@@ -21475,10 +21480,10 @@ The speech chips keep their own clocks, none of them the 6502's: the Porte
 Parole's MEA8000 a 4 MHz quartz ([B] its manual, Annexe 5), the SSI263s XCK
 = the slot bus's phase 0 on every Apple card ([B] SSI 263A data sheet p. 2-3
 for the frame formula; [D] AppleWin's log formula for the wiring), the
-Echo+'s TSP5220C 640 kHz ([D] MAME `a2mockingboard.cpp` @ a2b6ba2d; [B] TI
-TMS5220 VSP Data Manual (June 1981, OCR) App. A: an RC oscillator, 640 kHz
-nominal, 576-704 kHz, trimmed, no crystal option; [F] the board's own trim,
-settled by the Echo+ schematic or a counter on ROMCLK). Under an accelerator they
+Echo+'s TMS5220C at nominal 640 kHz ([B] TI TMS5220C §3.1, ROMCLK at
+160 kHz for 8 kHz speech). The C supports an external clock and an optional
+mask-selected ceramic resonator. [A] The traced 1984 board uses RC with
+R19 and trimmer RV3. [F] Measuring ROMCLK would establish its actual trim. Under an accelerator they
 keep real time; under the HOST's pacing the whole emulated machine is scaled
 together, so they keep the guest's time — the machine clock, not the paced
 one. Until then they counted the paced clock: at x2 a phoneme or an LPC frame

@@ -36,6 +36,7 @@ int32_t m_u[11], m_x[10];
 uint16_t m_RNG;
 int16_t m_excitation_data;
     } s_{};
+    void clearFifo();
     void update_fifo_status_and_ints();
     void zeroNewFrame();
     int read_bits(int count);
@@ -44,12 +45,8 @@ int16_t m_excitation_data;
     int32_t matrix_multiply(int32_t a, int32_t b) const;
     int32_t lattice_filter();
     static void printbits(long, int) {}
-    // [B] TI TMS5220 manual § 6.4 p. 7: after a stop code, "On the next frame
-    // boundary, speech has ended and the Talk Status is cleared". A FIFO that
-    // runs dry does the same: [B] US patent 4,335,277 Fig. 8f (page image): BE
-    // resets the talk latch 216b, but TALKST = SPEN or TALKD (gate 216a), and
-    // TALKD (216c) follows 216b only at RESETL4, the frame boundary. The
-    // manual's § 5.4 p. 5 says "immediately"; no chip has been timed.
+    // [B] TI TMS5220C §§2.2.4, 2.3.2-3: STOP ramps to zero until the
+    // boundary. On starvation process() clears TALKD at the empty read.
     bool talk_status() const { return s_.m_SPEN || s_.m_TALKD; }
     bool old_frame_silence_flag() const { return s_.m_OLDE; }
     bool old_frame_unvoiced_flag() const { return s_.m_OLDP; }

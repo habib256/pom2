@@ -21,8 +21,265 @@ std::vector<uint8_t> phrase() {
     for (size_t i = 0; i < bits.size(); ++i) bytes[i / 8] |= bits[i] << (i % 8);
     return bytes;
 }
+// TI TMS5220C, §§2.2–2.3 and Fig. 4-1. Fields go MSB first, bytes
+// enter the FIFO bit 0 first. Unused payload defaults to silence.
+using Chip = pom2::Tms5220;
+using Bytes = std::vector<uint8_t>;
+struct Stream {
+    std::array<uint8_t, 16> data{};
+    unsigned bits = 0;
+    void put(unsigned value, unsigned width) {
+        while (width) {
+            assert(bits < 128);
+            data[bits / 8] |= ((value >> --width) & 1u) << (bits % 8);
+            ++bits;
+        }
+    }
+    void start(Chip& chip, int count = 16) const {
+        chip.write(0x60);
+        for (int i = 0; i < count; ++i) chip.write(data[i]);
+    }
+};
+
+Bytes state(const Chip& chip) {
+    Bytes out;
+    chip.appendSnapshot(out);
+    return out;
+}
+
+void advance(Chip& chip, unsigned n = 1) {
+    std::array<int16_t, 256> samples;
+    assert(n <= samples.size());
+    chip.process(samples.data(), n);
+}
+
+// The first 20 snapshot bytes are the FIFO, head, tail, count and bit cursor.
+int available(const Chip& chip) {
+    const auto b = state(chip);
+    return 8 * b[18] - b[19];
+}
+
+void nextFrame(Chip& chip) {
+    const int before = available(chip);
+    for (int n = 0; n < 800; ++n) {
+        advance(chip);
+        if (available(chip) != before) return;
+    }
+    assert(false && "no frame consumed");
+}
+
+void checkStopPurge() {
+    for (int count = 9; count <= 16; ++count) {
+        Chip chip;
+        Stream stop;
+        stop.put(15, 4);
+        stop.start(chip, count);
+        for (int i = 0; i < 800 && (chip.status() & 0x80); ++i) advance(chip);
+        assert(chip.status() == 0x60 && chip.ready());
+        const auto end = state(chip);
+        assert(std::all_of(end.begin(), end.begin() + 20, [](uint8_t b) { return b == 0; }));
+    }
+}
+
+void checkStopRefill() {
+    Chip chip;
+    Stream stop;
+    stop.put(0, 4);
+    stop.put(15, 4);
+    stop.start(chip, 9);
+    nextFrame(chip);
+    nextFrame(chip);
+    assert(chip.status() == 0xC0);
+    chip.write(0x00); // back to nine during the final interpolation
+    const auto pending = state(chip);
+    Chip restored;
+    assert(restored.loadSnapshot(pending.data(), pending.size()));
+    for (auto* c : {&chip, &restored}) {
+        advance(*c, 200);
+        assert(!(c->status() & 0x80));
+        assert(available(*c) == 0);
+    }
+    assert(state(chip) == state(restored));
+}
+
+void checkEmptyExit() {
+    for (unsigned rate = 0; rate < 4; ++rate) {
+        Chip chip;
+        chip.write(rate);
+        Stream{}.start(chip, 9);
+        for (int i = 0; i < 17; ++i) nextFrame(chip);
+        assert(available(chip) == 4 && chip.status() == 0xC0);
+        nextFrame(chip);
+        assert(available(chip) == 0 && chip.status() == 0x60);
+    }
+}
+
+void checkTruncatedFrame() {
+    Chip chip;
+    Stream stream;
+    for (int i = 0; i < 2; ++i) {
+        stream.put(8, 4);
+        stream.put(0, 1);
+        stream.put(4, 6);
+        stream.put(0, 20);
+        stream.put(0, 19);
+    }
+    stream.start(chip, 9); // 50 bits then 22 of 50, truncated inside K3
+    nextFrame(chip);
+    assert(available(chip) == 22 && chip.status() == 0xC0);
+    nextFrame(chip);
+    assert(available(chip) == 0 && chip.status() == 0x60);
+    chip.write(0x10);
+    assert(chip.status() == 0xFF); // Read Byte, no speech ROM
+}
+
+void checkCommandAfterEmpty() {
+    Chip chip;
+    Stream{}.start(chip, 9);
+    for (int i = 0; i < 18; ++i) nextFrame(chip);
+    chip.write(0x60);
+    assert(available(chip) == 0); // command, not a tenth data byte
+    for (int i = 0; i < 8; ++i) chip.write(0);
+    assert(chip.status() == 0x40);
+    chip.write(0);
+    assert(chip.status() == 0x80);
+}
+
+void checkRateAliases() {
+    // Table 2-2: D7, D5, D3 are don't-care. Same state for each alias.
+    for (int mode = 0; mode < 8; ++mode) {
+        Chip base;
+        base.write(mode & 4 ? 4 : mode); // Fig. 2-7 ignores the fixed code in variable mode
+        for (int mask : {0, 8, 32, 40, 128, 136, 160, 168}) {
+            Chip alias;
+            alias.write(mode | mask);
+            assert(state(alias) == state(base));
+        }
+    }
+}
+
+void checkLegacyRateSnapshot() {
+    Chip chip;
+    chip.write(4);
+    Stream{}.start(chip);
+    auto old = state(chip);
+    Chip legacy;
+    assert(old.at(79) == 4); // appendSnapshot: rate after pitch_zero
+    old[79] = 15; // previous builds retained D3 and the fixed code
+    assert(legacy.loadSnapshot(old.data(), old.size()) && state(legacy) == old);
+    for (int i = 0; i < 1000; ++i) {
+        advance(chip);
+        advance(legacy);
+        assert(available(chip) == available(legacy));
+        assert(chip.status() == legacy.status());
+    }
+}
+
+void checkFixedPeriods() {
+    for (unsigned code = 0; code < 4; ++code) {
+        Chip chip;
+        chip.write(code);
+        Stream{}.start(chip);
+        nextFrame(chip);
+        assert(available(chip) == 124);
+        advance(chip, 199 - 50 * code);
+        assert(available(chip) == 124);
+        advance(chip);
+        assert(available(chip) == 120);
+    }
+}
+
+void checkVariablePeriods() {
+    Chip chip;
+    chip.write(4);
+    Stream stream;
+    for (int code : {3, 0, 2, 1}) {
+        stream.put(code, 2);
+        stream.put(0, 4);
+    }
+    stream.start(chip);
+    nextFrame(chip);
+    int left = 122;
+    for (int period : {50, 200, 100, 150}) {
+        advance(chip, period - 1);
+        assert(available(chip) == left);
+        advance(chip);
+        left -= 6;
+        assert(available(chip) == left);
+    }
+}
+
+void checkFrameWidths() {
+    for (unsigned extra : {0, 2}) {
+        Chip chip;
+        chip.write(extra ? 4 : 0);
+        Stream stream;
+        // Energy, repeat, pitch, then K1..K4 and (voiced only) K5..K10.
+        for (int kind = 0; kind < 3; ++kind) {
+            stream.put(0, extra);
+            stream.put(5, 4);
+            stream.put(kind == 1, 1);
+            stream.put(kind == 2 ? 0 : 1, 6);
+            if (kind != 1) for (int n : {5, 5, 4, 4}) stream.put(0, n);
+            if (kind == 0) for (int n : {4, 4, 4, 3, 3, 3}) stream.put(0, n);
+        }
+        stream.put(0, extra); stream.put(0, 4);   // silence
+        stream.put(0, extra); stream.put(15, 4);  // stop
+        stream.start(chip);
+        int left = 128;
+        for (int width : {50, 11, 29, 4, 4}) {
+            nextFrame(chip);
+            left -= width + extra;
+            assert(available(chip) == left);
+        }
+        assert(state(chip)[33] == 15);
+    }
+}
+
+void checkInterruptLatch() {
+    // Snapshot byte 27 is the chip's /INT latch. The slot has no wire to it.
+    Chip chip;
+    chip.write(0x60);
+    assert(state(chip)[27]);
+    assert(chip.status() == 0x60 && !state(chip)[27]);
+    for (int i = 0; i < 9; ++i) chip.write(0);
+    nextFrame(chip);
+    assert(!state(chip)[27]);
+    nextFrame(chip);
+    assert(state(chip)[27] && chip.status() == 0xC0);
+    assert(!state(chip)[27]);
+    for (int i = 0; i < 16; ++i) nextFrame(chip);
+    assert(state(chip)[27]);
+    chip.write(0x70);
+    assert(!state(chip)[27]);
+}
+
+void checkResetRouting() {
+    Chip chip;
+    chip.write(0x60);
+    chip.write(0x70);
+    assert(chip.status() == 0x40 && available(chip) == 8);
+    chip.reset();
+    assert(chip.status() == 0x60 && available(chip) == 0);
+    chip.write(0x50);
+    assert(chip.status() & 0x80);
+    chip.write(0x70);
+    assert(chip.status() == 0x60 && chip.ready());
+}
 }
 int main() {
+    checkStopPurge();
+    checkStopRefill();
+    checkEmptyExit();
+    checkTruncatedFrame();
+    checkCommandAfterEmpty();
+    checkRateAliases();
+    checkLegacyRateSnapshot();
+    checkFixedPeriods();
+    checkVariablePeriods();
+    checkFrameWidths();
+    checkInterruptLatch();
+    checkResetRouting();
     pom2::Tms5220 chip;
     assert(chip.status() == 0x60 && chip.ready());
     chip.write(0x60);
@@ -109,6 +366,7 @@ int main() {
         chip2.write(0x10);                            // held while TS=1
         assert(chip2.status() != 0xFF && (chip2.status() & 0x80));
         chip2.write(0x60);                            // SPEAK EXTERNAL
+        assert(state(chip2)[22]);                     // still accepting FIFO data
         size_t fed2 = 0;
         for (int i = 0; i < 4000; ++i) {
             while (fed2 < bytes.size() && chip2.ready()) chip2.write(bytes[fed2++]);
@@ -119,4 +377,5 @@ int main() {
         assert(first != 0xFF && !(first & 0x80) && "stale Read Byte fired at end of speech");
     }
     std::cout << "TMS5220C: FIFO, voiced synthesis, stop/underflow and exact continuation OK\n";
+    return 0;
 }

@@ -239,7 +239,28 @@ void checkSpeechFilter() {
     // 0.007 % with the filter, 0.68 % without.
     assert(all > 0 && high / all < 0.0005 && "the 8 kHz steps are filtered");
 }
+void checkExternalTermination() {
+    for (bool stop : {false, true}) {
+        EchoPlusTMS5220Card card;
+        card.setCpuClock(1000000);
+        card.deviceSelectWrite(0, 0x60);
+        for (int i = 0; i < (stop ? 16 : 9); ++i)
+            card.deviceSelectWrite(0, stop && i == 0 ? 0x0F : 0);
+        assert(status(card) == 0x9F);
+        // 125 CPU cycles per sample. For starvation, poll after the last
+        // bit but before the next nominal frame boundary in this model.
+        card.advanceCycles(125 * (stop ? 800 : 3900));
+        assert(status(card) == 0x7F);
+        card.deviceSelectWrite(0, 0x60);
+        for (int i = 0; i < 8; ++i) card.deviceSelectWrite(0, 0);
+        assert(status(card) == 0x5F);
+        card.deviceSelectWrite(0, 0);
+        assert(status(card) == 0x9F);
+    }
+}
+
 int main() {
+    checkExternalTermination();
     checkChipSelect();
     checkSpeechPort();
     checkSpeechFilter();
