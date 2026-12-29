@@ -43,6 +43,7 @@
 #include "Memory.h"
 
 #include <cstdio>
+#include <fstream>
 #include <initializer_list>
 #include <memory>
 #include <vector>
@@ -410,8 +411,45 @@ void testTiFifthSprite()
     CHECK(v.irqAsserted() && split->irqAsserted());
 }
 
-int main()
+// Optional real-card comparison, assembled from ezcolor-probe.s.
+// Run exactly the same bytes via the 6502 and slot bus in both timings.
+int checkCardProbe(const char* path)
 {
+    std::ifstream input(path, std::ios::binary);
+    char program[1024];
+    input.read(program, sizeof program);
+    const auto n = input.gcount();
+    if (n <= 0 || !input.eof()) return 2;
+    for (bool strict : {false, true}) {
+        Memory mem;
+        M6502 cpu{&mem};
+        mem.setCpu(&cpu);
+        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        auto card = std::make_unique<EzColorCard>();
+        card->vdp().setSiliconStrictMode(strict);
+        mem.slotBus().plug(3, std::move(card));
+        for (int i = 0; i < n; ++i) mem.memWrite(uint16_t(0x2000 + i), uint8_t(program[i]));
+        mem.memWrite(0x0800, 0x20); // JSR $2000
+        mem.memWrite(0x0801, 0);
+        mem.memWrite(0x0802, 0x20);
+        cpu.setProgramCounter(0x0800);
+        for (int i = 0; i < 200000 && cpu.getProgramCounter() != 0x0803; ++i) cpu.run(1);
+        CHECK(cpu.getProgramCounter() == 0x0803);
+        constexpr uint8_t expected[] = {0, 0x20, 0, 0, 0, 0xA5, 0xA5, 0xA5, 0xA5, 0, 0, 0, 0x5A};
+        std::printf("%s $0300:", strict ? "strict" : "tolerant");
+        for (unsigned i = 0; i < sizeof expected; ++i) {
+            const uint8_t actual = mem.memRead(uint16_t(0x0300 + i));
+            std::printf(" %02X", unsigned(actual));
+            CHECK(actual == expected[i]);
+        }
+        std::puts("");
+    }
+    return g_fail ? 1 : 0;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2) return checkCardProbe(argv[1]);
     testTiPorts();
     testTiSpriteFields();
     testTiFifthSprite();

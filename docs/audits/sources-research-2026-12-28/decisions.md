@@ -667,11 +667,51 @@ for that case. A hardware test would interpose a data read or write and
 check whether the second control byte still selects a register.
 The [border-only collision question](../sources-research-2026-12-10/video_report.md)
 also remains open. The transparent overlap above is wholly on screen.
+The [slot 3 comparison](#ez-color-card-comparison) exercises both questions.
 
 ```sh
 cmake --build build --target test_ezcolor_card
 ctest --test-dir build -R '^ezcolor_card$' --output-on-failure
 ```
+
+### EZ Color card comparison
+
+[F] [The NMOS 6502 probe](ezcolor-probe.s) uses only the two card
+ports. The result below is POM2's prediction in both timing modes.
+It is not a measurement of TI silicon.
+
+```sh
+R=docs/audits/sources-research-2026-12-28
+work=$(mktemp -d)
+ca65 "$R/ezcolor-probe.s" -o "$work/probe.o"
+ld65 -t none -S 0x2000 -o "$work/probe.bin" "$work/probe.o"
+cmake --build build --target test_ezcolor_card
+build/tests/test_ezcolor_card "$work/probe.bin"
+```
+
+For a comparison use an E-Z Color in slot 3 at 1 MHz with its VDP
+interrupt disabled. Use a fresh machine state. The program overwrites
+RAM `$0300–030C`, scratch VRAM and display registers and leaves the
+card blanked. Load the raw bytes at `$2000`, call `2000G` from the
+Apple II monitor and examine `300.30C`. Record the chip marking and
+all thirteen bytes. The last byte must be `5A` for a complete run.
+
+```text
+0300  00 20 00 00   00 A5 A5 A5   A5 00 00 00   5A
+```
+
+- `$0300–0303` isolate the collision bit after two or more frames.
+  First, two single dots one pixel apart, then two at the same visible
+  position. Expect `00 20`. The next pairs overlap only at x = −1
+  (early clock) and x = 256. A `20` indicates a border collision.
+- `$0304–0307` and `$0308–030B` are two VRAM sentinels, respectively
+  `$2040` and `$0060`. Each column inserts one operation between
+  control bytes. In order, no transfer, status read, data read, data
+  write. A reset of the byte pair makes `40 60` a fresh write address,
+  so `A5` appears only in the first sentinel. A retained pair makes
+  `40` finish the previous command and `60` replace the low address,
+  predicting `A5` only in the second. A different signature merits an
+  address trace. The two controls must work before comparing data ports.
 
 ## MC6840 timer registers
 
