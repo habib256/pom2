@@ -174,10 +174,9 @@ public:
 
     // ─── Serial seam ─────────────────────────────────────────────────────
 
-    /// Deliver one received byte. [D] This is where MAME's `rcv_complete`
-    /// (z80scc.cpp:1302 @ mame0289) calls `receive_data`; the byte is dropped, with
-    /// the same complaint MAME's `rcv_callback` logs, when the receiver
-    /// is disabled (WR3 D0).
+    /// Deliver one sampled byte. In async parity modes with fewer than
+    /// eight data bits the next bit carries parity. A ninth wire bit is
+    /// outside this interface. WR3 D0 must enable the receiver.
     void receiveByte(int channel, uint8_t data);
 
     // ─── SDLC (datasheet, not MAME) ──────────────────────────────────────
@@ -458,7 +457,7 @@ private:
 
     // Read-register handlers.
     uint8_t doRr0(int index) const;
-    uint8_t doRr2(int index);
+    uint8_t doRr2(int index) const;
     uint8_t doRr3(int index) const;
 };
 

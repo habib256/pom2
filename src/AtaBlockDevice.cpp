@@ -61,6 +61,7 @@ void AtaBlockDevice::resetTaskFile(bool soft)
     wordBuf_.fill(0);
     // [B] SanDisk CompactFlash OEM rev 12.0 §§5.1.18–19. Feature
     // $66 protects these settings across SRST only, until $CC or RESET-.
+    translationRejected_ = false;
     if (!soft || !keepOnSoftReset_) {
         keepOnSoftReset_ = byteMode_ = multiple_ = false;
         numSectors_ = 63;
@@ -70,8 +71,7 @@ void AtaBlockDevice::resetTaskFile(bool soft)
 
 uint32_t AtaBlockDevice::currentLba() const
 {
-    // [D] MAME `ata_mass_storage_device_base::lba_address()`
-    // (atastorage.cpp:44-53 @ mame0289): devHead bit 6 (IDE_DEVICE_HEAD_L) selects
+    // [B] ATA-2 §§6.2.7, 7.2. Device/Head bit 6 selects
     // LBA28 direct; clear = standard CHS through the latched geometry.
     // The CFFA firmware always runs LBA, but legacy callers (and the
     // post-reset devHead_ = $00) are CHS — decoding their
@@ -147,7 +147,7 @@ void AtaBlockDevice::fillIdentify()
     putString(27, 20, "POM2 ATA Block Device"); // model      (words 27..46)
     wordBuf_[47] = 0x8001;                 // max sectors per READ/WRITE MULTIPLE = 1
     wordBuf_[49] = 0x0200;                 // capabilities: LBA supported (bit 9)
-    wordBuf_[53] = 0x0001;                 // words 54-58 (current CHS/capacity) valid
+    wordBuf_[53] = translationRejected_ ? 0 : 1; // current CHS valid
     // Words 54-56 = the CURRENT (post-INITIALIZE DEVICE PARAMETERS) logical
     // geometry, and word 53 bit 0 above is the flag that says they mean
     // something ([B] ATA-1 791D rev 4c § 9.9 word 53; ATA-2 rev 4c § 7.15.21). They were left at zero while the flag
@@ -291,6 +291,13 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             devHead_, backing_.blockCount());
     }
 
+    // [B] ATA-2 §7.18 applies to all media accesses, including LBA.
+    if (translationRejected_ && addressed) {
+        error_ = kErrIDNF;
+        status_ |= kStERR;
+        phase_ = Phase::Idle;
+        return;
+    }
     // SanDisk §§5.1.19, 5.1.28: C4/C5 require a successful C6.
     if ((op == kCmdReadMulti || op == kCmdWriteMulti) && !multiple_) {
         error_ = kErrABRT;
@@ -460,14 +467,17 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             break;
 
         case kCmdInitParams:
-            // INITIALIZE DEVICE PARAMETERS: latch the CHS translation
-            // geometry from sector-count / devHead (a count of 0 is ignored), [D] MAME's
-            // `set_geometry(m_sector_count, (m_device_head &
-            // IDE_DEVICE_HEAD_HS) + 1)` (atastorage.cpp:267-269 @ mame0289).
-            if (sectorCount_ != 0) numSectors_ = sectorCount_;
+            // [B] ATA-2 §§7.2, 7.18. POM2 supports 1..255 sectors
+            // per track. Zero means 256 only for a data transfer.
+            phase_ = Phase::Idle;
+            translationRejected_ = sectorCount_ == 0;
+            if (translationRejected_) {
+                error_ = kErrABRT;
+                status_ |= kStERR;
+                break;
+            }
+            numSectors_ = sectorCount_;
             numHeads_ = static_cast<uint8_t>((devHead_ & 0x0F) + 1);
-            phase_  = Phase::Idle;
-            status_ = kStDRDY | kStDSC;
             break;
 
         case kCmdNop:
@@ -623,7 +633,7 @@ void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // the layout is fixed, the bit is free (bug hunt 2026-12-09).
     out.push_back(static_cast<uint8_t>(static_cast<uint8_t>(phase_) |
                   (byteMode_ ? 0x40 : 0) | (multiple_ ? 0x20 : 0) |
-                  (keepOnSoftReset_ ? 0x10 : 0) |
+                  (keepOnSoftReset_ ? 0x10 : 0) | (translationRejected_ ? 0x08 : 0) |
                   (phase_ != Phase::Idle && !advanceRegs_ ? 0x80 : 0)));
     for (int i = 0; i < 4; ++i)
         out.push_back(static_cast<uint8_t>(lba_ >> (8 * i)));
@@ -657,12 +667,18 @@ size_t AtaBlockDevice::loadSnapshotState(const uint8_t* data, size_t len)
     byteMode_ = (ph & 0x40) != 0;
     multiple_ = (ph & 0x20) != 0;
     keepOnSoftReset_ = (ph & 0x10) != 0;
-    const uint8_t phase = ph & 0x0F;
+    translationRejected_ = (ph & 0x08) != 0;
+    const uint8_t phase = ph & 0x07;
     phase_ = (phase == 1) ? Phase::PioIn : (phase == 2) ? Phase::PioOut
                                                         : Phase::Idle;
     // Bit 7 marks an IDENTIFY (no step at its end); an older blob has it
     // clear and reads as a READ/WRITE, as it always did.
     advanceRegs_ = (phase_ != Phase::Idle) && !(ph & 0x80);
+    if (translationRejected_ && (advanceRegs_ || phase_ == Phase::PioOut)) {
+        phase_ = Phase::Idle;
+        advanceRegs_ = false;
+        status_ &= ~kStDRQ;
+    }
     lba_ = 0;
     for (int i = 0; i < 4; ++i)
         lba_ |= static_cast<uint32_t>(data[p++]) << (8 * i);

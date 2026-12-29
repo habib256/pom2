@@ -251,7 +251,7 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
 {
     const uint8_t magic[4] = { 'C', '8', 'S', 1 };
     out.insert(out.end(), magic, magic + 4);
-    appendSnapshotState(out);   // v3: its last byte is the ISQ flag
+    appendSnapshotState(out);   // v3/v4 end with the ISQ flags
     byteio::putU16(out, static_cast<uint16_t>(frameQueue_.size()));
     for (const QueuedFrame& f : frameQueue_) {
         byteio::putU16(out, static_cast<uint16_t>(f.bytes.size()));
@@ -271,14 +271,14 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
     if (!data || len < 4 + kCs8900aBlobV2Bytes + 3 || std::memcmp(data, "C8S\x01", 4) != 0) return false;
     const uint8_t* chip = data + 4;
     // The rewind blob's own tag (kSnapMagic 0x38393041, stored A 0 9 8) and
-    // version: 3 now, 2 in a session saved before 2026-12-22. Either way the
-    // ISQ flag is the byte after the v2 blob.
-    const bool v3 = std::memcmp(chip, "A098\x03\x00", 6) == 0;
-    if (!v3 && std::memcmp(chip, "A098\x02\x00", 6) != 0) return false;
+    // version. The ISQ byte follows the v2 blob and ends v3 and v4.
+    const uint16_t version = le16(chip + 4);
+    if (std::memcmp(chip, "A098", 4) != 0 || version < 2 || version > 4) return false;
     size_t p = 4 + kCs8900aBlobV2Bytes;
-    const uint8_t isq = data[p++];
+    const uint8_t reports = data[p++];
+    const bool isq = (reports & 1) != 0;
     const size_t count = le16(data + p); p += 2;
-    if (isq > 1) return false;
+    if (version == 4 ? (reports > 7 || reports < 2) : reports > 1) return false;
     std::deque<QueuedFrame> frames;
     size_t bytes = 0;
     for (size_t k = 0; k < count; ++k) {
@@ -305,7 +305,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         p += n;
     }
     if (p != len) return false;
-    loadSnapshotState(chip, kCs8900aBlobV2Bytes + (v3 ? 1 : 0));
+    loadSnapshotState(chip, kCs8900aBlobV2Bytes + (version >= 3 ? 1 : 0));
     // What the rewind loader takes on trust: the RxEvent half-read mask is two
     // bits, the decoded filter is CC_RXCTL's (decodeReceiveControl), and the
     // ISQ can only have staged the frame that is staged.
@@ -320,7 +320,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         if (f.hashedUnicast()) f.iaHash = f.iaHash != recvHashFilter_;
     frameQueue_ = std::move(frames);
     queueBytes_ = bytes;
-    isqStagedFrame_ = isq != 0;
+    isqStagedFrame_ = isq;
     return true;
 }
 

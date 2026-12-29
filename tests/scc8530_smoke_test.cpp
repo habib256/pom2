@@ -1902,8 +1902,20 @@ void testUnusedReceiveBitsReadOne()
     std::printf("  ok: unused receive bits read 1 in asynchronous modes\n");
 }
 
+#include "scc8530_manual.inl"
+
 int main()
 {
+    checkShortSync();
+    checkLoopParity();
+    checkWireParity();
+    checkCrystalSync();
+    checkVectorReadback();
+    checkPendingChannels();
+    checkExternalEnables();
+    checkBaudTable();
+    checkSharedPointer();
+    checkAsyncResidue();
     testHardwareResetValues();
     testRegisterPointerProtocol();
     testFirmwareIsrIdiom();

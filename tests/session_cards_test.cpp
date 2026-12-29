@@ -34,6 +34,7 @@
 #include "SmartPortHdvUnit.h"
 #include "SystemProfile.h"
 #include "Cffa3000Card.h"
+#include "CffaCard.h"
 #include "EzColorCard.h"
 #include "PrinterCard.h"
 #include "SaturnCard.h"
@@ -609,6 +610,32 @@ void lotOneCards()
         requireRefused(*target, bad, "printer card with an identity");
         bad = saved; bad.slots[5].identity[8] = 2;
         requireRefused(*target, bad, "SSC firmware flag not a flag");
+    }
+    std::puts("CFFA 2.0 rejected translation (][+)");
+    {
+        constexpr auto profile = SystemProfile::AppleIIPlus;
+        auto source = machine(profile);
+        auto card = std::make_unique<CffaCard>(7);
+        Blob rom(4097, 0xEA);
+        rom[0] = 1;
+        assert(card->installSessionIdentity(rom));
+        assert(card->blockBacking()->loadFromBytes(Blob(8 * 512), "chs", ""));
+        source->memory().slotBus().plug(7, std::move(card));
+        settle(*source, profile);
+        Memory& m = source->memory();
+        m.memWrite(0xC0FA, 0);
+        m.memWrite(0xC0FF, AtaBlockDevice::kCmdInitParams);
+        assert(m.memRead(0xC0F9) == AtaBlockDevice::kErrABRT);
+        auto target = machine(profile);
+        requireLoad(*target, capture(*source));
+        Memory& copy = target->memory();
+        copy.memWrite(0xC0FA, 1);
+        copy.memWrite(0xC0FE, 0xE0);
+        copy.memWrite(0xC0FF, AtaBlockDevice::kCmdRead);
+        assert(copy.memRead(0xC0F9) == AtaBlockDevice::kErrIDNF);
+        copy.memWrite(0xC0FF, AtaBlockDevice::kCmdInitParams);
+        copy.memWrite(0xC0FF, AtaBlockDevice::kCmdRead);
+        assert(copy.memRead(0xC0FF) & AtaBlockDevice::kStDRQ);
     }
     std::puts("UltraTerm, VidHD, CFFA3000 (//e)");
     {

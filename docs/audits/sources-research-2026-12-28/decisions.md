@@ -193,6 +193,86 @@ Fill the LAF, receive a frame to the card's MAC under `$0505` and `$0545`,
 then repeat with SerRxON cleared during a change between arrival and read.
 Compare RxEvent and RxStatus for each frame.
 
+## Z8530 ten checks against the 1986 manual
+
+The [Zilog technical manual](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf)
+in the December collection matches the SHA-256 entry for `z8530.pdf`.
+The table cites PDF pages. [B] refers to the documented register or
+protocol rule. Each row has a separate test in
+[the SCC test suite](../../../tests/scc8530_manual.inl). The first five
+checks failed on the previous implementation. The last five passed before
+and after the changes.
+
+| Pass | Question and primary evidence [B] | Result in POM2 |
+|---|---|---|
+| 1 | Does WR5 encode short synchronous words? [Table 5-1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=51), [byte sync](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=57), [SDLC](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=62) | Corrected. All four synchronous selections now shift one to five bits at the requested length. At 9,600 bit/s and 3.6864 MHz, each bit takes 384 clocks. |
+| 2 | Where does local loopback put parity? [§5.1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=50), [WR14](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=92) | Corrected. All 448 combinations of 5–7 data bits and odd or even parity return the generated bit to RR8. The transmit callback receives the payload. |
+| 3 | Can RR1 report bad parity before the read? [§7.2.2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Corrected. In 7E1, `$81` is valid and `$01` is faulty. The error belongs to the FIFO entry, survives a snapshot and stays latched after the read until Error Reset. |
+| 4 | What does RR0 D4 show when WR11 selects the crystal? [p. 5-2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=51) | Corrected. Async reads zero even after a previous active /SYNC input. SDLC still exposes Hunt. |
+| 5 | Is RR2B modified when VIS is clear? [Table 7-4](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=86), [§7.2.3](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Corrected inspection. With base `$81` and no pending source, the low and high layouts give `$87` and `$E1`. Inspection now agrees with the control port before the first read and after service. |
+| 6 | Which channel reports pending interrupts? [§7.2.4](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Confirmed. With both receivers pending and MIE clear, RR3A gives `$24`, RR3B zero. Reading A then B leaves `$04` then zero in RR3A. |
+| 7 | Which WR15 bits read back? [§7.2.9](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=97), [Fig. 7-25](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=98) | Confirmed. All 256 writes read back with mask `$FA` on this NMOS model. |
+| 8 | How does the baud generator scale its constant? [Tables 6-1 and 6-2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=67), [§§7.2.7–8](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=97) | Confirmed. Both clock sources reproduce all nine rates from 38,400 to 150 bit/s at 2.4576 MHz ×16. RR12 and RR13 return the programmed bytes. |
+| 9 | Does direct data I/O consume a register selection? [p. 3-6](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=31) | Confirmed. The channels share a pointer. A direct read and a direct write preserve it until the next control access, which consumes it. |
+| 10 | Does the residue code vary in asynchronous mode? [§7.2.2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Confirmed. RR1 D3–D1 stay `011` before and after the data read for all 192 asynchronous WR4 encodings. |
+
+[F] Local loopback assumes matching transmit and receive lengths and
+stable format during a character. The byte interface cannot supply a
+ninth bit for checking parity on eight data bits. The SDLC transport
+still exchanges whole bytes. The short-word test checks when the
+shifter finishes, without asserting bit packing across a frame.
+The mid-character WR11 clock switch remains open. Table 6-2 tests
+steady rates only.
+
+## CS8900A collisions and counter reports
+
+[B] Cirrus [DS271F2 §3.9.5.5](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=34)
+and [Table 37, p. 107](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=107)
+allow a collision test inside the chip. Select 10BASE-T and write `$0219`
+to TestCTL. With TxCMD `$02C9`, Onecoll stops after one collision. With
+`$00C9`, the chip stops on the sixteenth. [TxCFG and TxEvent, pp. 57–58](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=57)
+place the count at bits B–E and 16coll at F. The old model returned
+`$8008` in both cases and left the total at zero. The test now reads
+`$0808` then `$8008`. AnycolliE covers either result.
+
+[B] [BufCFG and the counters, pp. 60–62](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=60)
+specify a ten-bit count, a warning on the transition from 511 to 512
+and a clear on read. [ISQ priority, p. 78](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=78)
+puts RxMISS and TxCOL after the event registers, with one outstanding
+report per counter. `testCounterReports` crosses the TxCOL threshold
+inside a retry sequence, then fills the receive queue in full duplex.
+After RxEvent and BufEvent, reads give `$8010` (512 misses), `$83D2`
+(527 collisions), then zero. A direct counter read consumes its report
+too. The lifetime drop count in the UI is independent of the register.
+
+[F] The table asks for an internal counter check without naming TxCOL.
+POM2 counts each internal collision there and returns the live count on
+service. Verify both on silicon by reading `$0132` after each test and
+delaying service across a wrap. The ISQ tests exercise the chip model.
+They establish no physical slot interrupt or reliable 8-bit interrupt mode.
+
+## CFFA drive geometry
+
+[B] [ATA-2 revision 4c §§6.2.7 and 7.2](https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF#page=33)
+defines Device/Head bit 6 and the [CHS calculation](https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF#page=38).
+POM2 supports 1–16 heads and 1–255 sectors per track. A zero count
+specifies 256 sectors for a transfer (§6.2.10). There is no sector
+256 in CHS. Until this change, `$91` with zero kept the old track
+length while changing the head count.
+
+[B] [§7.18, PDF p. 61](https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF#page=61)
+requires ABRT on unsupported geometry, then IDNF on media accesses
+until a valid translation is established. `ata_block_device` checks
+both address modes, a new `$91`, reset, and snapshot recovery.
+`session_cards` repeats the rejected command through slot 7 on a ][+
+and reads the error after restoring the machine.
+
+POM2 clears IDENTIFY word 53 bit 0 while the translation is invalid,
+keeps the previous pair for diagnostics and restores a valid geometry
+on reset. Those are model choices. Words 57–58 still report the full
+image capacity for CFFA firmware compatibility, including a partial
+last cylinder. This differs from §7.15.25.
+
 ## W5100 PTIMER and PMAGIC
 
 [B] WIZnet [W5100 v1.2.8 p. 25](https://docs.wiznet.io/img/products/w5100/W5100_DS_V128E.pdf#page=26)

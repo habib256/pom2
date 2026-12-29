@@ -33,8 +33,8 @@
 //   reg 6  Drive/Head: bits0-3 LBA24..27, bit4 drive, bit6 LBA, bits5,7 obsolete
 //   reg 7  Status (R) / Command (W)
 //
-// CHS addressing for I/O follows [D] MAME `ata_mass_storage_device_base::
-// lba_address()` (atastorage.cpp:44-53 @ mame0289): devHead bit 6 picks LBA28, else the
+// [B] ATA-2 X3T10/0948D rev 4c §§6.2.7, 7.2, 7.18 (PDF pp. 33, 37–38,
+// 61). Device/Head bit 6 selects LBA28. When clear, the
 // cyl/head/sector registers translate through the latched geometry (default
 // 16 heads × 63 sectors = the IDENTIFY page; INITIALIZE DEVICE PARAMETERS $91
 // re-latches it). NOT modelled: DMA, interrupts, security/SMART, power
@@ -118,7 +118,7 @@ public:
     static constexpr uint8_t kCmdIdentify   = 0xEC;
     static constexpr uint8_t kCmdDiagnostic = 0x90;   // EXECUTE DEVICE DIAGNOSTIC
     // INITIALIZE DEVICE PARAMETERS — latches the CHS translation geometry
-    // ([D] MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269 @ mame0289).
+    // [B] ATA-2 rev 4c §7.18. Unsupported translations block media access.
     static constexpr uint8_t kCmdInitParams = 0x91;
 
     /// The backing this device serves. CffaCard mounts images through it.
@@ -225,11 +225,9 @@ private:
     std::array<uint16_t, 256> wordBuf_{}; // one 512-byte sector as 256 LE words
 
     // CHS translation geometry, used when devHead_ bit 6 (LBA select) is
-    // CLEAR — [D] MAME `ata_mass_storage_device_base::lba_address()`
-    // (atastorage.cpp:44-53 @ mame0289) falls back to standard CHS with
-    // m_num_heads/m_num_sectors. Defaults match the IDENTIFY geometry
-    // (16 heads × 63 sectors); INITIALIZE DEVICE PARAMETERS ($91)
-    // re-latches them like MAME's set_geometry (atastorage.cpp:267-269 @ mame0289).
+    // clear. [B] ATA-2 §§7.2, 7.18. Keep the last valid pair intact
+    // while a rejected translation prevents both CHS and LBA transfers.
+    bool translationRejected_ = false;
     uint8_t numSectors_ = 63;
     uint8_t numHeads_   = 16;
 };

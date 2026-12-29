@@ -626,9 +626,52 @@ int main() {
             assert(a.backing().readBlock(b, got) && (b >= 2) == !std::memcmp(got, src, kBlk));
     }
 
+    // ATA-2 §§7.2, 7.18. A zero track length cannot describe sectors
+    // numbered from 1 through at most 255. No transfer until recovery.
+    {
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(64), "bad-chs", ""));
+        a.cs0_w(6, 0xA7);
+        a.cs0_w(2, 0);
+        a.cs0_w(7, 0x91);
+        assert(a.cs0_r(7) & AtaBlockDevice::kStERR);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrABRT);
+        a.cs0_w(7, 0xEC);
+        for (int i = 0; i < 256; ++i) {
+            const auto word = a.cs0_r(0);
+            if (i == 53) assert(!(word & 1));
+            if (i == 55) assert(word == 16);
+        }
+        std::vector<uint8_t> saved;
+        a.appendSnapshotState(saved);
+        for (int recovery = 0; recovery < 3; ++recovery) {
+            assert(a.loadSnapshotState(saved.data(), saved.size()) == saved.size());
+            for (int op : {0x20, 0x30, 0x40, 0x70, 0x21, 0x31, 0x41, 0x3C}) {
+                setLba(a, 2, 1);
+                a.cs0_w(7, op);
+                assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+                assert((a.cs0_r(7) & (AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ)) == AtaBlockDevice::kStERR);
+                assert(!a.transferInFlight());
+            }
+            a.cs0_w(6, 0xA0);
+            a.cs0_w(3, 1);
+            a.cs0_w(7, 0x20);
+            assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+            if (recovery == 0) {
+                a.cs0_w(2, 32);
+                a.cs0_w(7, 0x91);
+            } else if (recovery == 1) {
+                a.cs1_w(6, 4);
+                a.cs1_w(6, 0);
+            } else a.reset();
+            setLba(a, 2, 1);
+            a.cs0_w(7, 0x40);
+            assert(!(a.cs0_r(7) & AtaBlockDevice::kStERR));
+        }
+    }
+
     // ── CHS addressing (devHead bit 6 clear) ──────────────────────────────
-    // MAME `ata_mass_storage_device_base::lba_address()` (atastorage.cpp:
-    // 44-53): with IDE_DEVICE_HEAD_L (0x40) clear, the taskfile decodes as
+    // [B] ATA-2 §§6.2.7, 7.2. With bit 6 clear, the taskfile decodes as
     // cylinder/head/sector through the latched geometry — POM2 used to
     // decode the same registers as a raw LBA28 and read the wrong block.
     {
@@ -649,7 +692,7 @@ int main() {
         for (size_t i = 0; i < kBlk; ++i) assert(buf[i] == pat(1138, i));
 
         // INITIALIZE DEVICE PARAMETERS ($91) re-latches the geometry
-        // (MAME set_geometry, atastorage.cpp:267-269): 32 spt, 8 heads.
+        // [B] ATA-2 §7.18. Select 32 sectors per track and 8 heads.
         // C/H/S 2/3/9 → LBA (2×8 + 3)×32 + 9 − 1 = 616.
         a.cs0_w(2, 32);           // sectors per track
         a.cs0_w(6, 0xA0 | 7);     // heads = (devHead & 0x0F) + 1 = 8

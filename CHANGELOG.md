@@ -10,6 +10,21 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Z8530, Uthernet I and CFFA
+
+- The Workstation Card SCC now honours short synchronous words, returns
+  local loopback parity and detects parity errors in sampled 5–7 bit
+  asynchronous words. Crystal mode clears the async SYNC indication.
+  RR2 inspection shows the current vector. [Ten Zilog checks](docs/audits/sources-research-2026-12-28/decisions.md#z8530-ten-checks-against-the-1986-manual)
+  document the tested cases.
+
+- The CS8900A internal collision test honours Onecoll. Drivers can read the
+  collision count and service receive and transmit counter warnings.
+- CFFA reports an invalid track length on ATA command `$91` and blocks
+  media access until the guest sets valid geometry or resets the drive.
+- [Session compatibility](docs/session-format.md) changes while a counter
+  report is pending or the drive has rejected a translation.
+
 ## 2026-12-29 — CCS 7710 and Passport MIDI
 
 - The CCS 7710 clears the parity bit on seven-bit receive words.

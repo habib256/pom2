@@ -301,6 +301,9 @@ private:
     /// PacketPage (rxState_ GOT_FRAME, RxStatus, RxEvent), so the flag is
     /// chip state: in the rewind blob since version 3 and in the witness.
     bool     isqStagedFrame_ = false;
+    // Latched on the enabled 511 -> 512 transition, even across a wrap.
+    bool     rxMissPending_ = false;
+    bool     txColPending_ = false;
     NetworkBackend* backend_ = nullptr;
 
     uint64_t framesSent_     = 0;
