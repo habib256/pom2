@@ -12915,7 +12915,11 @@ EPROM dump is present): signature bytes `$08, $28, $58, $70` at offsets
 0/2/4/6, falling into `$Cn08` = `SEC` (read entry) and `$Cn0B` = `CLC`
 (write entry), the Thunderware convention; the routine at `$Cn10` runs
 TIME_READ → SHIFT → 40 CLK pulses over the emulated uPD1990AC and writes
-`mo,dw,dd,hh,mm,ss` to `$0200`. Until 2026-10-20 the page held only the
+`mo,dw,dd,hh,mm,ss` to `$0200`. [B] ThunderClock Plus ch. IV and
+[C] U9 v1.3 return X = 17 before the carriage return (A = `$8D`).
+The fallback accepts the three [rate selectors](docs/audits/sources-research-2026-12-28/decisions.md#thunderclock-plus-firmware)
+at `$Cn0B`, comma, period and slash. Its only read format is numeric.
+Until 2026-10-20 the page held only the
 signature and an `RTS` at `$Cn08`, so a card without its dump read no time.
 
 **uPD1990AC bit-bang at `$C0C0`**:

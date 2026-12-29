@@ -10,6 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — ThunderClock Plus fallback
+
+- With no EPROM installed, a numeric clock read now returns the string
+  length in X. Programs can select 64, 256 or 2,048 Hz through the write
+  entry. [Ten firmware checks](docs/audits/sources-research-2026-12-28/decisions.md#thunderclock-plus-firmware)
+  compare the 6502 interface with the manuals and Thunderware U9 v1.3.
+
 ## 2026-12-29 — E-Z Color sprites
 
 - E-Z Color now processes the first lines of a new frame when a single

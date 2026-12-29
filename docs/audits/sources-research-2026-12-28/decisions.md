@@ -474,6 +474,42 @@ one byte at a time to the FX and RX models. Modes 2 and 3 print
 each command with every pin available. Check recovery across two contiguous
 commands on paper by splitting a run after the first fired column.
 
+## ThunderClock Plus firmware
+
+[B] Thunderware [ThunderClock Plus](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/clocks/ThunderClock%20Plus.pdf#page=27),
+chapters IV–V, and [ProDOS User’s Guide, RATE](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/clocks/ThunderClock%20-%20ProDOS%20User%27s%20Guide.pdf#page=10).
+[C] We ran the local 2 KB Thunderware U9 v1.3 EPROM
+(SHA-256 `ecca793179427fdd193373080bf23e49a95743bd7b5e0b218c747663938b6c03`)
+in slot 4 with the Apple II Plus Monitor. The test calls `$Cn0B` with A
+holding a character and `$Cn08` to read the result in `$0200`. The fixed
+time of Saturday 9 May 2026 at 14:37:42 distinguishes the 12-hour
+and 24-hour formats. No host clock changes are involved.
+
+| Pass | Evidence | Result in `testFirmwareInterface` |
+| --- | --- | --- |
+| 1 | [B] IV pp. 4-1–2 | `#` returns six two-digit fields, including weekday 06 and day 09. |
+| 2 | [B] IV p. 4-1, [C] U9 | X is the character count before CR. The fallback used to restore incoming X (`$57` in this test). It now returns 17. |
+| 3 | [C] U9 | The manual transcription gives `$80` for CR. The EPROM writes `$8D` after the digits and returns that byte in A. The caller's Y survives. |
+| 4 | [B] V p. 5-4, [C] U9 | Comma selects 64 Hz after 2,048 Hz. |
+| 5 | [B] V p. 5-4, [C] U9 | Period selects 256 Hz after 64 Hz. |
+| 6 | [B] V p. 5-4 and ProDOS guide PDF p. 10 | Slash selects 2,048 Hz. TUT restricts its own RATE command to 64 and 256 Hz due to overhead. |
+| 7 | [C] U9 | Both seven-bit and high-bit ASCII select the same rates. Write returns the caller's A, X and Y. |
+| 8 | [B] V pp. 5-2–3, [C] U9 | Rate writes disable requests. Selecting `#` preserves enable. Reading the time disables requests and preserves the selected frequency. |
+| 9 | [B] IV p. 4-1, [C] U9 | The EPROM prefixes `%` and `&` with a quote and `<` and `>` with a space. Verify 12/24 hour formats and lengths. |
+| 10 | [B] IV p. 4-2 and V p. 5-4, [C] U9 | The EPROM's `!` time-setting sequence returns TP to 64 Hz. This is firmware behaviour. The bare chip's TIME_SET command leaves a normal TP setting alone. |
+
+The old fallback ignored every write. It now generates a low-high-low
+strobe for the three rate selectors. Checks 1–8 run against the fallback
+in slots 1, 4 and 7. The EPROM path requires the full dump and Monitor.
+The fallback still implements numeric reads only. POM2 assumes SET on
+the physical write-protect switches. [F] The timing pulse phase at a
+rate change would need a pin trace.
+
+```sh
+cmake --build build --target test_clock_card test_clock_card_dos_driver
+ctest --test-dir build -R '^clock_card_(smoke|dos_driver)$' --output-on-failure
+```
+
 ## TMS9918A ports and sprites
 
 [B] TI [TMS9918A, TMS9928A and TMS9929A Video Display Processors Data Manual](https://www.bitsavers.org/components/ti/TMS9900/TMS9918A_TMS9928A_TMS9929A_Video_Display_Processors_Data_Manual_Nov82.pdf),
