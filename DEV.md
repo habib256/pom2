@@ -14174,7 +14174,11 @@ caught it (Rx 8 / Tx 7 sent `$C1` in 10 bit times instead of `$41` in 9).
 The [ten manual checks](docs/audits/sources-research-2026-12-28/decisions.md#z8530-ten-checks-against-the-1986-manual)
 cover the shared pointer, vector layout, clocks and parity. With fewer
 than eight async data bits and parity enabled, `receiveByte` takes parity
-immediately above the payload. Loopback generates that bit internally.
+immediately above the payload. `receiveAsyncFrame` accepts explicit
+parity even at eight bits and checks the first stop sample. Local loopback
+builds the transmitted word at WR5 width, then samples it at WR3 width.
+The [isolated character tests](docs/audits/sources-research-2026-12-28/decisions.md#z8530-asynchronous-reception)
+assume idle after the stop bit.
 `AMONT FAUX`, pinned by `scc8530_smoke`. *WR14 reset*: two primary readings. [B] Zilog's SCC User's
 Manual (1992) Table 2-7 p. 2-15 and UM010902-0609 p. 35 give `XX110000` after
 a hardware reset: Local Loopback is set, and a channel reset clears it. [B]
@@ -14366,8 +14370,9 @@ Zilog SCC User's Manual 1992 and 00-2057-03 (page images):
   The host gets the frame then. A byte written during the CRC replaces it with a
   flag and starts the next frame (p. 2-27): the first frame, bad at any receiver,
   is dropped; the flag's own time is not modelled.
-* *Reset Tx Underrun/EOM* does nothing with the transmitter disabled (p. 5-3).
-  [F] The interrupt the manual promises with it is not modelled.
+* *Reset Tx Underrun/EOM* preserves the latch with the transmitter
+  disabled (p. 5-3). An enabled external/status interrupt can still
+  present D6 low in the latched copy. See `checkDisabledEom`.
 
 Pinned by `tests/scc8530_smoke_test.cpp` (`scc8530_smoke`): reset values, the
 two-step register pointer including Point High, the card firmware's RR3 poll,

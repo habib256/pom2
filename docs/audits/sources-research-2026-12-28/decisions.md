@@ -129,7 +129,10 @@ through the delayed talk latch suggested waiting for the frame boundary
 in both cases. We follow the C part's explicit host status rule in §2.2.4.
 [F] Pin-level timing and a STOP exactly coincident with BE would require
 a logic trace. POM2 gives BE priority as drawn and resolves it within
-the sample that reads the last bit.
+the sample that reads the last bit. `checkStopAtEmpty` places STOP in
+bits 69–72 of a nine-byte stream at all four fixed rates, both live and
+after restore. It checks immediate `$60` status and command acceptance.
+This records the model choice only.
 
 On `ab5bd8a5`, `$60` followed by `$0F` and 15 zeros left the chip reporting
 `$00` with 16 bytes still counted. Nine zero bytes instead gave `$E0`
@@ -379,13 +382,44 @@ and after the changes.
 | 9 | Does direct data I/O consume a register selection? [p. 3-6](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=31) | Confirmed. The channels share a pointer. A direct read and a direct write preserve it until the next control access, which consumes it. |
 | 10 | Does the residue code vary in asynchronous mode? [§7.2.2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=96) | Confirmed. RR1 D3–D1 stay `011` before and after the data read for all 192 asynchronous WR4 encodings. |
 
-[F] Local loopback assumes matching transmit and receive lengths and
-stable format during a character. The byte interface cannot supply a
-ninth bit for checking parity on eight data bits. The SDLC transport
-still exchanges whole bytes. The short-word test checks when the
+### Z8530 asynchronous reception
+
+[B] [§§5.1.1–2 and Table 5-1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=50)
+give independent word lengths and one stop sample at the receiver.
+[WR1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=79)
+specifies the pending and held conditions. The following ten checks
+run in `scc8530_smoke`.
+
+| Case | Expected result |
+|---|---|
+| 1. WR5 shorter than WR3 | An isolated word continues with stop and idle ones. A one-bit zero with even parity reads `$FC` at eight bits. |
+| 2. WR5 longer than WR3 | The receiver can sample a data bit as parity or stop. `checkIndependentWidths` covers 8 × 4 lengths, three parity modes and five patterns, live and restored. |
+| 3. WR5 changes during transmission | `checkWidthRestore` changes both channels after the first bit and restores both original widths. |
+| 4. Eight bits with even parity | For payload `$01`, `receiveAsyncFrame` accepts `$301` and flags `$201`. `receiveByte` makes no claim about unavailable samples. |
+| 5. Stop length | `checkSampledFrames` tests one, one and a half and two stops at ×16. Only the first sample counts. |
+| 6. Simultaneous errors | `$001` sets RR1 D6 and D4. Only parity stays latched after the character leaves the FIFO. |
+| 7. Interrupt modes | With parity special, all four WR1 modes distinguish interrupt requests from FIFO locking. |
+| 8. Error behind good data | The special-only interrupt appears at the head, survives restore and clears on Error Reset with another good byte waiting. |
+| 9. Disabled transmitter | `checkDisabledEom` tests WR1, WR9 and WR15 masks on both channels. The EOM latch stays set while the interrupt copy shows D6 clear. |
+| 10. Pending status | A pending CTS report survives `$C0`. Combined `$D0` releases it and presents the disabled-transmitter report. |
+
+[B] [WR0, p. 7-2](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=77)
+explicitly describes the disabled-transmitter command. The ordinary
+falling edge of the enabled transmitter's latch generates no interrupt.
+[F] The number of status resets needed for the disabled case remains
+unmeasured. The test checks the live latch after two resets.
+
+[F] Loopback assumes stable WR4, isolated words and a common bit rate.
+It does not sample the next start bit when lengths differ. The SDLC
+transport still exchanges whole bytes. The short-word test checks when the
 shifter finishes, without asserting bit packing across a frame.
-The mid-character WR11 clock switch remains open. Table 6-2 tests
-steady rates only.
+[B] [§6.1](https://www.ardent-tool.com/datasheets/Zilog_Z8030_8530_Tech_Manual_Sep1986.pdf#page=66)
+requires a final clock selection before enabling the circuits. A live
+switch can produce arbitrarily narrow pulses. [F] Their effect on the
+current character is unknown. `checkClockAfterSwitch` covers the next
+word only. A pending BRG divider write used to override WR11 even after
+the previous word finished. The next 8N1 word now takes 3,840 clocks at
+9,600 bit/s on /RTxC. Selecting the BRG again while idle gives 38,400.
 
 ## CS8900A collisions and counter reports
 

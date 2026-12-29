@@ -10,6 +10,16 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-29 — Z8530 asynchronous reception
+
+- Local loopback now respects independent transmit and receive lengths.
+  A sampled character can report bad parity on eight data bits and a
+  missing stop bit. A pending divider change respects the selected clock
+  for the following word. Error Reset releases a pending special interrupt
+  when a good byte follows. The disabled transmitter's EOM command now
+  reports the interrupt copy described by Zilog.
+  [Checks and limits](docs/audits/sources-research-2026-12-28/decisions.md#z8530-asynchronous-reception)
+
 ## 2026-12-29 — ThunderClock Plus fallback
 
 - With no EPROM installed, a numeric clock read now returns the string

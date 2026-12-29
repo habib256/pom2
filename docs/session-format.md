@@ -1405,7 +1405,12 @@ Where each processor stands, and what resumes it exactly:
   the SCC's output. The debt against the next slice and the clock remainder
   are carried, so the card resumes on the same cycle of its own clock. An
   interrupt its CPU had just masked or accepted around a CLI, SEI or PLP is in
-  the `WSKPOLL` section.
+  the `WSKPOLL` section. The inner `SCC1` v5 trailer stores CRC activity
+  in bits 0–1 and the difference between the loaded and currently decoded
+  transmit widths modulo eight in bits 2–4 (A) and 5–7 (B). This preserves
+  short words and WR5 changes during transmission. A zero trailer is
+  omitted (v4). Older snapshots have zero differences and cannot recover
+  a discarded short-word tag.
 * **Liron** — no processor of its own (the 6502 runs its EPROM); a bus
   transaction in flight resumes where it was: the frame being received, a
   reply part read, a WRITE whose data packet has not come. Its medium travels

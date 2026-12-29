@@ -114,6 +114,31 @@ void checkEmptyExit() {
     }
 }
 
+// Figure 2-5. STOP consumes exactly the last four bits. Check the
+// emulator's BE-first choice separately from a stop with data left.
+void checkStopAtEmpty() {
+    for (int rate = 0; rate < 4; ++rate) {
+        Chip chip;
+        chip.write(rate);
+        Stream stream;
+        for (int i = 0; i < 17; ++i) stream.put(0, 4);
+        stream.put(15, 4);
+        stream.start(chip, 9);
+        for (int i = 0; i < 17; ++i) nextFrame(chip);
+        assert(available(chip) == 4 && chip.status() == 0xC0);
+        const auto saved = state(chip);
+        Chip copy;
+        assert(copy.loadSnapshot(saved.data(), saved.size()));
+        for (Chip* c : {&chip, &copy}) {
+            nextFrame(*c);
+            assert(available(*c) == 0 && c->status() == 0x60);
+            c->write(0x60);
+            assert(available(*c) == 0);
+        }
+        assert(state(chip) == state(copy));
+    }
+}
+
 void checkTruncatedFrame() {
     Chip chip;
     Stream stream;
@@ -271,6 +296,7 @@ int main() {
     checkStopPurge();
     checkStopRefill();
     checkEmptyExit();
+    checkStopAtEmpty();
     checkTruncatedFrame();
     checkCommandAfterEmpty();
     checkRateAliases();

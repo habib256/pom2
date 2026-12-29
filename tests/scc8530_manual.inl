@@ -39,6 +39,83 @@ void checkShortSync()
     }
 }
 
+// Zilog §§5.1.1–2. Build the isolated TxD stream one sample at a time.
+void checkIndependentWidths()
+{
+    const uint8_t rx[] = {1, 0x81, 0x41, 0xC1};
+    const uint8_t tx[] = {8, 8, 8, 8, 8, 0x48, 0x28, 0x68};
+    const uint8_t tag[] = {0xF0, 0xE0, 0xC0, 0x80, 0, 0, 0, 0};
+    for (unsigned n = 1; n <= 8; ++n)
+    for (unsigned m = 5; m <= 8; ++m)
+    for (unsigned mode : {0, 1, 3})
+    for (unsigned pattern : {0, 1, 0x55, 0xAA, 0xFF}) {
+        DrivenScc s;
+        s.setRtxc(A, 9600);
+        writeReg(s, A, 4, 4 | mode);
+        writeReg(s, A, 3, rx[m - 5]);
+        writeReg(s, A, 5, tx[n - 1]);
+        writeReg(s, A, 11, 0);
+        writeReg(s, A, 14, 0x10);
+        const unsigned payload = pattern & ((1u << n) - 1);
+        s.dataWrite(A, payload | tag[n - 1]);
+        s.tick(384);
+        std::vector<uint8_t> saved;
+        s.appendSnapshot(saved);
+        DrivenScc copy;
+        copy.setRtxc(A, 9600);
+        assert(copy.restoreSnapshot(saved.data(), saved.size()));
+        bool wire[10];
+        bool parity = mode == 1;
+        for (unsigned i = 0; i < 10; ++i) {
+            wire[i] = i < n ? ((payload >> i) & 1) : (i == n && mode ? parity : true);
+            if (i < n) parity ^= wire[i];
+        }
+        unsigned want = 0xFF;
+        parity = mode == 1;
+        const unsigned stop = m + (mode != 0);
+        for (unsigned i = 0; i < stop; ++i) {
+            if (!wire[i]) want &= ~(1u << i);
+            parity ^= wire[i];
+        }
+        const unsigned error = (mode && parity ? 16 : 0) | (wire[stop] ? 0 : 64);
+        for (DrivenScc* d : {&s, &copy}) {
+            d->tick(384 * 16);
+            assert(d->rxFifoCount(A) == 1);
+            assert((readReg(*d, A, 1) & 0x50) == error);
+            assert(d->dataRead(A) == want);
+            assert((readReg(*d, A, 1) & 0x50) == (error & 16));
+        }
+    }
+}
+
+void checkWidthRestore()
+{
+    DrivenScc s;
+    for (int channel : {A, B}) {
+        s.setRtxc(channel, 9600);
+        writeReg(s, channel, 4, 7);
+        writeReg(s, channel, 3, 0xC1);
+        writeReg(s, channel, 5, channel == A ? 8 : 0x68);
+        writeReg(s, channel, 11, 0);
+        writeReg(s, channel, 14, 0x10);
+        s.dataWrite(channel, channel == A ? 0xF0 : 0x80);
+    }
+    s.tick(384);
+    writeReg(s, A, 5, 0x68);
+    writeReg(s, B, 5, 8);
+    std::vector<uint8_t> saved;
+    s.appendSnapshot(saved);
+    DrivenScc copy;
+    copy.setRtxc(A, 9600);
+    copy.setRtxc(B, 9600);
+    assert(copy.restoreSnapshot(saved.data(), saved.size()));
+    for (DrivenScc* d : {&s, &copy}) {
+        d->tick(384 * 16);
+        assert(d->dataRead(A) == 0xFC); // One zero, even parity zero, idle.
+        assert(d->dataRead(B) == 0x80); // Still eight bits, despite new WR5.
+    }
+}
+
 void checkLoopParity()
 {
     // pp. 50–51, 92 (WR14). The host sees payload only.
@@ -67,6 +144,52 @@ void checkLoopParity()
             }
         }
     }
+}
+
+void checkSampledFrames()
+{
+    for (unsigned mode : {0, 8, 16, 24})
+    for (unsigned stop : {4, 8, 12})
+    for (unsigned flags : {0, 16, 64, 80}) {
+        DrivenScc s;
+        writeReg(s, A, 4, 0x40 | stop | 3); // ×16 allows 1½ stops.
+        writeReg(s, A, 3, 0xC1);
+        writeReg(s, A, 1, mode | 4);
+        // 8E, bit 8 is parity, bit 9 the only checked stop sample.
+        s.receiveAsyncFrame(A, 1 | (flags & 16 ? 0 : 256) | (flags & 64 ? 0 : 512));
+        assert((readReg(s, A, 1) & 0x50) == flags);
+        if (flags && mode) {
+            assert(readReg(s, A, 3) & 32);
+            assert((readReg(s, B, 2) & 14) == 14);
+        }
+        if (!mode || (mode == 24 && !flags)) assert(!(readReg(s, A, 3) & 32));
+        assert(s.dataRead(A) == 1);
+        const bool held = flags && (mode == 8 || mode == 24);
+        assert(s.rxFifoCount(A) == int(held));
+        if (!held) assert((readReg(s, A, 1) & 0x50) == (flags & 16));
+        writeReg(s, A, 0, 0x30);
+        assert(!s.rxFifoCount(A) && !(readReg(s, A, 1) & 0x50));
+    }
+    DrivenScc s;
+    writeReg(s, A, 4, 7);
+    writeReg(s, A, 3, 0xC1);
+    writeReg(s, A, 1, 0x1C);
+    s.receiveByte(A, 1); // No ninth bit supplied, no inferred parity error.
+    s.receiveAsyncFrame(A, 0x102);
+    s.receiveAsyncFrame(A, 0x203);
+    assert(!(readReg(s, A, 3) & 32));
+    assert(s.dataRead(A) == 1);
+    assert(readReg(s, A, 3) & 32);
+    std::vector<uint8_t> saved;
+    s.appendSnapshot(saved);
+    DrivenScc copy;
+    assert(copy.restoreSnapshot(saved.data(), saved.size()));
+    assert((readReg(copy, A, 1) & 0x50) == 64);
+    assert(copy.dataRead(A) == 2);
+    writeReg(copy, A, 0, 0x30);
+    assert(!(readReg(copy, A, 1) & 0x50));
+    assert(!(readReg(copy, A, 3) & 32));
+    assert(copy.dataRead(A) == 3);
 }
 
 void checkWireParity()
@@ -156,6 +279,45 @@ void checkPendingChannels()
     assert(readReg(s, A, 3) == 0);
 }
 
+// WR0, p. 7-2: a disabled transmitter preserves the EOM latch even
+// when the interrupt presents a cleared copy of D6.
+void checkDisabledEom()
+{
+    for (int channel : {A, B})
+    for (int enable = 0; enable < 8; ++enable) {
+        DrivenScc s;
+        writeReg(s, channel, 4, 0x20);
+        writeReg(s, channel, 5, 0x60);
+        writeReg(s, channel, 15, enable & 1 ? 0x40 : 0);
+        writeReg(s, channel, 1, enable & 2 ? 1 : 0);
+        writeReg(s, A, 9, enable & 4 ? 8 : 0);
+        s.controlWrite(channel, 0xC0);
+        const bool pending = (enable & 3) == 3;
+        assert(readReg(s, A, 3) == (pending ? (channel == A ? 8 : 1) : 0));
+        assert(s.intAsserted() == (enable == 7));
+        assert(bool(readReg(s, channel, 0) & 64) == !pending);
+        // Release both status copies and check the actual latch.
+        s.controlWrite(channel, 0x10);
+        s.controlWrite(channel, 0x10);
+        assert(readReg(s, channel, 0) & 64);
+        assert(!readReg(s, A, 3));
+        writeReg(s, channel, 5, 0x68);
+        s.controlWrite(channel, 0xC0);
+        assert(!(readReg(s, channel, 0) & 64) && !readReg(s, A, 3));
+    }
+
+    DrivenScc s;
+    writeReg(s, A, 4, 0x20);
+    writeReg(s, A, 15, 0x60);
+    writeReg(s, A, 1, 1);
+    s.ctsW(A, false);
+    assert(readReg(s, A, 3) == 8);
+    s.controlWrite(A, 0xC0); // Pending CTS keeps its original copy.
+    assert(readReg(s, A, 0) & 64);
+    s.controlWrite(A, 0xD0); // Reset External/Status in the same command.
+    assert(readReg(s, A, 3) == 8 && !(readReg(s, A, 0) & 64));
+}
+
 void checkExternalEnables()
 {
     // pp. 97–98, Fig. 7-25.
@@ -164,6 +326,45 @@ void checkExternalEnables()
         writeReg(s, A, 15, i);
         assert(readReg(s, A, 15) == (i & 0xFA));
         assert(s.peekRr(A, 15) == (i & 0xFA));
+    }
+}
+
+// §6.1 does not specify pulses during a switch. Check the stable
+// selection AFTER the old shifter empties, including a pending BRG write.
+void checkClockAfterSwitch()
+{
+    DrivenScc s;
+    s.setRtxc(A, 9600);
+    writeReg(s, A, 4, 4);
+    writeReg(s, A, 11, 0x50);
+    writeReg(s, A, 12, 94);
+    writeReg(s, A, 13, 0);
+    writeReg(s, A, 14, 3);
+    writeReg(s, A, 5, 0x68);
+    assert(s.txRate(A) == 19200);
+    s.dataWrite(A, 1);
+    s.tick(192);
+    writeReg(s, A, 12, 46); // BRG now produces 38400.
+    writeReg(s, A, 11, 0);  // Select /RTxC instead.
+    std::vector<uint8_t> saved;
+    s.appendSnapshot(saved);
+    DrivenScc copy;
+    copy.setRtxc(A, 9600);
+    assert(copy.restoreSnapshot(saved.data(), saved.size()));
+    for (DrivenScc* d : {&s, &copy}) {
+        d->tick(384 * 16);
+        assert(!d->txBusy(A) && d->txRate(A) == 9600);
+        d->dataWrite(A, 2);
+        d->tick(3839);
+        assert(d->txBusy(A));
+        d->tick(1);
+        assert(!d->txBusy(A));
+        writeReg(*d, A, 5, 0x60);
+        writeReg(*d, A, 14, 2);
+        writeReg(*d, A, 11, 0x50);
+        writeReg(*d, A, 14, 3);
+        writeReg(*d, A, 5, 0x68);
+        assert(d->txRate(A) == 38400);
     }
 }
 
