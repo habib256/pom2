@@ -143,6 +143,13 @@ int main()
         mem.memWrite(0x01FF, 0xC0);
         mem.memWrite(0x0300, 0x60);
         check("RTS", 0x0300, 0xC0C1, 6, {0}, {5});
+
+        // The 65C02 drops the same reads (bug hunt 2026-12-30).
+        cpu.setCpuMode(M6502::CpuMode::CMOS);
+        cpu.setStackPointer(0xFD);
+        check("CMOS RTS", 0x0300, 0xC0C1, 6, {0}, {5});
+        cpu.setStatusRegister(0x20);
+        check("CMOS taken BNE", 0xC0C0, 0xC0C5, 3, {0, 1, 2}, {0, 1, 2});
     }
 
     {

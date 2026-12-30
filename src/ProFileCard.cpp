@@ -26,10 +26,21 @@ void ProFileCard::resetDrive()
     phase_ = Idle;
     state_ = Command;
     presenting_ = false;
+    overrun_ = false;
+    wasReset_ = true;
     cursor_ = length_ = 0;
 }
 
-// The card's 9334, an addressable latch: address bits 3, 1 and 0 of the slot
+// [B] ProFile Communication Protocol p. 4 (page image read): status byte 3 bit 7
+// is "1 if Profile has been reset". [C] The drive's Z8 firmware (341-0080-B)
+// sets it at $57 and clears it at $151, once sent.
+void ProFileCard::takeResetBit()
+{
+    if (wasReset_) buffer_[2] |= 0x80;
+    wasReset_ = false;
+}
+
+// The card's 9334 (a 74LS259 on the one card traced), an addressable latch: address bits 3, 1 and 0 of the slot
 // page pick one of its outputs, bit 2 is the level it takes. $0/$4 is CMD,
 // $1/$5 CRW, $2/$6 the interrupt, $3/$7 the data direction, $C/$8 the drive's
 // reset. A write to $C0n3 turns the latch on, a read turns it off.
@@ -40,7 +51,9 @@ void ProFileCard::resetDrive()
 // page, whose fetches would move the lines, and leave it off when they return.
 // [C] It is off after RESET too: a boot fetches $Cn00-$Cn0F first, which would
 // raise CMD. [F] Whether address bits 4-7 matter while it is on: the PROM only
-// uses $00-$0C. Settled by: the card's schematic.
+// uses $00-$0C. A lead: a continuity trace of a card 820-5006-B (Hackaday project
+// 206886 log 2) shows none of A4-A7 at the latch, in a drawing its author had an
+// AI tool make. Settled by: Apple's schematic, or a second trace.
 void ProFileCard::selectLine(uint8_t offset)
 {
     if (!linesOn_ || offset >= 16) return;
@@ -49,8 +62,14 @@ void ProFileCard::selectLine(uint8_t offset)
     if (line == kReset && high) { resetDrive(); return; }
     if (line != kCommandLine || !disk_.isLoaded()) return;
     if (high && !presenting_) {
+        // CMD ends a transfer, not a count of bytes: [B] ProFile Communication
+        // Protocol (page images read) p. 1, a write command has four bytes, a
+        // read six; p. 2, "Any extra bytes sent are ignored"; p. 5, "Profile
+        // doesn't care how many bytes the host reads, nor how many bytes the
+        // host sends as long as it's not more than 532".
         if (phase_ == Sending) { state_ = Command; phase_ = Idle; }
-        if (phase_ == Receiving && cursor_ >= 512) { state_ = Written; phase_ = Idle; }
+        if (phase_ == CommandBytes) command();
+        if (phase_ == Receiving) { state_ = Written; phase_ = Idle; }
         presenting_ = true;
     } else if (!high && presenting_) {
         presenting_ = false;
@@ -78,6 +97,7 @@ void ProFileCard::selectLine(uint8_t offset)
         // went back to $01 without the status bytes.
         std::fill_n(buffer_.begin(), 4, uint8_t{0});
         buffer_[0] = 0x80;
+        takeResetBit();
         cursor_ = 0;
         length_ = 4;
         state_ = Command;
@@ -95,22 +115,31 @@ void ProFileCard::acknowledge()
 {
     cursor_ = 0;
     switch (state_) {
-    case Command: phase_ = CommandBytes; break;
+    // Bytes the host does not send read zero. [F] The drive's RAM keeps older
+    // ones there. Settled by: a short write read back from a drive.
+    case Command: phase_ = CommandBytes; buffer_.fill(0); break;
     case Read: phase_ = Sending; break;
-    case Write: case WriteVerify: case WriteSpare: phase_ = Receiving; break;
+    case Write: case WriteVerify: case WriteSpare:
+        phase_ = Receiving;
+        overrun_ = false;
+        buffer_.fill(0);
+        break;
     case Written: {
         // The image file is written when the card goes (~ProFileCard saves,
         // or rescues): no file I/O inside a slot access, which runs under
         // stateMutex (CLAUDE.md). A per-block saveDirty() was here.
         const bool inRange = block_ < disk_.blockCount();
-        bool ok = inRange && disk_.writeBlock(block_, buffer_.data());
+        // [B] p. 4: status byte 1 bit 6, "aborted because >532 bytes of data were
+        // sent"; bit 0, the operation failed.
+        bool ok = inRange && !overrun_ && disk_.writeBlock(block_, buffer_.data());
         if (ok && verifyWrite_) {
             std::array<uint8_t, 512> read{};
             ok = disk_.readBlock(block_, read.data()) && std::equal(read.begin(), read.end(), buffer_.begin());
         }
         buffer_.fill(0);
-        buffer_[0] = ok ? 0 : 1;
+        buffer_[0] = overrun_ ? 0x41 : ok ? 0 : 1;
         if (!inRange) buffer_[2] = 0x40;
+        takeResetBit();
         length_ = 4;
         phase_ = Sending;
         break;
@@ -178,6 +207,7 @@ void ProFileCard::command()
         buffer_[0] = 1;
         buffer_[2] = 0x40;
     } else if (!disk_.readBlock(block_, data)) buffer_[0] = 1;
+    takeResetBit();
 }
 
 uint8_t ProFileCard::deviceSelectRead(uint8_t reg)
@@ -203,11 +233,10 @@ void ProFileCard::deviceSelectWrite(uint8_t reg, uint8_t value)
     latch_ = value;
     if (presenting_) return;
     if (phase_ == CommandBytes) {
-        buffer_[cursor_++] = value;
-        if (cursor_ == 6) command();
+        if (cursor_ < 6) buffer_[cursor_++] = value;
     } else if (phase_ == Receiving) {
-        buffer_[cursor_++] = value;
-        if (cursor_ == 532) { state_ = Written; phase_ = Idle; }
+        if (cursor_ < 532) buffer_[cursor_++] = value;
+        else overrun_ = true;
     }
 }
 }

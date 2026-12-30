@@ -88,8 +88,11 @@ hoglet67/6502Decoder), as Clark and Laughton, *65C02 Opcodes* §9 note i, report
 ([B] and on the NCR part: Sather, Table 4.4 p. 4-28). The CMOS disassembler uses absolute mode. MAME's
 `nop_c_abx` adds X and SingleStepTests reads the high operand byte again.
 `cpu_undoc_bus_access` distinguishes the three with nonzero X.
-For NMOS PLA, PLP and RTI the discarded T2 read reaches the old stack
-slot before S advances ([B] MOS Hardware Manual A.5.2, A.5.5).
+For PLA, PLP and RTI the discarded T2 read reaches the old stack slot
+before S advances ([B] MOS Hardware Manual A.5.2, A.5.5), on the 65C02 too, and
+so do its reads in JSR, RTS, taken branches, indexed zero page and interrupt
+entry (2026-12-30; [B] Sather IIe Table 4.3, [A] hoglet67/6502Decoder for RTS).
+Not modelled: the extra read of its page-crossing `abs,X` and `(zp),Y` loads.
 The read forms — `$0C`, the six `NOP abs,X`, `LAX abs`/`abs,Y`, `LAS`,
 `LAX (zp),Y` and `LAX (zp,X)` — now fetch their operand and read the EA,
 the indexed ones emitting the NMOS page-cross dummy read their documented
@@ -5048,7 +5051,7 @@ and the pending interrupt moves 65536 cycles out. Since 2026-10-27 an ACR
 write arms nothing at all, not even a *stopped* T1 — only a T1CH write arms
 it ([A] mb-audit T6522_1 on real Mockingboards; die analysis, VICE; MAME
 master dropped the re-arm too — table above). `latchPortAOnCa1()`
-(`Via6522.h:767`,
+(`Via6522.h:788`,
 `6522via.cpp:1107-1110 @ mame0289`) runs *before* IFR.CA1 is raised, and `latchedPortA()`
 is what a read returns. The **complete** not-modelled list lives at
 `Via6522.h:30-43` and is now honest about what is missing and why: the SR
@@ -5552,7 +5555,7 @@ returns the written byte. Its retention time is unknown.
 | D | AppleWin branch GH1330-AY-3-8913 @ 0ebebf93 (2024-10-06, unmerged) | tomcw's theory: an R1/R3/R5 change MUTES the channel until a global 12-bit counter equals the period |
 | D | MAME mame0288 `ay8913_device` | an 8910 with no ports; "AY-3-8913 die is unknown" |
 | B | frozen-signal, die 90-32120 001 @189282fd | the mechanism: equality comparators, two matches per noise shift and envelope step |
-| B | Phasor Owner's Manual (ReactiveMicro v1.4, 2024) p. 26 | on the card's 8913s: tone period 0 "doesn't make sense unless you think of it as 4096", envelope period 0 is 65536 — the full count of the equality model |
+| B | Applied Engineering, Phasor manual v1.1 p. 26 | on the card's 8913s: tone period 0 "doesn't make sense unless you think of it as 4096", envelope period 0 is 65536 — the full count of the equality model |
 
 **Why equality and not tomcw's mute.** The mute leaves no level for the AC
 coupling to spike on, and the real Cybernoid trace spikes at every volume
@@ -11388,7 +11391,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   are the //c's open interrupts and which of the first four owe the armed
   SmartPort stub its `$C800` window at their RTI (`noteInterruptEntry`): a
   restore landing inside such a handler returned into the internal ROM.
-  Absent in an older blob: none owed (`iic_onboard_smartport`). (`SlotBus::reset()` keeps the owner unless
+  Absent in an older blob: none owed (`iic_onboard_smartport_smoke`). (`SlotBus::reset()` keeps the owner unless
   the owner's latch takes RESET — a per-card fact read off each schematic,
   `SlotPeripheral::releasesC800OnReset`; [B] Apple II Reference Manual 1979,
   p. 85, Fig. 8, the recommended latch has no RESET input. [D] MAME unclaims it
@@ -13116,12 +13119,12 @@ read. A real Disk II controller has no mode register at all (MAME's
 `wozfdc` has no such state), so on a ][+ or a //e those hooks were answering
 for hardware that is not there: a `STA $C08F,X` latched guest data and the
 next `$C0nE` read handed it back. `setIwmHost(bool)` (`DiskIICard.h:571`)
-gates all three, and `SlotCardFactory.cpp:183` sets it from
+gates all three, and `SlotCardFactory.cpp:184` sets it from
 `profileConfig(request.profile).noPhysicalSlots` — the //c and //c+ are
 exactly the IWM-host class. The flag **defaults to true** so a hand-built
 card in a test keeps the old behaviour, which is what `iicplus_boot35`
 relies on; only the factory path and the SDK's `Core::attachDiskII`
-(`Pom2Core.cpp:287`) narrow it.
+(`Pom2Core.cpp:288`) narrow it.
 
 Two smaller wozfdc-parity fixes landed with it: the `$C0nC` read in write
 mode no longer skips `lssSync(1)` (`wozfdc.cpp:204-215` @ f34f0250, `lss_sync(1)` at 212, ends *every* even
@@ -14154,7 +14157,7 @@ had drifted by two months before the parity audit caught it
 | `17842be9` | 2026-10-12 | **Partly.** The WR5 fix is taken (a change confined to RTS / DTR / Send Break does not reset the transmitter, `doWr5`; POM2 goes further, below). **Not taken**: the per-slot receive-error FIFO that reports parity and framing errors with the character they belong to, and break/abort detection in `write_rx`. |
 | `c80d0854` | 2026-10-14 | **Yes.** Auto Enables now *gates* the transmitter and receiver (`receiveAllowed` / `transmitAllowed` / `resumeTransmit`) instead of rewriting WR3 D0 / WR5 D3 from the pins. RR2B reports no pending interrupt as a channel-B special receive condition (`doRr2`). |
 | `ee22203c` | 2026-10-07 | **Yes** (the loopback half, taken late). In Local Loopback the external RxD pin is ignored; Auto Echo is the exception. |
-| `45b6864291` | 2026-11-15 | **No.** Hardware reset of WR14 becomes `(wr14 & 0xc0) \| 0x20`, AMD's reading; POM2 keeps Zilog's (below). |
+| `45b6864291` | 2026-11-15 | **Yes** (the value, 2026-12-30). Hardware reset of WR14 becomes `(wr14 & 0xc0) \| 0x20` (below). |
 | `9238ecee96` | 2026-11-17 | **Yes.** A baud-rate generator switched off and on again no longer strands the byte waiting behind the character in flight (`updateSerial`). |
 | `75b70f719d` | 2026-11-18 | **No.** /RTxC and /TRxC as edge inputs: nothing in POM2 drives them that way. |
 
@@ -14199,13 +14202,11 @@ parity even at eight bits and checks the first stop sample. Local loopback
 builds the transmitted word at WR5 width, then samples it at WR3 width.
 The [isolated character tests](docs/audits/sources-research-2026-12-28/decisions.md#z8530-asynchronous-reception)
 assume idle after the stop bit.
-`AMONT FAUX`, pinned by `scc8530_smoke`. *WR14 reset*: two primary readings. [B] Zilog's SCC User's
-Manual (1992) Table 2-7 p. 2-15 and UM010902-0609 p. 35 give `XX110000` after
-a hardware reset: Local Loopback is set, and a channel reset clears it. [B]
-AMD's Am8530H/Am85C30 Technical Manual (1992) Table 7-3 p. 7-7 / Fig. 2-4
-gives `..100000`, and that table disagrees with its own figure on RR1. POM2
-follows Zilog (`0x30`, as MAME did up to `45b6864291`) since 2026-12-22; it followed AMD
-before. Apple's 341-0358-A firmware writes WR14 with loopback off
+`AMONT FAUX`, pinned by `scc8530_smoke`. *WR14 reset*: Local Loopback (D4) is
+clear after a hardware reset (`0x20`), as the text of both Zilog manuals (1986
+§ 7.1.15, 1992 p. 5-19), Zilog 1986 Fig. 3-8 and AMD 1992 Table 7-3 say; only
+the 1992 Table 2-7 and its reprint print it set, which POM2 followed from
+2026-12-22 to 2026-12-30 ([B] on both sides). Apple's 341-0358-A firmware writes WR14 with loopback off
 (`scc8530_workstation_firmware`). Settled by: a real Z8530's receiver right
 after /RESET. Pinned by `scc8530_smoke`.
 
@@ -14324,7 +14325,7 @@ Two things learned by watching it that are worth not rediscovering:
   → `docs/backlog/cards.md` § CARDS-002
 
 **The Ext/Status latch must be refreshed, not only released** *(2026-09-07)*.
-`updateExtInt` (`Scc8530Device.cpp:438-459`, MAME
+`updateExtInt` (MAME
 `z80scc_device::update_extint`, `z80scc.cpp:793 @ mame0289`) keeps upstream's `else`
 branch (`z80scc.cpp:819-826 @ b84b1638`, *"Update latched value to match current
 status"*): without it, once a second source moves while the first is
@@ -14340,7 +14341,7 @@ Reset" and none on "Channel B Reset"); turning a source off in WR1 withdraws
 its IP (`reset_ip`), with a held Ext/Status latch or a waiting character
 re-raised when the enable returns; MIE gates `/INT` and the acknowledge but
 **not** the IP bits, so RR3 polling with MIE clear works as Zilog documents
-and clearing MIE drops a live `/INT`; the BRG Zero Count needs WR1 D0; the
+and clearing MIE drops a live `/INT`; the BRG Zero Count's IP needs WR1 D0 (its RR0 bit does not); the
 Special Receive Condition interrupt needs a non-zero WR1 Rx mode (the FIFO
 locks in modes 01 and 11 only); and the receive ring is `3 + 1` slots, so the chip's three
 characters fit (the pin overran on the third). Snapshot v4 carries the
@@ -15360,7 +15361,7 @@ the ISQ when wrong (round 3):
   (`Cs8900aDevice.cpp:90`; [B] DS271F5 §4.4.13 p.60); bit 9 (`$0200`) is `TxUnderrun`.
 - **BufEvent and RxMISS clear on read**, on the way *out* of the access so
   the word the guest is fetching is the one it gets
-  (`sideEffectsAfterReadPp`, `Cs8900aDevice.cpp:1104-1131`) — the "read until
+  (`sideEffectsAfterReadPp`, `Cs8900aDevice.cpp:1141-1173`) — the "read until
   0" idiom's exit condition.
 - **Reading the ISQ clears the register it reports, `RxEvent` included**
   ([B] DS271F4 §5.1 p. 78): a direct `RxEvent` read after it learns of the
@@ -15368,7 +15369,7 @@ the ISQ when wrong (round 3):
   same frame. A frame learnt from `RxStatus` (`$0400`) is still `RxEvent`'s
   next answer (`isqStagedFrame_`, in the rewind blob since v3).
 - **`TxOK` follows the transmitter, not the backend.** It is gated on
-  `txEnabled_` alone (`Cs8900aDevice.cpp:617`) — POM2's own condition
+  `txEnabled_` alone (`Cs8900aDevice.cpp:643`) — POM2's own condition
   (neither MAME @ mame0289 nor AppleWin @ 0aee064a sets TxOK) — so a card
   with no host transport (`ethernet_backend = none`, or a build with neither
   libslirp nor sockets) still completes a transmit. TxEvent is the last
@@ -15644,7 +15645,7 @@ acknowledgement releases it. Pinned by `uthernet2_w5100_smoke`
 
 **Both `Sn_TX` pointer conventions are accepted** *(2026-09-07, round 3)*:
 a driver may let `Sn_TX_WR` run free or mask it into the ring itself.
-`stagedTxBytes(rd, wr, size)` (`W5100Device.cpp:89`) takes the unmasked
+`stagedTxBytes(rd, wr, size)` (`W5100Device.cpp:83`) takes the unmasked
 difference when it *can* be a byte count (`wr - rd <= size`) and the modulo
 when it cannot, so both conventions produce the same length.
 
@@ -15655,7 +15656,7 @@ which reads a loopback peer with no `Origin` as native. The same escape
 exists through libslirp's virtual router at `10.0.2.2`, so the two are
 fenced together (§ [Network backends](#network-backends)).
 
-`checkDestination(addr, allowLoopback)` (`W5100Device.cpp:173`) refuses
+`checkDestination(addr, allowLoopback)` (`W5100Device.cpp:167`) refuses
 `0/8`, `127/8`, `169.254/16`, the cloud metadata service `100.100.100.200`
 (2026-12-22), Azure's platform services `168.63.129.16` (2026-12-23), `224/4` and `240/4`; RFC 1918 stays allowed,
 because a LAN is what a period network client is for. A refusal is reported
@@ -15678,7 +15679,7 @@ than failing the socket. The UDP bind no longer carries `SO_REUSEADDR`
 `INADDR_ANY` share a port a host program already held, and siphon its
 datagrams.
 
-The opt-in is `setAllowLoopback(bool)` (`W5100Device.h:324`), default
+The opt-in is `setAllowLoopback(bool)` (`W5100Device.h:327`), default
 **false**, driven by the `uthernet_allow_loopback` setting
 (`NetworkCardSettings.cpp:108`) — the same key that opens libslirp's, since
 opting one card out only moves the escape to the other.
@@ -15687,7 +15688,7 @@ opting one card out only moves the escape to the other.
 length-prefixed name the guest writes went to `getaddrinfo()` raw and at any
 rate, and reached a log line with its control bytes intact — an exfiltration
 path out of a machine that is otherwise fenced. `isValidHostname`
-(`W5100Device.cpp:120`) enforces the RFC 1123 charset and the 253/63
+(`W5100Device.cpp:114`) enforces the RFC 1123 charset and the 253/63
 length limits, and `W5100NameResolver::takeRateToken`
 (`W5100NameResolver.cpp:74`) is a token bucket — `kResolvesPerSecond = 4`,
 burst 16 — consumed only on a cache miss.
@@ -15913,7 +15914,7 @@ Pinned by `grappler_printer_state`.
 **Bank switching is modelled.** Real Grappler+ exposes the upper
 2 KB of its 4 KB EPROM via a bank-select write. POM2 mirrors this:
 a `$C0nX` write with A0 set (`low4 & 0x01`; the data port is `!(low4 & 3)`) raises `romBankHigh_`
-(`GrapplerCard.cpp:238`); the expansion window then serves the upper
+(`GrapplerCard.cpp:239`); the expansion window then serves the upper
 2 KB (`rom_[(offset & 0x7FF) | 0x800]`, `GrapplerCard.cpp:276`).
 Any `$CnXX` **read or write** drops the bank low; the flag round-trips
 through snapshot. `grappler_card_smoke` asserts both banks are
@@ -16196,7 +16197,7 @@ a backslash ending a `//` comment continues it onto the next line (`$5C` is
 the row comments contain `{` and `}`, which broke a brace-walk parser.
 
 **Four heads (phase C)** — eleven since: `IwModelProfile` (`kModels`,
-`ImageWriter.cpp:177`) has a row per `IwModel` — ImageWriter II, ImageWriter
+`ImageWriter.cpp`) has a row per `IwModel` — ImageWriter II, ImageWriter
 I, Apple DMP, Epson FX-80, C. Itoh Prowriter 8510A, NEC PC-8023A, Epson
 MX-80 Type II, MX-80 with Graftrax, RX-80, and the LaserWriter's Diablo 630 and
 PostScript modes (`IwLineage`: C. Itoh, ESC/P, Diablo, PostScript — the
@@ -17229,7 +17230,7 @@ sheet since 2026-12-25, invisible on the mouse card, whose divisor is 1
 The Apple mouse dump's MOR is `$40` — TOPT set, PS = 0, so the prescaler
 divides by **one** — not the TIMER_PGM path at ÷128 (the firmware only
 ever touches TCR bits 6 and 7). `configureTimerFromMor()`
-(`M68705P3.cpp:126`) reads the byte, and `run()` returns
+(`M68705P3.cpp:127`) reads the byte, and `run()` returns
 `cycles - icount` (`:960`) so the 11-cycle interrupt vector charge is
 billed. `m68705_decode_smoke` measures the period between two `$07F8`
 vectors and pins the two answers apart (256 vs 32768 MCU cycles).
@@ -20830,7 +20831,7 @@ present, the loader emits a warning.
 **$C028 ROMBANK** (//c-class): MAME `apple2e.cpp:1884-1911 @ mame0289` flips
 `m_romswitch` on any `$C02x` access when `m_isiic`. POM2 mirrors via
 `isIIcClass`. Alt-firmware read paths additionally require
-`IIcClassProfile::hasAltBank_` (32 KB only). `resetSoftSwitches` clears `iicRomBank`
+`IIcClassProfile::hasAltBank_` (32 KB only). `resetSoftSwitches` clears `romBank_`
 so cold-boot starts in bank 0. On II/II+/IIe, `$C02x` falls through
 to cassette. Pinned: `system_profile_smoke::testIicRomBankSwitch`.
 
@@ -20858,7 +20859,7 @@ drives a MIG gate-array + IWM. POM2 models the minimum for cold boot:
 - **MIG** ([D] MAME `apple2e.cpp:617-723 mig_r/mig_w` @ `mame0289`). Profile hosts
   `migRam[0x800]`, `migPage`, `migIntDrive`, `migHdSel`; routes two
   MIG windows in bank-1 expansion ROM **only when `isIIcPlus &&
-  iicRomBank`**:
+  romBank_`**:
   - `$CC00-$CCFF` → `migOffset 0x000-0x0FF` (drive enable/disable,
     IWM reset)
   - `$CE00-$CEFF` → `migOffset 0x200-0x2FF` (MIG RAM + auto-incr,
@@ -23973,7 +23974,7 @@ Emscripten now that Windows is a full host-socket target):
 
 | Subsystem | Stub behaviour | Apple II side |
 |---|---|---|
-| Super Serial Card TCP listener (`SuperSerialTcpTransport.cpp`, its `POM2_HAS_SOCKETS` guards) | the TCP transport's `start` (`SuperSerialTransport.h:81-88` — `start`/`stop`/`isListening`/`port`) returns false + logs and `stop` only clears the flag, so `startListening` (`SuperSerialCard.h:227`) returns false | ACIA still emulated — software inside the Apple II can still PR#2 / read $C0A9; just no host network bridge |
+| Super Serial Card TCP listener (`SuperSerialTcpTransport.cpp`, its `POM2_HAS_SOCKETS` guards) | the TCP transport's `start` (`SuperSerialTransport.h:81-88` — `start`/`stop`/`isListening`/`port`) returns false + logs and `stop` only clears the flag, so `startListening` (`SuperSerialCard.h:232`) returns false | ACIA still emulated — software inside the Apple II can still PR#2 / read $C0A9; just no host network bridge |
 | AiControlServer HTTP listener (`AiControlServer.cpp`: `start`, `stopLocked`) | `start()` returns false; `stop()` no-op | None — entire feature is a host-side control plane |
 
 The symbols stay declared so every caller still links — only the

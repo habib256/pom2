@@ -159,13 +159,16 @@ void checkSampledFrames()
         s.receiveAsyncFrame(A, 1 | (flags & 16 ? 0 : 256) | (flags & 64 ? 0 : 512));
         assert((readReg(s, A, 1) & 0x50) == flags);
         if (flags && mode) {
-            assert(readReg(s, A, 3) & 32);
-            assert((readReg(s, B, 2) & 14) == 14);
+            // Before the read: nothing in mode 24, the ordinary receive in
+            // mode 8, the special vector in mode 16 (1986 p. 4-5, 1992 p. 2-24).
+            assert(bool(readReg(s, A, 3) & 32) == (mode != 24));
+            if (mode != 24) assert((readReg(s, B, 2) & 14) == (mode == 8 ? 12 : 14));
         }
         if (!mode || (mode == 24 && !flags)) assert(!(readReg(s, A, 3) & 32));
         assert(s.dataRead(A) == 1);
         const bool held = flags && (mode == 8 || mode == 24);
         assert(s.rxFifoCount(A) == int(held));
+        if (held) assert((readReg(s, A, 3) & 32) && (readReg(s, B, 2) & 14) == 14);
         if (!held) assert((readReg(s, A, 1) & 0x50) == (flags & 16));
         writeReg(s, A, 0, 0x30);
         assert(!s.rxFifoCount(A) && !(readReg(s, A, 1) & 0x50));
@@ -179,13 +182,14 @@ void checkSampledFrames()
     s.receiveAsyncFrame(A, 0x203);
     assert(!(readReg(s, A, 3) & 32));
     assert(s.dataRead(A) == 1);
-    assert(readReg(s, A, 3) & 32);
+    assert(!(readReg(s, A, 3) & 32)); // the bad one is at the head, unread
     std::vector<uint8_t> saved;
     s.appendSnapshot(saved);
     DrivenScc copy;
     assert(copy.restoreSnapshot(saved.data(), saved.size()));
     assert((readReg(copy, A, 1) & 0x50) == 64);
     assert(copy.dataRead(A) == 2);
+    assert(readReg(copy, A, 3) & 32);
     writeReg(copy, A, 0, 0x30);
     assert(!(readReg(copy, A, 1) & 0x50));
     assert(!(readReg(copy, A, 3) & 32));
@@ -295,7 +299,8 @@ void checkDisabledEom()
         const bool pending = (enable & 3) == 3;
         assert(readReg(s, A, 3) == (pending ? (channel == A ? 8 : 1) : 0));
         assert(s.intAsserted() == (enable == 7));
-        assert(bool(readReg(s, channel, 0) & 64) == !pending);
+        // The latch needs WR15's bit only, WR1 D0 gates the IP (1992 p. 2-29).
+        assert(bool(readReg(s, channel, 0) & 64) == !(enable & 1));
         // Release both status copies and check the actual latch.
         s.controlWrite(channel, 0x10);
         s.controlWrite(channel, 0x10);

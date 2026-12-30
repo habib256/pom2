@@ -110,6 +110,7 @@ uint8_t SuperDriveGcrCard::accessIo(uint16_t address, bool writing, uint8_t data
     if (!writing) return iwm_.read(reg);
     // [C] 341-0438-A $96E9..$9708 switches personalities by writing
     // mode bit 6 high, low, high, high, then checks the phase register.
+    // [B] SWIM Chip User's Reference (Jan. 1988) p. 12 (text): the same sequence.
     if (reg == 15 && (iwm_.control() & 0x50) == 0x40) {
         modeHistory_ = uint8_t(((modeHistory_ << 1) | ((data >> 6) & 1)) & 15);
         if (modeHistory_ == 11) {
@@ -131,10 +132,11 @@ uint8_t SuperDriveGcrCard::accessIsm(uint8_t reg, bool writing, uint8_t data)
     if (writing && reg == 4) phase_ = data;
     if (!writing && reg == 12) return phase_;
     if (!writing && reg == 14) return ismMode_;
-    if (writing && (reg == 6 || reg == 7)) {
+    if (writing && (reg == 6 || reg == 7))
         ismMode_ = reg == 6 ? uint8_t(ismMode_ & ~data) : uint8_t(ismMode_ | data);
-        parameterIndex_ = 0;
-    }
+    // [B] SWIM Chip User's Reference (Jan. 1988) p. 21: "The counter is set to zero
+    // after any access is made to the Mode 0 register (register 6)", not 7.
+    if (reg == 6) parameterIndex_ = 0;
     return 0;
 }
 

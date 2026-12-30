@@ -504,9 +504,8 @@ private :
     uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and
-    /// the modified-value write. [D] MAME @ mame0289: on NMOS (`om6502.lst:178-181`, asl_aba)
-    /// it's a write of the *original* value; on CMOS (`ow65c02.lst:144-147`, asl_c_aba)
-    /// it's a dummy read. Both dispatch through `softSwitchAccess`
+    /// the modified-value write: on NMOS a write of the *original* value, on
+    /// CMOS a dummy read ([A], [B]: M6502::ASL). Both dispatch through `softSwitchAccess`
     /// when the address is in $C000-$C07F, which is what makes
     /// `INC $C030` actually toggle the speaker twice on writes (vs
     /// once before this fix). The reset-arm of $C070 paddle latch

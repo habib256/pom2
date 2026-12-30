@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// VidexUltratermCard — the Videx UltraTerm (1984), catalog key `ultraterm`:
+// VidexUltratermCard — the Videx UltraTerm (1983), catalog key `ultraterm`:
 // the Videoterm's successor, 80 to 160 columns and up to 48 lines, with its
 // own video switch. A port of [D] MAME `a2bus_videx160_device`
 // (src/devices/bus/a2bus/a2ultraterm.cpp @ mame0289, R. Belmont), with [D] izapple2's
@@ -69,9 +69,10 @@
 //   $CnXX  R  firmware[slot × $100 + low byte]: the low 2 KB holds one copy
 //             per slot. Writes ignored (they claim $C800).
 //   $C800-$CBFF R  firmware[$800 + offset]
-//   $CC00-$CFFF R  MCP bit 7 set: firmware[$C00-$FFF]; clear: video RAM.
-//               W  always video RAM. Window: 512-byte block (Videoterm mode,
-//               mirrored) or the 256-byte page MCP bits 0-3 name.
+//   $CC00-$CFFF R  MCP bit 7 set: firmware[$C00-$FFF]; clear: video RAM
+//               at $CC00-$CDFF, nothing above.
+//               W  always video RAM. Window: 512-byte block (Videoterm mode;
+//               a write above $CDFF is mirrored, [F]) or the 256-byte page MCP bits 0-3 name.
 //   take_c800() = true.
 //
 // "Schematic": [B] Videx UltraTerm manual, App. S p. S.1, page image, in the
@@ -101,14 +102,15 @@
 //     joined to it in U5. Settled by: reads of $CFE0 and $CFFE on a card.
 // LEAD, followed for the release only: [C] two fuse dumps exist, ult_2a313.jed and ult_251c.jed
 //     (MAME's a2ulttrm / a2ultrme sets, RetroBIOS @ 441d4129). Read as a
-//     PAL14L8 with U4's pin names, they decode video RAM at $CC00-$CDFF only
-//     (POM2 mirrors it up to $CFDF). [F] The reading: some outputs would be
-//     stuck low, and pins 7-10 have no name. Settled by: U4 on a card.
+//     PAL14L8 with U4's pin names, they decode video RAM at $CC00-$CDFF only,
+//     as Videx's OEM guide says of reads (expansionRomRead). [B] Videx's letter
+//     to owners of 27 March 1985 (page image): the 251C is the PAL of socket U4.
+//     [F] Some outputs read as stuck low, and pins 7-10 have no name.
 // [B] Schematic: the page latch U11 has no clear, so RESET leaves the
 //     window's block; [F] a clock from the PAL U5 during RESET.
 //
-// Control 2: bit 7 attributes from the DIP switches; bit 2 high-density
-// glyphs; for characters with VRAM bit 7 set, bit 4 highlight and bit 5
+// Control 2: bit 7 attributes from the DIP switches; bit 2 the
+// standard-density glyphs (0 = high density); for characters with VRAM bit 7 set, bit 4 highlight and bit 5
 // inverse; with bit 7 clear, bit 0 highlight and bit 1 inverse
 // (crtc_update_row).
 // The switches, as shipped: characters with bit 7 clear lowlight normal, with
@@ -127,7 +129,8 @@
 // [B] Schematic: control 2 is U17 (D0, D1, D4, /D5; word select = D7, 1 =
 //     the switches) plus two latches of U8 (D2, D3); D6 goes nowhere, so
 //     p. 8-11's "bit 6 = the character set of the bit-7 characters" is
-//     wrong. [F] D3 enters the timing PAL (U16 pin 9), effect unknown.
+//     wrong. [B] Videx's OEM Programming Guidelines (Jan. 1984) PDF p. 5:
+//     bits 6 and 3 "Unused". [F] D3 still enters the timing PAL (U16 pin 9).
 // [F] App. Y § Y.5 (page image) loads the switches into this register
 //     "whenever the Apple RESET line is pulled low"; the schematic takes
 //     RESET to U9, U15 and U24 only, and POM2, as MAME, keeps control 2.
@@ -197,7 +200,7 @@ public:
     static constexpr double kLowClockHz  = 17.43e6;
     static constexpr double kHighClockHz = 28.7595e6;
     /// MAME ROM sets: a2ulttrm (original) and a2ultrme (enhanced //e,
-    /// MouseText in place of the lo-res glyphs).
+    /// MouseText in place of the line-drawing glyphs).
     static constexpr const char* kRomPath     = "roms/videx_ultraterm_frm_b537.bin";
     static constexpr const char* kCharPath    = "roms/videx_ultraterm_chs_7859.bin";
     static constexpr const char* kRomPathEnh  = "roms/videx_ultraterm_enh_frm_b5c9.bin";

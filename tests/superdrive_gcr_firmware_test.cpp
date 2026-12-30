@@ -6,8 +6,39 @@
 #include <fstream>
 #include <iterator>
 
+// [B] SWIM Chip User's Reference (Jan. 1988) p. 21: the parameter counter is
+// "set to zero after any access is made to the Mode 0 register (register 6)".
+// A program of our own on the card's 65C02: a write of Mode 1 does not rewind.
+static bool parameterCounter()
+{
+    std::array<uint8_t, 32768> rom{};
+    std::size_t at = 0;
+    const auto put = [&](std::initializer_list<int> bytes) { for (int b : bytes) rom[at++] = uint8_t(b); };
+    const auto store = [&](int value, int reg) { put({0xA9, value, 0x8D, reg, 0x0A}); };
+    put({0xAD, 0x0D, 0x0A});                                    // LDA $0A0D: Q6 on
+    for (int mode : {0x57, 0x17, 0x57, 0x57}) store(mode, 0x0F); // to the ISM
+    store(0, 6);
+    for (int value : {0x11, 0x22, 0x33}) store(value, 3);
+    store(0, 7);
+    store(0x44, 3);
+    put({0xAD, 0x06, 0x0A});                                    // a read rewinds too
+    for (int i = 0; i < 4; ++i) put({0xAD, 0x0B, 0x0A, 0x8D, i, 0x7C});
+    put({0xDB});                                                // STP
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    pom2::SuperDriveGcrCard card(rom);
+    card.advanceCycles(2000);
+    for (int i = 0; i < 4; ++i)
+        if (card.expansionRomRead(uint16_t(0x400 + i)) != 0x11 * (i + 1)) {
+            std::fprintf(stderr, "SWIM parameter %d reads %02x\n", i, card.expansionRomRead(uint16_t(0x400 + i)));
+            return false;
+        }
+    return true;
+}
+
 int main()
 {
+    if (!parameterCounter()) return 1;
     const auto host = pom2::findResource("roms/apple2e.rom");
     const auto path = pom2::findResource("roms/341-0438-a.bin");
     const auto disk = pom2::findResource("disks_3.5/A2DeskTop-1.5-en_800k.2mg");

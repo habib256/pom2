@@ -240,6 +240,7 @@ void testEomResetNeedsTheTransmitter()
     Scc8530Device scc;
     writeReg(scc, A, 4, 0x20);
     writeReg(scc, A, 5, 0x60);
+    writeReg(scc, A, 15, 0x00);             // RR0 live
     scc.controlWrite(A, 0xC0);
     assert(scc.peekRr(A, 0) & 0x40);
     writeReg(scc, A, 5, 0x68);
@@ -377,6 +378,8 @@ void testEnterHuntInterrupts()
     Scc8530Device scc;
     setupSdlc(scc);
     writeReg(scc, A, 15, 0x10);
+    scc.controlWrite(A, 0x10);          // Reset Ext/Status twice, as Zilog's own
+    scc.controlWrite(A, 0x10);          // set-ups do: the latch may be closed
     writeReg(scc, A, 1, 0x01);
     writeReg(scc, A, 9, 0x08);
     const uint8_t llap[] = { 0x0B, 0x01, 0x81 };
@@ -409,18 +412,68 @@ void testZeroCountStatus()
     assert(scc.intAsserted());
     assert(scc.intAck() >= 0);          // in service
     scc.controlWrite(A, 0x38);          // Reset Highest IUS, latches still closed
-    scc.tick(80);
-    assert(!scc.intAsserted() && "no second interrupt before Reset Ext/Status");
+    // [B] Zilog 1992 p. 2-29: the IP "remains set as long as" they are closed.
+    assert(scc.intAsserted() && "the IP asks again once out of service");
     scc.controlWrite(A, 0x10);
+    assert(!scc.intAsserted());
     scc.tick(8);
     assert(scc.intAsserted());
     std::printf("  ok: Zero Count shows in RR0 and waits for Reset Ext/Status\n");
+}
+
+/// [B] Zilog 1992 § 2.4.9 and Fig. 2-20 p. 2-29 (page image).
+void testExternalLatchWithoutTheMasterEnable()
+{
+    Scc8530Device scc;
+    writeReg(scc, A, 9, 0x08);
+    writeReg(scc, A, 15, 0x20);         // CTS IE, WR1 D0 clear
+    scc.controlWrite(A, 0x10);
+    scc.controlWrite(A, 0x10);
+    const int before = scc.peekRr(A, 0) & 0x20;
+    scc.ctsW(A, before ? 1 : 0);
+    assert((scc.peekRr(A, 0) & 0x20) != before);
+    scc.ctsW(A, before ? 0 : 1);
+    assert((scc.peekRr(A, 0) & 0x20) != before && "the first change is held");
+    assert(!scc.intAsserted() && scc.peekRr(A, 3) == 0);
+    scc.controlWrite(A, 0x10);
+    scc.controlWrite(A, 0x10);
+    assert((scc.peekRr(A, 0) & 0x20) == before);
+    std::printf("  ok: the external/status latch needs no master enable\n");
+}
+
+/// [B] Zilog 1992 p. 2-25: TxIP needs a full buffer first. 1986 p. 4-5: the
+/// first character's IP goes with it, another one waiting or not.
+void testInterruptEdges()
+{
+    Scc8530Device scc;
+    setupSdlc(scc);
+    writeReg(scc, A, 15, 0x00);
+    writeReg(scc, A, 9, 0x08);
+    writeReg(scc, A, 1, 0x00);
+    scc.dataWrite(A, 0x11);             // straight to the shifter
+    writeReg(scc, A, 1, 0x02);
+    scc.tick(kByteCycles);
+    assert(!scc.intAsserted() && scc.peekRr(A, 3) == 0);
+
+    Scc8530Device rx;
+    writeReg(rx, A, 9, 0x08);
+    writeReg(rx, A, 4, 0x44);
+    writeReg(rx, A, 3, 0xC1);
+    writeReg(rx, A, 1, 0x08);           // first character or special condition
+    rx.receiveByte(A, 0x41);            // heard with WR14 as reset leaves it
+    rx.receiveByte(A, 0x42);
+    assert(rx.intAsserted() && rx.dataRead(A) == 0x41);
+    assert(!rx.intAsserted() && rx.peekRr(A, 3) == 0);
+    assert(rx.dataRead(A) == 0x42);
+    std::printf("  ok: transmit and first-character interrupts\n");
 }
 
 } // namespace
 
 int main()
 {
+    testExternalLatchWithoutTheMasterEnable();
+    testInterruptEdges();
     testSendAbortEmptiesTheTransmitBuffer();
     testWholeFrameReachesTheDriver();
     testBadFcsMarksTheClosingByteOnly();

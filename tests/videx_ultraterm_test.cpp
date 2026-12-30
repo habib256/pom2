@@ -73,7 +73,10 @@ void testBus()
     c.deviceSelectRead(0x4);
     c.expansionRomWrite(0x400, 0xAB);
     CHECK(c.vram()[512] == 0xAB);
-    CHECK(c.expansionRomRead(0x600) == 0xAB);       // $CE00 mirrors $CC00
+    CHECK(c.expansionRomRead(0x400) == 0xAB && c.expansionRomRead(0x5FF) == 0);
+    CHECK(c.expansionRomRead(0x600) != 0xAB);       // $CE00: nothing drives the bus
+    uint8_t seen = 0;
+    CHECK(c.peekExpansionRom(0x5FF, seen) && !c.peekExpansionRom(0x600, seen));
     c.deviceSelectWrite(0xC, 0);                     // a write moves it too: block 3
     CHECK(c.windowBase() == 1536);
     // A0-A1 choose the register, A2-A3 only the block ([B] manual App. Y
