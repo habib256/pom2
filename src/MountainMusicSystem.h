@@ -61,7 +61,9 @@
 //    Documentation Project) shows U15, read as a CD4040BE, beside jumper pads 1-6
 //    and 13. [B] TI SCHS030D: a 12-stage binary counter, pin 13 = Q8, 256 counts.
 //    That the pads carry its pin numbers is inferred. [F] Its input (pin 10) and
-//    the factory jumper; settled by continuity on a card. The jumper is not modelled.
+//    which pad is the factory jumper; settled by continuity on a card. [B] Its
+//    rate: "shipped with an interrupt rate of one interrupt per 8 milliseconds"
+//    (manual, Time Units). The jumper is not modelled.
 //  * [C] Nothing acknowledges the interrupt: alphaPlus's handler ($0ED6 of
 //    ALPHA PLUS.006.OBJ0) touches no card address before its RTI, so the line
 //    falls by itself. [F] After how long. It must outlast the longest

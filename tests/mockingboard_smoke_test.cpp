@@ -802,6 +802,16 @@ void testSoundI()
     }
 }
 
+// The SC-01A's noise is high-passed before the vocal tract ([B] US 4,433,210);
+// the circuit's peak is at 2858 Hz, 0.385. MAME's coefficients gave a flat one.
+void testNoiseShaper()
+{
+    pom2::Sc01a chip;
+    const double peak = chip.noiseShaperGain(2858);
+    assert(std::fabs(peak - 0.385) < 0.01);
+    assert(chip.noiseShaperGain(300) < peak / 4 && chip.noiseShaperGain(10000) < peak / 2);
+}
+
 // CB2 handshake mode (PCR 7-5 = 100): CB2 stays low until the phone ends, so a
 // store meanwhile makes no strobe ([B] W65C22 § 2.4). In pulse mode (101) every
 // store strobes, and the phone starts again.
@@ -977,6 +987,7 @@ int main()
     testSoundIOwnClock();
     testSc01aDurationTable();
     testSoundIReset();
+    testNoiseShaper();          std::printf("SC-01A, noise shaping filter .......... OK\n");
     testSoundIHandshake();      std::printf("Sound/Speech I, handshake mode ........ OK\n");
     testSoundIOneAy();          std::printf("Sound/Speech I ........ OK\n");
     testAddressDecode();        std::printf("address decode ........ OK\n");
