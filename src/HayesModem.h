@@ -61,18 +61,20 @@ struct HayesModem {
     /// Only S2 and S12 act; the rest are kept so a terminal's init string
     /// (S0=0, S7=45, …) is answered OK and reads back what it wrote. The
     /// factory values of S0-S5 and S12 are the reference's (p. 1-34..1-36);
-    /// [F] those of S6-S11 are not given there as single numbers and are
-    /// common Hayes-compatible values, settled by a Smartmodem manual.
+    /// [B] S6-S11: Smartmodem 300 Hardware Reference (1983) Table 2 p. 7-6
+    /// (page image) 2, 30, 2, 6, 7, 70. The V-series 2400 has 14 and 95 for
+    /// S10 and S11. [F] The Smartmodem 1200's own.
     static constexpr int kRegisters = 13;
     uint8_t s[kRegisters]{};
     double last = -std::numeric_limits<double>::infinity();   ///< last DTE byte, machine s
-    std::string line;
+    std::string line, previous;     ///< being typed, and the last one run (A/)
+    unsigned pointer = 0;           ///< the register `Sr` points at
     unsigned plus = 0;
     bool forceCarrier = false, hangOnDtr = false, extended = false;
     bool data = false, echo = true, verbose = true, quiet = false, overflow = false;
 
     void factory() {
-        static constexpr uint8_t kFactory[kRegisters] = { 0, 0, 43, 13, 10, 8, 2, 30, 2, 6, 14, 70, 50 };
+        static constexpr uint8_t kFactory[kRegisters] = { 0, 0, 43, 13, 10, 8, 2, 30, 2, 6, 7, 70, 50 };
         for (int i = 0; i < kRegisters; ++i) s[i] = kFactory[i];
         echo = verbose = true;
         quiet = extended = forceCarrier = hangOnDtr = false;
@@ -139,11 +141,18 @@ struct HayesModem {
             if (b > 32 && line.size()<264)
                 line += char(b >= 'a' && b <= 'z' ? b-32 : b);
             else if (b > 32) overflow = true;
-            return;
+            // [B] Smartmodem 300 reference p. 4-1 (text): A/ repeats the last command
+            // line, "no carriage return is required".
+            if (line != "A/" || overflow) return;
+            line = previous;
         }
         std::string cmd;
         line.swap(cmd);
         if (cmd.empty()) return;
+        // [B] Smartmodem 300 reference p. 4-1 (text): only typing AT clears the last
+        // command line. [F] What A/ does after a line too long: here, nothing.
+        if (overflow) previous.clear();
+        else if (!cmd.compare(0,2,"AT")) previous = cmd;
         if (overflow || cmd.compare(0,2,"AT")) {
             overflow = false;
             result(4, reply);
@@ -169,9 +178,23 @@ struct HayesModem {
                 return;
             }
             // ProTERM 3.1, Hayes Personal Modem 1200: ATX4&C0&D2.
-            if (cmd[0]=='X' && cmd.size()>1 && cmd[1]>='0' && cmd[1]<='4') {
-                extended = cmd[1]!='0';
-                cmd.erase(0,2);
+            // [B] Smartmodem 300 reference p. 4-1 (text): "A missing parameter will
+            // evaluate to zero".
+            if (cmd[0]=='X') {
+                const bool digit = cmd.size()>1 && cmd[1]>='0' && cmd[1]<='9';
+                if (digit && cmd[1]>'4') { result(4, reply); return; }
+                extended = digit && cmd[1]!='0';
+                cmd.erase(0, digit ? 2 : 1);
+                continue;
+            }
+            // Speaker, carrier, duplex, dialling mode: accepted, nothing here acts on
+            // them. [B] The same reference ch. 7 (text): C0-1, F0-1, M0-2, T, P alone;
+            // V-series 2400 reference (text): L0-3.
+            if (std::string("CFLMTP").find(cmd[0]) != std::string::npos) {
+                const char top = cmd[0]=='M' ? '3' : cmd[0]=='L' ? '3' : cmd[0]=='C'||cmd[0]=='F' ? '1' : '\0';
+                const bool digit = top && cmd.size()>1 && cmd[1]>='0' && cmd[1]<='9';
+                if (digit && cmd[1]>top) { result(4, reply); return; }
+                cmd.erase(0, digit ? 2 : 1);
                 continue;
             }
             if (cmd[0]=='&' && cmd.size()>=2 && cmd[1]=='F') {
@@ -186,22 +209,23 @@ struct HayesModem {
                 cmd.erase(0,3);
                 continue;
             }
-            if (cmd[0]=='S') {
-                // Sr=n writes, Sr? reads as three decimal digits (reference
-                // p. 1-13). A bare "Sr" (which sets the register pointer
-                // on a real modem) is not supported and answers ERROR.
+            if (cmd[0]=='S' || cmd[0]=='=' || cmd[0]=='?') {
+                // [B] Smartmodem 300 reference pp. 7-6, 7-7 (text): "The S command
+                // actually sets a pointer register", "The ? and = are completely
+                // separate commands". Sr? reads as three decimal digits (p. 1-13).
                 size_t k = 1;
-                unsigned r = 0, n = 0;
-                while (k < cmd.size() && cmd[k]>='0' && cmd[k]<='9' && r < 1000) r = r*10 + unsigned(cmd[k++]-'0');
-                if (k == 1 || r >= unsigned(kRegisters) || k >= cmd.size() ||
-                    (cmd[k] != '=' && cmd[k] != '?')) { result(4, reply); return; }
-                if (cmd[k++] == '?') {
-                    const std::string v = std::to_string(1000 + s[r]).substr(1);
+                unsigned n = 0;
+                while (k < cmd.size() && cmd[k]>='0' && cmd[k]<='9' && n < 1000) n = n*10 + unsigned(cmd[k++]-'0');
+                if (cmd[0] == 'S') {
+                    if (n >= unsigned(kRegisters)) { result(4, reply); return; }
+                    pointer = n;
+                } else if (cmd[0] == '?') {
+                    k = 1;
+                    const std::string v = std::to_string(1000 + s[pointer]).substr(1);
                     reply(verbose ? "\r\n" + v + "\r\n" : v + "\r\n");
                 } else {
-                    while (k < cmd.size() && cmd[k]>='0' && cmd[k]<='9' && n < 1000) n = n*10 + unsigned(cmd[k++]-'0');
                     if (n > 255) { result(4, reply); return; }
-                    s[r] = uint8_t(n);
+                    s[pointer] = uint8_t(n);
                 }
                 cmd.erase(0,k);
                 continue;
@@ -215,9 +239,19 @@ struct HayesModem {
             if (op=='E') echo = arg=='1';
             else if (op=='V') verbose = arg=='1';
             else if (op=='Q') quiet = arg=='1';
-            else if ((op=='H' || op=='Z') && arg=='0') {
-                hang(); carrier = false;
-                if (op=='Z') factory();
+            else if (op=='H' && arg=='1') {}      // off hook: no line to take
+            else if (op=='H' && !cmd.empty() && cmd[0]=='2') cmd.erase(0,1);   // special off hook (ch. 7)
+            else if (op=='H' && arg=='0') { hang(); carrier = false; }
+            else if (op=='Z' && arg=='0') {
+                // [B] Smartmodem 300 reference p. 7-5 (text): the commands left on the
+                // line "after the Z will not be executed"; Z "will produce an OK
+                // result code BEFORE it does the initialization", which "clears the
+                // command line buffer".
+                hang();
+                result(0, reply);
+                factory();
+                previous.clear();
+                return;
             } else {
                 result(4, reply);
                 return;

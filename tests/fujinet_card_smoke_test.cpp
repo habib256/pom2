@@ -1118,6 +1118,10 @@ void testOversizePayloadRefused()
     // WRITE of 768 bytes.
     assert(spCall(m, kSpWrite, {0x04, 0x01, 0x00, 0x40, 0x00, 0x03, 0, 0, 0}) == kSpIoError);
     assert(rec.count(kSpControl) == 0 && rec.count(kSpWrite) == 0);
+    // READ of 4096: the peer is asked for 767 at most.
+    (void)spCall(m, kSpRead, {0x04, 0x01, 0x00, 0x40, 0x00, 0x10, 0, 0, 0});
+    const auto sent = rec.all();
+    assert(sent.size() == 1 && sent[0][1] == kSpRead && (sent[0][6] | (sent[0][7] << 8)) == 767);
     // 767 still goes through.
     m.mem.memWrite(0x4000, 0xFF); m.mem.memWrite(0x4001, 0x02);
     assert(spCall(m, kSpControl, {0x03, 0x01, 0x00, 0x40, 0x10}) == kSpOk);
@@ -1344,6 +1348,8 @@ void testProDosStatusNeedsOnline()
         return m.cpu->getAccumulator();
     };
     assert(status() == kSpIoError && "an empty slot is not a 0-block volume");
+    statusByte.store(0x70);                       // online, a character device
+    assert(status() == kSpIoError);
     statusByte.store(0xF8);
     assert(status() == kSpOk && m.cpu->getXRegister() == 0x40 && m.cpu->getYRegister() == 0x06);
     peer.stop();

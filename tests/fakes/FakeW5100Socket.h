@@ -59,6 +59,8 @@ public:
 
     bool writable() const override { return writableResult; }
 
+    void finish() override { if (factoryFinishTally) ++*factoryFinishTally; }
+
     bool listen(uint16_t port) override {
         ++listenCount;
         lastBindPort = port;
@@ -122,6 +124,7 @@ public:
     int connectCount = 0;
     int* factoryConnectTally = nullptr;
     int* factorySendTally = nullptr;
+    int* factoryFinishTally = nullptr;
 };
 
 class FakeW5100SocketFactory final : public W5100SocketFactory
@@ -136,6 +139,7 @@ public:
         socket->pollConnectResult = nextPollConnectResult;
         socket->factoryConnectTally = &connectAttempts;
         socket->factorySendTally    = &sendAttempts;
+        socket->factoryFinishTally  = &finishes;
         lastSocket = socket.get();
         return socket;
     }
@@ -151,6 +155,8 @@ public:
     /// Sends attempted on any socket this factory opened — survives the
     /// socket the way connectAttempts does.
     int sendAttempts = 0;
+    /// FINs asked for (W5100HostSocket::finish), kept the same way.
+    int finishes = 0;
     W5100SocketKind lastKind = W5100SocketKind::Tcp;
     int openCount = 0;
 };

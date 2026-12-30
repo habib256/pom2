@@ -111,6 +111,13 @@ public:
 #endif
     }
 
+    void abort() override
+    {
+        linger now{};
+        now.l_onoff = 1;
+        ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&now), sizeof(now));
+    }
+
     std::unique_ptr<HostSocket> accept(Endpoint& peer) override
     {
         sockaddr_in a{};

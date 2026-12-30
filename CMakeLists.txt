@@ -1718,6 +1718,7 @@ set(POM2_RUNTIME_HEADERS
     src/NatHost.h
     src/NatUdp.h
     src/NatTcp.h
+    src/SuperSerialKeyboard.h
 )
 
 set(POM2_RUNTIME_SOURCES
@@ -2102,6 +2103,7 @@ set(HEADERS
     src/SpeakerDevice.h
     src/StatusLed.h
     src/SuperSerialCard.h
+    src/SuperSerialKeyboard.h
     src/ThreadGuard.h
     src/ThreadPriority.h
     src/MacBinary.h

@@ -564,7 +564,9 @@ void Scc8530Device::controlWrite(int channel, uint8_t data)
 
 /// [D] MAME `z80scc_channel::scc_register_read` (z80scc.cpp:1656 @ mame0289).
 ///
-/// The variant fold: this is an NMOS part with no Status FIFO, so MAME's
+/// The variant fold: the core is the NMOS part, with no Status FIFO (the
+/// Workstation Card's CMOS Z85C30 has one, WR15 D2, not modelled: [C] its ROM's
+/// reset table at $F0D5 writes WR15 = 0), so MAME's
 /// first branch (`BIT(m_wr15, 2) == 0 || SET_NMOS`) is always taken and
 /// the remap below is unconditional. That makes RR4-RR7, RR9 and RR11
 /// unreachable — they are images of RR0/RR1/RR2/RR3, RR13 and RR15 — which

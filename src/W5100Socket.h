@@ -68,6 +68,11 @@ public:
     /// Poll for writability + SO_ERROR, used by the SYN_SENT walker.
     virtual bool writable() const = 0;
 
+    /// DISCON's half of the close: send the FIN, and drop what was received and
+    /// not read, which would make the host's close a reset ([B] RFC 1122
+    /// § 4.2.2.13). Never waits. A CLOSE does not call it.
+    virtual void finish() {}
+
     /// Claim `port` as the socket's LOCAL port, the way the chip's Sn_PORT
     /// register does. UDP needs it or nothing unsolicited can ever arrive: a
     /// guest that opens a socket on port 68 to hear from a DHCP server, or on
@@ -96,10 +101,7 @@ public:
 
     virtual std::unique_ptr<W5100HostSocket> open(W5100SocketKind kind) = 0;
 
-    // Name resolution is deliberately NOT here yet. W5100Device's resolver is
-    // an async mailbox with an in-flight cap, a bounded wait and its own
-    // cache, wired to register reads; lifting it needs its own pass. The
-    // socket half is separable, and it is the half a device test needs.
+    // Name resolution has its own seam: W5100Resolver (W5100Resolver.h).
 };
 
 } // namespace pom2

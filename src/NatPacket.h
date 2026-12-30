@@ -158,12 +158,12 @@ bool parseArp(View payload, ArpPacket& out);
 /// Whole datagrams only. The backend calls Ipv4Reassembler first.
 bool parseIpv4(View payload, Ipv4Packet& out);
 /// Bounded IPv4 reassembly; conflicting overlaps discard the entire datagram.
-/// [B] RFC 791 § 3.2; RFC 1122 § 3.3.2: a fixed timeout, recommended 60-120 s.
-/// [F] 30 s is POM2's (below that range); kept. Assemblies expire from their
+/// [B] RFC 1122 § 3.3.2: a fixed timeout, recommended 60-120 s (RFC 791 § 3.2
+/// had said 15 s). 60 s, as for IPv6. Assemblies expire from their
 /// first fragment, not activity.
 class Ipv4Reassembler {
 public:
-    static constexpr uint64_t kTimeoutMs = 30000;
+    static constexpr uint64_t kTimeoutMs = 60000;
     static constexpr std::size_t kMaxPending = 32;
     Bytes accept(View packet, uint64_t nowMs);
     void expire(uint64_t nowMs);

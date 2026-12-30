@@ -33,7 +33,8 @@
 // card's specification, with the evidence, because there is no MAME oracle
 // for this board: MAME has no Workstation Card at all.
 //
-//   $0000-$6FFF  RAM (28 KiB). The reset routine sizes it by writing
+//   $0000-$6FFF  RAM (28 KiB: [C] the larger of the two populations the ROM
+//                accepts; the traced board has 2 x 8 KB, [A] sheet 2). The reset routine sizes it by writing
 //                $40 $41 $42 $43 to $0000/$2000/$4000/$6000 and reading
 //                them back — the classic aliasing probe.
 //   $0200-$02FF  ...of which this page is ALSO what the Apple II sees at
@@ -42,7 +43,7 @@
 //                the SRAMs, bit 1 lets the ASIC drive ROM A15, bits 2-3 light the
 //                red and green LEDs. The POST writes $03, $0B, $0F, $07; $04 halted.
 //   $7200        An input. `$DBCC: LDY $7200` keeps it and what changed ($59/$5A);
-//                neither caller ($DAC8, $F3D0) uses the result. The `$2A` run before
+//                five callers ($9303, $9320, $935A, $DAC8, $F3D0), $9320 drops it at once. The `$2A` run before
 //                it is text ("*"), not `ROL`s. [A] markadev trace @ c36f316b: only
 //                ASIC U11, or the host's data bus through U17, can answer it.
 //                [F] Which, and with what: read it on a real card.
@@ -56,6 +57,7 @@
 //   $7B00        Latch, plus the interval timer: **bit 6 reads as the timer
 //                interrupt flag** and writing bit 0 = 1 acknowledges it
 //                (`$EDBD: BIT $7B00 / BVC` … `LDA #$01 / TRB / TSB`).
+//                [C] Bit 2 asks for an interrupt on the Apple II (updateHostIrq).
 //   $7C00        **ROM bank select**, bit 1 picking the 32 KiB half. Proved
 //                by the trampoline the firmware relocates into RAM at
 //                $42D1: `LDA $40BB / STA $7C00 / JSR $CC32 / LDA $029A /
@@ -72,12 +74,15 @@
 //                entry points from `$Cn14` (each `LDY #cmd` then a branch to
 //                the common body at `$Cn36`), the node address at `$CnF0`,
 //                and **`ATLK` at `$CnF9-$CnFC`** — the signature guest
-//                software identified the card by. This page, as the boot
-//                leaves it, carries no Pascal 1.1 ID ($Cn0B = $2A); [B]
-//                Apple II Technical Note AppleTalk #6 (July 1989) does
-//                speak of the card's Pascal STATUS and WRITE calls, so the
-//                printing firmware has such entry points ([F] where;
-//                settled by: the page after ATINIT). It opens with the
+//                software identified the card by. The page has two states.
+//                [C] From the ROM copy it carries no Pascal 1.1 ID ($Cn0B = $2A).
+//                Then $C4D0 copies 20 bytes from $C4BC over $Cn00-$Cn13:
+//                $Cn05 = $38, $Cn07 = $18, $Cn0B = $01, $Cn0C = $31, entries
+//                $Cn0D-$Cn10 = $9D $A3 $24 $1E (init, read, write, status), and
+//                $Cn01 = $98, no longer bootable. $DAA2-$DAC2 does it after a
+//                delay or at the first host call: 4.0 s after power-on in POM2.
+//                [B] AppleTalk Technical Note #6 (July 1989) speaks of these
+//                Pascal STATUS and WRITE calls. As first copied it opens with the
 //                ProDOS / autostart boot signature in the `LDY #` idiom
 //                (`A0 20 A0 00 A0 03 A0 3C`: $Cn01 = $20, $Cn03 = $00,
 //                $Cn05 = $03, $Cn07 = $3C), so the //e scan and ProDOS see
@@ -103,8 +108,9 @@
 //                card's variables, $40 on the way out, and the byte the card
 //                left at `$CnEA` before a block move (`$CnB7`). $C0n1: only
 //                ever $71, so $CC00 stays where it is. $C0nF: the card's ROM
-//                bank (`$029A`, 0 on this board), once with bit 4 set and
-//                then clear ($CE6F-$CE76). [F] What bit 4 does, and bit 6 of
+//                bank (`$029A`: 0 with 28 KB, 4 with 16 KB), once with bit 4 set and
+//                then clear ($CE6F-$CE76): [C] the acknowledge of the card's interrupt to
+//                the host, in the routine behind $Cn19. [F] Bit 6 of
 //                $C0n0; settled by: a logic analyser on U11 during a driver
 //                call. Until 2026-12-25 none of them had an effect here.
 //
@@ -424,6 +430,8 @@ private:
     uint8_t ioRead(uint16_t addr);
     void    ioWrite(uint16_t addr, uint8_t value);
     void    updateIrqLine();
+    void    updateHostIrq();
+    static constexpr uint8_t kHostIrqBit = 0x04;   // of $7B00
     void    startCardCpu();
     /// Card RAM behind the host's `$Cn00` page ($7A00 picks the page).
     uint16_t hostPage() const { return static_cast<uint16_t>((latch_[0xA] & 0x1F) << 8); }

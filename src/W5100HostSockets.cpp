@@ -106,6 +106,15 @@ public:
         return waitSocket(fd_, SocketWait::Write, 0) == WaitResult::Ready;
     }
 
+    void finish() override
+    {
+        if (kind_ != W5100SocketKind::Tcp) return;
+        shutdownSend(fd_);
+        char sink[2048];
+        // Bounded: a peer that keeps sending must not hold the CPU thread.
+        for (int n = 0; n < 128 && recvSocket(fd_, sink, sizeof(sink)) > 0; ++n) {}
+    }
+
     bool bind(uint16_t port) override
     {
         // NO BIND POLICY AT ALL on this path, and that is the fix rather than

@@ -77,10 +77,10 @@ public:
     static constexpr std::size_t kQueueLimit       = 4096;
     static constexpr uint16_t    kMaxMss           = 1460;
     static constexpr uint16_t    kDefaultMss       = 536;
-    static constexpr uint64_t    kRetransmitMs     = 1000;    // the first RTO; doubles
+    static constexpr uint64_t    kRetransmitMs     = 1000;    // [B] RFC 6298 § 2.1; doubles to § 2.5's 60 s. No RTT is measured
     static constexpr uint64_t    kMaxRtoMs         = 60000;
     static constexpr int         kMaxRetransmits   = 8;
-    static constexpr uint64_t    kConnectTimeoutMs = 30000;
+    static constexpr uint64_t    kConnectTimeoutMs = 30000;   // [F] chosen: under RFC 1122 § 4.2.3.5's 3 min and RFC 5382 REQ-5's 4
     static constexpr uint64_t    kProbeAckMs       = 1000;    // [F] chosen: one keep-alive answer in this time
     static constexpr uint64_t    kIdleMs           = (2 * 60 + 4) * 60 * 1000;
 
@@ -101,7 +101,7 @@ private:
     uint16_t ourWindow() const;
     uint32_t inFlight() const { return ourNext_ - ourUnacked_; }
 
-    void onAck(const TcpSegment& segment);
+    void onAck(const TcpSegment& segment, uint64_t nowMs);
     void onData(const TcpSegment& segment);
     void onFin(const TcpSegment& segment);
 

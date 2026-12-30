@@ -623,8 +623,9 @@ void W5100Device::connectSocket(size_t i)
 #else
     Socket& s = sockets_[i];
     if (!s.host) return;
-    // CONNECT is only legal from SOCK_INIT (TCP, freshly opened): [B] W5100 data sheet v1.2, pp.
-    // 29-30. Accepting it on a UDP socket used to connect() the datagram fd, flip the status to
+    // CONNECT is only taken from SOCK_INIT (TCP, freshly opened): [B] W5100 data sheet v1.2.8
+    // p. 30 (page image), there "the command type (LISTEN or CONNECT) of Sn_CR will decide
+    // the operation type"; [F] what the chip does with it elsewhere. Accepting it on a UDP socket used to connect() the datagram fd, flip the status to
     // ESTABLISHED and
     // drop the 8-byte UDP RX header the driver still expects.
     if (s.status != kW5100SnSrInit) return;
@@ -680,7 +681,7 @@ void W5100Device::connectSocket(size_t i)
 void W5100Device::listenSocket(size_t i)
 {
     Socket& s = sockets_[i];
-    // [B] W5100 datasheet v1.1.6 § 4.2 Sn_SR: SOCK_LISTEN "is shown in case
+    // [B] W5100 data sheet v1.2.8 p. 30 (page image): SOCK_LISTEN "is shown in case
     // that LISTEN commands are given to Sn_CR at the SOCK_INIT status". From
     // any other status the command is not a LISTEN at all, and it used to
     // fall into the refusal below — tearing down a live ESTABLISHED socket
@@ -733,11 +734,13 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         // MACRAW. Settled by: DISCON on a card's SOCK_UDP socket, then Sn_SR. With no connection it is ignored, only CLOSE frees the socket:
         // [C] Spectranet ROM, on a real W5100 (fixes 6a4f06b9 SOCK_INIT, 320a1e5d SOCK_LISTEN);
         // [C] ioLibrary socket.c:606 @ 86f8d55b; [A] W5500, forum.wiznet.io/t/1356 (INIT).
+        // [B] W5100S v1.2.0 p. 42 (page image): DISCON acts in ESTABLISHED or CLOSE_WAIT.
         if (const auto s = sockets_[i].status; s == kW5100SnSrInit || s == kW5100SnSrListen) break;
         if (sockets_[i].closeAfterTx) break;   // said twice: the first still drains ([F] the chip's answer)
         // Graceful: the FIN follows the data the guest was already told was
         // sent (SEND_OK). CLOSE does not wait: [B] v1.2.8 p. 28 (text), no
-        // termination process. [F] The host's close does tell the peer.
+        // termination process; [B] W5100S v1.2.0 p. 42: no FIN goes out. Known
+        // difference: the host's close does tell the peer.
         // From CLOSE_WAIT too (bug hunt 2026-11-01 round 2, NET-1): the peer
         // half-closed, the guest may still SEND (`sendData` allows it), and
         // a short write parks a tail here after SEND_OK. The HTTP/1.0 and
@@ -754,6 +757,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
             sockets_[i].closeAfterTx = true;
             setSocketStatus(i, passive ? kW5100SnSrLastAck : kW5100SnSrFinWait);
         } else {
+            if (sockets_[i].host) sockets_[i].host->finish();   // a FIN: [B] v1.2.8 p. 27, "sends a connection termination request"
             const bool open = sockets_[i].status != kW5100SnSrClosed;   // [B] v1.2.8 p. 30 (page image): CLOSED, "no operation occurs"
             closeSocket(i);
             // [B] W5100 datasheet § 4.2, Sn_IR bit 1: DISCON "is set as '1'
@@ -778,8 +782,9 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
     case kW5100SnCrSendMac: sendData(i);     break;
     case kW5100SnCrSendKeep:
         // The host stack owns keep-alives: nothing to transmit. [E] SEND_OK
-        // is POM2's answer, for a driver that polls Sn_IR; [B] data sheet
-        // v1.2.8 p. 28 (text) names only TIMEOUT, when the probe fails.
+        // is POM2's answer. Against it: [B] v1.2.8 p. 28 (text) names only TIMEOUT,
+        // [B] W5100S v1.2.0 p. 43 keeps SENDOK for SEND, [C] ioLibrary
+        // socket.c:1517-1525 @ 86f8d55b never polls it here.
         if (sockets_[i].status == kW5100SnSrEstablished ||
             sockets_[i].status == kW5100SnSrCloseWait)
             raiseSocketIrq(i, kW5100SnIrSendOk);
@@ -1061,7 +1066,9 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         // receiver cannot take it.
         if (!ringHasRoomFor(i, length)) return;
 
-        // UDP prepends source IP + source port + length.
+        // UDP prepends source IP + source port + length. [B] v1.2.8 p. 53 (page
+        // image): the length is the payload's alone. The Uthernet II manual p. 35
+        // counts the 8 header bytes in; the chip maker's text is followed.
         const uint8_t* ip = reinterpret_cast<const uint8_t*>(&rx.sourceAddress);
         ringWriteData(i, ip, 4);
         const uint8_t* port = reinterpret_cast<const uint8_t*>(&rx.sourcePort);
@@ -1078,7 +1085,7 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         raiseSocketIrq(i, kW5100SnIrRecv);
     } else if (got == 0) {
         // Orderly shutdown by the peer — half-close, not a dead socket.
-        // The chip parks in SOCK_CLOSE_WAIT ([B] W5100 data sheet v1.2, pp. 29-30): the guest may
+        // The chip parks in SOCK_CLOSE_WAIT ([B] data sheet v1.2.8 p. 30, page image): the guest may
         // still SEND its remaining data (the fd stays open for writing) and
         // ends the session with DISCON/CLOSE. Jumping straight to CLOSED
         // broke every driver that drains-then-disconnects on SR=$1C.
@@ -1095,7 +1102,12 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         // same ECONNRESET IS the connection dying, so the tolerance is
         // strictly UDP-only. SocketCompat.h, trap 7.
         if (rx.status == W5100IoStatus::Discarded) return;
+        const bool tcp = sockets_[i].status == kW5100SnSrEstablished || sockets_[i].status == kW5100SnSrCloseWait
+                      || sockets_[i].status == kW5100SnSrFinWait || sockets_[i].status == kW5100SnSrLastAck;
         clearSocket(i);
+        // [B] W5100S v1.2.0 p. 43 (page image): DISCON is set when an "RST Packet
+        // received"; that the W5100 does the same is inferred from its successor.
+        if (tcp) raiseSocketIrq(i, kW5100SnIrDiscon);
     }
 #endif
 }
@@ -1363,9 +1375,14 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
 
     // sendToSocket, not ::sendto: MSG_NOSIGNAL where the platform has it,
     // paired with the SO_NOSIGPIPE armed at creation where it does not.
-    const auto sent = s.host->send(data.data(), data.size(),
-                                  destinationAddress, port,
-                                  W5100SendMode::Addressed);
+    // A UDP SEND goes out in datagrams of 1472 bytes at most (header, "Known limits").
+    size_t from = 0, mss = isTcp ? data.size() : 1472;
+    auto sent = s.host->send(data.data(), std::min(data.size(), mss), destinationAddress, port, W5100SendMode::Addressed);
+    while (!isTcp && sent.status == W5100IoStatus::Ok && data.size() - from > mss) {
+        bytesSent_ += static_cast<uint64_t>(sent.bytes);
+        from += mss;
+        sent = s.host->send(data.data() + from, std::min(data.size() - from, mss), destinationAddress, port, W5100SendMode::Addressed);
+    }
     if (sent.status == W5100IoStatus::Ok) {
         bytesSent_ += static_cast<uint64_t>(sent.bytes);
         // A short send is not an error on TCP: keep the tail so flushPendingTx
@@ -1389,8 +1406,8 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
         // clearSocket zeroed Sn_IR, and a CLOSED socket gets no SEND_OK:
         // ioLibrary's sendto() polls Sn_IR and spun for ever. TCP says it too
         // since 2026-12-23: [B] data sheet v1.2.8 § 4.2 Sn_IR p. 29, TIMEOUT
-        // in "data transmission". A reset met while RECEIVING raises nothing
-        // (receiveOnePacketFromSocket): [F], the sheet does not say.
+        // in "data transmission". A reset met while RECEIVING raises
+        // DISCON (receiveOnePacketFromSocket).
         raiseSocketIrq(i, kW5100SnIrTimeout);
     }
     return true;
@@ -1839,7 +1856,11 @@ void W5100Device::poll()
             const uint8_t st = sockets_[i].status;
             if (st != kW5100SnSrMacRaw && st != kW5100SnSrIpRaw) continue;
             raw = true;
-            if (!ringHasRoomFor(i, kMaxEthFrame)) room = false;
+            // A 1 KB ring never holds the largest frame: empty is its room. A
+            // frame too long for it is dropped, or no RECV would ever rise.
+            const Socket& s = sockets_[i];
+            const size_t most = s.receiveSize > s.headerSize ? size_t(s.receiveSize - s.headerSize) : 0;
+            if (!ringHasRoomFor(i, std::min<size_t>(kMaxEthFrame, most))) room = false;
         }
         if (raw && room) receiveOnePacketRaw();
     }
@@ -1856,6 +1877,7 @@ void W5100Device::poll()
             // termination is requested or finished", and § 5.2.1.1's "First
             // method" waits on that bit. Closing here without it left such a
             // driver waiting for ever. After the clear, which zeroes Sn_IR.
+            if (sockets_[i].host) sockets_[i].host->finish();
             clearSocket(i);
             raiseSocketIrq(i, kW5100SnIrDiscon);
         }

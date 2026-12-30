@@ -43,6 +43,7 @@ namespace nat {
 class UdpRelay
 {
 public:
+    /// [B] RFC 4787 REQ-5: a UDP mapping MUST NOT expire in less than two minutes.
     static constexpr uint64_t    kIdleMs      = 120000;
     static constexpr std::size_t kMaxFlows    = 32;
     static constexpr std::size_t kMaxPeers    = 32;     ///< per flow

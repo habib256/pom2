@@ -121,10 +121,12 @@ bool parseSpec(const std::string& spec, std::string& host, uint16_t& port,
     else if (us.rfind("HTTPS://", 0) == 0) return false;   // no TLS, see header
     else if (us.find("://") != std::string::npos) return false;
 
-    const std::size_t slash = s.find('/');
-    std::string hostport = (slash == std::string::npos) ? s : s.substr(0, slash);
-    path = (slash == std::string::npos) ? "/" : s.substr(slash);
-    if (path.empty()) path = "/";
+    // [B] RFC 3986 § 3.2: the authority "is terminated by the next slash ("/"),
+    // question mark ("?"), or number sign ("#")"; the fragment is not sent.
+    const std::size_t end = s.find_first_of("/?#");
+    std::string hostport = s.substr(0, end);
+    path = (end == std::string::npos) ? std::string{} : s.substr(end, s.find('#', end) - end);
+    if (path.empty() || path[0] != '/') path.insert(0, "/");
 
     port = 80;
     const std::size_t colon = hostport.find(':');
@@ -254,6 +256,8 @@ uint8_t errorForHttpStatus(int code)
     case 423: case 451:                     return kNetErrAccessDenied;
     default: break;
     }
+    if (code == 419 || code == 420 || code == 427 || code == 430 || code == 509)
+        return kNetErrGeneral;                    // not in its list
     if (code >= 400 && code <= 431) return kNetErrClient;
     if (code >= 500 && code <= 511) return kNetErrServer;
     return kNetErrGeneral;
@@ -300,6 +304,34 @@ bool nextHop(std::string target, std::string& host, uint16_t& port, std::string&
     return true;
 }
 
+/// A reply that began as HTTP and ended before the blank line. One with bare LF
+/// line ends has that line too, and is passed through whole (below).
+bool cutInHeaders(const std::vector<uint8_t>& raw)
+{
+    static const uint8_t kHttp[5] = { 'H', 'T', 'T', 'P', '/' };
+    static const uint8_t kLfLf[2] = { '\n', '\n' };
+    return raw.size() >= 5 && std::equal(kHttp, kHttp + 5, raw.begin())
+        && std::search(raw.begin(), raw.end(), kLfLf, kLfLf + 2) == raw.end();
+}
+
+/// The Content-Length of a reply whose header block is `head`, -1 when it states none
+/// this device may count on. [B] RFC 9112 § 6.3: 1xx, 204 and 304 have no body.
+long long contentLength(const std::string& head)
+{
+    const std::string h = upper(head);
+    const auto sp = h.find(' ');
+    const int code = h.rfind("HTTP/", 0) == 0 && sp != std::string::npos ? std::atoi(h.c_str() + sp) : 0;
+    if (code == 204 || code == 304) return 0;
+    std::size_t at = h.find("\r\nCONTENT-LENGTH:");
+    if (code < 200 || at == std::string::npos) return -1;
+    at += 17;
+    while (at < h.size() && (h[at] == ' ' || h[at] == '\t')) ++at;
+    long long n = 0;
+    std::size_t digits = 0;
+    for (; at < h.size() && h[at] >= '0' && h[at] <= '9' && digits < 12; ++at, ++digits) n = n * 10 + (h[at] - '0');
+    return digits && (at == h.size() || h[at] == '\r' || h[at] == ' ') ? n : -1;
+}
+
 HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& path,
                     SteadyPoint deadline, bool allowLoopback,
                     const std::atomic<bool>& cancel, const SayOnce& sayOnce)
@@ -326,8 +358,9 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
     }
     ::freeaddrinfo(res);
     if (!isValidSocket(fd)) {
-        // The whole budget spent dialling stays the general error of a timeout.
-        if (msLeft(deadline) > 0) reply.error = kNetErrNotConnected;
+        // The whole budget spent dialling is a timeout: 138, [C] fujinet-firmware
+        // mgHttpClient.cpp:805-811 (408) and HTTP.cpp @ a42569f.
+        reply.error = msLeft(deadline) > 0 ? kNetErrNotConnected : kNetErrTimeout;
         return reply;
     }
 
@@ -344,6 +377,7 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
     while (sent < req.size()) {
         const int left = msLeft(deadline);
         if (left <= 0 || cancel.load()) {
+            if (left <= 0) reply.error = kNetErrTimeout;
             closeHostSocketValue(fd);
             return reply;
         }
@@ -366,9 +400,15 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
     std::vector<uint8_t> raw;
     uint8_t buf[4096];
     bool truncated = false;
+    // Where the body starts (0: headers not complete yet) and how long it says it
+    // is. [B] RFC 9112 §§ 6.3, 8: fewer octets than Content-Length is an incomplete
+    // message, and the body ends there even if the connection stays open.
+    static const uint8_t kCrLfCrLf[4] = { '\r', '\n', '\r', '\n' };
+    std::size_t bodyAt = 0;
+    long long expected = -1;
     for (;;) {
         const int left = msLeft(deadline);
-        if (left <= 0) { truncated = true; break; }
+        if (left <= 0) { truncated = true; reply.error = kNetErrTimeout; break; }
         if (cancel.load()) { truncated = true; break; }
         const WaitResult wr = waitSocket(fd, SocketWait::Read,
                                          std::min(left, kWaitSliceMs));
@@ -376,14 +416,32 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
         if (wr != WaitResult::Ready) { truncated = true; break; }
 
         const iolen_t r = ::recv(fd, reinterpret_cast<char*>(buf), sizeof buf, 0);
-        if (r == 0) break;                  // clean EOF — the body is complete
+        if (r == 0) {                       // EOF: complete, if all it promised came
+            truncated = expected >= 0
+                ? raw.size() - bodyAt < static_cast<std::size_t>(expected)
+                : bodyAt == 0 && cutInHeaders(raw);
+            break;
+        }
         if (r < 0) {
             const int e = lastSocketError();
             if (errWouldBlock(e) || errInterrupted(e)) continue;
             truncated = true;
             break;
         }
+        const std::size_t seen = raw.size() > 3 ? raw.size() - 3 : 0;
         raw.insert(raw.end(), buf, buf + static_cast<std::size_t>(r));
+        if (bodyAt == 0) {
+            const auto at = std::search(raw.begin() + static_cast<std::ptrdiff_t>(seen), raw.end(),
+                                        kCrLfCrLf, kCrLfCrLf + 4);
+            if (at != raw.end()) {
+                bodyAt   = static_cast<std::size_t>(at - raw.begin()) + 4;
+                expected = contentLength(std::string(raw.begin(), at));
+            }
+        }
+        if (expected >= 0 && raw.size() - bodyAt >= static_cast<std::size_t>(expected)) {
+            raw.resize(bodyAt + static_cast<std::size_t>(expected));
+            break;
+        }
         if (raw.size() > kMaxBody) { truncated = true; break; }
     }
     closeHostSocketValue(fd);
@@ -401,11 +459,10 @@ HttpReply fetchOnce(const std::string& host, uint16_t port, const std::string& p
 
     // Hand the guest the BODY only. Guest-side browsers parse HTML, not
     // response headers, and the FujiNet's own N: does the same split.
-    static const uint8_t kCrLfCrLf[4] = { '\r', '\n', '\r', '\n' };
-    const auto it = std::search(raw.begin(), raw.end(), kCrLfCrLf, kCrLfCrLf + 4);
-    if (it != raw.end()) {
-        parseHeaders(std::string(raw.begin(), it), reply);
-        reply.body.assign(it + 4, raw.end());
+    if (bodyAt) {
+        const auto body = raw.begin() + static_cast<std::ptrdiff_t>(bodyAt);
+        parseHeaders(std::string(raw.begin(), body - 4), reply);
+        reply.body.assign(body, raw.end());
     } else {
         reply.body = std::move(raw);   // headerless: pass it through
     }

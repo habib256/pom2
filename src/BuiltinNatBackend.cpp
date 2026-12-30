@@ -167,6 +167,21 @@ Route routeDestination6(const Ipv6& destination, uint16_t port, bool tcp,
     if (std::all_of(destination.begin(), destination.begin() + 10, [](uint8_t x){return x == 0;}) &&
         destination[10] == 0xff && destination[11] == 0xff)
         return routeDestination(rd32(destination.data() + 12), port, tcp, policy, host);
+    // An IPv4 address inside a translation prefix: a network's NAT64 or 6to4 would
+    // carry it to that address, so it obeys the IPv4 fence too. [B] RFC 6052 § 2.1
+    // (64:ff9b::/96), RFC 8215 (64:ff9b:1::/48), RFC 3056 § 2 (2002::/16).
+    const bool nat64 = rd32(destination.data()) == 0x0064FF9B &&
+        (rd16(destination.data() + 4) == 1 ||
+         std::all_of(destination.begin() + 4, destination.begin() + 12, [](uint8_t x){return x == 0;}));
+    const bool sixToFour = rd16(destination.data()) == 0x2002;
+    if (nat64 || sixToFour) {
+        Endpoint embedded;
+        const Route r = routeDestination(rd32(destination.data() + (nat64 ? 12 : 2)), port, tcp, policy, embedded);
+        return r == Route::Host ? Route::Host : Route::Refused;
+    }
+    // ::ffff:0:0:0/96, RFC 2765's IPv4-translated addresses, long obsolete.
+    if (std::all_of(destination.begin(), destination.begin() + 8, [](uint8_t x){return x == 0;}) &&
+        rd32(destination.data() + 8) == 0xFFFF0000) return Route::Refused;
     // Deprecated IPv4-compatible and other special ::/96 addresses.
     if (std::all_of(destination.begin(), destination.begin() + 12, [](uint8_t x){return x == 0;})) return Route::Refused;
     return Route::Host;

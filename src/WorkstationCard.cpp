@@ -111,6 +111,9 @@ void WorkstationCard::startCardCpu()
     cardCpu_->setDiagnostics(false);   // the env traces are the Apple's CPU's
     // [C] 341-0358-A: the card is a 65C02 board, its firmware is full of STZ / BRA / TSB.
     cardCpu_->setCpuMode(M6502::CpuMode::CMOS);
+    // The board carries a G65SC02P-3 (docs/audits/reset-wiring-2026-11-29.md):
+    // no Rockwell or WDC opcodes ([B] GTE 1987 data book p. 1-11).
+    cardCpu_->setNcr65C02(true);
     // Plugging a card is powering it: its RAM starts from the power-on
     // stand-in, not from whatever a previous loadRom left there.
     onPowerCycle();
@@ -131,7 +134,7 @@ void WorkstationCard::onPlug()
 //     31 → U19 TL7705ACP RESIN; U19's output ~{LRESET} drives U10 65SC02
 //     pin 40, U15 74HCT175 /MR (the soft-switch latch) and ASIC U11 pin 34.
 //     Nothing else on the board has a reset input — in particular NOT the
-//     SRAMs (HY6264 + 62256). So the card's RAM SURVIVES a Ctrl-Reset.
+//     SRAMs (U6 and U7, both HY6264LP-10). So the card's RAM SURVIVES a Ctrl-Reset.
 // [C] And the firmware counts on that. 341-0358-A $C0F9: `LDA $01FC /
 //     EOR #$A5 / EOR $01FD / BNE $C106 / JMP ($01FB)` — the Apple II
 //     power-up-byte idiom: a valid mark takes the warm path through the
@@ -194,6 +197,7 @@ void WorkstationCard::onReset()
     // CPU's reset keeps its source mask (devices release their own line): a
     // timer flag up at reset would leave /IRQ held with no source.
     updateIrqLine();
+    updateHostIrq();
 
     // [A] markadev trace @ c36f316b: ~{LRESET} → U10 G65SC02 pin 40.
     //     So this is a CPU RESET, the sequence M6502::softReset models
@@ -291,6 +295,7 @@ void WorkstationCard::ioWrite(uint16_t addr, uint8_t value)
             timerFlag_ = false;
             updateIrqLine();
         }
+        updateHostIrq();
         return;
     case 0xC:
         // ROM bank select. [C] 341-0358-A: bit 1 picks the half, home value 0
@@ -517,7 +522,18 @@ void WorkstationCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     if (strobes_.size() < 4096)
         strobes_.push_back({ low4, v, true });
     if (low4 == 0x0) latch_[kHostWindowLatch] = v;
+    if (low4 == 0xF && (v & 0x10)) {             // the host's acknowledge
+        latch_[0xB] = static_cast<uint8_t>(latch_[0xB] & ~kHostIrqBit);
+        updateHostIrq();
+    }
 }
+
+// The card's interrupt to the Apple II, which ends an asynchronous AppleTalk call.
+// [A] markadev trace, sheet 1: U11 pin 47 -> 7405 -> edge pin 30 (/IRQ).
+// [C] 341-0358-A $C51D sets $7B00 bit 2 and waits; the host's $Cn19 routine
+// ($CE6F-$CE76) writes $C0nF with bit 4 set, then clear. That these two bits are
+// what drives and releases the pin is inferred from the ROM. [F] Level or edge.
+void WorkstationCard::updateHostIrq() { assertIrq((latch_[0xB] & kHostIrqBit) != 0); }
 
 // ─────────────────────────────────────────────────────────────────────────
 //  Snapshot
@@ -630,6 +646,7 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     sccAcc_ = r.u64();
     if (cpuClockHz_ == 0 || sccAcc_ >= cpuClockHz_) sccAcc_ = 0;
     updateIrqLine();
+    updateHostIrq();
 }
 
 uint8_t WorkstationCard::interruptDecision() const

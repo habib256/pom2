@@ -84,6 +84,8 @@ struct HttpStub {
     /// cases that are about what the device does with bytes it did not
     /// expect: a reply with no CRLFCRLF, and one over the size cap.
     bool         raw = false;
+    /// After `body`, keep the connection open.
+    bool         hold = false;
     int          serve = 1;            ///< connections to answer, then stop
     std::atomic<int> served{0};
     int          listenFd = -1;
@@ -138,7 +140,7 @@ struct HttpStub {
                 if (w <= 0) break;
                 off += static_cast<std::size_t>(w);
             }
-            if (stall) {
+            if (stall || hold) {
                 // Outlive the device's deadline without ever sending EOF.
                 while (!stopping.load()) {
                     struct timespec ts{0, 20 * 1000 * 1000};
@@ -339,6 +341,33 @@ int main()
         stub.stop();
     }
 
+    // Content-Length ends the body and tells a cut one ([B] RFC 9112 §§ 6.3, 8;
+    // bug hunt 2026-12-30: all three were wrong).
+    struct Framed { const char* reply; bool hold; const char* page; const char* what; };
+    for (const Framed& f : { Framed{ "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789", true, "0123456789",
+                                     "a whole page is delivered while the server keeps the line open" },
+                             Framed{ "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123", false, nullptr,
+                                     "a page shorter than its Content-Length is an error" },
+                             Framed{ "HTTP/1.1 200 OK\r\nContent-Le", false, nullptr,
+                                     "a reply cut in its headers is an error" } }) {
+        HttpStub stub;
+        stub.raw  = true;
+        stub.hold = f.hold;
+        stub.body = f.reply;
+        if (!stub.start()) { std::printf("FAIL: cannot start the HTTP stub\n"); return 1; }
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        net.setFetchDeadlineMs(1500);
+        const bool ok = openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(stub.port) + "/");
+        std::string page;
+        if (ok && f.page) {
+            uint8_t buf[64];
+            page.assign(buf, buf + net.read(buf, sizeof buf));
+        }
+        check(ok == (f.page != nullptr) && (!f.page || page == f.page), f.what);
+        stub.stop();
+    }
+
     // ── A blackholed host must not freeze the machine ─────────────────────
     //
     // 192.0.2.1 is TEST-NET-1: it swallows SYNs rather than refusing them.
@@ -394,10 +423,10 @@ int main()
 
         while (net.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         check(!net.isOpen(), "the mute host settles as a failure");
-        // GENERAL when the request was sent and never answered, NOT CONNECTED
+        // TIMEOUT when the request was sent and never answered, NOT CONNECTED
         // when the connect itself ran out.
-        check(net.lastError() == pom2::kNetErrGeneral ||
-              net.lastError() == pom2::kNetErrNotConnected, "reported as GENERAL or NOT CONNECTED");
+        check(net.lastError() == pom2::kNetErrTimeout ||
+              net.lastError() == pom2::kNetErrNotConnected, "reported as TIMEOUT or NOT CONNECTED");
     }
 
     // ── Destroying the device mid-fetch must not wait for it ──────────────
@@ -574,6 +603,7 @@ int main()
     {
         HttpStub second;
         second.body = "arrived";
+        second.serve = 2;
         if (!second.start()) { std::printf("FAIL: stub bind\n"); return 2; }
         HttpStub hop;
         hop.raw  = true;
@@ -589,6 +619,10 @@ int main()
               "to the page it names, its own body dropped");
         check(second.seenRequest.rfind("GET /b/c?d HTTP/1.0", 0) == 0, "without the fragment");
         hop.stop();
+        // RFC 3986 § 3.2: a query ends the host as a slash does.
+        check(openAndSettle(net, "N:HTTP://127.0.0.1:" + std::to_string(second.port) + "?x=/1#f"),
+              "a query right after the host");
+        check(second.seenRequest.rfind("GET /?x=/1 HTTP/1.0", 0) == 0, "is asked of the root");
         second.stop();
     }
     {

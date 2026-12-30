@@ -48,6 +48,7 @@
 #include "SuperSerialTcpTransport.h"
 #include <thread>
 #include "SuperSerialCard.h"
+#include "SuperSerialKeyboard.h"
 
 #include <algorithm>
 #include <cassert>
@@ -62,13 +63,13 @@ namespace {
 
 constexpr uint8_t kRdrAddr = 0x8;   // $C0n8
 
-// The production sink, verbatim (MainWindow_SlotConfig.cpp / pom2_headless).
-void wireKeyboardSink(SuperSerialCard& ssc, Memory& mem)
+// The production wiring.
+void wireKeyboardSink(SuperSerialCard& ssc, Memory& mem) { pom2::wireTelnetKeyboard(ssc, mem); }
+
+// The keyboard's copy waits this long for the guest to read the card.
+void letTypedBytesThrough(SuperSerialCard& ssc)
 {
-    ssc.setKeyboardSink([&mem](uint8_t b) {
-        const char buf[1] = { static_cast<char>(b) };
-        mem.pasteKeyStream(buf, 1);
-    });
+    ssc.advanceCycles(SuperSerialCard::kTypedDelayCycles);
 }
 
 // Push a chunk the way the TCP worker does: text filter, then deliver.
@@ -107,15 +108,79 @@ void testControlBytesReachTheKeyboard()
                       '\r', '\n' });
 
     const std::string expected = "A\x03" "B\x08" "C\x1B[\x04\x18\r";
+    assert(drainKeyboard(mem, 64).empty());      // not yet: the card first
+    letTypedBytesThrough(ssc);
+    assert(drainKeyboard(mem, 64) == expected);
 
-    // The ACIA (a real IN#2) has always seen every byte.
+    // The ring keeps them for a program that opens the card later.
     std::string acia;
     while (ssc.rxQueueDepth())
         acia.push_back(static_cast<char>(ssc.deviceSelectRead(kRdrAddr)));
     assert(acia == expected);
+}
 
-    // The keyboard bridge must see the same stream.
-    assert(drainKeyboard(mem, 64) == expected);
+// Apple's firmware reads the card, then the keyboard: once each byte
+// ([B] SSC manual p. 55), not twice.
+void testAByteReadFromTheCardIsNotTyped()
+{
+    Memory mem;
+    mem.setIIEMode(false);                       // the ][ types capitals
+    SuperSerialCard ssc(2);
+    wireKeyboardSink(ssc, mem);
+    ssc.onTransportConnected();
+
+    feedTelnet(ssc, { 'a' });                    // read at once
+    assert(ssc.deviceSelectRead(kRdrAddr) == 'a');
+    letTypedBytesThrough(ssc);
+    assert(drainKeyboard(mem, 8).empty());
+
+    feedTelnet(ssc, { 'b', 'c', '\r', '\n', 'd' });   // typed, then read from the card
+    letTypedBytesThrough(ssc);
+    assert(ssc.deviceSelectRead(kRdrAddr) == 'b');
+    assert(ssc.deviceSelectRead(kRdrAddr) == 'c');
+    assert(drainKeyboard(mem, 8) == "\rD");
+
+    // The user's own paste in front of it is not touched.
+    mem.pasteText("X", 1);
+    feedTelnet(ssc, { 'e' });
+    letTypedBytesThrough(ssc);
+    while (ssc.rxQueueDepth()) ssc.deviceSelectRead(kRdrAddr);
+    assert(drainKeyboard(mem, 8)[0] == 'X');
+}
+
+// The user's paste may begin with the very character the card typed: only the
+// card's own copy is taken back (bug hunt 2026-12-30: `PRINT 1` lost its P).
+void testAPasteKeepsItsFirstLetter()
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    SuperSerialCard ssc(2);
+    wireKeyboardSink(ssc, mem);
+    ssc.onTransportConnected();
+    feedTelnet(ssc, { 'P' });
+    letTypedBytesThrough(ssc);
+    assert(drainKeyboard(mem, 4) == "P");        // the keyboard's copy, taken
+    mem.pasteText("PRINT 1", 7);
+    assert(ssc.deviceSelectRead(kRdrAddr) == 'P');   // then the card's
+    assert(drainKeyboard(mem, 32) == "PRINT 1");
+}
+
+// `IN#2` turns DTR on. What the keyboard typed before that is not received
+// again ([B] SSC manual 1981 p. 54): every earlier line used to run twice.
+void testDtrDropsWhatWasTyped()
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    SuperSerialCard ssc(2);
+    wireKeyboardSink(ssc, mem);
+    ssc.onTransportConnected();
+    feedTelnet(ssc, { 'R', 'U', 'N', '\r', '\n' });
+    letTypedBytesThrough(ssc);
+    assert(drainKeyboard(mem, 16) == "RUN\r");
+    feedTelnet(ssc, { 'Z' });                    // not typed yet: the card's
+    ssc.deviceSelectWrite(0xA, 0x0B);            // DTR on
+    assert(ssc.rxQueueDepth() == 1);
+    assert(ssc.deviceSelectRead(kRdrAddr) == 'Z');
 }
 
 // ── 2 : ENTER is one CR, with and without telnet BINARY ───────────────────
@@ -134,6 +199,7 @@ void testEnterIsOneCarriageReturn()
                               0xFF, 0xFD, 0x00 });  // IAC DO   BINARY
         }
         feedTelnet(ssc, { 'R', 'U', 'N', '\r', '\n' });
+        letTypedBytesThrough(ssc);
 
         // Exactly one CR, whichever mode the peer negotiated.
         assert(drainKeyboard(mem, 64) == "RUN\r");
@@ -152,6 +218,7 @@ void testSplitCrLfCollapses()
     feedTelnet(ssc, { 0xFF, 0xFB, 0x00, 0xFF, 0xFD, 0x00 });   // BINARY
     feedTelnet(ssc, { 'H', 'I', '\r' });
     feedTelnet(ssc, { '\n', 'X' });
+    letTypedBytesThrough(ssc);
     assert(drainKeyboard(mem, 64) == "HI\rX");
 }
 
@@ -241,6 +308,65 @@ struct Rig {
     }
 };
 } // namespace hayes
+
+// [B] Smartmodem 300 Hardware Reference: what an init string may hold.
+static void testHayesOrdinaryCommands()
+{
+    using hayes::Rig;
+    const std::string ok = "\r\nOK\r\n", error = "\r\nERROR\r\n";
+    for (const char* line : { "ATM0", "ATM1L2", "ATH1", "ATH2", "ATC1", "ATF1", "ATT", "ATP", "ATX", "ATS0=0M1T" }) {
+        Rig r; r.modem.echo = false;
+        r.command(line);
+        assert(r.replies == ok);
+    }
+    for (const char* line : { "ATC2", "ATX5", "ATS13=1", "ATJ" }) {
+        Rig r; r.modem.echo = false;
+        r.command(line);
+        assert(r.replies == error);
+    }
+    {   // A speaker command before the dial no longer stops the line.
+        Rig r; r.command("ATS0=0M1DT1");
+        assert(r.dials == 1);
+        for (char c : std::string("A/")) r.feed(c, 0.0, false);   // no return needed
+        assert(r.dials == 2);
+        r.replies.clear();
+        r.command("ATE0");                                        // the A/ did not stay in the line
+        assert(r.replies.find("OK") != std::string::npos);
+    }
+    {   // What follows Z on its line is dropped.
+        Rig r; r.command("ATZE0");
+        assert(r.modem.echo && r.hangs == 1);
+        r.replies.clear();
+        for (char c : std::string("A/")) r.feed(c, 0.0, false);   // Z cleared the line
+        assert(r.hangs == 1);
+    }
+    {   // Z answers BEFORE it initializes: V0 and Q1 still rule its OK.
+        Rig r; r.modem.echo = false;
+        r.command("ATV0"); r.replies.clear();
+        r.command("ATZ");
+        assert(r.replies == "0\r");
+        r.modem.echo = false;
+        r.command("ATQ1"); r.replies.clear();
+        r.command("ATZ");
+        assert(r.replies.empty());
+    }
+    {   // A/ repeats the last AT line, never a refused one.
+        Rig r; r.modem.echo = false;
+        r.command("ATS7=9"); r.command("HELLO"); r.replies.clear();
+        for (char c : std::string("A/")) r.feed(c, 0.0, false);
+        assert(r.replies == ok);
+        std::string longLine = "AT";
+        for (int i = 0; i < 64; ++i) longLine += "S7=9";
+        r.command((longLine + "S7=77S0=1ATH").c_str()); r.replies.clear();
+        for (char c : std::string("A/")) r.feed(c, 0.0, false);
+        assert(r.modem.s[7] == 9);
+    }
+    {   // S points, ? and = act on what it points at.
+        Rig r; r.modem.echo = false;
+        r.command("ATS7"); r.command("AT?"); r.command("AT=8"); r.command("ATS7?"); r.command("ATS10?");
+        assert(r.replies == ok + "\r\n030\r\n" + ok + ok + "\r\n008\r\n" + ok + "\r\n007\r\n" + ok);
+    }
+}
 
 static void testHayesGuardIsMachineTime()
 {
@@ -520,8 +646,9 @@ static void testHayes()
     assert(until([&] { return ssc.clientConnected(); }));
     closeHostSocketValue(peer);
     assert(until([&] { return !ssc.clientConnected(); }));
-    // ATZ's OK comes after anything the hang-up had to say.
+    // Q1 rules ATZ's own OK, given before the initialization; the next line answers.
     type("ATZ\r");
+    type("AT\r");
     assert(until([&] { drain(); return got.find("OK")!=got.npos; }));
     assert(got.find("NO CARRIER")==got.npos && got.find("CONNECT")==got.npos);
     got.clear();
@@ -533,6 +660,7 @@ static void testHayes()
 
 int main()
 {
+    testHayesOrdinaryCommands();
     testHayesGuardIsMachineTime();
     testHayesRegistersAndResults();
 #if POM2_HAS_SOCKETS
@@ -541,6 +669,9 @@ int main()
     testHayes();
 #endif
     testControlBytesReachTheKeyboard();
+    testAByteReadFromTheCardIsNotTyped();
+    testAPasteKeepsItsFirstLetter();
+    testDtrDropsWhatWasTyped();
     testEnterIsOneCarriageReturn();
     testSplitCrLfCollapses();
     testReconnectDropsUnreadRx();

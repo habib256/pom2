@@ -503,6 +503,20 @@ void testRxIrqGatedByCommand()
     ssc.deliverRxBytes(b1, 1);
     assert((ssc.irqState() & 0x04) == 0);
 
+    // ...and arming it with that byte still in the ring raises it.
+    ssc.deviceSelectWrite(kCommandAddr, 0x01);
+    assert(ssc.irqState() & 0x04);
+
+    // A //c port's DTR is RTS*: low in echo mode ($11), high at $01.
+    SuperSerialCard port(2);
+    port.setBuiltInPort(true);
+    port.deviceSelectWrite(kCommandAddr, 0x09);
+    const auto drops = port.dtrDrops();
+    port.deviceSelectWrite(kCommandAddr, 0x11);
+    assert(port.dtrDrops() == drops);
+    port.deviceSelectWrite(kCommandAddr, 0x01);
+    assert(port.dtrDrops() == drops + 1);
+
     // Case 3: cmd $00 — DTR off, RX IRQ also off via DTR gate.
     ssc.deviceSelectWrite(kCommandAddr, 0x00);
     ssc.deliverRxBytes(b1, 1);

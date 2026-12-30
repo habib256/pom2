@@ -39,10 +39,10 @@
 // $C0nA-$C0nB", an "ACIA reset / status mirror" at $C0nC-$C0nD, TDRE "always
 // 1", DSR "1 when client connected". None of it was the code any more.
 //
-// ONE DELIBERATE DEPARTURE FROM THE SILICON — the receiver. The 6551
+// A DELIBERATE DEPARTURE FROM THE SILICON — the receiver. The 6551
 // "single-buffers data transfers" (manual p. 47): one byte in RDR, and a
 // second arriving before the first is read sets OVERRUN and is lost
-// (glossary, p. 115). POM2 queues up to 4 KB on the host side and hands the
+// (glossary, p. 116). POM2 queues up to 4 KB on the host side and hands the
 // guest the next byte as soon as it reads the last one; overrun is raised
 // only when that queue overflows. A TCP peer is not a 19,200-baud line — it
 // delivers a screenful in one segment — and the two wires a real card uses
@@ -52,6 +52,11 @@
 // that RELIES on overrun (to measure the line, or as copy protection) does
 // not see it. Settled by: modelling RTS/DTR as flow control toward the peer,
 // then pacing arrival at the programmed baud.
+//
+// ANOTHER: bytes are received with DTR off (command bit 0 = 0). [B] SSC manual
+// p. 54, Table A-7 (page image): DTR is "enable (1) or disable (0) receiver and
+// all interrupts". Kept for the telnet console, which types before any PR#n:
+// those bytes then wait in the ring for IN#n.
 //
 // With Apple's EPROM loaded (`loadFirmware`) the card runs the real firmware
 // and everything below about the slot ROM is moot. Without it, the
@@ -239,21 +244,28 @@ public:
     /// transport that opens no socket and starts no thread.
     void setTransport(std::unique_ptr<pom2::SuperSerialTransport> transport);
 
-    /// Optional "telnet → keyboard" bridge. When set, every byte the
-    /// SSC receives over TCP in telnet TEXT mode is *also* forwarded to
-    /// this sink (raw mode suppresses the forwarding — binary protocol
-    /// payloads must not be typed into the paste queue) (typically
-    /// `Memory::queueKey`). That makes the SSC a self-testing console:
-    /// the host can telnet in, type `PR#2 / IN#2` directly into BASIC
-    /// (no chicken-and-egg of needing IN#N before the keyboard listens
-    /// on slot 2), then drive the Apple II via the same telnet socket.
-    /// Bytes still land in the ACIA RX queue too, so a real IN#2 path
-    /// works once the host has activated it.
-    void setKeyboardSink(std::function<void(uint8_t)> sink)
+    /// Optional "telnet → keyboard" bridge (SuperSerialKeyboard.h). A byte the
+    /// peer sends in telnet TEXT mode (raw mode is a binary protocol, not
+    /// typing) waits in the receive ring. If the guest has not taken it from
+    /// the card within kTypedDelayCycles, `sink` types it on the Apple's
+    /// keyboard too: the host can telnet in and type `PR#2` / `IN#2`, or
+    /// Ctrl-C at a running program. `takeBack` is told each byte taken from
+    /// the card after it was typed. [B] SSC manual 1981 p. 55 Table A-9 (page
+    /// image): the firmware's input is "from ACIA or keyboard", so a byte left
+    /// in both was read twice (2026-12-30: `PRINT` came in as `PPRRIINNTT`).
+    /// Both are called on the CPU thread, without the card's lock.
+    void setKeyboardSink(std::function<void(uint8_t)> sink,
+                         std::function<void(uint8_t)> takeBack = {})
     {
         std::lock_guard<std::mutex> lk(bufferMtx);
         keyboardSink = std::move(sink);
+        keyboardTakeBack_ = std::move(takeBack);
+        typed_.clear();
+        typedArmed_.store(false, std::memory_order_relaxed);
     }
+    /// Longer than Apple's input loop (341-0065-A $C8AA: the card, then the
+    /// keyboard, well under 200 cycles), shorter than a keystroke.
+    static constexpr int kTypedDelayCycles = 4096;
 
     bool hayesActive() const;
     std::string hayesHost() const;
@@ -928,10 +940,16 @@ private:
     // Recent-bytes peephole (latest ~256 bytes in each direction).
     std::deque<TrafficByte> rxTail;
     std::deque<TrafficByte> txTail;
-    // Optional keyboard injection: each TCP RX byte is also handed to
-    // this callback so a telnet session lands characters in BASIC's
-    // keyboard latch even when IN#n hasn't been run yet.
+    // Optional keyboard injection (setKeyboardSink). `typed_`: the text bytes
+    // not handed over yet, by their number in the receive ring (0 = the ring
+    // was full); `typedUpTo_`: the last number handed over. Under bufferMtx.
     std::function<void(uint8_t)> keyboardSink;
+    std::function<void(uint8_t)> keyboardTakeBack_;
+    struct TypedByte { uint64_t number; uint8_t byte; int wait; };
+    std::deque<TypedByte> typed_;
+    std::atomic<bool> typedArmed_{false};
+    uint64_t rxPushed_ = 0, typedUpTo_ = 0;
+    void serviceTypedBytes(int cycles);
 
     // Printer tap (see setPrinterTap). Guarded by bufferMtx like the TX
     // ring; the spool intentionally survives onReset() — it is host-side
