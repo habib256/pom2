@@ -532,8 +532,9 @@ void CassetteDevice::reset()
 
 void CassetteDevice::resetCpuSide()
 {
-    // Apple II hard-reset clobbers the cassette OUTPUT flip-flop and the
-    // CPU-cycle timebase only. Tape position, recording buffer and
+    // POWER-ON, not RESET. [B] //e: Apple drawing SK3518-00 sheet 1, CASSO is
+    // cleared by /POC; ][+: Reference Manual addendum, 74LS74 J13, S and R tied high
+    // (level undefined). Drops it and the timebase. Tape position, recording buffer and
     // mechanical state survive — a real deck doesn't rewind because the
     // computer was reset.
     // Mid-recording, the forced drop of a HIGH output is an edge like any

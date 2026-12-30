@@ -214,8 +214,8 @@ public:
 
     /// Apply a profile-specific pitch multiplier to all motor samples
     /// (spin_start / spin_loop / spin_end). The MAME samples were
-    /// recorded from an original Disk II Shugart-based mechanism
-    /// (~1978); the //c and //c+ Sony internal drives are noticeably
+    /// recorded from a Chinon FZ502 ([D] MAME floppy.cpp:1660 @ mame0289),
+    /// not from a Disk II; the //c and //c+ Sony internal drives are noticeably
     /// faster and higher-pitched, so MainWindow bumps this to ~1.4
     /// when one of those profiles is active. Clamped to [0.5, 2.0].
     /// Step / seek / click samples are unaffected (head stepper noise
@@ -442,7 +442,7 @@ private:
     std::atomic<float> volume_{0.6f};
     std::atomic<bool>  muted_{false};
     // Profile-specific pitch multiplier for motor samples. 1.0 = native
-    // (the MAME Disk II samples). MainWindow bumps to ~1.4 on //c / //c+
+    // (the MAME 5.25" samples, a Chinon FZ502). MainWindow bumps to ~1.4 on //c / //c+
     // — [F] an ear setting, see MainWindow::floppyMotorPitchForProfile.
     std::atomic<float> motorPitch_{1.0f};
     /// Emulated CPU clock the step-cadence classifier divides by. UI/worker
@@ -469,7 +469,8 @@ private:
     /// Mix a one-shot sample into `out`, advancing `pos` by `pitch *
     /// (sourceRate / outputRate)` per output frame. Stops when pos
     /// reaches the end (caller checks `pos >= data.size()`).
-    void mixOneShot(int sampleIdx, double& pos, double pitch,
+    /// Returns the frames written: fewer than `frames` when the sample ended.
+    int mixOneShot(int sampleIdx, double& pos, double pitch,
                     float* out, int frames, float gain);
 
     /// Mix a looping sample into `out`, wrapping `pos` modulo data length.

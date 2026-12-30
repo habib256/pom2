@@ -356,10 +356,9 @@ Other implementations, both grade D:
   and a transparent pixel over a transparent backdrop leaves the chip as
   black. An off-chip key on the composite signal therefore cannot tell
   colour 0 from colour 1. This would make A2FPGA right and the manual's
-  sentence a description of the intended use. **To check:** the luminance of
-  colours 0 and 1 in the colour table of the TMS9918A/9928A/9929A data manual
-  (the bibliography's), then a frame of a demo that draws colour 1 over
-  Apple graphics.
+  sentence a description of the intended use. [B] TI Data Manual Table 2-3 p. 2-17 (page
+  image): colours 0 and 1 both have luminance 0.00 and no chrominance.
+  **To check:** a frame of a demo that draws colour 1 over Apple graphics.
 
 ### Geometry the overlay would need
 

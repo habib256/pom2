@@ -742,6 +742,7 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
                 const auto* cap = passes[i].cap;
                 const auto period = passes[i].period;
                 const auto& times = cap->timesPs;
+                if (period < 160'000'000'000) continue;      // no drive turns in under 160 ms
                 for (std::size_t a = passes[i].b; a < times.size() && period <= cap->endPs - times[a];) {
                     const uint64_t end = times[a] + period;
                     const auto b = static_cast<std::size_t>(
@@ -803,8 +804,9 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
         return false;
     }
 
-    // [B] WOZ practice: a whole track's capture also answers the head at the
-    //     quarter tracks either side of it, when those have none of their own.
+    // [B] WOZ 2.1 reference, TMAP: "the data of track 1.00 is actually visible
+    //     while reading from track 0.75 or 1.25". So a whole track's capture also
+    //     answers the head there, when those have none of their own.
     std::array<int, kQuarterTracks> map{};
     map.fill(-1);
     for (int qt = 0; qt < kQuarterTracks; ++qt)

@@ -49,6 +49,28 @@ namespace pom2 {
 inline constexpr std::uint8_t  kProdosTypeApplesoft = 0xFC;
 inline constexpr std::uint16_t kApplesoftLoadAddress = 0x0801;
 
+/// The address an Applesoft program was saved from, read in its line links: a
+/// DOS 3.3 A file does not state it. BASIC.SYSTEM moves the links by load address
+/// minus aux ([C] run under ProDOS 2.4.3), so a program saved at $4001 needs aux
+/// $4001. Links that do not agree on one address: $0801.
+inline std::uint16_t applesoftLoadAddress(const std::vector<std::uint8_t>& program)
+{
+    std::size_t at = 0;
+    long base = -1;
+    while (at + 1 < program.size() && program[at + 1] != 0) {
+        const long link = program[at] | program[at + 1] << 8;
+        std::size_t next = at + 4;
+        while (next < program.size() && program[next] != 0) ++next;
+        if (next >= program.size()) return kApplesoftLoadAddress;      // cut in a line
+        at = next + 1;
+        const long from = link - static_cast<long>(at);
+        if (from < 0x0800 || (base >= 0 && from != base)) return kApplesoftLoadAddress;
+        base = from;
+    }
+    if (base < 0 || at + 1 >= program.size()) return kApplesoftLoadAddress;   // empty, or no end mark
+    return static_cast<std::uint16_t>(base);
+}
+
 struct ImportedFile {
     std::vector<std::uint8_t> data;
     std::string   name;             ///< the Apple name the host name implies (tag / known extension off)

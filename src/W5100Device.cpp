@@ -75,7 +75,7 @@ uint8_t indexByte(uint16_t value, unsigned shift)
 /// need masking. With the WIZnet driver's unmasked difference, a full ring
 /// reads `size` even though both masked pointers coincide.
 ///
-/// Some Apple II drivers write back `Sn_TX_WR = (wr + len) & (size - 1)`.
+/// [E] Tolerated: a driver writing back `(wr + len) & (size - 1)`; none known.
 /// After wrap, rd = $07C0 and wr = $0064 give $F8A4 unmasked. Clamping
 /// sent a whole 2048-byte ring for 164 staged bytes, leaving Sn_TX_FSR
 /// at zero and stalling the guest. Keep any possible count and use the
@@ -919,9 +919,9 @@ uint8_t W5100Device::rxDataSizeRegister(size_t i, unsigned shift) const
 }
 
 // [D] AppleWin `Uthernet2.cpp:897-908` @ d3c98bae starts at zero as here.
-// [B] W5100 v1.2.8 p. 36 (page image) gives $0000 in the Sn_RX_RD
-// heading but calls the initial value random in the text. [F] Compare
-// Sn_RX_RD immediately after reset and after OPEN on a real Uthernet II.
+// [B] W5100 v1.2.8 p. 36 (page image): $0000 in the Sn_RX_RD heading, "random" in
+// the text. [C] ii-sound player.s:265 @ 757e3126 needs 0 after an MR reset and
+// OPEN. [F] After a second OPEN with no reset: read it on a real card.
 void W5100Device::resetRxTxBuffers(size_t i)
 {
     Socket& s = sockets_[i];

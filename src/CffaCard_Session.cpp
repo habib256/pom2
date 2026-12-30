@@ -24,7 +24,8 @@ void CffaCard::appendSessionIdentity(std::vector<uint8_t>& out) const
 bool CffaCard::installSessionIdentity(const std::vector<uint8_t>& bytes)
 {
     if (bytes.size() != rom_.size() + 1 || bytes[0] > 1) return false;
-    romLoaded_ = bytes[0] != 0; std::copy_n(bytes.data() + 1, rom_.size(), rom_.begin()); return true;
+    romLoaded_ = bytes[0] != 0; std::copy_n(bytes.data() + 1, rom_.size(), rom_.begin());
+    rom65C02_ = (rom_[0x824] & 0x80) == 0; return true;   // as loadRom
 }
 bool CffaCard::appendSessionState(std::vector<uint8_t>& out, std::string& error) const
 {

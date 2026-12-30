@@ -268,10 +268,10 @@ int main(int argc, char** argv)
             out = file;
         } else {
             out = Dos33Disk::payload(type, file, &loadAddress);
-            // An A file's header holds no address; $0801 is the one `.bas`
-            // carries and `put` gives back (HostFileImport.h). With 0 here
+            // An A file's header holds no address: its line links tell it, else
+            // $0801, the one `.bas` carries (HostFileImport.h). With 0 here
             // `get HELLO` wrote `HELLO#FC0000`, not the documented HELLO.bas.
-            if (type == 0x02) loadAddress = pom2::kApplesoftLoadAddress;
+            if (type == 0x02) loadAddress = pom2::applesoftLoadAddress(out);
             if (type == 0x00 && std::find(out.begin(), out.end(), uint8_t(0)) != out.end())
                 std::fprintf(stderr, "%s: random-access text: its records are kept, "
                              "with the $00 bytes between them\n", args[2].c_str());

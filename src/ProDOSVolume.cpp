@@ -1057,22 +1057,6 @@ inline std::uint32_t rd24(const std::uint8_t* p)
 // refuses a competing writer instead of overwriting that writer's copy.
 enum class FileWriteResult { Unchanged, Written, Exists, Error };
 
-/// Does the host file at `path` hold exactly `bytes`? Size first, then the
-/// contents; false for a file that is absent or unreadable.
-bool hostFileHolds(const fs::path& path, const std::vector<std::uint8_t>& bytes)
-{
-    if (std::error_code ec; !fs::is_regular_file(path, ec)) return false;   // never open a FIFO
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
-    in.seekg(0, std::ios::end);
-    const auto sz = static_cast<std::size_t>(in.tellg());
-    if (sz != bytes.size()) return false;
-    std::vector<std::uint8_t> have(sz);
-    in.seekg(0, std::ios::beg);
-    in.read(reinterpret_cast<char*>(have.data()), static_cast<std::streamsize>(sz));
-    return in && have == bytes;
-}
-
 /// Does `path` hold bytes this mount neither served under this entry nor
 /// wrote for it — a host edit, or a file that is not this entry's at all?
 /// `served`: the hash of what the guest was given (CR line ends under text
@@ -1423,6 +1407,15 @@ void decodeOneDir(DecodeWalk& w,
                 dirSources.emplace(he.prodosName, &he);
         }
     }
+    // The host file of each served entry, under the name it has now: another
+    // entry whose composed name lands on it takes a suffix (`DOC.1.txt`).
+    std::unordered_map<std::string, std::string> owners;   // folded leaf -> ProDOS name
+    if (servedDir)
+        for (const auto& s : sources) {
+            const SyncedState now = readSynced(w.sticky, hostNameMapKey(pom2::fsPath(hostFolder)) + "/" + s.first);
+            owners.emplace(foldCase(now.known && !now.leaf.empty() ? now.leaf
+                                        : pom2::utf8(s.second->path.filename())), s.first);
+        }
     // The spelling to use for `wanted`: the file itself when it exists, else
     // a case variant already on disk, else `wanted`. `found` says whether
     // anything on disk answered.
@@ -1786,7 +1779,8 @@ void decodeOneDir(DecodeWalk& w,
             }
             // A name that folds onto a hidden host file is taken, whatever
             // its case — the suffix below then gives the guest's file its own.
-            if (hiddenFolded.count(foldCase(spelled))) {
+            const auto owner = owners.find(foldCase(spelled));
+            if (hiddenFolded.count(foldCase(spelled)) || (owner != owners.end() && owner->second != rawName)) {
                 usedHostNames.insert(spelled);
                 onDisk = false;
             }

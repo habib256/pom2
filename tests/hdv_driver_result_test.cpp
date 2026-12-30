@@ -203,6 +203,8 @@ int arms()
         }
         callDriver(cpu, mem, /*cmd=*/0x02, /*block=*/1, /*buffer=*/0x0900);
         expect(cpu, true, 0x2B, "WRITE to a locked medium");
+        callDriver(cpu, mem, /*cmd=*/0x00, /*block=*/0, /*buffer=*/0x0800);
+        expect(cpu, true, 0x2B, "STATUS of a locked medium");
         if (raw->hasUnsavedChanges()) {
             std::printf("FAIL: a refused WRITE dirtied a block\n");
             ++failures;

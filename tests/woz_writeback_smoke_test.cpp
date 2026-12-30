@@ -531,6 +531,50 @@ std::vector<uint8_t> buildFluxWoz(bool protectedInfo = false)
 // 4 ticks, so their positions stay readable (tick 1600 = cycle 400).
 constexpr double kTickAlignedHz = 1000000.0;
 
+// INFO's FLUX block is a shortcut ([B] WOZ 2.1 reference, FLUX): when it leads
+// elsewhere the chunk itself is the map, and the damaged image is read-only.
+// Without the chunk the disk mounted blank, and writable.
+bool testFluxMapNotWhereInfoSays()
+{
+    auto stale = buildFluxWoz(), none = buildFluxWoz();
+    stale[66] = 5;
+    none.resize(none.size() - 168);
+    DiskImage moved, lost;
+    moved.setFluxClockHz(kTickAlignedHz);
+    const bool found = moved.loadFile(writeTempFile(stale, "flux_stale"));
+    if (!found || moved.trackPeriod(0) != 400 || !moved.isWriteProtected() || moved.integrityWarning().empty()) {
+        std::printf("FAIL: FLUX chunk not found by the chunk walk\n"); return false;
+    }
+    if (lost.loadFile(writeTempFile(none, "flux_none")) && !lost.isWriteProtected()) {
+        std::printf("FAIL: a WOZ without its FLUX map mounted writable\n"); return false;
+    }
+    std::printf("  ok: a FLUX map that is not where INFO says is found, or missed aloud\n");
+    return true;
+}
+
+// Tracks a whole track apart on one record: read, not written (a write would change both).
+bool testFarTracksOnOneRecord()
+{
+    std::vector<uint8_t> bits(512, 0xFF);
+    auto woz = buildMinimalWoz2(bits, 512 * 8, /*sharedTrack=*/true);
+    woz[88 + 12] = woz[88 + 4];
+    DiskImage img;
+    if (!img.loadFile(writeTempFile(woz, "far_alias")) || img.integrityWarning().empty()) {
+        std::printf("FAIL: tracks 1 and 3 on one record mounted writable\n"); return false;
+    }
+    // A wide track is one run of neighbours, as on The Bilestoad (28-32): writable.
+    woz = buildMinimalWoz2(bits, 512 * 8, /*sharedTrack=*/true);
+    for (int q = 4; q <= 8; ++q) woz[88 + q] = woz[88 + 4];
+    woz[88 + 159] = woz[88 + 4];   // CiderPress II's last entry
+    DiskImage wide;
+    if (!wide.loadFile(writeTempFile(woz, "wide_track")) || !wide.integrityWarning().empty() ||
+        (wide.setWriteBackEnabled(true), wide.isWriteProtected())) {
+        std::printf("FAIL: a wide track was called damage\n"); return false;
+    }
+    std::printf("  ok: far tracks on one record mount read-only\n");
+    return true;
+}
+
 bool testFluxWriteBackRoundTrip()
 {
     const auto path = writeTempFile(buildFluxWoz(), "flux");
@@ -1028,6 +1072,8 @@ bool testCutAfterTheDisk()
 int main()
 {
     if (!testFluxTimeBase()) return 1;
+    if (!testFluxMapNotWhereInfoSays()) return 1;
+    if (!testFarTracksOnOneRecord()) return 1;
     if (!testFluxWriteBackRoundTrip()) return 1;
     if (!testFluxLongWindowKeepsLastRevolution()) return 1;
     if (!testFluxStreamEndsOnTransition()) return 1;

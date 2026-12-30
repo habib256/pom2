@@ -678,8 +678,9 @@ void ProDOSHardDiskCard::buildRom()
      .emit({ 0xA5, 0x46,              // LDA $46     ; block low
              0x8D, static_cast<uint8_t>(kDeviceBase + 0x00), 0xC0,
              0xA5, 0x47,              // LDA $47     ; block high
-             0x8D, static_cast<uint8_t>(kDeviceBase + 0x01), 0xC0,
-             0xAD, statReg, 0xC0,     // LDA $C0n3   ; after the block latch,
+             0x8D, static_cast<uint8_t>(kDeviceBase + 0x01), 0xC0 })
+     .label("readCheck")
+     .emit({ 0xAD, statReg, 0xC0,     // LDA $C0n3   ; after the block latch,
              0x29, 0xA0 })            // AND #$A0    ; so bit 5 is about THIS
      .branch(0xD0, "errNoDev")        // BNE → $28 (no media) or $27 (range)
      .emit({ 0xA0, 0x00 })            // LDY #$00
@@ -737,7 +738,9 @@ void ProDOSHardDiskCard::buildRom()
      .emit({ 0xC6, 0x45,              // DEC $45
              0xA9, 0x00,              // LDA #$00
              0x18,                    // CLC
-             0x60 });                 // RTS
+             0x60 })                  // RTS
+     .label("statusWProt")            // STATUS's $2B: no room in its region
+     .emit({ 0xA9, 0x2B, 0x38, 0x60 });
 
     // ── STATUS ($CnD0) ─────────────────────────────────────────────────
     // ProDOS STATUS (cmd $00) must return total blocks in X (low) / Y (high)
@@ -749,19 +752,16 @@ void ProDOSHardDiskCard::buildRom()
     // An empty bay used to answer CLC with X=Y=0 — "there IS a device here
     // and it has zero blocks" — which is a different claim from "no device",
     // and the one a ProDOS scanner records as a live unit. $28 is the answer
-    // READ and WRITE already gave. Only bit 7 is tested here: bit 5 is about
-    // whatever block was last selected and has nothing to do with STATUS, so
-    // `BIT` (N = bit 7, V = bit 6) is exactly the right instruction.
+    // READ and WRITE already gave. Bit 6 gives $2B: [B] UniDisk 3.5
+    // Technical Note #3 calls a STATUS without it a bug (ProDOS leaves files open).
+    // Bit 5 is about the last block selected, so BIT (N = bit 7, V = bit 6) it is.
     a.region("status", kStatusOff, kBootMsgOff)
      .emit({ 0x2C, statReg, 0xC0 })   // BIT $C0n3   ; N = no media
-     .branch(0x10, "statusOk")        // BPL statusOk
-     .emit({ 0xA9, 0x28,              // LDA #$28  no device connected
-             0x38,                    // SEC
-             0x60 })                  // RTS
-     .label("statusOk")
-     .emit({ 0xAE, static_cast<uint8_t>(kDeviceBase + 0x04), 0xC0, // LDX $C0n4
-             0xAC, static_cast<uint8_t>(kDeviceBase + 0x05), 0xC0, // LDY $C0n5
-             0xA9, 0x00,        // LDA #$00
+     .branch(0x30, "readCheck")       // BMI: READ's own check answers $28
+     .emit({ 0xAE, static_cast<uint8_t>(kDeviceBase + 0x04), 0xC0,   // LDX $C0n4
+             0xAC, static_cast<uint8_t>(kDeviceBase + 0x05), 0xC0 }) // LDY $C0n5
+     .branch(0x70, "statusWProt")     // BVS: V still BIT's bit 6
+     .emit({ 0xA9, 0x00,        // LDA #$00
              0x18,              // CLC
              0x60 });           // RTS
 

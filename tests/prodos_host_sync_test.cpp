@@ -131,6 +131,28 @@ static void testForeignHostFilesAreKept()
     assert(save() && slurp(dir / "NEW.txt") == "MINE" && conflicts(dir) == 3);
 }
 
+// DOC (doc.bin) saved again as a text file: DOC.txt is the name of doc.txt, which
+// another entry holds. The guest's file takes a suffix; nothing is in conflict.
+static void testNewNameOfAnotherEntry()
+{
+    const fs::path dir = makeTempDir("othername");
+    writeFile(dir / "doc.bin", {'b', 'i', 'n'});
+    writeFile(dir / "doc.txt", {'t', 'x', 't'});
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    std::uint8_t* doc = findRootEntry(img, "DOC");
+    assert(doc && findRootEntry(img, "DOC.TXT"));
+    doc[0x10] = 0x04;
+    doc[0x1F] = doc[0x20] = 0;
+    img[rd16(doc + 0x11) * kBlockBytes] = 'N';
+    const auto stamp = fs::last_write_time(dir / "doc.txt") + std::chrono::hours(24);
+    std::set<std::string> sticky;
+    assert(pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get()).ok);
+    assert(slurp(dir / "doc.txt") == "txt" && !fs::exists(dir / ".pom2-conflicts"));
+    assert(slurp(dir / "DOC.1.txt") == "Nin");
+}
+
 // The same in a directory the mount did not serve: the guest made GAMES, the
 // user moved in a GAMES of their own, its files dated before the mount.
 static void testUnservedDirectory()
@@ -414,6 +436,7 @@ static void testSyncIsAnOptIn()
 
 int main()
 {
+    testNewNameOfAnotherEntry();
     testForeignHostFilesAreKept();
     testUnservedDirectory();
     testRetypeUnderConversion();

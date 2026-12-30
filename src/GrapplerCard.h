@@ -182,8 +182,10 @@ public:
     // branches on it to pick which dialect of control codes it emits for
     // its graphics dump and its style commands. Bit 3 = "Most Significant
     // Bit": Software Control (pass all 8 bits) or Not Transmitted (mask to
-    // 7 bits at the latch, MAME `data_latched`). [B] The manual's p. 1 (page image
-    // of an original) has types 0, 1, 3 and 4 so; its 2 is "Centronics 739-1".
+    // 7 bits at the latch, MAME `data_latched`).
+    // [B] Grappler+ Operator's Manual Rev. 12/83 p. 2 (page image): types 0 to 6
+    // as in the enum below. An older printing (p. 1, page image) has 0, 1, 3 and
+    // 4 so, "Centronics 739-1" for 2, and no 5 or 6.
     //
     // MAME defaults to 0 (Epson) because it wires the card to a generic
     // centronics printer. POM2's printer is an Apple ImageWriter II, so

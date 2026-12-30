@@ -135,6 +135,8 @@ void analyse(const uint8_t* bits, uint32_t bitCount, int wholeTrack, TrackReport
 
 struct Layout {
     std::size_t info = 0, infoLen = 0, tmap = 0, trks = 0, trksLen = 0;
+    std::size_t cut = 0;                 ///< an optional last chunk that runs past the end
+    bool flux = false;                   ///< a whole FLUX map
     bool found = false;
     bool usedFixedPositions = false;
 };
@@ -157,7 +159,11 @@ Layout locate(const std::vector<uint8_t>& f)
         if (isChunk(f, at, "INFO")) { l.info = data; l.infoLen = len; i = true; }
         else if (isChunk(f, at, "TMAP")) { l.tmap = data; m = true; }
         else if (isChunk(f, at, "TRKS")) { l.trks = data; l.trksLen = len; k = true; }
-        if (len > f.size() - data) break;
+        if (len > f.size() - data) {
+            if (i && m && k && l.trks != data) l.cut = at;
+            break;
+        }
+        if (isChunk(f, at, "FLUX") && len >= kTmapEntries) l.flux = true;
         at = data + len;
     }
     if (i && m && k) { l.found = true; return l; }
@@ -203,6 +209,21 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
     rep.diskType = f[l.info + 1];
     const bool five25 = rep.diskType == 1;
 
+    // [B] WOZ 2.1 reference, INFO +46 / +48: both non-zero, the FLUX map is in use.
+    // Nothing else says which records are flux.
+    if (apply && rep.version == 2 && f[l.info] >= 3 && l.info + 50 <= f.size() &&
+        rd16(f.data() + l.info + 46) != 0 && rd16(f.data() + l.info + 48) != 0 && !l.flux) {
+        const std::size_t at = std::size_t{rd16(f.data() + l.info + 46)} * 512;
+        if (!isChunk(f, at, "FLUX") || at + 8 + kTmapEntries > f.size()) {
+            error = "its FLUX map is lost, and nothing else says which tracks are flux: no copy was made";
+            return false;
+        }
+    }
+    if (l.cut) {
+        rep.repairs.push_back("the last chunk was cut short; its length was set to what is left");
+        if (apply) wr32(f.data() + l.cut + 4, static_cast<uint32_t>(f.size() - l.cut - 8));
+    }
+
     // A file cut short: put back the length its TRKS chunk declares, so the
     // container is whole again. The bits that were there are not — every
     // track reaching into the padding is unmapped below.
@@ -233,6 +254,8 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
             firstQt[idx] = static_cast<int>(qt);
     }
 
+    // The tracks' last byte, with the padding a cut may have taken: put back.
+    std::size_t wholeEnd = 0;
     for (std::size_t idx = 0; idx < kTmapEntries; ++idx) {
         if (firstQt[idx] < 0) continue;                     // nothing maps it
         TrackReport t;
@@ -249,10 +272,14 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
                 dataAt     = block * 512;
                 dataBytes  = count * 512;
                 if (block < 3 || count == 0) { t.kept = false; t.note = "its record is empty or points into the header"; }
-                else if (dataAt + dataBytes > originalSize) { t.kept = false; t.note = "its bits lie past the end of the file"; }
                 else if (t.bitCount == 0 || (static_cast<std::size_t>(t.bitCount) + 7) / 8 > dataBytes) {
                     t.kept = false;
                     t.note = "its bit count does not fit its blocks";
+                }
+                // The bits, not the zeros that fill the block after them.
+                else if (dataAt + (static_cast<std::size_t>(t.bitCount) + 7) / 8 > originalSize) {
+                    t.kept = false;
+                    t.note = "its bits lie past the end of the file";
                 }
                 // The loader's own ceiling (DiskImage.cpp kMaxTrackBits; a
                 // real 5.25" track holds ~50k bits). Uncapped, a crafted
@@ -265,7 +292,7 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
             }
         } else {
             recordAt = l.trks + idx * kWoz1Entry;
-            if (recordAt + kWoz1Entry > originalSize) { t.kept = false; t.note = "its entry lies past the end of the file"; }
+            if (recordAt + kWoz1Bits + 4 > originalSize) { t.kept = false; t.note = "its entry lies past the end of the file"; }
             else {
                 dataAt     = recordAt;
                 dataBytes  = kWoz1Bits;
@@ -275,9 +302,10 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
         }
         // A WOZ 2.1 flux track is named by the FLUX chunk's own map, not by
         // TMAP, so it is never walked here: it stays where it is, untouched
-        // and unanalysed. [F] its record is not checked either — settled by
-        // a damaged flux image to learn from.
+        // and unanalysed, its record unchecked. A file cut before its FLUX map
+        // is refused above.
 
+        if (t.kept) wholeEnd = std::max(wholeEnd, dataAt + (rep.version == 2 ? dataBytes : kWoz1Entry));
         if (!t.kept) {
             rep.repairs.push_back("track " + std::to_string(t.firstQuarterTrack / 4) +
                                   (t.firstQuarterTrack % 4 ? " (+" + std::to_string(t.firstQuarterTrack % 4) + "/4)" : "") +
@@ -292,6 +320,14 @@ bool process(std::vector<uint8_t>& f, Report& rep, std::string& error, bool appl
             analyse(f.data() + dataAt, t.bitCount, t.firstQuarterTrack / 4, t);
         }
         rep.tracks.push_back(t);
+    }
+
+    if (wholeEnd > f.size()) {           // only when TRKS ends the file
+        rep.repairs.push_back("the last track's padding was missing; put back");
+        if (apply) {
+            f.resize(wholeEnd, 0);
+            wr32(f.data() + l.trks - 4, static_cast<uint32_t>(wholeEnd - l.trks));
+        }
     }
 
     // The chain itself, when it had to be bypassed: the three primary chunks

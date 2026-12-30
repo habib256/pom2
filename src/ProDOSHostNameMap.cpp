@@ -21,6 +21,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <fstream>
 #include <mutex>
 
 namespace fs = std::filesystem;
@@ -235,6 +236,20 @@ std::shared_ptr<const HostNameMap> takeFolderNameMap(const std::string& hostFold
     auto m = std::move(it->second);
     nameMaps.erase(it);
     return m;
+}
+
+bool hostFileHolds(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes)
+{
+    if (std::error_code ec; !std::filesystem::is_regular_file(path, ec)) return false;   // never open a FIFO
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    in.seekg(0, std::ios::end);
+    const auto sz = static_cast<std::size_t>(in.tellg());
+    if (sz != bytes.size()) return false;
+    std::vector<std::uint8_t> have(sz);
+    in.seekg(0, std::ios::beg);
+    in.read(reinterpret_cast<char*>(have.data()), static_cast<std::streamsize>(sz));
+    return in && have == bytes;
 }
 
 }  // namespace pom2

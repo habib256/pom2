@@ -53,6 +53,9 @@ std::string hostNameMapKey(const std::filesystem::path& dir);
 /// A FIFO, a device or a socket (a link to one included): never opened (a
 /// read can block for ever).
 bool hostSpecialFile(const std::filesystem::path& path);
+/// Does the host file at `path` hold exactly `bytes`? Size first, then the
+/// contents; false for a file that is absent or unreadable.
+bool hostFileHolds(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes);
 /// The guest's access byte (+$1E) carried onto the host file `dest` as its
 /// write bits: W clear = read-only (ProDOSHostNameMap.cpp has the source).
 void applyAccessByteToHost(const std::filesystem::path& dest, std::uint8_t access);

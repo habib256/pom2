@@ -84,6 +84,11 @@ public:
     // ── Decoded fields ───────────────────────────────────────────────────
     int horizTotal()     const { return r_[0]; }
     int horizDisplayed() const { return r_[1]; }
+    /// What a row adds to the refresh address: R1, or nothing when R1 > R0, as the
+    /// counter never reaches it and the first row repeats. [A] by report, T. Seddon,
+    /// 6845-tests @ cb62b14d82, "r1=255", photo of an HD6845; Logon System, CRTC
+    /// Compendium V1.11 § 17.4.1 p. 183, CRTC 0. [B] HLN062 p. 171: 0 < R1 < R0 + 1.
+    int rowAdvance()     const { return r_[1] <= r_[0] ? r_[1] : 0; }
     int vertTotal()      const { return r_[4]; }
     int vertAdjust()     const { return r_[5]; }
     int vertDisplayed()  const { return r_[6]; }

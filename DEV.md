@@ -192,9 +192,10 @@ Results below are **full 256-opcode** sweeps (re-run 2026-12-20 against
 SingleStepTests/65x02 @ `2f6980a2`, `tests/fetch_tomharte.sh <variant>
 <dir> --all`), not just the gated subset. A file passes when all its
 vectors match on registers, the six real flags, RAM and the cycle count;
-the per-access bus order is NOT part of it (the repo harness cannot see it,
-and POM2 deliberately omits most 65C02 dummy cycles — a foreign-bus run
-that compares the bus too passes 221 NMOS and 137 WDC files):
+the per-access bus order is NOT part of it (the repo harness cannot see it).
+A run on 2026-12-30 that compares the bus too, on 51 NMOS files, differs only on
+the undocumented NOPs, whose operand read was added after it; on the 65C02 POM2
+follows real captures and Sather, not these vectors:
 
 - **NMOS 6502** (`6502/v1`): **244 of 256 opcode files pass** (2 440 000
   vectors) — every documented opcode (decimal ADC/SBC and the NMOS
@@ -1142,7 +1143,8 @@ from `$7F` down, read going up) counts right either way, and the patent's
 board aliases with 64K chips. `ramworks_smoke` pins the manual's order, and
 the upward one as POM2's own reading. The installed
 banks carry Table 6-1's numbers (`Memory::ramWorksSlotForBank`):
-`$00..count-1` for 256K / 512K / 1 MB, and for the 3 MB tier — the 1 MB
+`$00..count-1` for 256K / 512K / 1 MB (256K chips; a card filled with
+64K chips has `$00/$04/$08/$0C`, not modelled), and for the 3 MB tier — the 1 MB
 board with a 2 Meg expander — `$00-$17, $30-$37, $50-$57, $70-$77`, the
 manual's "48 valid banks" (`$00-$2F` until 2026-11-18; a snapshot of a 3 MB
 machine taken before that still loads, its upper 24 banks now answering to
@@ -2425,7 +2427,7 @@ ROM; no-op against the built-in fallback.
 | `200b348f59` (= `mame0287`) | 2025-08-22 | Stops resetting the line counter on a parameter change | Not applicable — no raster timer here |
 | `63f4974686` … `11aba59d10` | 2026-07 → 09 | Reorganisation, `started()`, attotime, `map()` (`mame0289` is inside it: lines moved) | Not applicable (no effect on the model) |
 | `0b45ad90c8` | 2026-10-12 | Interlaced half-frames for the `mos8563` (opt-in) | **Done for the HD6845S** on 2026-11-01 — `fieldRateHz()`, see below |
-| `f284e97683` | 2026-10-29 | R1/R6 = 0: black screen, sync kept | Equivalent already: `paintPicture` paints black when `cols <= 0 \|\| rows <= 0` |
+| `f284e97683` | 2026-10-29 | R1/R6 = 0: black screen, sync kept | Same result: `paintPicture` paints black when `cols <= 0 \|\| rows <= 0`. [A] by report, a real HD6845 shows nothing at R1 = 0 but one scanline at R6 = 0 (T. Seddon, 6845-tests @ cb62b14d82, photo); that line is not modelled |
 
 Three behaviours were corrected from the Hitachi documents, not from MAME:
 [B] U70 data book (1985) p. 451 and p. 463, a RES leaves R0-R17 unchanged,
@@ -2514,8 +2516,8 @@ cell on rasters R10..R11. Outside R1 × R6 rows the picture is black.
 **Character sets.** `normal.bin` is required; the alternate set is `4.ic4.bin`
 (MAME's default, inverse video) when present, else derived as `~normal` —
 exactly `4.ic4.bin` on every raster the card displays (0-8), checked byte for
-byte against the MAME set. The ten other MAME sets (APL, Epson, French,
-German, Katakana, …) are not offered yet.
+byte against the MAME set. The nine other MAME sets (APL, Epson, French,
+German, Katakana, …) are not in the catalogue yet; Slot Config takes a raw 2 KB file for either socket.
 
 **The soft video switch.** MAME gives the card its own screen. On a real
 machine the card's output went to the monitor while the Apple was in TEXT
@@ -2545,7 +2547,7 @@ listed in the same manual (`STA $C059` at SETEXIT `$C82A`). Do not swap them.
   pre-clear hook in `MainWindow.cpp` next to `setChatMauveCard(nullptr)`. In
   `render()`, right after the published state is known, `renderCardPicture`
   paints the card into `frameCard_` and publishes it (`useCardPicture_`;
-  `width()/height()` return 720 × 216). Such a frame produces **no
+  `width()/height()` return 720 × 216, or 640 × 216 with 8-dot cells). Such a frame produces **no
   composite signal** (`signalProduced()` false), so every pipeline — OE GPU,
   OE CPU, AppleWin — presents the framebuffer, and the lit colour is
   `textLitColor(hiResMode)`, so the mono monitors tint the 80 columns like
@@ -2581,7 +2583,7 @@ The two firmwares differ in four bytes, all in the 6845 init table at offset
 a ][ / ][+ (not on an `iieMode` profile: their 80 columns are built in) and
 only with a firmware + the normal set present.
 
-**Snapshot.** `"VDXT"` v1: magic, version, bank quarter, R0-R17, address
+**Snapshot.** `"VDXT"` v1, or v2 while the cells are 8 dots wide: magic, version, bank quarter, R0-R17, address
 latch, 2 KB VRAM. Refused whole when foreign, short, of another version, or
 carrying a bit a register's mask forbids.
 
@@ -2595,7 +2597,7 @@ Ctrl-Reset → AN0 clear, 40 columns), plus the catalog sweeps
 **Not modelled.** The 6845's light pen and status register (interlace sync &
 video IS modelled: R9 + 2 rasters per row, blink counted in fields — see the
 table above); a raster-accurate CRTC (a mid-frame R12/R13 write shows next
-frame); the Videoterm's optional soft-switch hardware beyond the TEXT+AN0
+frame); the blanking during a `$CC00-$CDFF` access (header); the Videoterm's optional soft-switch hardware beyond the TEXT+AN0
 rule; the other character sets. The //e-era UltraTerm is its own card,
 [§ Videx UltraTerm](#videx-ultraterm-videxultratermcard).
 
@@ -5052,7 +5054,7 @@ clear_int(INT_T1)` — no counter transfer, no restart; an earlier
 POM2 note claimed the opposite). IER bit 7 set-vs-
 clear (`$C0` enables, `$40` disables). **T1's PB7 square wave (ACR.7) and
 port-A input latching on a CA1 edge (ACR.0) are modelled** as of 2026-09-07 —
-`t1Pb7` (`Via6522.h:147`, MAME `m_t1_pb7`) replaces bit 7 of `readPortB()`
+`t1Pb7` (`Via6522.h`, MAME `m_t1_pb7`) replaces bit 7 of `readPortB()`
 *ignoring DDRB* (`6522via.cpp:595-631 @ mame0289`; the MOS 1977 preliminary
 p. 7 reads it so, Rockwell's p. 9 wants DDRB7 = 1 as well — both readings
 and what settles them at `t1Pb7`), forced low by a T1C-H write
@@ -5072,15 +5074,15 @@ and the pending interrupt moves 65536 cycles out. Since 2026-10-27 an ACR
 write arms nothing at all, not even a *stopped* T1 — only a T1CH write arms
 it ([A] mb-audit T6522_1 on real Mockingboards; die analysis, VICE; MAME
 master dropped the re-arm too — table above). `latchPortAOnCa1()`
-(`Via6522.h:788`,
+(`Via6522.h`,
 `6522via.cpp:1107-1110 @ mame0289`) runs *before* IFR.CA1 is raised, and `latchedPortA()`
 is what a read returns. The **complete** not-modelled list lives at
-`Via6522.h:30-43` and is now honest about what is missing and why: the SR
+the head of `Via6522.h` and is now honest about what is missing and why: the SR
 shift register; CA2/CB1/CB2 entirely (no input pins, no handshake or pulse
 output modes, no IFR.CB1/CB2/SR sources — CA1 exists only as an edge
 injector); **port-B input latching (ACR.1)**, which latches on a CB1 edge
 this model has no CB1 for; PB6 pulse counting for T2 (ACR.5 is honoured as
-"stop counting phase 2"; no card drives PB6 from outside); and port-B external
+"stop counting phase 2"; no card drives PB6 from outside); CA1's rising edge (PCR.0 = 1) at the SSI263's acknowledge; and port-B external
 inputs (`readPortB()` pulls DDR=0 pins high — the AY read strobe is on port
 A, which does have `setPortAInput`). PCR is partly modelled: CA1 edge select
 and CA2-mode IFR masking are honoured. **Ordinary timed T2 has IFR.T2 at N+2, /IRQ at
@@ -6016,7 +6018,7 @@ the machine; the protocol is the same code for all three.
   It needs the **SSI-263A parameter ROM**, `roms/ssi263a.bin`: 2048 bytes, CRC32
   `CC0A72EE`, SHA-256
   `9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941` (the first
-  512 bytes are the table, the rest zero). It is a chip dump: not in the
+  512 bytes are the table, the rest zero). It holds the chip's own data: not in the
   repository, catalogued in `RomCatalog.h` (Degraded when absent) and in the
   fetch catalogue as **archive-only** (POM2's archive holds it since 2026-12-17;
   import-only before), refused unless the SHA-256 matches. So "Download missing
@@ -6032,8 +6034,9 @@ the machine; the protocol is the same code for all three.
   (installs serialised by a mutex), and a chip whose voice turns native
   re-primes its model from the registers on its next buffer (`nativeStale_`),
   which is where it reads the table. Pinned `ssi263_rom_refresh` (a made-up
-  image whose own SHA-256 is handed to the gate). The maker of the file is
-  unknown [F]; two independent SSI-263P die reads (Casso, tgeczy) agree with it on
+  image whose own SHA-256 is handed to the gate). The table was
+  transcribed by Henri Asseily from photos of the chip die ([D] Appletini ONE,
+  `docs/SSI263_SC02_ROM_FORMAT.md` @ `eb4bf97dfb`; the photos are not published there); two independent SSI-263P die reads (Casso, tgeczy) agree with it on
   every bit but 16 amplitude nibbles, and the real AP recording favours this
   file there (1.27 dB RMS against 3.64 dB). Appletini serves it only as text
   (`hdl/apple/ssi263_sc02_rom.mem`, 512 bytes): Import takes that file as it is,
@@ -6600,8 +6603,8 @@ sampled at the start of every CPU slice, so a TransWarp's 3.5× reaches the spea
 the 3.5" drives' bank and every card; the deck and the 5.25" bank take the
 stock clock (the crystal, and the Disk II stamps stock time). `AudioCoordinator::restore`
 puts the browser attenuation in the DEFAULT rather than the restored value,
-so restore→persist is idempotent on WASM. `FloppySoundDevice` retires the
-spin-up one-shot before choosing what to mix and treats a backwards cycle
+so restore→persist is idempotent on WASM. `FloppySoundDevice` starts the
+motor loop on the frame where the spin-up one-shot ends, runs a muted drive at gain 0, and treats a backwards cycle
 stamp — a rewind — as the first step of a new timeline (a click, not a
 seek buzz). Pinned in `device_clock_fanout`, `audio_coordinator`,
 `floppy_sound_smoke`.
@@ -7830,7 +7833,8 @@ no sector (2026-12-23). Pinned
 in `disk_writeback_smoke`, on an image whose sectors are all distinct — a
 uniform one hides the relocation.
 
-**WOZ quarter-tracks that share a TRK are one surface** *(2026-09-08)*.
+**WOZ quarter-tracks that share a TRK are written as one surface** *(2026-09-08; a wide track may
+cover five entries, The Bilestoad's 28-32; entries that are not one run mount read-only)*.
 Every real image gives a whole track two or three TMAP slots
 (`fastloader.woz`: `TMAP[3] = TMAP[4] = TMAP[5] = 1`), and `loadWozBytes`
 unpacks each slot into its own `bitStream[qt]`, so `writeFlux` mirrors
@@ -7880,6 +7884,11 @@ on the other's disk:
   `$11E00` in a DOS-order file and at `$11100` (ProDOS index 1) in a
   ProDOS-order one. Before this half existed a DOS 3.3 master named `.po`
   was read ProDOS-skewed and booted to a blank screen.
+
+Any other content (Pascal, CP/M, a disk with no VTOC) keeps the extension's
+order, so a `.dsk` mounted ProDOS by its contents and then reformatted as one
+of these is read in DOS order at the next mount: the "Sector order" switch
+recovers it.
 
 Pinned by `sector_order_smoke` with the real systems as the oracle: ProDOS
 2.4.3 boots, SAVEs and writes back on the `.po`, its DOS-order twin and each
@@ -9758,7 +9767,8 @@ loads as drive 1), or `HDV3` inside a block write (+ the 512 bytes being gathere
 the CFFA 2.0 have theirs, for software that carries the address instead of
 reading `$CnFF` (DOS.MASTER volumes, 2026-12-13); `$CnFC/$CnFD` give the
 medium's size in blocks (`mediumSizeByte`; `$0000`, "ask STATUS", when empty or
-with two sizes mounted). Host side: the single-image `ProDOSBlockCard` API still
+with two sizes mounted). STATUS answers `$2B` on a protected medium ([B] UniDisk 3.5
+Technical Note #3); the SmartPort card keeps the Liron's silence. Host side: the single-image `ProDOSBlockCard` API still
 means **drive 1** — `hdv_path`, the HDV panel, the host folder, the CLI
 auto-plug and the AI server all keep their meaning — except `saveDirty`,
 `isBusy` and `tickActivityDecay`, which are card-wide; drive 2 is bay 1 of
@@ -12970,7 +12980,8 @@ what would settle it are in `HayesModem.h`); one or two followed by a guard
 with no third have failed as an escape and go to the line then (`tick`) —
 until the fourth pass of 2026-12-16 they waited for the guest's next byte. S0-S12 are accepted (`Sr=n`,
 `Sr?`), S2 (escape character, above 127 disables) and S12 (guard, fiftieths;
-0 = no timing) act; `&F`, `Q0/Q1` and `O1` too ([B] Hayes 44-012 Technical
+0 = no timing) act; `&F`, `&C0/&C1` (DCD on from the start, `&C0`,
+so `PR#n` can dial), `&D0/&D2`, `Q0/Q1` and `O1` too ([B] Hayes 44-012 Technical
 Reference, 1993). **The guest dials, so the loopback fence applies**: a
 destination that resolves to this host's loopback (127/8, 0/8) on one of
 POM2's own listener ports — the one list `OwnListenerPorts.h` builds for the
@@ -15263,8 +15274,8 @@ reaches the guest as a reset rather than as a connection that opens and dies.
 No congestion control on the virtual wire. Retransmission backs off from 1 s
 to 60 s, with eight retries. Zero-window probes have a separate persist timer,
 also backing off to 60 s, which keeps probing without exhausting that retry
-budget; opening the window resumes the stream without duplicating its first
-byte. A keep-alive with no data (sequence one below the next expected) is
+budget; opening the window resumes the stream at the first byte the guest has
+not acknowledged, the probe's included. A keep-alive with no data (sequence one below the next expected) is
 answered with an ACK ([B] RFC 9293 § 3.8.4), at most once a second; an older
 sequence is not, because a guest rewound by a snapshot would trade ACKs with the
 NAT without end. A rewind over exactly one byte looks like a keep-alive: the
@@ -15719,7 +15730,8 @@ acknowledgement releases it. Pinned by `uthernet2_w5100_smoke`
 (`testSlotIrqFollowsIrAndImr`) and `session_cards_net`.
 
 **Both `Sn_TX` pointer conventions are accepted** *(2026-09-07, round 3)*:
-a driver may let `Sn_TX_WR` run free or mask it into the ring itself.
+`Sn_TX_WR` runs free ([B] W5100 v1.2.8 p. 46); one masked into the ring is tolerated ([E], no
+driver known). `Sn_RX_RD` must run free: masked, a full ring reads as unread.
 `stagedTxBytes(rd, wr, size)` (`W5100Device.cpp:83`) takes the unmasked
 difference when it *can* be a byte count (`wr - rd <= size`) and the modulo
 when it cannot, so both conventions produce the same length.
@@ -15971,9 +15983,9 @@ as `grappler_printer_type`), with a warning when it is set to a dialect
 this printer does not speak.
 
 [B] The Grappler+ manual (scan of an original, p. 1, page image) prints types 0, 1,
-3 and 4 as above and in `GrapplerCard.h`; it calls type 2 "Centronics 739-1",
-where [D] MAME `grappler.cpp:498-512` @ mame0289 has "Star Gemini", and lists no
-type 5-7: the list depends on the revision of the card.
+3 and 4 as above and in `GrapplerCard.h`; it calls type 2 "Centronics 739-1" and lists no
+type 5-7. The Rev. 12/83 manual (p. 2, page image) has types 0-6 as POM2 does: 2 is
+Star Gemini, 5 Apple Dot Matrix, 6 Okidata 84 without Step II graphics.
 
 **BUSY/ACK**: see [§ ImageWriter](#imagewriter-ii-printer-host-side) —
 the firmware's per-byte wait loop spins on the ACK bit, so the host
@@ -15990,7 +16002,7 @@ Pinned by `grappler_printer_state`.
 2 KB of its 4 KB EPROM via a bank-select write. POM2 mirrors this:
 a `$C0nX` write with A0 set (`low4 & 0x01`; the data port is `!(low4 & 3)`) raises `romBankHigh_`
 (`GrapplerCard.cpp:239`); the expansion window then serves the upper
-2 KB (`rom_[(offset & 0x7FF) | 0x800]`, `GrapplerCard.cpp:276`).
+2 KB (`rom_[(offset & 0x7FF) | 0x800]`, `GrapplerCard.cpp`).
 Any `$CnXX` **read or write** drops the bank low; the flag round-trips
 through snapshot. `grappler_card_smoke` asserts both banks are
 distinguishable.
@@ -16594,9 +16606,9 @@ over-long bit-image run walked the head off the sheet: `ESC V 9060 <col>` at
 80 dpi parks it 113 inches out on an 8.5-inch page, and the pacing model
 charged carriage travel for all 9 060 columns — 22 emulated seconds of BUSY
 printing nothing, since `fillDots` clips to the raster. A column starting at
-or past `rightMargin_` is now **discarded** (never wrapped — wrapping a bit
-image corrupts it; the hardware loses the excess of an over-long graphics
-line), the head parks against the stop, and `byteCost` charges nothing for a
+or past `rightMargin_` is now **discarded** (the ImageWriter II's ROM
+drops the excess; the ImageWriter I's goes on with it on the next line of its
+8 inches), the head parks against the stop, and `byteCost` charges nothing for a
 carriage that is not moving. `rightMargin_` is only ever the paper width, so
 this drops exactly what the raster clip was already dropping: the ink on the
 page is unchanged, which is the property `imagewriter_smoke` pins (an
@@ -17186,7 +17198,8 @@ images cited in `ImageWriter_EscP.cpp` / `ImageWriter_Diablo.cpp`)*:
   if requested again. Mode 1 allows consecutive strikes at the same
   horizontal resolution as mode 2. Both raster and sound use the fired pins.
 
-Not modelled: `CAN` and `DEL`, which edit a line buffer this head has not.
+Not modelled: `CAN`, `DEL` and the Type II's `BS` (it deletes the
+character before it, [B] its manual p. 66), which edit a line buffer this head has not.
 Pinned by `imagewriter_escape`, `imagewriter_smoke`, `printer_screen_dump`.
 
 **Super Serial Card feed (the //c's real printer port).**
@@ -17301,8 +17314,8 @@ MCU PB7    ← mouse button (active low)
 MCU PB0=X dir, PB1=X gate, PB2=Y dir, PB3=Y gate (quadrature)
 ```
 POM2 labels X pair `X0/X1` lower-bit-first (X0=PB0=dir, X1=PB1=gate);
-MAME's `mouse.cpp` uses opposite digits (X1=0x01=dir, X0=0x02=gate).
-Same bits, same behaviour — only label differs; Y labels match MAME.
+Apple's schematic 050-0101-A and MAME's `mouse.cpp` use opposite digits (X1=0x01=dir, X0=0x02=gate).
+Same bits, same behaviour — only label differs; Y labels match both.
 `updateAxis` line-for-line MAME `update_axis<>`.
 
 **The MCU timer comes from the EPROM's MOR byte, not from a constant**
@@ -17312,16 +17325,16 @@ Same bits, same behaviour — only label differs; Y labels match MAME.
 **TIMER_MOR** path — the prescaler divisor is `MOR & MOR_PS`, a TCR write
 can no longer reprogram source or divisor (`tcr_w`, `m68705.cpp:994-1015 @ mame0289`,
 only forces TIE), and `tcr_r` returns with `TCR_PSC` **set** (`m68705.h:86 @ mame0289`);
-the sheet says all six low bits read 1 ([B] MC68705P5, 1983, p. 8), as POM2 since 2026-12-30. On such a
-part PSC "has no effect on the prescaler" ([B] Motorola 1984 MCU data book,
-MC68705P3, TCR bit b3, OCR text), where MAME still clears it; POM2 follows the
+the sheet says all six low bits read 1 ([B] MC68705P3 manual, Oct. 1984, p. 5-6), as POM2 since 2026-12-30. On such a
+part PSC "has no effect on the prescaler" ([B] the same manual,
+p. 5-7, page image), where MAME still clears it; POM2 follows the
 sheet since 2026-12-25, invisible on the mouse card, whose divisor is 1
 (pinned `m68705_decode_smoke`).
 The Apple mouse dump's MOR is `$40` — TOPT set, PS = 0, so the prescaler
 divides by **one** — not the TIMER_PGM path at ÷128 (the firmware only
 ever touches TCR bits 6 and 7). `configureTimerFromMor()`
-(`M68705P3.cpp:127`) reads the byte, and `run()` returns
-`cycles - icount` (`:960`) so the 11-cycle interrupt vector charge is
+(`M68705P3.cpp`) reads the byte, and `run()` returns
+`cycles - icount` so the 11-cycle interrupt vector charge is
 billed. `m68705_decode_smoke` measures the period between two `$07F8`
 vectors and pins the two answers apart (256 vs 32768 MCU cycles).
 History: CHANGELOG 2026-09-07.

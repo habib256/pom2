@@ -744,7 +744,7 @@ address in **BBS host** and set **TCP port**. The host defaults to
 `127.0.0.1`. Leave raw mode off for Telnet. Click **Start Hayes modem**.
 The guest can now call only that host and port. The connection uses
 plain TCP. Speaker, carrier and duplex commands (M, L, C, F) are accepted and do
-nothing; `A/` repeats the last command. **Stop modem** ends access and returns to listener mode.
+nothing. Carrier detect is always on (`&C0`, the factory setting) until `AT&C1` makes it follow the call; `A/` repeats the last command. **Stop modem** ends access and returns to listener mode.
 
 In ProTERM 3.1, select **Hayes Personal Modem 1200** and **Apple Super
 Serial Card**, enter the SSC slot (usually 2) and keep `ATX4&C0&D2`.

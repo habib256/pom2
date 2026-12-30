@@ -684,6 +684,34 @@ void testEpsonAgainstTheManuals()
         assert(near(run(m, { VT })->status().headY, 1.0 / 6.0));
     }
     assert(near(run(M::EpsonFX80, { VT })->status().headY, 2.0 / 6.0));
+    {   // ESC N 12 leaves 54 lines on an 11-inch form ([B] Graftrax-Plus manual ch. 8), not 53.
+        ImageWriter iw(144, ImageWriter::PaperSize::Letter);
+        iw.setModel(M::EpsonFX80);
+        const uint8_t skip[] = { 0x1B, 'N', 12 }, lf = 0x0A;
+        iw.printBytes(skip, 3);
+        int feeds = 0;
+        for (double last = -1.0; iw.status().headY > last && feeds < 100; ++feeds) {
+            last = iw.status().headY;
+            iw.printBytes(&lf, 1);
+        }
+        assert(feeds == 54);
+    }
+    {   // Skip off: bands of 8/72 inch cross the perforation with no gap ([B] FX vol. 1 p. 111).
+        Bytes bands = { LF, LF, LF, E, 'A', 8 };
+        bands.insert(bands.end(), 100, LF);
+        assert(near(run(M::EpsonFX80, bands)->status().headY, 0.5 + 100.0 / 9.0 - 11.0));
+        Bytes js(3, LF);
+        for (int i = 0; i < 100; ++i) js.insert(js.end(), { E, 'J', 24 });
+        assert(near(run(M::EpsonFX80, js)->status().headY, 0.5 + 100.0 / 9.0 - 11.0));
+    }
+    {   // The Type II: twelve tab stops, and none in enlarged text ([B] its manual p. 58).
+        Bytes tabs = { 0x1B, 'D' };
+        for (uint8_t s = 2; s <= 26; s = uint8_t(s + 2)) tabs.push_back(s);      // 13 stops
+        tabs.push_back(0);
+        tabs.insert(tabs.end(), 13, 0x09);
+        assert(near(run(M::EpsonMX80, tabs)->status().headX, home + 2.4));
+        assert(near(run(M::EpsonMX80, { 0x0E, 'A', 0x09 })->status().headX, home + 0.2));
+    }
     assert(near(run(M::EpsonMX80, { E, 'B', 4, 0, VT })->status().headY, 4.0 / 6.0));
     assert(near(run(M::EpsonMX80Graftrax, { E, 'B', 4, 0, VT })->status().headY, 1.0 / 6.0));
     assert(near(run(M::EpsonMX80, { E, 'A', 134 })->status().lineSpacing, 6.0 / 72.0));

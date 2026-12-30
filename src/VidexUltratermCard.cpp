@@ -206,7 +206,7 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
                 *p++ = level[ninth ? fg : bg];
             }
         }
-        lineAddr = uint16_t((lineAddr + crtc_.horizDisplayed()) & 0x3FFF);
+        lineAddr = uint16_t((lineAddr + crtc_.rowAdvance()) & 0x3FFF);
     }
 }
 

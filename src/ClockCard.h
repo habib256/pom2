@@ -86,8 +86,8 @@
 // simply not a rate this card can produce. [B] NEC p. 797 (page image): TEST
 // MODE advances the counters at 1024 Hz (all in parallel with OUT ENBL=0,
 // the time counter with OUT ENBL=1). [F] Not modelled: POM2's time stays the
-// host's in test mode. [D] MAME makes a following SHIFT / TIME_READ latch put
-// TP at 32 Hz (`:240-242`, `:307-309 @ mame0289`); POM2 does the same. The
+// host's in test mode. [B] NEC p. 798 (page image): TP is 32 Hz
+// under TEST, in SHIFT, TIME SET and TIME READ alike. The
 // firmware exposes only 64/256/2048 Hz to the user ("," "." "/" write-mode
 // chars), so nothing shipped ever writes 7.
 //
@@ -363,8 +363,7 @@ private:
     // C0/C1/C2 field is MODE_TEST on a plain uPD1990A (`:202-204 @ mame0289`), NOT
     // "TP 4096 Hz" — that enum value is only reachable through a uPD4990A's
     // serial command byte, and `a2thunderclock.cpp:94 @ mame0289` fits the 1990A.
-    // While set, MODE_SHIFT / MODE_TIME_READ program TP to 32 Hz
-    // (`:240-242`, `:307-309 @ mame0289`) instead of leaving it alone.
+    // While set, TP is 32 Hz ([B] NEC p. 798).
     bool testMode_           = false;
 
     // DATA_OUT's pulse in REGISTER_HOLD (1 Hz) and TIME_READ (0.5 Hz): the

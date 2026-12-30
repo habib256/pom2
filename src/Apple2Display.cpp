@@ -951,7 +951,7 @@ bool Apple2Display::textFlashPhase(const Memory& mem)
     // [B] Sather, Understanding the Apple IIe, p. 3-19 Table 3.3 (page image):
     // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase; [D] MAME PR #14554, checked on a real //e. ][/][+:
     // [B] Apple, Addendum to the Apple II Reference Manual (031-0004-C), Fig. 22-6 (page image):
-    // 555 B3, R12 12K, R13 3.3M, C15 0.1 uF: kFlash555HalfPeriod. Sather's "2 Hz" (p. 8-16) is rounded.
+    // 555 B3, R12 12K, R13 3.3M, C15 0.1 uF: kFlash555HalfPeriod. UtA II's "2 Hz" (p. 8-16) is rounded.
     // Emulated time, so a paused machine freezes it and the speed menu's
     // pacing scales it with everything else (CLAUDE.md, the universe rule).
     const auto& vt = pom2VideoTiming(mem.videoStandard());
@@ -1422,7 +1422,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // to the subcarrier, not restarted per 7-dot half-cell).
     //
     // [C] The phases are the //e video ROM's own (342-0265-A, every byte and column compared
-    // 2026-12-30). [B] Sather IIe pp. 8-12, 8-26 (page images): rotated two bits when H0 = 1.
+    // 2026-12-30). [B] Sather IIe pp. 8-12, 8-27 (page images): rotated two bits when H0 = 1.
     // [D] MAME `lores_update<Double>` (apple2video.cpp:719-720 @ mame0289), the same:
     //     aux  = (NIBBLE(vaux) * 0x111) & 0x007f    → dot absX = aNib[absX & 3]
     //     main = (NIBBLE(vram) * 0x0880) & 0x3f80   → dot absX = mNib[(absX+1) & 3]
@@ -1548,7 +1548,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     // only shown via DHGR (80COL+DHIRES, renderDhgr) — with 80COL off the
     // scanner never reads aux, so reading it under 80STORE+HIRES+PAGE2 was a
     // bug (showed aux garbage for single-HGR 80STORE page-flipping). page2
-    // base via videoHgrPage2(). MAME hgr_update reads only m_ram_ptr (:849 @ mame0289).
+    // base via videoHgrPage2(). MAME hgr_update reads only m_ram_ptr (:848 @ mame0289).
     const uint8_t* ram = mem.data();
 
     // IIe, AN3 low + 80COL off: no half-dot delay, no orange-blue, as on a

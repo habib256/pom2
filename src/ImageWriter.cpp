@@ -517,6 +517,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // dot-matrix cell that smears every glyph — see ImageWriter.h.
     style_        = 0; diabloShadow_ = false; epsonWide_ = epsonLineWide_ = false; epsonGfxMode_ = { 0, 1, 2, 3 };
     extraIntraSpace_ = 0.0;
+    propDots_ = 0; bsPending_ = false;
     hmi_          = -1.0;
     // US charset, A-5 and A-7 closed (Table A-5 defaults; see the constants).
     switcha_      = kSwitchASoftSelectOff | kSwitchAPrintOnLfFf;
@@ -1424,7 +1425,7 @@ double ImageWriter::byteCost(uint8_t ch) const
         // column is discarded (printBitGraph), so it costs no head travel.
         // Charging for it is what made an over-long `ESC V`/`ESC U` run hold
         // the guest's BUSY line for tens of emulated seconds printing nothing.
-        if (curX_ >= rightMargin_ && model_ != IwModel::ImageWriterI) return 0.0;
+        if (curX_ >= rightMargin_ && !graphicsWrap()) return 0.0;
         // Graphics owe nothing to the font: the draft carriage, halved in
         // bold, times the host's multiplier.
         const double gfxIps = mp.draftCps * half * speedMultiplier() / kQuotedCpi;
@@ -1675,7 +1676,8 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // Not seen on a real printer: an `ESC G 1300` at 160 dpi would show it.
     // [C] The ImageWriter I's ROM ($0BFB-$0C0F) prints the line and goes on with
     // the rest on the next one, the paper fed if A-6 is closed ($03FA-$0402).
-    if (model_ == IwModel::ImageWriterI && curX_ >= rightMargin_ - 1e-9) wrapFullLine(0, 0.0);
+    // The bound is its 8-inch line; on narrower paper the excess is dropped ([F] on a real one).
+    if (graphicsWrap() && curX_ >= rightMargin_ - 1e-9) wrapFullLine(0, 0.0);
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1777,6 +1779,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     const bool lfFfLive = (switcha_ & kSwitchAPrintOnLfFf) || wasCr;
 
     if (vfuPhase_ && vfuByte(ch)) return true;     // GS … RS (ImageWriter_CItoh.cpp)
+    if (bsPending_ && overstrikeByte(ch)) return true;
 
     // ── Phase 0: US n — the byte after US IS the count ──────────────────
     //
@@ -1876,6 +1879,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     // ── Phase 2: accumulate parameters ──────────────────────────────────
     if (numParam_ < neededParam_) {
+        if (badCountByte(ch)) return true;             // ImageWriter_CItoh.cpp
         params_[numParam_++] = ch;
         if (numParam_ < neededParam_) return true;
     }
@@ -1892,6 +1896,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             // [B] 8510A p. 42 (page image): "Effective only in incremental print
             // mode"; the NEC supplement p. 31 the same.
             if (isProwriter() && !incremental_) return true;
+            if (model_ == IwModel::ImageWriterI) { bsPending_ = true; return true; }
             const double step = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
             if (curX_ - step >= leftMargin_) curX_ -= step;
             return true;
@@ -2048,6 +2053,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // flat 120, so every proportional line came out 20 % (Pica) to 33 %
         // (Elite) too wide per space — which is precisely the number a
         // justifying driver has computed its line width from.
+        // [C] ImageWriter I ROM $0849, $07F4-$07FC: kept in a fixed pitch for the next ESC p / P.
+        propDots_ = model_ == IwModel::ImageWriterI ? static_cast<uint8_t>(paramDigit(params_[0])) : uint8_t{0};
         if (style_ & kStyleProp) {
             const double unit = (definedUnit_ > 0.0) ? definedUnit_ : 144.0;
             extraIntraSpace_ = paramDigit(params_[0]) / unit;
@@ -2136,17 +2143,17 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // Pitch selection — each also fixes the graphics density and the unit
     // used by ESC F / ESC h ([B] Technical Reference Table 4-5 p. 47, page image).
     case 0x6e: cpi_ =  9.0; printRes_ = 0; definedUnit_ =  72;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     case 0x4e: cpi_ = 10.0; printRes_ = 1; definedUnit_ =  80;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     case 0x45: cpi_ = 12.0; printRes_ = 2; definedUnit_ =  96;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     case 0x65: cpi_ = 13.4; printRes_ = 3; definedUnit_ = 107;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     case 0x71: cpi_ = 15.0; printRes_ = 4; definedUnit_ = 120;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     case 0x51: cpi_ = 17.0; printRes_ = 5; definedUnit_ = 136;
-               style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
+               style_ &= ~kStyleProp; extraIntraSpace_ = propDots_ = 0; updateMetrics(); break;
     // [B] TR p. 60 (Table 5-2 and text): "If elite proportional pitch is
     // selected, the margin setting is measured at 10 character positions to
     // the inch; with pica proportional pitch, it is measured at 9 to the
@@ -2157,9 +2164,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // BS step; `columnCpi_` is what margins and tab stops are counted in.
     // `docs/audits/parite-imagewriter-2026-11-01.md`, constat 3.
     case 0x70: cpi_ = 10.0; columnCpi_ =  9.0; printRes_ = 6; definedUnit_ = 144;
-               style_ |= kStyleProp;  updateMetrics(); break;
+               keptPropDots(); style_ |= kStyleProp;  updateMetrics(); break;
     case 0x50: cpi_ = 12.0; columnCpi_ = 10.0; printRes_ = 7; definedUnit_ = 160;
-               style_ |= kStyleProp;  updateMetrics(); break;
+               keptPropDots(); style_ |= kStyleProp;  updateMetrics(); break;
 
     // [C] IW II $330F ignores T00. [B] So does the DMP: its 1983 manual p. 45
     // (page image) "the control code ESCAPE T00 is ignored", nn = 01 to 99; its

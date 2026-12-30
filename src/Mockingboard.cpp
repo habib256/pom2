@@ -1324,6 +1324,29 @@ void MockingboardCard::setStandardClock(double hz)
 // Caller holds `mtx`.
 void MockingboardCard::advanceVias(uint64_t cpuCycles)
 {
+    // Tick the SSI263 (Sound II only) and surface A/!R end-of-phoneme
+    // to VIA2.CA1 — the A/R pin is wired straight to CA1 and falls on a request
+    // (D7, our aRequest(), is its inverse), so a 0→1 of aRequest() = negative edge on CA1, matching PCR.0 == 0 (the
+    // default config used by stock Sound II drivers). Here, on the CPU clock and up
+    // to each access as on the Phasor: a phoneme is not charged for the store that starts it.
+    //
+    // [D] AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the
+    // latched SSI enableInts gates CA1, while D7 status is set regardless.
+    // IER independently controls whether the VIA's CA1 request reaches
+    // the CPU. Polling IFR requires SSI IRQ enabled and VIA IER disabled.
+    if (ssi_) {
+        const bool arBefore = ssi_->aRequest();
+        (void)ssi_->advance(static_cast<int>(std::min<uint64_t>(cpuCycles, 0x7FFFFFFF)));
+        // …into the SECOND 6522's CA1, not the first. [B] T. Arnold's clone
+        // schematic v1.0 (page image): the SSI 263 with CS0 = A6 has its A/!R
+        // (pin 4) on CA1 of the 6522 whose CS1 is A7. [D] AppleWin
+        // Mockingboard.cpp:464, :844 @ 6c579da5: the same ("at $Cn80").
+        // POM2 latched it in VIA1 until 2026-09-12, so a stock
+        // driver that enables IER.CA1 on $Cn8E and services $Cn8D never saw
+        // the phoneme-done interrupt and stalled after its first sound.
+        if (!arBefore && ssi_->aRequest() && ssi_->irqEnabled())
+            via_[1]->setCa1NegativeEdge();
+    }
     const uint64_t ticks = busClock_.busTicks(cpuCycles);
     busNow_ += ticks;
     // The VIAs' `advance()` takes an int; clamp to a sane upper bound
@@ -1856,28 +1879,6 @@ void MockingboardCard::advanceCycles(int cycles)
 {
     if (cycles <= 0) return;
     std::lock_guard<std::mutex> lk(mtx);
-    // Tick the SSI263 (Sound II only) and surface A/!R end-of-phoneme
-    // to VIA2.CA1 — the A/R pin is wired straight to CA1 and falls on a request
-    // (D7, our aRequest(), is its inverse), so a 0→1 of aRequest() = negative edge on CA1, matching PCR.0 == 0 (the
-    // default config used by stock Sound II drivers).
-    //
-    // [D] AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the
-    // latched SSI enableInts gates CA1, while D7 status is set regardless.
-    // IER independently controls whether the VIA's CA1 request reaches
-    // the CPU. Polling IFR requires SSI IRQ enabled and VIA IER disabled.
-    if (ssi_) {
-        const bool arBefore = ssi_->aRequest();
-        (void)ssi_->advance(cycles);
-        // …into the SECOND 6522's CA1, not the first. [B] T. Arnold's clone
-        // schematic v1.0 (page image): the SSI 263 with CS0 = A6 has its A/!R
-        // (pin 4) on CA1 of the 6522 whose CS1 is A7. [D] AppleWin
-        // Mockingboard.cpp:464, :844 @ 6c579da5: the same ("at $Cn80").
-        // POM2 latched it in VIA1 until 2026-09-12, so a stock
-        // driver that enables IER.CA1 on $Cn8E and services $Cn8D never saw
-        // the phoneme-done interrupt and stalled after its first sound.
-        if (!arBefore && ssi_->aRequest() && ssi_->irqEnabled())
-            via_[1]->setCa1NegativeEdge();
-    }
     if (cpu_) {
         // Lazy-sync path: any cycles already accounted for via MMIO accesses
         // during this slice were advanced by syncToCpuCycle() already; catch

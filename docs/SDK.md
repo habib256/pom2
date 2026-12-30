@@ -275,8 +275,8 @@ published — and a bus reset resets it.
   makes R1 bit 7 select 4 KB / 16 KB addressing, as the silicon does: set it.
 - **Time.** The VDP runs on CPU cycles (it advances with each instruction,
   catching its raster up to the beam at every write), on its own frame of
-  17 067 nominal cycles (262 lines of 342 VDP clocks, 59.92 Hz, 192 active)
-  whatever the Apple's video timing — the card has its own crystal. Same cycles, same VRAM, same picture,
+  262 lines of 342 VDP clocks (192 active): 17 030 cycles on an NTSC core, 59.92 Hz
+  (about 16 949 cycles) on a PAL one — the card has its own crystal. Same cycles, same VRAM, same picture,
   same drops.
 
 ## Mouse

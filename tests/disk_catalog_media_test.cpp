@@ -24,6 +24,7 @@
 #include "ProDOSImageFile.h"
 #include "Utf8Path.h"
 #include "Woz35Fixture.h"
+#include "diskcommander/ArchiveCatalog.h"
 #include "diskcommander/CommanderFormats.h"
 #include "diskcommander/CopyRules.h"
 #include "SevenZipFixtures.h"
@@ -581,6 +582,14 @@ void hostArchives()
         const auto c = opened(save("bad.zip", zip({{"A.po", disk}}, true)));
         const auto* a = find(c, "A.po");
         expect(a && !a->readable && !a->note.empty(), "a member that fails its CRC is only listed");
+    }
+    {   // One that fails is charged too, or each member could ask for the whole budget again.
+        pom2::ArchiveCatalog archive;
+        std::string error;
+        const Bytes b(300, 1);
+        const bool open = archive.open(zip({{"A", b}, {"B", b}, {"C", Bytes(50, 1)}}, true), "x.zip", error, true, 400);
+        expect(open && archive.members.size() == 3 && archive.members[1].note.find("too large") != std::string::npos &&
+               archive.members[2].note.find("too large") == std::string::npos, "a failed member spends its declared size");
     }
     for (const auto* archive : {&pom2test::kSevenZipLzma, &pom2test::kSevenZipLzma2, &pom2test::kSevenZipPpmd}) {
         const auto c = opened(save("game.7z", *archive));

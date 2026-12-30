@@ -420,7 +420,7 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     starts at column 16: hpos 41 - 25. The table beside the
         //     photographs lists the latencies as TEXT/MIXED 3, PAGE2 2,
         //     ALTCHAR 1 (IIgs scale, "//e -1"): the same order.
-        // [D] MAME apple2video.cpp @ mame0289: altcharset_w (:317) and an3_w
+        // [D] MAME apple2video.cpp @ mame0289: altcharset_w (:318) and an3_w
         //     (:283) delayed_update(1), scr_w (2), txt_w (3), less
         //     m_delay_bias 1 on a //e (:101).
         // [B, inferred] 80 columns: the change starts at the MAIN half of

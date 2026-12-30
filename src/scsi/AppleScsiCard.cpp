@@ -535,6 +535,7 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         auto& t = targets_[i];
         const auto& w = writes[i];
         t.sense = w.sense; t.asc = w.asc; t.writeBlock = w.block; t.writeCount = w.count;
+        t.invalidBlockKnown = false;       // not in a record: the later timeline's
         t.writeMedia = w.same ? t.disk.mountId() : 0;
         t.attention = attentionBytes ? p[length - attentionBytes + i] : 0;
         t.stoppedMedia = stopped >> i & 1 ? t.disk.mountId() : 0;

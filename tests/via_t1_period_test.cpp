@@ -266,6 +266,22 @@ int main()
         std::printf("  advance(n) == n x advance(1) on exact-multiple slices: OK\n");
     }
 
+    {   // /IRQ too, when T1 underflows twice in one advance: the first has already pulled it.
+        pom2::Via6522 one, six;
+        for (auto* v : { &one, &six }) {
+            v->write(pom2::Via6522::VIA_ACR, 0x40);
+            v->write(pom2::Via6522::VIA_IER, 0xC0);
+            v->write(pom2::Via6522::VIA_T1LL, 1);
+            v->write(pom2::Via6522::VIA_T1CH, 0);
+        }
+        for (int total = 1; total <= 12; ++total) {
+            pom2::Via6522 a = one, b = six;
+            a.advance(total);
+            for (int i = 0; i < total; ++i) b.advance(1);
+            assert(a.irqOut() == b.irqOut() && "advance(n) and n x advance(1) differ on /IRQ");
+        }
+    }
+
     // ── RES keeps the T1/T2 latches and SR; only power-up sets them ──────
     //
     // R6522 datasheet: RES clears every register except T1/T2 latches and

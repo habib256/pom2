@@ -1006,14 +1006,10 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // the mode-code note at the top of this file), so the fastest rate this
     // card can produce is 2048 Hz.
     if (tpRateHz_ < 0 || tpRateHz_ > 2048) tpRateHz_ = 0;
-    // `testMode_` is not a blob field (the 'CLK1' record is fixed-size and
-    // predates it). Derive it from the mode the blob DOES carry: a snapshot
-    // taken while the chip sat in MODE_TEST comes back in test mode. The one
-    // case this loses is TEST followed by a SHIFT/TIME_SET/TIME_READ latch,
-    // which leaves the flag up on real silicon ([D] MAME :209-218 @ mame0289 only clears
-    // it for REGISTER_HOLD and the TP modes) — unreachable from the shipped
-    // ThunderClock+ firmware, which never writes code 7 at all.
-    testMode_ = (lastMode == kModeTest);
+    // `testMode_` is not a field of the record. 32 Hz is programmed only under
+    // TEST and every exit from TEST reprograms TP ([B] NEC pp. 797-798), so the
+    // rate says it. `lastMode` holds 7 only in a record written before 2026-12-23.
+    testMode_ = lastMode == kModeTest || tpRateHz_ == kChipXtalHz / 1024;
     if (tpHalfPeriodQ8_ < 0) tpHalfPeriodQ8_ = 0;
     // The half-period is DERIVED (rate + the timebase clock), not
     // independent state — `setCpuClock` re-derives it for exactly this

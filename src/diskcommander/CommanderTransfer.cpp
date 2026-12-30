@@ -1,6 +1,7 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "CommanderState.h"
 #include "AtomicFileReplace.h"
+#include "HostFileImport.h"
 #include "HostFileTag.h"
 #include "diskcommander/CommanderMediaGuard.h"
 #include "diskcommander/CopyRules.h"
@@ -283,14 +284,14 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
             }
         } else if (!row.directory) {
             if (!catalog_.read(row.path,item.data,error)) return;
-            if (target.host()) leaf = suggestedName(catalog_,row);
+            if (target.host()) leaf = suggestedName(catalog_,row,&item.data);
             else if (flat) {
                 if (row.disk) { error="Extract this format to a host folder first"; return; }
                 if (catalog_.usesDosTypes(row) && row.type==0) item.data=dos33fs::Dos33Disk::textFromDos(item.data);
             }
             else if (catalog_.usesDosTypes(row)) {
                 item.meta.type=prodosTypeFromDos33(row.type);
-                if (row.type==2) item.meta.aux=0x0801;
+                if (row.type==2) item.meta.aux=applesoftLoadAddress(item.data);
                 item.meta.access=row.access ? 1 : 0xe3;
                 if (row.type==0 && !dosTarget) item.data=textToProdos(dos33fs::Dos33Disk::textFromDos(item.data));
             } else if (catalog_.legacyDisk() && catalog_.legacyDisk()->format=="SmallDOS") {

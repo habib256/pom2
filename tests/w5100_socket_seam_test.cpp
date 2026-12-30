@@ -291,7 +291,7 @@ void testResetWhileReceivingRaisesDiscon()
 //
 // Sn_TX_RD/WR are free-running counters in the datasheet, but a driver that
 // writes them back reduced to the ring (`wr = (wr + len) & (size - 1)`) is
-// legal and common. The first wrap then makes the unmasked difference
+// tolerated ([E]: no driver known). The first wrap then makes the unmasked difference
 // meaningless — rd = $07C0, wr = $0064 differ by $F8A4 — and clamping that to
 // the ring size sent the WHOLE 2 KB buffer: 164 staged bytes followed by 1884
 // bytes of stale ring, after which Sn_TX_FSR read 0 and the guest stalled.

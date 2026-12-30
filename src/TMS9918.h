@@ -243,10 +243,10 @@ public:
     // resetPin() is the chip's /RESET line alone: registers R0 and R1 (R2-R7 keep
     // their values, TI Data Manual § 2.1.7), status, the
     // two-byte latch, the VRAM pointer, the read-ahead, a pending access and
-    // the raster cursors — but NOT the DRAM, which is outside the VDP and
-    // keeps its contents ([D] MAME device_reset, tms9928a.cpp:766-791 @
-    // mame0289, touches no VRAM; a card on a bus
-    // whose RESET is Ctrl-Reset needs this one). The picture is rebuilt from
+    // the raster cursors — but NOT the DRAM ([D] MAME device_reset,
+    // tms9928a.cpp:766-791 @ mame0289). [B] TI § 2.1.7: no refresh while /RESET is
+    // low; [F] what a long press loses. A card on a bus
+    // whose RESET is Ctrl-Reset needs this one. The picture is rebuilt from
     // the surviving VRAM. reset() = VRAM fill + resetPin(). (POM2, bug hunt
     // 2026-10-31; for POM1 to pick up.)
     void reset();

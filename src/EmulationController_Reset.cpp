@@ -121,7 +121,7 @@ void EmulationController::hardResetLocked()
     // a card's shadow does not depend on this controller owning an IWM.
     mem.slotBus().iwmReset();
     if (hub)    hub->reset(/*powerCycle=*/false);
-    if (tape)   tape->resetCpuSide();
+    if (tape)   tape->resetForTimeJump();   // RESET leaves the output's level: resetCpuSide()
     // A step-over / run-to-cursor transient is armed at an address in the
     // code that WAS running. After a reset (F12, and applyProfile step 11,
     // which is a profile switch) that address means nothing, but the

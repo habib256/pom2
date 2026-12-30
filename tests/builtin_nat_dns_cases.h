@@ -57,6 +57,10 @@ void testNoIsCheckedOnTheWire()
     const auto blocked = rig.datagrams();
     CHECK(blocked.size() == 1 && (blocked[0].payload[3] & 15) == 3);
     CHECK(asked == 6);
+    rig.sendUdp(kDnsIp, 3151, kDnsPort, dnsQuery(0x6101, "ads.example", 28));   // AAAA
+    const auto blocked6 = rig.datagrams();
+    CHECK(blocked6.size() == 1 && (blocked6[0].payload[3] & 15) == 3);
+    CHECK(asked == 6);
 
     // Eight names waiting at once is the limit: each still gets its answer.
     serverCode = 3;

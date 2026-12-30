@@ -960,6 +960,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
              | (static_cast<uint32_t>(buf[o + 3]) << 24);
     };
 
+    size_t fluxChunkOff = 0;
     std::string cutChunk;   // why the chunk walk stopped early; empty = it did not
     size_t off = 12;
     while (off <= wozSize && wozSize - off >= 8) {
@@ -1037,11 +1038,10 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         } else if (std::memcmp(buf.data() + off, "TRKS", 4) == 0) {
             trksOff = dataOff;
             trksLen = len;
+        } else if (std::memcmp(buf.data() + off, "FLUX", 4) == 0 && len >= 160) {
+            fluxChunkOff = off;          // INFO+46 says whether it is in use
         }
-        // META / WRIT / unknown: ignored. FLUX is located indirectly via
-        // INFO+46 (fluxBlock) above; we don't need its in-stream offset
-        // because the spec guarantees the chunk lives at block-aligned
-        // file position `fluxBlock * 512`.
+        // META / WRIT / unknown: ignored.
         off = dataOff + len;
     }
 
@@ -1093,7 +1093,13 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     fluxFidx.fill(0xFF);
     bool haveFlux = false;
     if (fluxBlock != 0) {
-        const size_t chunkOff = static_cast<size_t>(fluxBlock) * 512;
+        size_t chunkOff = static_cast<size_t>(fluxBlock) * 512;
+        // [B] WOZ 2.1 reference, FLUX: INFO's block is "a shortcut to locate the
+        // 'FLUX' chunk"; the chunk the walk met is the map when it leads elsewhere.
+        if (fluxChunkOff && chunkOff != fluxChunkOff) {
+            chunkOff = fluxChunkOff;
+            integrity += (integrity.empty() ? "" : "; ") + std::string("its FLUX map is not where INFO says");
+        }
         // The 8-byte chunk header (4-byte ID "FLUX" + 4-byte size)
         // precedes the FIDX array. [D] MAME `as_dsk.cpp:382` @ mame0289 reads
         // `img[off_flux*512 + 8 + trkid]` directly without verifying
@@ -1103,6 +1109,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             && std::memcmp(buf.data() + chunkOff, "FLUX", 4) == 0) {
             std::memcpy(fluxFidx.data(), buf.data() + chunkOff + 8, 160);
             haveFlux = true;
+            fluxChunkOff = chunkOff;
         }
     }
     // The map says which tracks are flux: without it they would mount empty.
@@ -1110,6 +1117,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         lastError = "WOZ is cut before the end of its FLUX map: " + cutChunk;
         loaded = false; return false;
     }
+    if (fluxBlock != 0 && !haveFlux)
+        integrity += (integrity.empty() ? "" : "; ") + std::string("it holds no FLUX map, though INFO names one");
 
     // Expanded tracks store one BYTE per bit plus an int per flux event.
     // Bound both each track and their aggregate before allocating: a compact
@@ -1352,7 +1361,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // lead nowhere are a damaged file.
     // One with half or quarter tracks only is what that disk becomes when its
     // first write lands off a whole track: POM2 wrote it, and refused it.
-    const bool blank = !haveFlux && std::all_of(std::begin(tmap), std::end(tmap),
+    const bool blank = !haveFlux && fluxBlock == 0 && std::all_of(std::begin(tmap), std::end(tmap),
                                                 [](uint8_t t) { return t == 0xFF; });
     if (populatedSlots == 0 && !blank) {
         lastError = "WOZ file has no usable tracks";
@@ -1429,8 +1438,26 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // written (woz2RecordOverlap, DiskImageWozFlux.cpp).
     if (!isWoz1) {
         const std::string overlap = woz2RecordOverlap(
-            std::move(recordSpans), trksOff, haveFlux ? std::size_t{fluxBlock} * 512 : 0);
+            std::move(recordSpans), trksOff, haveFlux ? fluxChunkOff : 0);
         if (!overlap.empty()) integrity += (integrity.empty() ? "" : "; ") + overlap;
+    }
+    // One record for separate tracks: a write to one would change the others. Read,
+    // never written. One run of neighbours is a wide track and stays writable: [B] WOZ
+    // 2.1 reference, "almost 2 standard tracks wide"; The Bilestoad covers five entries.
+    // [E] A run of more than nine is no track. The last entry is left out: CiderPress II
+    // 0.2.0-dev1 puts track 0 there too (three of its files), where no head goes.
+    constexpr int kLast = kQuarterTracks - 1;
+    for (int qt = 0; qt + 4 < kLast; ++qt) {
+        const auto split = [&](const auto& recs) {
+            if (recs[qt] == 0 || (qt > 0 && recs[qt - 1] == recs[qt])) return false;
+            int end = qt + 1;
+            while (end < kLast && recs[end] == recs[qt]) ++end;
+            return end - qt > 9 ||
+                   std::find(&recs[std::max(end, qt + 4)], &recs[kLast], recs[qt]) != &recs[kLast];
+        };
+        if (!split(wozQtByteOff) && !split(wozQtFluxHeaderOff)) continue;
+        integrity += std::string(integrity.empty() ? "" : "; ") + "separate tracks share one record";
+        break;
     }
     // A damaged image is read, never written (see integrityWarning()).
     if (!damagedQts.empty()) {

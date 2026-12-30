@@ -54,7 +54,7 @@ bool CffaCard::loadRom(const std::string& path)
     // and 0). [C] Both stock firmware images hold 04 00 at file offsets
     // $800-$801 (read 2026-12-22).
     romLoaded_ = true;
-    rom65C02_  = path.find("eec02") != std::string::npos;   // cffa20eec02.bin (RomCatalog.h)
+    rom65C02_  = (rom_[0x824] & 0x80) == 0;   // [B] CFFA manual p. 54; [C] both dumps
     std::copy_n(rom_.begin() + 0x800, dumpConfig_.size(), dumpConfig_.begin());
     pom2::log().debug("CFFA", "Loaded firmware ROM: " + path);
     return true;
@@ -81,7 +81,7 @@ std::string CffaCard::configArea() const
 bool CffaCard::setConfigArea(const std::string& hex)
 {
     std::array<uint8_t, 32> area{};
-    // [B] Listing pp. 74-75: the CFFA signature follows the area at $C820.
+    // [B] Listing p. 53 (page image): the CFFA signature follows the area at $C820.
     if (!romLoaded_ || rom_[0x820] != 0xCF || rom_[0x821] != 0xFA || hex.size() != 2 * area.size()) return false;
     for (std::size_t i = 0; i < hex.size(); ++i) {
         const char c = hex[i];
@@ -89,7 +89,7 @@ bool CffaCard::setConfigArea(const std::string& hex)
         if (v < 0) return false;
         area[i / 2] = static_cast<uint8_t>(area[i / 2] << 4 | v);
     }
-    if (area[31] != dumpConfig_[31]) return false;   // $C81F: the area's version
+    if (area[31] != dumpConfig_[31]) return false;   // [B] $C81F: its version, p. 53
     std::copy(area.begin(), area.end(), rom_.begin() + 0x800);
     return true;
 }
