@@ -27,7 +27,7 @@
 // [B] Apple II Misc. Tech Note #8 (Nov. 1988), Apple II Mouse Card row.
 // [C] 341-0270-C bank 0 matches its Pascal ID at $Cn05/07/0B/0C: 38 18 01 20.
 //
-// [D] MAME mouse.cpp:42-59 @ mame0289 (which links the schematic) — wiring:
+// [B] Apple schematic 050-0101-A (page image); [D] MAME mouse.cpp:42-59 @ mame0289 — wiring:
 //
 //   PIA Port A      ↔ MCU Port A      (bidirectional, internal pull-ups)
 //   PIA PB4..PB7    ↔ MCU PC0..PC3    (bidirectional)
@@ -55,13 +55,13 @@
 // drive A8, A9, A10 of the EPROM. The Apple II reads the slot ROM via
 // the standard $C100-$C7FF window (16 reads return the same byte; the
 // firmware writes PIA Port B, then the next slot-ROM read reflects the
-// new bank). [D] MAME mouse.cpp:277, 293 @ mame0289: `m_rom[offset | m_rom_bank]`.
+// new bank). [B] Schematic 050-0101-A: 2716 pins 23, 22, 19; [D] MAME mouse.cpp:277, 293 @ mame0289: `m_rom[offset | m_rom_bank]`.
 //
 // IRQ generation. The MCU drives PB6 low to assert the slot IRQ. POM2
 // forwards this to the slot IRQ with SlotPeripheral::assertIrq — from
-// onMcuPortWrite when the MCU writes port B, and again after a restore. PIA's IRQ-A and IRQ-B outputs are wired in MAME
-// but go unused ([D] mouse.cpp:296-302 @ mame0289, empty; the firmware
-// doesn't enable PIA-side interrupts on the stock Mouse Card).
+// onMcuPortWrite when the MCU writes port B, and again after a restore. The PIA's IRQ-A and IRQ-B outputs
+// (pins 38, 37) are not connected: [B] the same schematic; [D] MAME
+// mouse.cpp:296-302 @ mame0289 wires them to empty stubs.
 //
 // What's NOT modelled (deliberate, scope-bounded omissions):
 //

@@ -55,7 +55,7 @@ float MainWindow::floppyMotorPitchForProfile(pom2::SystemProfile p)
         case pom2::SystemProfile::AppleIIcPAL:
             return 1.4f;       // [F] ear setting — see MainWindow.h
         default:
-            return 1.0f;       // original Disk II Shugart — native rate
+            return 1.0f;       // the samples' native rate (a Chinon FZ502, not a Disk II)
     }
 }
 

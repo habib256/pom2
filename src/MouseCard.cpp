@@ -36,14 +36,13 @@
 
 namespace {
 
-// MCU Port-B pin assignments. The bit->function mapping is verbatim from
-// [D] MAME mouse.cpp:316-340 @ mame0289, `mcu_port_b_r()`: PB0/PB2 carry the
-// X/Y *direction*, PB1/PB3 the X/Y *gate* (toggles once per pixel moved),
-// PB7 the button. NOTE the X labels: POM2 names them lower-bit-first
-// (X0=PB0=direction, X1=PB1=gate); MAME uses the opposite digits there
-// (its X1=0x01=direction, X0=0x02=gate). Same bits, same behaviour — only
-// the label differs. The Y labels (Y0=direction, Y1=gate) match MAME
-// directly. Pinned by tests/mouse_card_axis_parity_test.cpp (real firmware,
+// MCU Port-B pin assignments. [B] Apple schematic 050-0101-A (page image),
+// as [D] MAME mouse.cpp:316-340 @ mame0289: PB0/PB2 carry the X/Y
+// *direction* (through the LS74), PB1/PB3 the X/Y *gate* (toggles once per
+// pixel moved), PB7 the button. NOTE the X labels: POM2 names them
+// lower-bit-first (X0=PB0=direction, X1=PB1=gate); Apple's drawing and MAME
+// use the opposite digits (X1=direction, X0=gate). Same bits, same
+// behaviour. The Y labels (Y0=direction, Y1=gate) match both. Pinned by tests/mouse_card_axis_parity_test.cpp (real firmware,
 // X==Y for an identical ramp).
 constexpr uint8_t MCU_PB_X0     = 0x01;     // PB0  X direction (0=left, 1=right)
 constexpr uint8_t MCU_PB_X1     = 0x02;     // PB1  X gate (toggles per pixel)
@@ -551,7 +550,7 @@ void MouseCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // source ([B] Apple schematic 050-0101-A: 6805 pin 18, PB6, drives IRQ*;
     // [D] MAME mouse.cpp:55 @ mame0289 "68705 PB6 is IRQ for the slot", and
     // mouse.cpp:342-352 @ mame0289 `mcu_port_b_w`: `if (!BIT(data, 6)) raise_slot_irq();
-    // else lower_slot_irq();`). The PIA's IRQ-A/B outputs are wired but
+    // else lower_slot_irq();`). The PIA's IRQ-A/B outputs are NC on the card and
     // dead — MAME's `pia_irqa_w` / `pia_irqb_w` (mouse.cpp:296-302 @ mame0289) are
     // empty stubs — so deriving the line from them published a constant
     // false and swallowed any interrupt that was pending at snapshot time.

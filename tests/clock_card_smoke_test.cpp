@@ -1064,6 +1064,15 @@ void testCommandGroupsAreIndependent()
     strobe(*card, 0x07);                                    // TEST
     strobe(*card, 0x02);                                    // TIME SET
     assert(card->testModeActive() && card->tpRateHz() == 32);
+    {   // A session keeps TEST; Register Hold then gives 64 Hz ([B] NEC p. 797).
+        std::vector<uint8_t> blob;
+        card->appendSnapshotState(blob);
+        auto back = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+        back->loadSnapshotState(blob.data(), blob.size());
+        assert(back->testModeActive());
+        strobe(*back, 0x00);
+        assert(!back->testModeActive() && back->tpRateHz() == 64);
+    }
 
     // TIME READ then TEST: 0.5 Hz becomes 512 Hz without a jump of the pin.
     strobe(*card, 0x05);                                    // leaves TEST

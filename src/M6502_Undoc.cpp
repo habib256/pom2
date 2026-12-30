@@ -40,6 +40,12 @@
 #include "Memory.h"
 
 namespace {
+// M6502::discard, which is inline in M6502.cpp.
+void dropRead(Memory& m, uint16_t addr)
+{
+    if (m.discardedReadTells(addr)) m.readDiscarded(addr);
+}
+
 enum Kind : int {
     kSLO, kRLA, kSRE, kRRA, kSAX, kLAX, kDCP, kISC,   // the $x3/$x7/$xF rows
     kSHA, kSHX, kSHY, kTAS, kLAS,
@@ -283,11 +289,13 @@ void M6502::Unoff1(void)
     // NMOS 1-byte undocumented NOPs ($1A/$3A/$5A/$7A/$DA/$FA): 2 cycles
     // ([D] MAME `om6502.lst:953-955 @ mame0289` `nop_imp`). Distinct from the 65C02
     // 1-cycle reserved NOPs (Unoff).
+    dropRead(*memory, programCounter);
     cycles += 1;
 }
 
 void M6502::Unoff2(void)
 {
+    dropRead(*memory, programCounter);
     programCounter++;
     cycles += 2;
 }
@@ -304,11 +312,13 @@ void M6502::Unoff3(void)
 // undoc opcodes whose timing differs from the generic 2-byte-3 / 3-byte-5.
 void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: NOP #imm, on both parts
 {
+    dropRead(*memory, programCounter);
     programCounter++;
     cycles += 1;
 }
 void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 {
+    dropRead(*memory, programCounter);
     programCounter++;
     cycles += 3;
 }

@@ -1803,7 +1803,7 @@ private:
     M6502::CpuMode resolveCpuMode(M6502::CpuMode profileDefault) const;
 
     /// Pick the motor-sound pitch multiplier for a profile: 1.4 on the
-    /// //c-class profiles, 1.0 elsewhere (native MAME Disk II samples).
+    /// //c-class profiles, 1.0 elsewhere (native MAME 5.25" samples).
     /// [F] Unknown: that the //c's internal drive spins up faster or
     /// sounds higher than a Disk II, and who made its mechanism, are
     /// asserted with no source; 1.4 is an ear setting. Settled by: a

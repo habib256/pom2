@@ -1202,7 +1202,7 @@ public:
     /// The CPU's aux view: the RamWorks bank it has selected.
     const uint8_t* auxData() const           { return aux.data(); }
     /// The VIDEO's aux view: always RamWorks bank 0, as the scanner fetches
-    /// on the real card ([D] MAME a2eramworks3.cpp:80-83 @ mame0289, m_ram[0]).
+    /// on the real card ([B] RamWorks III manual p. 45; [D] MAME a2eramworks3.cpp:80-83 @ mame0289).
     /// Bank 0 lives in `aux` while it is selected and in the backing store's
     /// first slot otherwise, so this pointer MOVES on a bank switch —
     /// Apple2Display re-reads it every render() (bug hunt 2026-09-29).

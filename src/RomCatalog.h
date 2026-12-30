@@ -285,8 +285,8 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           "The Sound/Speech I plays music without speech.", RomMissingEffect::Degraded },
 
         // SSI-263A parameter ROM (Ssi263Native.h). The image Appletini ONE
-        // calls `ssi263a.bin`: 512 bytes of table + 1536 zero bytes. Maker
-        // of the file unknown [F]; its targets agree with two independent
+        // calls `ssi263a.bin`: 512 bytes of table + 1536 zero bytes. [D] Transcribed
+        // by Henri Asseily from die photos (same note @ eb4bf97dfb); its targets agree with two independent
         // SSI-263P die reads on every bit but 16 amplitude nibbles, and a
         // recording of two SSI 263 AP chips favours THIS file on those 16
         // ([A], as Appletini reports it — docs/SSI263_SC02_ROM_FORMAT.md

@@ -7057,8 +7057,7 @@ set_tests_properties(slot_config_smoke PROPERTIES TIMEOUT 5)
 # ─── ProDOS clock card smoke test ────────────────────────────────────────
 # Pins the ProDOS clock-detection signature ($08/$28/$58/$70 at offsets
 # 0/2/4/6), the date/time wire format under a fixed timestamp, and an
-# end-to-end CPU walk through the slot ROM (JSR $C400 → routine fills
-# $BF90-$BF93 → RTS).
+# end-to-end CPU walk through the slot ROM's $Cn08 / $Cn0B entries.
 add_executable(test_clock_card
     clock_card_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ClockCard.cpp

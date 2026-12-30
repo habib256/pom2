@@ -886,9 +886,10 @@ void testBootFromSlotResetsTheCassetteCpuSide()
         [](EmulationController& c) { (void)c.bootFromSlot(6); });
     const uint8_t afterNothing = levelAfterBootFrom(
         [](EmulationController&) {});
+    // RESET is not power-on: the output keeps its level, on the //e and the ][+.
+    assert(levelAfterBootFrom([](EmulationController& c) { c.hardReset(); }) == 0x00);
 
-    assert(afterNothing == 0x00 && "the observable does not discriminate");
-    assert(afterCold == 0x80);
+    assert(afterNothing == 0x00 && afterCold == 0x80);
     assert(afterBoot == 0x80 &&
            "bootFromSlot skipped the cassette CPU-side reset coldBoot does");
 

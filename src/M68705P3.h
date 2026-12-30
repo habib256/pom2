@@ -69,7 +69,7 @@
 //   * IRQ vector at $07FA/$07FB; timer at $07F8/$07F9; SWI at $07FC/$07FD.
 //   * SP wraps strictly inside $60-$7F (push past $60 wraps to $7F; pull
 //     past $7F wraps to $60).
-//   * Cycle counts: [B] MC68705P5 sheet pp. 21-22, and MAME `s_hmos_cycles[]` (e.g. RTI=9,
+//   * Cycle counts: [B] MC68705P3 manual (Oct. 1984) pp. 10-5 to 10-8, and MAME `s_hmos_cycles[]` (e.g. RTI=9,
 //     RTS=6, BSR=8, BRSET=10, JSR-EX=8).
 
 #ifndef POM2_M68705P3_H
@@ -131,7 +131,7 @@ public:
 
     /// Drive the input level on a port pin. The chip composes the
     /// effective read value as `(latch & DDR) | (input & ~DDR)` plus the
-    /// per-port mask of "not present" bits (which always read 0). Only
+    /// per-port mask of "not present" bits (which always read 1). Only
     /// bits where DDR=0 are visible — bits where DDR=1 read back the
     /// latch (the chip is driving them).
     void setPortInput(int port, uint8_t value);
@@ -185,22 +185,22 @@ private:
     static constexpr uint16_t kSwiVector  = 0x07FC;
     static constexpr uint16_t kIntVector  = 0x07FA;
     static constexpr uint16_t kTmrVector  = 0x07F8;
-    /// Mask Option Register — [D] MAME `m68705.cpp:54 @ mame0289` (`{ 0x0784, "MOR" }`).
+    /// Mask Option Register: [B] MC68705P3 manual (Oct. 1984) p. 9-1 (page image), $784.
     static constexpr uint16_t kMorAddr    = 0x0784;
 
-    // MOR bit assignments — [D] MAME `m68705.h:249-253 @ mame0289`.
+    // MOR bit assignments: [B] the same page.
     static constexpr uint8_t MOR_PS   = 0x07;   // prescaler divisor
     static constexpr uint8_t MOR_TIE  = 0x10;   // timer external enable
     static constexpr uint8_t MOR_CLS  = 0x20;   // clock source
     static constexpr uint8_t MOR_TOPT = 0x40;   // timer option
-    // TCR bit assignments — MAME `m68705.h:93-101 @ mame0289`.
+    // TCR bit assignments: [B] MC68705P3 manual p. 5-6 (page image).
     static constexpr uint8_t TCR_PS   = 0x07;
     static constexpr uint8_t TCR_PSC  = 0x08;
     static constexpr uint8_t TCR_TIE  = 0x10;
     static constexpr uint8_t TCR_TIN  = 0x20;
     static constexpr uint8_t TCR_TIM  = 0x40;
     static constexpr uint8_t TCR_TIR  = 0x80;
-    // m6805_timer::timer_source — [D] MAME `m68705.h:40-46 @ mame0289`.
+    // Timer source = (TIN,TIE): [B] MC68705P3 manual p. 5-5 (text layer).
     static constexpr uint8_t kSrcClock      = 0;   // internal clock
     static constexpr uint8_t kSrcClockTimer = 1;   // internal AND external
     static constexpr uint8_t kSrcDisabled   = 2;

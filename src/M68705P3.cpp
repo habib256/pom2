@@ -54,8 +54,8 @@
 #include <fstream>
 
 // ─── Cycle count table ───────────────────────────────────────────────────
-// [B] Motorola MC68705P5 sheet (Nov. 1983), Tables 1-5, pp. 21-22 (page images):
-// every documented opcode. The P3's own sheet was not compared.
+// [B] Motorola MC6805P2/P4/P6, MC68705P3 manual (Oct. 1984), Tables 10-1 to 10-5,
+// pp. 10-5 to 10-8 (page images): every documented opcode; the MC68705P5 sheet agrees.
 // [D] MAME `s_hmos_cycles[]` (m6805.cpp:285 @ mame0289): the same, and the only
 // source for the undocumented opcodes, 4 cycles each.
 const uint8_t M68705P3::kHmosCycles[256] = {
@@ -80,7 +80,7 @@ const uint8_t M68705P3::kHmosCycles[256] = {
 
 M68705P3::M68705P3()
 {
-    // [D] MAME m68705.cpp:311, 669 @ mame0289: port C is 4 bits, 7..4 read as 1.
+    // [B] MC68705P3 manual (Oct. 1984) p. 3-4 (page image): port C is 4 bits, 7..4 read as 1.
     ports[0].mask = 0x00;
     ports[1].mask = 0x00;
     ports[2].mask = 0xF0;
@@ -130,6 +130,7 @@ bool M68705P3::loadRomBytes(const uint8_t* data, std::size_t len)
 
 void M68705P3::configureTimerFromMor()
 {
+    // [B] MC68705P3 manual p. 9-1 (page image): with TOPT = 1 the MOR fixes prescaler and source.
     // [D] MAME m68705.cpp:465-476 @ mame0289 (`m68705_device::device_start`), with
     // `get_mask_options()` = `get_user_rom()[0x0784] & 0xf7` for the P3
     // (`:765-768 @ mame0289`, "no SNM bit"). This is CONFIGURATION, not reset state:
@@ -173,7 +174,7 @@ void M68705P3::reset()
     // Reset timer. [D] MAME `m6805_timer::reset()` (`m68705.h:75-81 @ mame0289`) resets
     // only the edge counter, prescaler, TDR and TCR — the divisor and the
     // source stay as `device_start` configured them from the MOR, which is right
-    // with TOPT = 1. [B] MC68705P5 sheet p. 16 (page image): with TOPT = 0 a reset
+    // with TOPT = 1. [B] MC68705P3 manual p. 9-1 (page image): with TOPT = 0 a reset
     // loads TCR bits 5, 4, 2, 1 and 0, and so both, from the MOR; MAME does not.
     timer.tdr      = 0xFF;
     timer.tcr      = 0x7F;
@@ -208,7 +209,7 @@ uint8_t M68705P3::rdmem(uint16_t addr)
         case 0x0004:
         case 0x0005:
         case 0x0006:
-            // [B] MC68705P5 sheet (Nov. 1983) p. 5 (page image): "write-only; they read as $FF".
+            // [B] MC68705P3 manual p. 3-4 (page image): "write-only; they read as $FF".
             return 0xFF;
         case 0x0008: return timer.tdr;
         case 0x0009:
@@ -216,8 +217,8 @@ uint8_t M68705P3::rdmem(uint16_t addr)
             //   `(m_options & TIMER_MOR) ? m_tcr | TCR_PSC : m_tcr & ~TCR_PSC`
             // — the prescaler-clear bit reads back as 1 on a MOR-configured
             // part and as 0 on a programmable one ([B] Motorola p. 3-834 too).
-            // [B] MC68705P5 sheet p. 8 (page image): under the MOR the six low
-            // bits "have no effect on a write and read as logic "1s"", MAME's not.
+            // [B] MC68705P3 manual p. 5-6 (page image): under the MOR the six
+            // low bits read 1; MAME's do not.
             return timerMor_ ? static_cast<uint8_t>(timer.tcr | 0x3F)
                              : static_cast<uint8_t>(timer.tcr & ~TCR_PSC);
         default: break;
@@ -329,7 +330,7 @@ uint8_t M68705P3::readPortPin(int n)
     // mouse card uses this to synthesise quadrature edges per call.
     if (portReadCb) ports[n].input = portReadCb(n);
 
-    // [D] MAME m68705.cpp:311, 668 @ mame0289: mask | (latch & DDR) | (input & ~DDR).
+    // [B] MC68705P3 manual p. 8-2 (page image): mask | (latch & DDR) | (input & ~DDR).
     // For Port A which is open-drain with internal pull-ups, "input" is
     // already 0xFF when nothing pulls the pin low — we don't model the
     // open-drain semantics explicitly because the mouse-card firmware
@@ -442,7 +443,7 @@ void M68705P3::serviceInterrupt()
     pushbyte(reg.CC);
     reg.CC |= IFLAG;
 
-    // [B] MC68705P5 sheet p. 11 (text layer): both pending, "the external interrupt
+    // [B] MC68705P3 manual p. 7-6 (page image): both pending, "the external interrupt
     // is serviced first".
     uint16_t vec = kIntVector;
     if (pending_interrupts & (1u << 0)) {
@@ -463,7 +464,7 @@ void M68705P3::serviceInterrupt()
     const uint8_t lo = rdmem(vec + 1);
     reg.PC = static_cast<uint16_t>((hi << 8) | lo) & kAddrMask;
 
-    icount -= 11;   // [B] MC68705P5 sheet (Nov. 1983) p. 10 (text layer): "a total of 11 tcyc periods"
+    icount -= 11;   // [B] MC68705P3 manual p. 7-5 (text layer): "a total of 11 tcyc periods"
     timerUpdate(11);
 }
 

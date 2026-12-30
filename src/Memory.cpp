@@ -772,9 +772,8 @@ void Memory::resetSoftSwitches(bool warm)
     // rev-255 //c dumps and 32 KB rev-0/3/4 + //c+ dumps re-force the
     // bit on every reset. (Pre-Theme-6 this was gated on iicHasAltBank
     // and missed the 16 KB case — D-1-1/D-3-1.) The internal ROM stays
-    // mapped either way (see the isIIcClass gate in memRead). Setting
-    // it here keeps $C015 (RDCXROM) consistent with what real //c
-    // firmware sees when probing the switch.
+    // mapped either way (see the isIIcClass gate in memRead); $C015 does not show
+    // the bit there: it is the mouse's X interrupt ([B] IIc TRM 2nd ed. p. 462).
     if (iicProfile_ && iicProfile_->forcesIntCxRom()) iieMemMode |= MF_INTCXROM;
     // IOUDIS = true. Upstream sets it ONLY in `machine_reset`
     // (`apple2e.cpp:1234` @ tag `mame0289`): `reset_w`, the Ctrl-Reset
@@ -927,13 +926,14 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     //     are this [F] guess). Settled by: reading an unpopulated bank on a
     //     real RamWorks III.
     // The installed banks are numbered as Table 6-1 numbers them
-    // (ramWorksSlotForBank): $00..count-1 for 256K / 512K / 1 MB, and for
+    // (ramWorksSlotForBank), 256K chips fitted: $00..count-1 for 256K / 512K / 1 MB, and for
     // the 3 MB card — the 1 MB board with a 2 Meg expander — $00-$17,
     // $30-$37, $50-$57, $70-$77, the "48 valid banks" of ch. 7; [B] the same in
     // AE's RamWorks 2 MEG Plus guide V1.1 pp. 3-4 (page image of p. 4). POM2 had
     // them at $00-$2F until 2026-11-18.
     // $0400-$07FF is the selected bank's own. [B] US 4,601,018 col. 4 (page image,
-    // an earlier design); [B] RamWorks III manual p. 21, inferred; [C] Bredon's RAM.DRV.
+    // an earlier design); [B] RamWorks III manual p. 45 (page image): bank 0, the 80-column text,
+    // "must be active whenever the program updates the display screen"; [C] Bredon's RAM.DRV.
     // [E] AppleWin #1534: always bank 0. Settled by: STA $0400 under bank 1, read under 0.
     // The 8 MB tier is not Applied Engineering's: all 128 numbers, as MAME has them [D].
     // `ramWorksBank_` stays the BACKING index, 0..count-1 (snapshots, the
@@ -1252,7 +1252,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
 
     // $C040 utility strobe — [B] Sather, Understanding the Apple IIe p. 2-12
     // (page image): C040 STROBE' "goes low for one half of a microsecond when
-    // $C04X is on the address bus". [D] The //c has none (MAME apple2e.cpp:1916-1922 @ mame0289).
+    // $C04X is on the address bus". [B] The //c has none (IIc Technical Reference 2nd ed. p. 462, page image).
     // No POM2 peripheral consumes the strobe, but the address is UNDRIVEN,
     // so a read returns the floating bus like every other undriven $C0xx —
     // matching real hardware (a vapor-lock loop polling $C040 must see the
@@ -1397,8 +1397,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // //c-class: $C02x toggles ROMBANK — the profile flips its alt-
         // firmware bank and resets MIG state on the →bank-0 edge (MAME
         // `apple2e.cpp:1884-1911 @ mame0289`). On II/II+/IIe it's the cassette
-        // OUTPUT toggle: the Monitor WRITE routine ($FECD) loops on
-        // BIT $C020 to drive the head with 770 Hz / 1 kHz / 2 kHz square
+        // OUTPUT toggle: the Monitor WRITE routine ($FECD) reaches
+        // LDY $C020 at $FCE5, in WRBIT, to drive the head with 770 Hz / 1 kHz / 2 kHz square
         // waves encoding sync, ones and zeroes.
         // [B] Sixteen addresses, one toggle: Sather UtA IIe Table 2.1 p. 2-13,
         // Apple II Reference Manual (1979) Table 22 p. 79 ($C030 and $C040 too).
@@ -2009,9 +2009,9 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         // //c-class (isIIcClass): no physical slots — internal ROM is
         // always mapped at $C100-$CFFF regardless of INTCXROM. [D] MAME
         // `apple2e.cpp:1606-1640 @ mame0289` (`update_slotrom_banks`) ORs `m_isiic`
-        // into every internal-ROM gate; the softswitch is still
-        // writable/readable via $C006/$C007/$C015 but has no effect on
-        // what actually executes from $CnXX. The //c reset routine at $FA62 soon does
+        // into every internal-ROM gate; $C006/$C007 still move the bit, with no
+        // effect on what executes from $CnXX ([B] IIc Technical Reference 2nd ed.
+        // p. 461, page image: both "reserved"). The //c reset routine at $FA62 soon does
         // `JSR $CE4D` ([C] 3420033a.256 $FA69; ROM 255: `JSR $C41C`) — without this override
         // those addresses would fall through to slot bus (empty → $FF),
         // and the //c never boots. Pre-Theme-6 this was gated on

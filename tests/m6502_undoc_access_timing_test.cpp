@@ -130,6 +130,10 @@ int main()
         };
         bus->bytes[0] = 0xEA;
         check("NOP", 0xC0C0, 0xC0C1, 2, {0, 1}, {0, 1});
+        bus->bytes[0] = 0x1A;   // the undocumented ones drop the same read
+        check("NOP $1A", 0xC0C0, 0xC0C1, 2, {0, 1}, {0, 1});
+        bus->bytes[0] = 0x80;
+        check("NOP #imm", 0xC0C0, 0xC0C2, 2, {0, 1}, {0, 1});
         bus->bytes[0] = 0xD0; // BNE +3
         bus->bytes[1] = 3;
         cpu.setStatusRegister(0x20);
