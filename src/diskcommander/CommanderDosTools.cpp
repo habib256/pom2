@@ -141,7 +141,7 @@ void DiskCommander_ImGui::State::renderDosTool(const CatalogPane& s, const dos33
                     row.path=file.info.name;
                     row.type=file.info.type;
                     d.bytes=dos33fs::Dos33Disk::payload(row.type,d.bytes,&row.aux);
-                    exportBytes(services,CatalogPane::suggestedName(s.catalog_,row),d.bytes,d.message);
+                    exportBytes(services,CatalogPane::suggestedName(s.catalog_,row,&d.bytes),d.bytes,d.message);
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();

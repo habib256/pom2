@@ -20,6 +20,8 @@
 
 namespace pom2 {
 
+/// [D] CiderPress2 DiskArc/Disk/Unadorned-notes.md @ 3e39aabbca: a ".dsk" "could be
+/// block- or sector-order".
 /// `base`, `n`: the sectors (n = 143 360). `byName`: what the extension says,
 /// kept where the contents do not answer.
 inline bool sectorOrderIsProdos(const uint8_t* base, std::size_t n, bool byName)

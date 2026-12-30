@@ -163,7 +163,8 @@ void DiskImage::writeWozBits(int qt, int64_t start, int64_t end, int count,
     if (period <= 0 || end <= start) return;
     auto& bits = bitStream[qt];
     const int64_t bitCount = static_cast<int64_t>(wozQtBitCount[qt]);
-    // Every TMAP entry that names this TRK is the SAME ring of surface (real
+    // [F] Every TMAP entry that names this TRK is taken for ONE ring of surface; not so
+    // a whole track away ([B] Shugart ES 30172-0 § 2.0, track and erase widths) (real
     // images give a track two or three quarter-track slots — fastloader.woz:
     // TMAP[3] = TMAP[4] = TMAP[5] = 1), unpacked each into its own bitStream:
     // mirror each changed cell, or a read a quarter-track off returns the

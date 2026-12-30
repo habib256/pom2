@@ -48,7 +48,8 @@ constexpr int kCyclesPerNibble  = 32;
 // manual, 39028-0 (May 1981) p. 34 § 2.3.16 (page image): "Step to track 39 and
 // insure there is clearance between the cam stop extension and the stepper
 // motor shaft". So a later Shugart drive reaches this cap, an older one stops
-// sooner. [F] Which cam a given Disk II has, and its stop: settled by a seek
+// sooner. [B] Shugart ES 30172-0 (Aug 1981) § 4.1.2 sheet 5 (page image): the SA390/400/400L
+// head is specified over "tracks 39 to 00". [F] Which cam a given Disk II has, and its stop: settled by a seek
 // count on dated drives. [D] MAME floppy.cpp:1080 @ b2a182f0b7: 42.
 constexpr int kQuarterTrackMax  = DiskImage::kQuarterTracks - 1;  // 159 = track 39.75
 

@@ -84,7 +84,7 @@ bool unwrap(const std::vector<uint8_t>& b, std::vector<uint8_t>& blocks, std::st
     // [B] Apple FTN $E0/$0005 (May 1992), tagChecksum (+076): "Checksum of
     //     all the tag data on the disk. If there is no tag data, this should
     //     be zero." (text: nulib2 library copy, FTN.e00005.htm)
-    // [D] CiderPress2 DiskArc/Disk/DiskCopy-notes.md: "the first 12 bytes of
+    // [D] CiderPress2 DiskArc/Disk/DiskCopy-notes.md @ b8ab722699: "the first 12 bytes of
     //     the tag data are not included in the checksum [...] Some experiments
     //     with old disk images confirmed this behavior" (images not named);
     //     dc42tools dc42cksm.c and DiscFerret's notes agree. The two readings

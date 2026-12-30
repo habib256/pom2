@@ -154,7 +154,7 @@ int main()
         const unsigned char area[] = { 4, 0, 0, 1 };
         std::fill(dump.begin() + 0x800, dump.begin() + 0x820, 0);
         std::copy(std::begin(area), std::end(area), dump.begin() + 0x800);
-        dump[0x81F] = 1; dump[0x820] = 0xCF; dump[0x821] = 0xFA;
+        dump[0x81F] = 1; dump[0x820] = 0xCF; dump[0x821] = 0xFA; dump[0x824] = 0;
         if (std::FILE* f = std::fopen(rom.string().c_str(), "wb")) {
             std::fwrite(dump.data(), 1, dump.size(), f);
             std::fclose(f);

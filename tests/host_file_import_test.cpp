@@ -44,6 +44,19 @@ int main()
     CHECK(!looksLikeBasicListing({}));
     CHECK(!looksLikeBasicListing(bytesOf("\n\n")));
 
+    // Where a DOS 3.3 program was saved from: its line links say it.
+    CHECK(applesoftLoadAddress(program) == 0x0801);
+    std::vector<uint8_t> high = program;
+    for (std::size_t at = 0; high[at + 1] != 0;) {
+        const std::size_t next = static_cast<std::size_t>(high[at] | high[at + 1] << 8) - 0x0801;
+        high[at + 1] = static_cast<uint8_t>(high[at + 1] + 0x38);        // $08xx -> $40xx
+        at = next;
+    }
+    CHECK(applesoftLoadAddress(high) == 0x4001);
+    high[1] = 0x41;                                                      // links that disagree
+    CHECK(applesoftLoadAddress(high) == 0x0801);
+    CHECK(applesoftLoadAddress({}) == 0x0801 && applesoftLoadAddress({ 0, 0 }) == 0x0801);
+
     ImportedFile f;
     std::string error;
 

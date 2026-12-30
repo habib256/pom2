@@ -13,6 +13,7 @@
 #include "FlatVolume.h"
 #include "HostFileTag.h"
 #include "diskcommander/CommanderMediaGuard.h"
+#include "diskcommander/CopyRules.h"
 #include "Utf8Path.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -692,7 +693,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     return volume?volume->writeFile(path,type,aux,bytes,error):
                         disk->writeFile(path,static_cast<dos33fs::FileType>(type),bytes,aux,error);
                 }
-                return volume?volume->writeFile(f.path,f.type,f.aux,bytes,error):
+                return volume?volume->writeFile(f.path,f.type,f.aux,bytes,error,copyrules::isSparse(f)):
                     disk->writeFile(f.path,static_cast<dos33fs::FileType>(f.type),bytes,f.aux,error);
             }));
         }
@@ -999,7 +1000,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             size_t count=0;
             uint64_t budget=256u<<20;
             for (const auto& e:s.entries()) if (!e.directory) {
-                const auto leaf=CatalogPane::suggestedName(s.catalog_,e);
+                auto leaf=CatalogPane::suggestedName(s.catalog_,e);
                 std::string why;
                 std::error_code ec;
                 if (leaf.empty() || fsPath(leaf).has_parent_path() || fsPath(leaf).has_root_path() ||
@@ -1007,6 +1008,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     log+="Skipped "+e.path+" "+why+"\n";continue;
                 }
                 budget-=std::min<uint64_t>(d.bytes.size(),budget);
+                leaf=CatalogPane::suggestedName(s.catalog_,e,&d.bytes);
                 if (writeFileAtomic(fsPath(t.hostPath_)/fsPath(leaf),d.bytes.data(),d.bytes.size(),ec,false)) ++count;
                 else log+="Skipped "+e.path+" "+ec.message()+"\n";
             }

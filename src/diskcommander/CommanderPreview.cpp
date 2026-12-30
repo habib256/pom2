@@ -6,6 +6,7 @@
 #include "GuestNameText.h"
 #include "diskcommander/CommanderMediaGuard.h"
 #include <cstdio>
+#include "HostFileImport.h"
 #include "HostFileTag.h"
 #include "MediaSource.h"
 #include "Utf8Path.h"
@@ -23,14 +24,15 @@ namespace pom2 {
 // The host name an extracted file is offered under: its type and load address
 // ride in it (HostFileTag.h), as `pom2_dos33 get` and the host folder write it,
 // so the file comes back as it left.
-std::string DiskCommander_ImGui::State::CatalogPane::suggestedName(const DiskCatalog& catalog, const DiskCatalog::File& file)
+std::string DiskCommander_ImGui::State::CatalogPane::suggestedName(const DiskCatalog& catalog, const DiskCatalog::File& file,
+                                                             const std::vector<uint8_t>* data)
 {
     const auto slash = file.path.rfind('/');
     std::string leaf = slash == std::string::npos ? file.path : file.path.substr(slash + 1);
     if (catalog.usesDosTypes(file)) {
         const uint8_t type = file.type & 0x7F;
-        // An A file's load address is not on the disk; $0801 is Applesoft's.
-        leaf = hostNameForGuestFile(leaf, prodosTypeFromDos33(type), type == 2 ? 0x0801 : file.aux);
+        // An A file's load address is in its line links only; $0801 without them.
+        leaf = hostNameForGuestFile(leaf, prodosTypeFromDos33(type), type != 2 ? file.aux : data ? applesoftLoadAddress(*data) : kApplesoftLoadAddress);
     } else if (catalog.prodosTyped(file) && !file.disk) leaf = hostNameForGuestFile(leaf, file.type, file.aux);
     else if (file.disk) leaf += ".po";
     for (char& c : leaf) if (c == '\\' || c == ':') c = '_';
@@ -737,9 +739,11 @@ void DiskCommander_ImGui::State::CatalogPane::renderExtraction(bool requestExtra
     constexpr const char* extractPopup = "Extract file##catalog";
     if (requestExtract) {
         const auto& file = entries()[static_cast<std::size_t>(catalogSelection_)];
-        std::string destination;
+        std::string destination, unread;
+        std::vector<uint8_t> bytes;
+        const bool read = file.readable && catalog_.read(file.path, bytes, unread);
         const auto picked = services_.pick(DiskCommanderHost::Dialog::Save, "Extract file", {},
-                                             suggestedName(catalog_, file), destination);
+                                             suggestedName(catalog_, file, read ? &bytes : nullptr), destination);
         if (picked == DiskCommanderHost::Choice::Selected) extractCatalogFile(catalogSelection_, destination, true);
         if (picked == DiskCommanderHost::Choice::Unavailable) {
             catalogExtraction_ = catalogSelection_;

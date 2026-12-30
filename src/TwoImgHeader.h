@@ -9,8 +9,8 @@
 namespace pom2 {
 
 /// The payload length a 2IMG header declares (bytes 28-31, little-endian).
-/// Sweet-16 writes its images (creator 'WOOF') with 0 there; CiderPress
-/// repairs any non-nibble one to block count × 512 (`TwoImg.cpp`: "fix
+/// Sweet-16 writes its images (creator 'WOOF') with 0 there; [D] CiderPress
+/// repairs any non-nibble one to block count × 512 (`diskimg/TwoImg.cpp:381-387` @ b42cc8efe9: "fix
 /// broken 'WOOF' images from Sweet-16"), and so does every loader here —
 /// refusing them left a whole emulator's output unmountable. `hdr` holds at
 /// least 32 bytes.

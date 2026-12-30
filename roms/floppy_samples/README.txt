@@ -4,7 +4,7 @@ POM2 — Floppy drive mechanical sound samples
 Two sample sets from the MAME project drive POM2's FloppySoundDevice
 (a port of MAME's src/devices/imagedev/floppy.cpp::floppy_sound_device):
 
-  525_*.wav  — Disk II 5.25" mechanisms, including cards outside slot 6
+  525_*.wav  — a Chinon FZ502 5.25" drive (MAME floppy.cpp), used for every 5.25" drive
   35_*.wav   — Sony 3.5" / SmartPort mechanisms. Both form factors are
                loaded by MainWindow and wired to their drive sound sinks.
 

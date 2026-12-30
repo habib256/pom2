@@ -248,6 +248,43 @@ int main()
         CHECK(!woz::recover(tiny, out, r, error));
     }
 
+    // [7b] Only the zeros after the last track's bits are missing: nothing is lost.
+    for (const std::size_t gone : { std::size_t{1}, std::size_t{100} }) {
+        for (const bool shortTrks : { false, true }) {
+            std::vector<uint8_t> cut(sound.begin(), sound.end() - static_cast<std::ptrdiff_t>(gone));
+            if (shortTrks) {
+                const auto len = static_cast<uint32_t>(cut.size() - kTrks);
+                for (int i = 0; i < 4; ++i) cut[kTrks - 4 + static_cast<std::size_t>(i)] = static_cast<uint8_t>(len >> (8 * i));
+            }
+            std::vector<uint8_t> out;
+            woz::Report r;
+            std::string error;
+            CHECK(woz::recover(cut, out, r, error));
+            CHECK(r.tracksDropped() == 0 && r.tracksNotVerifying() == 0 && out == sound);
+        }
+    }
+
+    // [7c] A META chunk cut short: its length is what is left. A FLUX map in use
+    //      and lost: no copy, for nothing else says which records are flux.
+    {
+        std::vector<uint8_t> meta = sound;
+        for (const uint8_t b : { 'M', 'E', 'T', 'A', '\x40', '\0', '\0', '\0', 't', 'i', 't', 'l', 'e', '\t', 'A', '\n' })
+            meta.push_back(b);
+        CHECK(!verdict(meta, "meta.woz").empty());
+        std::vector<uint8_t> out;
+        woz::Report r;
+        std::string error;
+        CHECK(woz::recover(meta, out, r, error) && !r.repairs.empty());
+        CHECK(verdict(out, "meta_recovered.woz").empty() && out.size() == meta.size());
+
+        std::vector<uint8_t> flux = sound;
+        flux[20] = 3;
+        flux[66] = static_cast<uint8_t>(sound.size() / 512);
+        flux[67] = static_cast<uint8_t>(sound.size() / 512 >> 8);
+        flux[68] = 1;
+        CHECK(!woz::recover(flux, out, r, error) && error.find("FLUX") != std::string::npos);
+    }
+
     // [8] A 13-sector disk is recognised as one and verifies as one.
     {
         const std::vector<uint8_t> dos32 = soundWoz(13);

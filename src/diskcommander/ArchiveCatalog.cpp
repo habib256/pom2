@@ -59,7 +59,8 @@ void appendUtf8(std::string& out, unsigned code)
     }
 }
 
-// Well-formed UTF-8 with at least one byte past ASCII: a name some Mac tool
+// UTF-8 by its lead and continuation bytes (overlong 3- and 4-byte forms and
+// surrogates are not refused), with at least one byte past ASCII: a name some Mac tool
 // already wrote in UTF-8 (as in CiderPress II's TestData/as/badmac-utf8name.as
 // @ 3134148d — though that file is byte-swapped, `00 16 05 00`, and POM2 does
 // not open it).
@@ -186,10 +187,14 @@ bool zipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::M
             std::string why;
             // One member that cannot be read does not hide the others.
             if (e.uncompressedSize > budget) why = "too large with the files before it";
-            else readZipEntry(bytes, e, m.data, why, budget);
+            else {
+                readZipEntry(bytes, e, m.data, why, budget);
+                // A failed inflate cost its declared size: charged, or each of
+                // 65 535 members could ask for the whole budget again.
+                budget -= std::min<std::size_t>(budget, e.uncompressedSize);
+            }
             m.readable = why.empty();
             if (!m.readable) { m.data.clear(); m.note = "Listed only: " + why + "."; }
-            budget -= std::min(budget, m.data.size());
         }
         members.push_back(std::move(m));
     }

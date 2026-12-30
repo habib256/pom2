@@ -150,7 +150,7 @@ public:
     /// [D] MAME @ mame0289: the $CFFF release is the machine's (apple2e.cpp),
     ///     common to every card; a2cffa.cpp adds no $CFEF.
     /// [B] Read again 2026-12-22 in CFFA Manual 2.11: the CPLD equation on
-    ///     p. 30 (Listing 1) and the A4 sentence on p. 37 (text layer).
+    ///     p. 30 (Listing 1) and the A4 sentence on p. 37 (page images).
     bool    releasesC800At(uint16_t offset) const override
     { return offset == 0x7FF || offset == 0x7EF; }
     /// The EEPROM does not answer the access that deselects it: the bus floats.

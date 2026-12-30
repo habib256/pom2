@@ -54,6 +54,8 @@ static bool senseIsolation(Memory& mem, pom2::scsi::AppleScsiCard& card)
     if (!command(5,sense,bytes,0) || bytes.size()!=18 || bytes[2] || bytes[12]) return false;
     if (!command(6,sense,bytes,0) || bytes.size()!=18) return false;
     if (bytes[2]!=5 || bytes[12]!=0x21) return false;
+    // That command was restored from a record, which names no block. Again, without one.
+    if (bytes[0]!=0x70 || !command(6,{8,0x1f,0xff,0xff,1,0},bytes,2) || !command(6,sense,bytes,0)) return false;
     // The first invalid block, with Valid: X3.131-1986 pp. 65, 96.
     if (bytes[0]!=0xf0 || bytes[3] || bytes[4]!=0x1f || bytes[5]!=0xff || bytes[6]!=0xff) return false;
     // The link bit: refused, key 5 (p. 58).
@@ -277,6 +279,16 @@ static bool busAndRecords()
     }
     if (!card->restoreRuntime(record.data(), record.size()) || command(test, data) != 2 || !senseIs(6, 0x29)) {
         std::puts("a record lost the pending UNIT ATTENTION");
+        return false;
+    }
+    // A record does not say which block was bad: after a rewind, none is named.
+    const int first = command({8, 0x11, 0x11, 0x11, 1, 0}, data);
+    record.clear();
+    card->appendSnapshotState(record);
+    const int second = command({8, 0x12, 0x22, 0x22, 1, 0}, data);
+    if (first != 2 || second != 2 || !card->restoreRuntime(record.data(), record.size()) ||
+        !senseIs(5, 0x21) || (data[0] & 0x80) != 0) {
+        std::puts("REQUEST SENSE named a block of the timeline left behind");
         return false;
     }
     auto unknownCode = record, cut = record;

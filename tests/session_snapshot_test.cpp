@@ -425,7 +425,7 @@ Blob sessionWoz(bool v2, bool flux, uint8_t timing)
     if (flux) { info[46] = 5; info[48] = 1; }
     chunk("INFO", info);
     Blob map(160, 0xFF);
-    map[0] = 0; map[1] = 1; map[4] = 1; map[7] = 0; map[159] = 1;
+    map[0] = 0; map[1] = 1; map[2] = 0; map[4] = 1; map[159] = 1;
     chunk("TMAP", map);
     Blob tracks(v2 ? 2304 : 2 * 6656, 0);
     for (size_t i = 0; i < 2; ++i) {

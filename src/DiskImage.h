@@ -99,7 +99,7 @@ public:
     static constexpr int kBytesPerImage13   = kTracks * kSectorsPerTrack13 * kSectorBytes; // 116480
 
     /// Quarter-track positions per WOZ TMAP (4 per whole track ×
-    /// kTracks). The LSS-side bit-cell / flux storage indexes on this
+    /// the 40 tracks a TMAP has room for). The LSS-side bit-cell / flux storage indexes on this
     /// granularity so .woz disks can expose distinct streams per
     /// quarter-track (Spiradisc / RWTS18 / Locksmith Fast Copy rely on
     /// this). Non-WOZ formats only carry whole-track data; quarter-track
@@ -414,7 +414,7 @@ public:
     /// track the head sits over (`wholeTrackOf`).
     /// For WOZ, each quarter-track has its own bit stream sourced from
     /// the matching TMAP entry. Standard 16-sector .dsk/.do/.po:
-    /// ~54944 cells. .nib raw images: 53248 cells (6656 × 8) plus 2 per
+    /// 51 194 cells (kSectorTrackNibbles). .nib raw images: 53248 cells (6656 × 8) plus 2 per
     /// sync $FF that ends on a $D5.
     int trackBitLength(int qt) const;
 

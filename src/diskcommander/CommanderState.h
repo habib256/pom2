@@ -41,7 +41,8 @@ struct DiskCommander_ImGui::State {
         const DiskCommanderHost& services_;
         void releaseTexture();
         void uploadTexture(const uint32_t* pixels, bool smooth);
-        static std::string suggestedName(const DiskCatalog&, const DiskCatalog::File&);
+        static std::string suggestedName(const DiskCatalog&, const DiskCatalog::File&,
+                                         const std::vector<uint8_t>* data = nullptr);
         void selectCatalogFile(int index);
         /// `replace`: the native save dialog already asked whether to replace an
         /// existing file; the typed path has no such question and never replaces.
