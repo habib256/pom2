@@ -78,7 +78,7 @@ private:
     std::vector<Pending> pending_;
     struct Job { std::mutex mutex; bool ready = false; Bytes answer; };
     /// `active` is written by the workers, under `mutex`. The token bucket
-    /// is touched only by query(), on the CPU thread, and needs no lock.
+    /// is touched only on the CPU thread, by query() and pump() (sayNo): no lock.
     struct Workers {
         std::mutex mutex; unsigned active = 0;
         double tokens = 16; uint64_t tokenMs = 0;
@@ -93,6 +93,7 @@ private:
     /// The host's resolver found no address. That is also what it says with no
     /// network, or for a name with other records only, so the DNS server is asked
     /// and its own answer passed on: NXDOMAIN, no data, or SERVFAIL for silence.
+    /// Never for a name the host blocks (Result::blocked): that one is NXDOMAIN.
     void sayNo(uint16_t port, const Bytes& query, uint64_t now, uint64_t deadline, const Emit& emit);
     void pumpRaw(uint64_t now, const Emit& emit);
 };

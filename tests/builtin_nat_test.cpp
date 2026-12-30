@@ -485,6 +485,14 @@ void testFence()
                 CHECK(want != Route::Host || h.ipv6 == a);
             }
             CHECK(routeDestination6(translated, 80, tcp, closed, h) == Route::Refused);
+            // The same under a /48, a /56 and a /64 (RFC 6052 § 2.2), a harmless suffix behind.
+            for (const int at : { 6, 7, 9 }) {
+                Ipv6 a{0, 0x64, 0xff, 0x9b, 0, 1};
+                for (int i = 0, to = at; i < 4; ++i, ++to) { if (to == 8) ++to; a[size_t(to)] = b[i]; }
+                CHECK(routeDestination6(a, 80, tcp, closed, h) == want);
+                a[12] = at == 9 ? b[3] : 8; a[13] = a[14] = a[15] = 8;
+                if (want == Route::Refused) CHECK(routeDestination6(a, 80, tcp, closed, h) == want);
+            }
         }
     }
     CHECK(routeDestination(kDnsIp, kDnsPort, false, closed, h) == Route::Dns);

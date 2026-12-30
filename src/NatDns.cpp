@@ -172,7 +172,8 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
                                       reinterpret_cast<const uint8_t*>(&r.address)));
                 return;
             case W5100Resolver::Status::Failed:
-                sayNo(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
+                if (r.blocked) emit(guestPort, reply(asked, kNxDomain, nullptr));
+                else sayNo(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
                 return;
             case W5100Resolver::Status::Refused:
                 emit(guestPort, reply(asked, kServFail, nullptr));
@@ -212,7 +213,8 @@ void DnsProxy::pump(uint64_t nowMs, const Emit& emit)
             // Out of the table first: it counts against queryRaw's own limit.
             const Pending asked = std::move(p);
             pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
-            sayNo(asked.guestPort, asked.query, nowMs, asked.deadlineMs, emit);
+            if (r.blocked) emit(asked.guestPort, reply(asked.query, kNxDomain, nullptr));
+            else sayNo(asked.guestPort, asked.query, nowMs, asked.deadlineMs, emit);
             continue;
         }
         else if (nowMs >= p.deadlineMs)

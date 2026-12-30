@@ -170,9 +170,24 @@ Route routeDestination6(const Ipv6& destination, uint16_t port, bool tcp,
     // An IPv4 address inside a translation prefix: a network's NAT64 or 6to4 would
     // carry it to that address, so it obeys the IPv4 fence too. [B] RFC 6052 § 2.1
     // (64:ff9b::/96), RFC 8215 (64:ff9b:1::/48), RFC 3056 § 2 (2002::/16).
+    // Under the /48 a network picks its own prefix length, and the address sits
+    // elsewhere for each (RFC 6052 § 2.2, Figure 1; RFC 8215 § 5: assume nothing), so
+    // every place it can be is tested. A reading of 0.x.x.x reaches no one: skipped.
+    if (rd32(destination.data()) == 0x0064FF9B && rd16(destination.data() + 4) == 1) {
+        const auto& d = destination;
+        const uint8_t places[][4] = {{d[6], d[7], d[9], d[10]}, {d[7], d[9], d[10], d[11]},
+                                     {d[9], d[10], d[11], d[12]}, {d[12], d[13], d[14], d[15]}};
+        Route all = Route::Refused;
+        for (const auto& ip : places) {
+            Endpoint embedded;
+            if (!ip[0]) continue;
+            if (routeDestination(rd32(ip), port, tcp, policy, embedded) != Route::Host) return Route::Refused;
+            all = Route::Host;
+        }
+        return all;
+    }
     const bool nat64 = rd32(destination.data()) == 0x0064FF9B &&
-        (rd16(destination.data() + 4) == 1 ||
-         std::all_of(destination.begin() + 4, destination.begin() + 12, [](uint8_t x){return x == 0;}));
+        (std::all_of(destination.begin() + 4, destination.begin() + 12, [](uint8_t x){return x == 0;}));
     const bool sixToFour = rd16(destination.data()) == 0x2002;
     if (nat64 || sixToFour) {
         Endpoint embedded;

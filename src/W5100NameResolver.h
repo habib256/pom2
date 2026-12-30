@@ -56,9 +56,11 @@ namespace pom2 {
 class W5100NameResolver final : public W5100Resolver
 {
 public:
-    /// Blocking host lookup, returning an address in network byte order or 0.
+    /// Blocking host lookup, returning an address in network byte order, 0, or
+    /// kHostBlocked for a name the host resolves to 0.0.0.0 (a hosts file's block).
     /// Runs on a resolver thread, never on the caller's.
     using LookupFn = std::function<uint32_t(const std::string&)>;
+    static constexpr uint32_t kHostBlocked = 0xFFFFFFFF;   // 255.255.255.255: no host has it
 
     /// An empty lookup selects the production getaddrinfo adapter.
     explicit W5100NameResolver(LookupFn lookup = {});
@@ -167,7 +169,11 @@ private:
         /// here: a lookup that never returns, or a resolver that is down,
         /// is asked again after that instead of pinning the name.
         std::chrono::steady_clock::time_point refreshSince;
+        /// `address` is 0 because the lookup gave kHostBlocked.
+        bool                                  blocked = false;
     };
+    static Result resultOf(uint32_t address, bool blocked)
+    { return { address ? Status::Resolved : Status::Failed, address, blocked }; }
     /// `answeredAt`: when the lookup finished. An entry answered later than
     /// that is kept — an older answer never overwrites a newer one.
     void store(const std::string& name, uint32_t address,

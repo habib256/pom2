@@ -50,6 +50,14 @@ void testNoIsCheckedOnTheWire()
     }
     CHECK(asked == 6);
 
+    // A name the host blocks (0.0.0.0 in its hosts file) is asked of nobody.
+    serverCode = 0;
+    rig.names.answers["ads.example"] = {W5100Resolver::Status::Failed, 0, true};
+    rig.sendUdp(kDnsIp, 3150, kDnsPort, dnsQuery(0x6100, "ads.example"));
+    const auto blocked = rig.datagrams();
+    CHECK(blocked.size() == 1 && (blocked[0].payload[3] & 15) == 3);
+    CHECK(asked == 6);
+
     // Eight names waiting at once is the limit: each still gets its answer.
     serverCode = 3;
     for (std::size_t i = 0; i < DnsProxy::kMaxPending; ++i)
