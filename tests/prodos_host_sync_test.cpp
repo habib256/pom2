@@ -155,6 +155,41 @@ static void testNewNameOfAnotherEntry()
     assert(slurp(dir / (upper ? "DOC.1.txt" : "doc.1.txt")) == "Nin");
 }
 
+// The guest deleted the file NOTES and made a directory of that name. Its deletes are
+// not mirrored, so the host file is still there, and every later save failed.
+static void testDirectoryOverAHostFile()
+{
+    const fs::path dir = makeTempDir("dirfile");
+    writeFile(dir / "NOTES", {'n'});
+    fs::create_directories(dir / "SUB");
+    writeFile(dir / "SUB" / "A.txt", {'a', 'a'});
+    fs::create_directories(dir / "NOTES.1");   // another entry's: not to be merged into
+    writeFile(dir / "NOTES.1" / "B.txt", {'b'});
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    std::uint8_t* file = findRootEntry(img, "NOTES");
+    assert(file);
+    file[0] = 0;
+    for (int blk = 2; blk <= 5; ++blk)
+        for (int e = 0; e < 13; ++e) {
+            std::uint8_t* ent = img.data() + blk * kBlockBytes + 4 + e * 39;
+            if (ent[0] == 0xD3 && std::memcmp(ent + 1, "SUB", 3) == 0) {
+                ent[0] = 0xD5;
+                std::memcpy(ent + 1, "NOTES", 5);
+            }
+        }
+    const auto stamp = fs::last_write_time(dir / "NOTES") + std::chrono::hours(24);
+    std::set<std::string> sticky;
+    for (int pass = 0; pass < 2; ++pass) {     // and the second save goes to the same place
+        const auto r = pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get());
+        assert(r.ok && r.filesSkipped == 0);
+        assert(slurp(dir / "NOTES") == "n" && slurp(dir / "NOTES.1" / "B.txt") == "b");
+        assert(slurp(dir / "NOTES.2" / "A.txt") == "aa" && !fs::exists(dir / "NOTES.1" / "A.txt"));
+        assert(!fs::exists(dir / "NOTES.3") && !fs::exists(dir / ".pom2-conflicts"));
+    }
+}
+
 // The same in a directory the mount did not serve: the guest made GAMES, the
 // user moved in a GAMES of their own, its files dated before the mount.
 static void testUnservedDirectory()
@@ -439,6 +474,7 @@ static void testSyncIsAnOptIn()
 int main()
 {
     testNewNameOfAnotherEntry();
+    testDirectoryOverAHostFile();
     testForeignHostFilesAreKept();
     testUnservedDirectory();
     testRetypeUnderConversion();

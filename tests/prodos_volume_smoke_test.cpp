@@ -1578,8 +1578,7 @@ static void testWriteBackRoundTripsHostStructure()
         for (int cycle = 0; cycle < 2; ++cycle) {
             std::vector<std::uint8_t> img;
             assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
-            const auto dr = pom2::decodeVolumeToFolder(img, dir.string());
-            assert(dr.ok);
+            assert(pom2::decodeVolumeToFolder(img, dir.string()).ok);
         }
         int dirs = 0;
         for (const auto& x : fs::directory_iterator(dir, ec)) if (x.is_directory(ec)) ++dirs;
@@ -1588,20 +1587,23 @@ static void testWriteBackRoundTripsHostStructure()
         fs::remove_all(dir, ec);
     }
 
-    // 2. A guest directory that cannot be created FAILS the save: a host
-    //    FILE of that name (guest deletes are not mirrored) swallowed it
-    //    and everything in it, reported as success.
+    // 2. A guest directory goes beside a host FILE of its name; one refused FAILS the save.
     {
-        const fs::path src = makeTempDir("wb_dirfail_src");
+        const fs::path src = makeTempDir("wb_dirfail_src"), dst = makeTempDir("wb_dirfail_dst"),
+                       shut = makeTempDir("wb_dirfail_shut");
         fs::create_directories(src / "NOTES");
         writeFile(src / "NOTES" / "n.txt", {'n'});
         std::vector<std::uint8_t> img;
         assert(pom2::buildVolumeFromFolder(src.string(), "HOST", img).ok);
-        const fs::path dst = makeTempDir("wb_dirfail_dst");
         writeFile(dst / "NOTES", {'x'});
-        const auto dr = pom2::decodeVolumeToFolder(img, dst.string());
-        assert(!dr.ok && dr.filesUnsaved >= 1 && "a lost directory reported success");
-        fs::remove_all(src, ec); fs::remove_all(dst, ec);
+        assert(pom2::decodeVolumeToFolder(img, dst.string()).ok);
+        assert(fs::is_regular_file(dst / "NOTES") && fs::exists(dst / "NOTES.1" / "n.txt"));
+        fs::permissions(shut, fs::perms::owner_read | fs::perms::owner_exec, ec);
+        const bool refused = !fs::create_directory(shut / "probe", ec);   // root and Windows still can
+        const auto lost = pom2::decodeVolumeToFolder(img, shut.string());
+        assert(!refused || (!lost.ok && lost.filesUnsaved >= 1));   // never a success
+        fs::permissions(shut, fs::perms::owner_all, ec);
+        for (const auto& d : {src, dst, shut}) fs::remove_all(d, ec);
     }
 
     // 3. Two NEW guest files whose host names differ only in case stay two

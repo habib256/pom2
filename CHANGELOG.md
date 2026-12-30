@@ -27,6 +27,8 @@ marker and the previous one.
 - A CFFA session keeps its settings key; a rewind clears the SCSI card's bad block.
 - A zip made to be slow is given up at once; a guest file whose host name is taken by another
   entry gets a suffix instead of going to `.pom2-conflicts/`.
+- **A guest directory with the name of a host file** goes to `NOTES.1`; it made every save of the
+  folder fail. A `.dsk` in ProDOS order reformatted as Apple Pascal is read back in its own order.
 - Undocumented NOPs read their operand; a Diablo 630 page holds its last half line.
 
 ## 2026-12-30 — Seventh round: flux captures safe, programs from $4001, drive sounds

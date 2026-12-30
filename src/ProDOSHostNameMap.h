@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -82,6 +83,12 @@ void writeSynced(std::set<std::string>* sticky, const std::string& id, const Syn
 std::string reserveHostName(std::unordered_set<std::string>& used, const std::string& name,
                             std::unordered_set<std::string>* folded = nullptr,
                             bool exactOnly = false);
+
+/// The same for a directory: a host file of that name (guest deletes are not mirrored)
+/// sends it to `NOTES.1`. `served`: is that leaf the folder of another entry?
+std::string reserveHostDirName(std::unordered_set<std::string>& used, std::unordered_set<std::string>& folded,
+                               const std::filesystem::path& parent, const std::string& name, bool exactOnly,
+                               const std::function<bool(const std::string&)>& served);
 
 void recordFolderScanStart(const std::string& hostFolder);
 void recordFolderNameMap(const std::string& hostFolder, std::shared_ptr<const HostNameMap> map);

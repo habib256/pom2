@@ -206,6 +206,30 @@ std::string reserveHostName(std::unordered_set<std::string>& used,
     return name;                      // pathological — 10 000 clashing entries
 }
 
+std::string reserveHostDirName(std::unordered_set<std::string>& used, std::unordered_set<std::string>& folded,
+                               const fs::path& parent, const std::string& name, bool exactOnly,
+                               const std::function<bool(const std::string&)>& served)
+{
+    // Something that is no directory, a dangling link included; or, for a
+    // suffixed name, the folder of another entry.
+    const auto taken = [&](const std::string& leaf) {
+        std::error_code ec;
+        const fs::path p = parent / pom2::fsPath(leaf);
+        if (!fs::exists(fs::symlink_status(p, ec))) return false;
+        return !fs::is_directory(p, ec) || (leaf != name && served(leaf));
+    };
+    if (!taken(name) && used.count(name) == 0 && (exactOnly || folded.count(foldHostCase(name)) == 0))
+        return reserveHostName(used, name, &folded, exactOnly);
+    // On copies: a name passed over here is still free for the file that has it.
+    auto triedUsed = used;
+    auto triedFolded = folded;
+    std::string leaf = reserveHostName(triedUsed, name, &triedFolded);
+    for (int i = 0; i < 10000 && taken(leaf); ++i) leaf = reserveHostName(triedUsed, name, &triedFolded);
+    used.insert(leaf);
+    folded.insert(foldHostCase(leaf));
+    return leaf;
+}
+
 void recordFolderScanStart(const std::string& hostFolder)
 {
     std::lock_guard<std::mutex> lk(registryMutex);

@@ -1527,7 +1527,11 @@ void decodeOneDir(DecodeWalk& w,
                         ? sp : hostDirStem;
                 }
                 const fs::path subDest = pom2::fsPath(hostFolder) /
-                    pom2::fsPath(reserveHostName(usedHostNames, dirHost, &usedFolded, ownSource));
+                    pom2::fsPath(reserveHostDirName(usedHostNames, usedFolded, pom2::fsPath(hostFolder), dirHost, ownSource,
+                        [&](const std::string& leaf) {
+                            return std::any_of(dirSources.begin(), dirSources.end(), [&](const auto& d) {
+                                return foldCase(pom2::utf8(d.second->path.filename())) == foldCase(leaf); });
+                        }));
                 if (!destStaysInsideRoot(w, subDest)) {
                     pom2::log().warn("ProDOSVol",
                         "decode: refusing subdir " + pom2::utf8(subDest) +
@@ -1546,9 +1550,7 @@ void decodeOneDir(DecodeWalk& w,
                     ++r.dirsSkipped;
                     // The directory and every file in it are the guest's data
                     // and none of it lands: say so, so the save fails and the
-                    // blocks stay dirty. It used to report success — a guest
-                    // directory `NOTES` over a host FILE `NOTES` (guest
-                    // deletes are not mirrored) vanished (bug hunt 2026-10-23).
+                    // blocks stay dirty (bug hunt 2026-10-23).
                     noteUnsaved(r, name);
                     continue;
                 }
