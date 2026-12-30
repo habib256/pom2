@@ -470,8 +470,43 @@ void testInterruptEdges()
 
 } // namespace
 
+// The Workstation Card's own way to throw a frame away (341-0358-A $DF49-$DF8B),
+// and /DCD closing the receiver under Auto Enables: the FIFO's three bytes are
+// all that is left of the frame, and the next one arrives whole.
+static void testRejectedFrameIsGone()
+{
+    using pom2::Scc8530Device;
+    for (const bool byDcd : {false, true}) {
+        Scc8530Device s;
+        const auto wr = [&](int r, uint8_t v) {
+            if (r) s.controlWrite(0, uint8_t((r & 7) | (r >= 8 ? 8 : 0)));
+            s.controlWrite(0, v);
+        };
+        const auto drain = [&] {
+            int n = 0;
+            while (n < 50 && (s.controlRead(0) & 1)) { s.dataRead(0); ++n; }
+            return n;
+        };
+        const uint8_t open = byDcd ? 0xF9 : 0xDD;
+        wr(9, 0xC0); wr(4, 0x20); wr(10, 0xA0); wr(6, 0x23); wr(7, 0x7E);
+        s.dcdW(0, false);
+        wr(3, open);
+        std::vector<uint8_t> frame(200, 0x55); frame[0] = 0x23;
+        s.receiveFrame(0, frame.data(), frame.size());
+        for (int i = 0; i < 3; ++i) s.dataRead(0);
+        if (byDcd) s.dcdW(0, true); else wr(3, 0xD0);
+        assert(drain() <= 3);
+        if (byDcd) s.dcdW(0, false);
+        wr(3, open);
+        const uint8_t next[3] = {0x23, 0x44, 0x84};
+        s.receiveFrame(0, next, 3);
+        for (const uint8_t b : next) assert(s.dataRead(0) == b);
+    }
+}
+
 int main()
 {
+    testRejectedFrameIsGone();
     testExternalLatchWithoutTheMasterEnable();
     testInterruptEdges();
     testSendAbortEmptiesTheTransmitBuffer();

@@ -228,7 +228,9 @@ void Dan2Card::command(uint8_t b)
     cmd_.push_back(b);
     // [C] Apple2Arduino.ino @ 28e95956, do_command and do_version:
     // VERSION and the EPROM sync probe answer immediately after the opcode.
-    const bool shortCommand = cmd_.size() == 1 && (b == 0x0B || b == 0xFF);
+    // So does its default case, $27: only these opcodes read parameters.
+    const bool shortCommand = cmd_.size() == 1 &&
+        b > 0x0A && b != 0x8D && b != 0xA0 && b != 0xA3;
     // [C] Dan ][ EPROM +$07B sends $AC, then $0042..$0047 in ascending order.
     if (!shortCommand && cmd_.size() < 6) return;
     inCommand_ = false;
@@ -251,10 +253,6 @@ void Dan2Card::execute()
 {
     const uint8_t cmd = cmd_[0];
     std::array<uint8_t, 512> buf{};
-    if (cmd == 0xFF) {
-        reply(kIoErr);
-        return;
-    }
     if (cmd == 0x0B) {
         // [C] fwversion.h and do_version: version, MCU, feature bits,
         // then 507 reserved zero bytes. POM2 models the disk-only profile.
@@ -262,6 +260,7 @@ void Dan2Card::execute()
         replyBlock(buf.data());
         return;
     }
+    if (cmd_.size() < 6) { reply(kIoErr); return; }   // $FF, or an opcode it does not have
     const int bay = (cmd_[1] & 0x80) ? 1 : 0;
     const uint32_t block = uint32_t(cmd_[4] | cmd_[5] << 8);
     pom2::Block512Backing& b = disks_.backing(bay);

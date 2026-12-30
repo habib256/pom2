@@ -231,8 +231,21 @@ void test_cb2_strobe_and_ca2_change_guard()
 
 }  // namespace
 
+// [B] MC6821 p. 10, Figure 18: a C2 made an output has no interrupt.
+static void test_c2_output_drops_its_irq()
+{
+    MC6821 p;
+    p.write(1, 0x0C); p.setCA2(true); p.setCA2(false);
+    assert(p.irqA() && (p.read(1) & 0x40));
+    p.write(1, 0x3C);
+    assert(!p.irqA() && !(p.read(1) & 0x40));
+    p.write(1, 0x0C);
+    assert(!p.irqA());
+}
+
 int main()
 {
+    test_c2_output_drops_its_irq();
     test_reset_state();
     test_ddr_data_select();
     test_port_a_round_trip();

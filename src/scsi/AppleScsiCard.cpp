@@ -127,6 +127,7 @@ void AppleScsiCard::DiskTarget::ResetTarget()
     writeCount = 0;
     sense = asc = 0;
     attention = kPowerOnReset;
+    stoppedMedia = 0;       // [F] after a bus reset alone: a drive told to stop, then reset
 }
 
 void AppleScsiCard::DiskTarget::AbortCommand(int lun)
@@ -218,8 +219,34 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // commands refuses the link and flag bits, key 5. [F] The ASC: $24 here.
     if (cdb.back() & 3) { fail(5, 0x24); return; }
     const uint32_t blocks = static_cast<uint32_t>(disk.blockCount());
+    // A stopped unit is NOT READY (key 2) until it is started. [B] X3.131-1986 p. 112
+    // and Quantum ProDrive 40S/80S (June 1988) p. 5-58 (page images), byte 4 bit 0;
+    // p. 5-21 (text layer), the answer. ASC $04, not ready: X3.131-1994 Table 71;
+    // Quantum's own code is $B2. [C] 341-0437-A sends it for a SmartPort Control $19.
+    if (stopped()) switch (cmd) {
+    case 0x00: case 0x01: case 0x04: case 0x08: case 0x0a:
+    case 0x25: case 0x28: case 0x2a: case 0x2f: fail(2, 0x04); return;
+    default: break;
+    }
     switch (cmd) {
-    case 0x00: case 0x01: case 0x1b: case 0x1e: return;
+    case 0x1b: stoppedMedia = cdb[4] & 1 ? 0 : disk.mountId(); return;
+    case 0x00: case 0x01: case 0x1e: return;
+    // Optional in SCSI-1 (X3.131-1986 Table 8-1, p. 86), but the ROM sends them
+    // (SmartPort Control $0A, $0B, $0E, $0C) and a drive of the time had them: [B]
+    // Quantum Table 5-4, p. 5-15 (page image). RESERVE and RELEASE of the whole
+    // unit, one initiator on the bus (extents refused, p. 5-53); SEND DIAGNOSTIC's
+    // self-test; READ DEFECT DATA: an empty list (Table 5-39). REASSIGN BLOCKS stays
+    // refused: an image has no bad block, and the ROM's call ends well either way.
+    case 0x16: case 0x17:
+        if (cdb[1] & 1) fail(5, 0x24);
+        return;
+    case 0x1d:
+        if (!(cdb[1] & 4) || cdb[3] || cdb[4]) fail(5, 0x24);
+        return;
+    case 0x37:
+        result.dataIn = {0, uint8_t(cdb[2] & 0x1f), 0, 0};
+        result.dataIn.resize(std::min(4, cdb[7] << 8 | cdb[8]));
+        return;
     case 0x03:
         if (attention && !sense) { sense = 6; asc = attention; attention = 0; }
         result.dataIn = senseData(sense, asc, cdb[4]);
@@ -386,11 +413,12 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
     const auto& b = bus_;
     const auto& l = b.m_initiator;
     // The version is 1, plus 1 when the two pending UNIT ATTENTIONs follow,
-    // plus 2 when the messages' state does. Each is written only while there
-    // is one: any other record stays readable by an older POM2.
+    // plus 2 when the messages' state does, plus 4 when the stopped disks do
+    // (2026-12-30). Each is written only while there is one: any other record stays readable by an older POM2.
     const bool attention = targets_[0].pendingAttention() || targets_[1].pendingAttention();
     const bool message = b.m_identified || !b.m_message.empty() || b.m_resume != ScsiPhase::Command;
-    out.insert(out.end(), {uint8_t(1 + attention + 2 * message), bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
+    const uint8_t stopped = uint8_t(targets_[0].stopped() | targets_[1].stopped() << 1);
+    out.insert(out.end(), {uint8_t(1 + attention + 2 * message + (stopped ? 4 : 0)), bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
                            c.m_arbitrating, c.m_irq, c.m_busyError, uint8_t(c.m_dma),
                            l.data, l.driveData, l.bsy, l.sel, l.atn, l.ack, l.rst,
                            uint8_t(b.m_selected ? b.m_selected->GetScsiId() : 0),
@@ -412,12 +440,13 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
         out.push_back(uint8_t(b.m_resume));
         sessionio::blob(out, b.m_message);
     }
+    if (stopped) out.push_back(stopped);
     if (attention) for (const auto& t : targets_) out.push_back(t.pendingAttention());
 }
 
 bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
 {
-    if (!p || length < 44 || p[0] < 1 || p[0] > 4 || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
+    if (!p || length < 44 || p[0] < 1 || p[0] > 8 || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
         return false;
     const auto selected = p[19];
     const auto phase = ScsiPhase(p[20]);
@@ -458,10 +487,15 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     uint8_t identify = 0;
     auto resume = ScsiPhase::Command;
     std::vector<uint8_t> message;
-    if (p[0] >= 3) {
+    if ((p[0] - 1) & 2) {
         identify = r.u8();
         resume = ScsiPhase(r.u8());
         if (!r.blob(message, 258)) return false;            // the longest one: OnMessageByte
+    }
+    uint8_t stopped = 0;
+    if ((p[0] - 1) & 4) {
+        stopped = r.u8();
+        if (!stopped || stopped > 3) return false;
     }
     if (!r.ok || r.size - r.pos != attentionBytes) return false;
     // Where the messages lead back to must be a place a phase can go on from.
@@ -503,6 +537,7 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
         t.sense = w.sense; t.asc = w.asc; t.writeBlock = w.block; t.writeCount = w.count;
         t.writeMedia = w.same ? t.disk.mountId() : 0;
         t.attention = attentionBytes ? p[length - attentionBytes + i] : 0;
+        t.stoppedMedia = stopped >> i & 1 ? t.disk.mountId() : 0;
         t.seenMedia = t.disk.mountId();    // the session's own disk: no change to report
     }
     std::copy_n(r.data + ramAt, ram_.size(), ram_.begin());

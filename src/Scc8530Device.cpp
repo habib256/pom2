@@ -586,7 +586,7 @@ uint8_t Scc8530Device::registerRead(int index, uint8_t reg)
     case REG_RR2_INTERRUPT_VECT: return c.rr2 = doRr2(index);
     case REG_RR3_INTERUPPT_PEND: return doRr3(index);
     case REG_RR8_RECEIVE_DATA:   return dataRead(index);
-    case REG_RR10_MISC_STATUS:   return c.rr10;   // MAME: "feature not implemented"
+    case REG_RR10_MISC_STATUS:   return c.rr10;   // D7/D6, DPLL clocks missing, always 0 (header)
     // [B] Zilog §§7.2.7–9. RR12/13 read the programmed constant. RR15 masks D0/D2.
     case REG_RR12_LO_TIME_CONST: return c.wr12;
     case REG_RR13_HI_TIME_CONST: return c.wr13;
@@ -889,6 +889,11 @@ void Scc8530Device::doWr3(int index, uint8_t data)
         c.rr0 |= RR0_SYNC_HUNT;
         raiseExtStatus(index, WR15_SYNC);
     }
+
+    // [B] Zilog 1992 pp. 4-24, 4-27 (page images): Enter Hunt, or enabling the
+    // receiver, waits for a flag; so the rest of a frame is lost (inferred). [C] The
+    // Workstation Card's 341-0358-A ($DF49-$DF8B) throws a frame away this way.
+    if ((c.wr3 & WR3_ENTER_HUNT_MODE) || !receiveAllowed(index)) dropRxPending(c);
 
     updateSerial(index);
     // No receive_register_reset() (MAME): a byte-granular receiver has no partial state.
@@ -1259,9 +1264,11 @@ void Scc8530Device::dcdW(int channel, bool state)
     if ((c.rr0 & RR0_DCD) != (state ? 0 : RR0_DCD)) {
         // [B] Zilog 1992 p. 4-16 (page image): under Auto Enables, /DCD inactive stops
         // the receiver and "the character being assembled is lost"; [D] z80scc.cpp:
-        // 2770-2776 @ `c80d0854`. POM2 receives whole bytes: none to lose, FIFO kept.
+        // 2770-2776 @ `c80d0854`. POM2 receives whole bytes: the FIFO is kept, the
+        // rest of an SDLC frame is not received.
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_DCD);
         else       c.rr0 |= RR0_DCD;
+        if (!receiveAllowed(index)) dropRxPending(c);
 
         raiseExtStatus(index, WR15_DCD);
     }
@@ -1711,9 +1718,10 @@ void Scc8530Device::pumpRxPending(int index)
                 c.rxError[slot] |= RR1_CRC_FRAMING_ERROR;
             c.rxPendingCrc = false;
             // Every LLAP frame ends in an abort ([B] Inside AppleTalk p. 1-9, image),
-            // which forces Hunt: [B] Zilog 1992 pp. 2-31, 4-27, 5-7 (images). Against:
-            // p. 5-22 (image), "only" Enter Hunt or disabling the receiver sets it, as
-            // AMD p. 6-32. [F] The chip: read RR0 after a frame. RR0 D7's pulse: absent.
+            // which sets Hunt: [B] Zilog 1992 p. 7-128 (image), of LocalTalk itself:
+            // "forces the receiver into Hunt (Hunt bit set)"; pp. 2-31, 4-27, 5-7. Against:
+            // p. 5-22 (image), "only" Enter Hunt or disabling the receiver, as AMD p. 6-32.
+            // A read of RR0 after a frame on a card would close it. RR0 D7's pulse: absent.
             if (!(c.rr0 & RR0_SYNC_HUNT)) {
                 c.rr0 |= RR0_SYNC_HUNT;
                 raiseExtStatus(index, WR15_SYNC);

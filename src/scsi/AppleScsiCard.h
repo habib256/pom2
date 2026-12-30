@@ -93,6 +93,9 @@ private:
             const uint64_t now = disk.mountId();
             return !attention && now && now != seenMedia ? kMediumChanged : attention;
         }
+        /// The mount a START/STOP UNIT stopped, 0 = none: another disk spins.
+        uint64_t stoppedMedia = 0;
+        bool stopped() const { return stoppedMedia && stoppedMedia == disk.mountId(); }
         uint32_t writeBlock = 0, writeCount = 0;
         uint64_t writeMedia = 0;
         int GetScsiId() const override { return id; }

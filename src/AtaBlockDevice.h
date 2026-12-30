@@ -63,7 +63,7 @@ public:
     static constexpr uint8_t kStERR  = 0x01; // error
 
     // ATA Error-register bit: aborted command (used for a write to a
-    // write-protected device). [B] ATA-1 X3T9.2 791D rev 4c § 7.2.9 (text
+    // write-protected device). [B] ATA-1 X3T10 791D rev 4c § 7.2.9 (text
     // layer): "the requested command has been aborted due to a drive status
     // error … or because the command code is invalid".
     static constexpr uint8_t kErrABRT = 0x04;
