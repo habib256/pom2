@@ -1064,6 +1064,14 @@ private:
     bool prowriterEsc(uint8_t& ch);
     bool tabListError(double stop, bool set);              // ImageWriter_CItoh.cpp
     void setLeftMarginColumn(int column, double cpi);
+    // The ImageWriter I's own ways (ImageWriter_CItoh.cpp).
+    bool badCountByte(uint8_t ch);
+    bool overstrikeByte(uint8_t ch);
+    void keptPropDots();
+    bool graphicsWrap() const
+    { return model_ == IwModel::ImageWriterI && rightMargin_ >= kHomeX + 8.0 - 1e-9; }
+    uint8_t  propDots_  = 0;              // ESC s n, for the next proportional pitch
+    bool     bsPending_ = false;          // CTRL-H seen: the next byte overprints
     uint8_t  numParam_ = 0, neededParam_ = 0;
     uint8_t  params_[20]{};
 

@@ -235,11 +235,14 @@ void ImageWriter::lineFeed()
     if (lineSpacing_ == 0.0 && modelProfile().lineage == IwLineage::CItoh) return;
     if (sound_) sound_->paperFeed(lineSpacing_);
     if (modelProfile().lineage != IwLineage::CItoh) {
-        // The other heads keep their own page model (their parsers set it):
-        // a line that would not fit goes to the next form.
+        // The Diablo 630 sends a line that would not fit to the next form; an
+        // Epson does so only with its skip on (ESC N). [B] FX Series vol. 1 p. 111
+        // (page image): switch 2-3 off "turns the skip-over-perforation feature OFF".
         curY_ += lineSpacing_;                   // below 0: above the TOF, ESC j
-        if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
-        else syncPaper(false);
+        const bool escp = modelProfile().lineage == IwLineage::EscP;
+        const bool skip = !escp || bottomMargin_ < pageHeightIn_ - 1e-9;
+        if (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9) newPage(true, false);
+        else { if (escp && curY_ >= 0.0) normaliseForm(); syncPaper(false); }
         return;
     }
     const bool skip = topMargin_ > 0.0;          // updateSwitch: B-3 open and it fits

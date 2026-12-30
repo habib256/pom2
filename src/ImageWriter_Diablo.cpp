@@ -195,7 +195,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         // no whole step either; here half the VMI, exactly.
         case 'U':                                        // half line feed
             curY_ += lineSpacing_ / 2.0;
-            if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
+            if (curY_ > bottomMargin_ - lineSpacing_ + 1e-9) newPage(true, false);
             else syncPaper(false);
             return true;
         case 'D':                                        // reverse half feed

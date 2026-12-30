@@ -409,6 +409,9 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
 // it is past the right margin (ESC/P C-43).
 void ImageWriter::epsonTab()
 {
+    // [B] MX-80 Type II manual p. 58 (page image): "The first 12 tab stops per line are
+    // recognized"; "In enlarged character mode, the tabulation is not effective."
+    if (model_ == IwModel::EpsonMX80 && (style_ & kStyleDoubleWidth)) return;
     const double rel = curX_ - leftMargin_ + 1e-9;
     double next = -1.0;
     if (!epsonHTabsSet_) {
@@ -472,7 +475,7 @@ void ImageWriter::epsonListByte(uint8_t ch)
     }
     epsonListPrev_ = v;
     if (epsonListCmd_ == 0x44) {
-        if (!headLacks(model_, 0x44) && epsonHTabs_.size() < 32) epsonHTabs_.push_back(v / actcpi_);
+        if (!headLacks(model_, 0x44) && epsonHTabs_.size() < (model_ == IwModel::EpsonMX80 ? 12u : 32u)) epsonHTabs_.push_back(v / actcpi_);
     } else if (epsonListCmd_ == 0x42 && !headLacks(model_, 0x42)) {
         // The Type II keeps the first 8 (its manual p. 61, page image).
         if (epsonVTabs_.size() < (model_ == IwModel::EpsonMX80 ? 8u : 16u))
@@ -574,8 +577,10 @@ void ImageWriter::execEpsonEscape()
         // standard ESC/P idiom — it leaves line spacing alone) walked
         // curY_ past the bottom margin and fillDots then clipped every
         // following band silently until the next CR/LF-driven eject.
-        if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
-        else syncPaper(false);           // a form may straddle a perforation
+        // Only with the skip on: else the paper moves n/216 inch and no more ([B] FX vol. 2 p. 276).
+        if (bottomMargin_ < pageHeightIn_ - 1e-9 && curY_ > bottomMargin_ - lineSpacing_ + 1e-9)
+            newPage(true, false);
+        else { if (curY_ >= 0.0) normaliseForm(); syncPaper(false); }
         break;
     case 0x6A:                                     // ESC j n  reverse feed
         // Above the top of form too, which ESC C or ESC @ can leave in the

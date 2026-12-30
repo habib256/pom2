@@ -146,9 +146,10 @@ void ImageWriter::vfuBegin()
 bool ImageWriter::vfuByte(uint8_t ch)
 {
     const bool two = model_ == IwModel::ImageWriterII;
+    const bool one = model_ == IwModel::ImageWriterI;
     if (vfuPhase_ == 1) {
-        if (vfuLoad_.empty() && model_ == IwModel::ImageWriterI && (ch & 0x7F) == '0') {
-            vfuCancel();                               // GS 0: the default
+        if (one && !(ch & 0x40)) {                     // [C] ROM $0D15; GS 0 is one of these
+            vfuCancel();
             return true;
         }
         vfuKey_   = static_cast<uint8_t>(ch & 0x7F);
@@ -156,7 +157,14 @@ bool ImageWriter::vfuByte(uint8_t ch)
         return true;
     }
     if (vfuPhase_ == 2) {
-        const uint8_t channels = vfuKey_ & 0x3F;
+        uint8_t channels = vfuKey_ & 0x3F;
+        // [C] ImageWriter I ROM $0CE4-$0CFE: only "A" closes the form, any line with
+        // channels 1 and 2 is the BOF, and the lines after it are stored blank.
+        if (one && !vfuLoad_.empty() && channels != kTof) {
+            const bool past = std::find(vfuLoad_.begin(), vfuLoad_.end(), kBof) != vfuLoad_.end();
+            channels = past ? uint8_t{0} : (channels & kBof) == kBof ? kBof
+                                         : static_cast<uint8_t>(channels & ~kTof);
+        }
         const bool    first    = vfuLoad_.empty();
         const size_t  most     = two ? 97 : 96;        // [C] $384D; [B] p. 64
         const bool    dmp      = model_ == IwModel::AppleDMP;
@@ -186,7 +194,7 @@ bool ImageWriter::vfuByte(uint8_t ch)
     if ((ch & 0x7F) != 0x1E) {
         if (two) return true;                          // the ROM ate it
         vfuCancel();
-        return false;
+        return one;                                    // [C] eaten too: ROM $0D07-$0D0C
     }
     const double ls = std::fabs(lineSpacing_);
     vfuTable_ = vfuLoad_;
@@ -273,6 +281,46 @@ void ImageWriter::microFeed(int n)
     curY_ += move;
     normaliseForm();
     syncPaper(false);
+}
+
+/// A count takes digits and spaces. [C] ImageWriter I ROM $0897-$08B7: any other
+/// byte is eaten and ends the command; ESC L then goes to column 0 ($08D0).
+bool ImageWriter::badCountByte(uint8_t ch)
+{
+    if (model_ != IwModel::ImageWriterI) return false;
+    int digits = 0;
+    switch (escCmd_) {
+    case 's':                                         digits = 1; break;
+    case 'T':                                         digits = 2; break;
+    case 'L': case 'u': case 'R':                     digits = 3; break;
+    case 'F': case 'G': case 'S': case 'V':           digits = 4; break;
+    default: break;
+    }
+    const uint8_t c = ch & 0x7F;
+    if (numParam_ >= digits || c == ' ' || (c >= '0' && c <= '9')) return false;
+    const bool margin = escCmd_ == 'L';
+    escCmd_ = 0;
+    numParam_ = neededParam_ = 0;
+    msb_ = (switchb_ & 0x20) ? 0 : 255;          // ESC V had raised it for its pattern byte
+    if (margin) setLeftMarginColumn(0, columnCpi());
+    return true;
+}
+
+/// The byte after CTRL-H. [C] ImageWriter I ROM $051D-$055D: it is the character to
+/// overprint, and a control code there is eaten. [B] Manual Part I pp. 44-45: "You
+/// can use only one CONTROL-H at a time".
+bool ImageWriter::overstrikeByte(uint8_t ch)
+{
+    bsPending_ = false;
+    if ((ch & 0x7F) < 0x20 || (ch & 0x7F) == 0x7F) return true;
+    const double step = 1.0 / actcpi_;
+    if (curX_ - step >= leftMargin_ - 1e-9) curX_ = std::max(leftMargin_, curX_ - step);
+    return false;
+}
+
+void ImageWriter::keptPropDots()
+{
+    if (model_ == IwModel::ImageWriterI) extraIntraSpace_ = propDots_ / definedUnit_;
 }
 
 /// ESC L nnn, the left margin.

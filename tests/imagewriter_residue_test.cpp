@@ -138,6 +138,13 @@ void testImageWriterOne()
         assert(std::fabs(h.x() - h.x0 - 60.0 / 80.0) < 1e-6 && h.y() > y0);
         assert(std::fabs(two.x() - two.x0 - 8.0) < 1e-6 && two.y() == y2);
     }
+    {   // On paper narrower than the 8-inch line the excess is dropped.
+        Head h;
+        h.iw.setPaperDimensions(7.0, 11.0);
+        const double y0 = h.y();
+        h.print(E + "N" + E + "G0640" + std::string(640, '\x7F'));
+        assert(h.y() == y0);
+    }
     {   // ESC L moves the head on an empty line, both ways, and only then.
         Head h;
         h.print(E + "L020\r" + E + "L000");
@@ -175,6 +182,44 @@ void testImageWriterOne()
         set.print("\n\n\n" + E + "v\f");
         refused.print("\n\n\n\x1D" "zz\f");
         assert(plain.y() != set.y() && refused.y() == set.y());
+    }
+    {   // A bad digit ends a count and is eaten with the command.
+        Head h;
+        h.print(E + "G00z4AB");
+        assert(h.cells(3) && "the rest prints");
+        h.print("\r" + E + "L020\r" + E + "L0x" + "\r");
+        assert(h.cells(0) && "ESC L goes to column 0");
+        h.print("AB" + E + "V00z" + "\x8D");
+        assert(h.cells(0) && "a refused ESC V leaves bit 7 as it was: $8D returns");
+    }
+    {   // ESC s n is kept for the next proportional pitch; a fixed one clears it.
+        Head before, after, cleared, none;
+        before.print(E + "s3" + E + "pXX");
+        after.print(E + "p" + E + "s3XX");
+        cleared.print(E + "s3" + E + "N" + E + "pXX");
+        none.print(E + "pXX");
+        assert(std::fabs(before.x() - after.x()) < 1e-9 && before.x() > none.x());
+        assert(std::fabs(cleared.x() - none.x()) < 1e-9);
+    }
+    {   // CTRL-H overprints with the byte after it; a control code there is eaten.
+        Head h;
+        h.print("AB\bC");
+        assert(h.cells(2));
+        h.print("\b\bD");
+        assert(h.cells(3));
+        h.print("\b\x1b" "E");
+        assert(h.cells(4));
+    }
+    {   // A second BOF and a line "E" are ordinary; a byte that is not RS is eaten.
+        Head h, plain, bad;
+        const std::string load = "\x1D" "A@@@E@C@C@@@A@";
+        h.print(load + "\x1E\f");
+        plain.print("\f");
+        assert(h.y() != plain.y() && "the load stands");
+        bad.print(load + "Z");
+        assert(bad.cells(0));
+        bad.print("\x1D" "5X");
+        assert(bad.cells(1) && "one byte refuses the load");
     }
     const int widths[][2] = { {'G', 14}, {'H', 15}, {'M', 17}, {'W', 17}, {'_', 17} };
     for (const auto& w : widths) assert(pom2::iwrom::kIw1Prop[w[0] - 0x20].width == w[1]);
