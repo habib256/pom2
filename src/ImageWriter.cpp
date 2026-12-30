@@ -151,6 +151,9 @@ const IwRomBank kBankEpson    { iwrom::kEpsonFx,      nullptr, 0, 9, 1.0 / 72.0,
 //   a     font (quality) select    K      colour select
 constexpr uint8_t kIw1Ignored[] = {
     0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x26, 0x61, 0x4B,
+    // [C] Its ROM (8510B-APL.bin, SHA-1 1602786a), table $06BF-$075D: nor these,
+    // and the default ($069B) is a bare RET; its manual lists none either ([B]).
+    0x48, 0x68, 0x43, 0x55, 0x74, 0x3D, 0x40, 0x3F, 0x6B, 0x2E,
 };
 // The DMP drops all of the above plus its own absences (Appendix B):
 //   e  13.4 cpi semicondensed is not one of its seven pitches
@@ -166,7 +169,8 @@ constexpr uint8_t kDmpIgnored[] = {
 // [B] 8510A manual (Nov 1982) § 13 pp. 46-53 (page images) and NEC PC-8023A-C
 // Apple supplement § 5 pp. 40-43 (text): their whole command lists, without any of
 // these ImageWriter letters (& selects letters POM2 has not; G stays an alias of S).
-// [F] What the two do with an unknown one: the DMP's rule. Settled by: either ROM.
+// [F] What the two do with an unknown one: the DMP's rule. [C] Three relatives by
+// the same maker do that: the ImageWriter I, 8510S ($175A), 8510SR ($1225). Settled by: either ROM.
 constexpr uint8_t kProwriterIgnored[] = {
     0x6E, 0x65, 0x71, 0x70, 0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x61,
     0x4B, 0x63, 0x67, 0x75, 0x73, 0x6C, 0x44, 0x5A, 0x48, 0x76, 0x43, 0x55,
@@ -697,6 +701,7 @@ void ImageWriter::setModel(IwModel m)
     // it did. Power-cycle rather than pretend continuity.
     const IwModelProfile& p = modelProfile();
     if (!p.colourRibbon) ribbon_ = Ribbon::Black;
+    clearCustomGlyphs();
     resetPrinter();
 }
 
@@ -1419,7 +1424,7 @@ double ImageWriter::byteCost(uint8_t ch) const
         // column is discarded (printBitGraph), so it costs no head travel.
         // Charging for it is what made an over-long `ESC V`/`ESC U` run hold
         // the guest's BUSY line for tens of emulated seconds printing nothing.
-        if (curX_ >= rightMargin_) return 0.0;
+        if (curX_ >= rightMargin_ && model_ != IwModel::ImageWriterI) return 0.0;
         // Graphics owe nothing to the font: the draft carriage, halved in
         // bold, times the host's multiplier.
         const double gfxIps = mp.draftCps * half * speedMultiplier() / kQuotedCpi;
@@ -1668,6 +1673,9 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // then $343C-$3446 reads and drops each remaining byte of the count. The
     // automatic carriage return of TR p. 63 does not make the rest overprint.
     // Not seen on a real printer: an `ESC G 1300` at 160 dpi would show it.
+    // [C] The ImageWriter I's ROM ($0BFB-$0C0F) prints the line and goes on with
+    // the rest on the next one, the paper fed if A-6 is closed ($03FA-$0402).
+    if (model_ == IwModel::ImageWriterI && curX_ >= rightMargin_ - 1e-9) wrapFullLine(0, 0.0);
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1972,7 +1980,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         case 0x1f: fsSeen_  = true;  return true;   // US
         // An unassigned control is ignored, not drawn as CP437 art.
         // [B] 8510A manual p. 43 (page image): ignored. [A] A blank cell on the NEC's printout.
-        case 0x7f: return model_ == IwModel::Prowriter8510A;
+        // [C] ImageWriter I ROM $04A9-$04AC drops it too.
+        case 0x7f: return model_ == IwModel::Prowriter8510A || model_ == IwModel::ImageWriterI;
         default:   return ch < 0x20;            // printable from $20 up
         }
     }
@@ -2238,26 +2247,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     case 0x4c:                                  // ESC L nnn  left margin
         spacesToZeros(3);
-        // Margin columns are ZERO-based, and nnn IS the column count: "When
-        // you turn the power on, your Apple ImageWriter II is set to start
-        // each line of print as far left as the print head can travel. This
-        // is called position 0 … The default value is 000", Table 5-2 gives
-        // the ranges as 000-071 … 000-135, and the worked example is blunt —
-        // "sets the left margin to the 36th character position (note that,
-        // since the first character position is in column 0, the 36th
-        // position is in column 35): PRINT CHR$(27);"L035"". POM2 subtracted
-        // one, so every margin sat a whole character too far left and
-        // `ESC L 000` produced a NEGATIVE one that clipped the first glyph.
-        //
-        // A margin off the paper goes back to column 000 (the ROM, below):
-        // `ESC L 999` once put it 83" out and every page came out blank.
-        // Columns count from position 0, the power-on home (kHomeX, Tech.
-        // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
-        // drivers send back, moved every line 1/4" left of where it printed.
-        // [C] IW II ROM $30B6-$30E0: nnn >= 140, or at/past the right bound, RESETS it to column 000.
-        leftMargin_ = kHomeX + param3() / columnCpi();
-        if (param3() >= 140 || leftMargin_ >= rightMargin_) leftMargin_ = kHomeX;
-        if (curX_ < leftMargin_) curX_ = leftMargin_;
+        setLeftMarginColumn(param3(), columnCpi());   // ImageWriter_CItoh.cpp
         break;
 
     case 0x76:                                  // ESC v  set TOF here
@@ -2280,6 +2270,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // one input byte can ask for 999 page ejects. The drain spends the
         // run one copy at a time against the mechanism budget — see
         // repeatPat_ in the header for the measurements.
+        // [C] ImageWriter I ROM $0AD7: the glyph routine, so a control code does nothing.
+        if (model_ == IwModel::ImageWriterI && (params_[3] & 0x7F) < 0x20) break;
         armRepeat(&params_[3], 1, static_cast<uint32_t>(param3()), false);
         break;
     }
@@ -2289,7 +2281,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x28: {                                // ESC ( nnn,  set tabs
         spacesToZeros(3);
         const double stop = tabStop();
-        if (prowriterTabError()) break;
+        if (tabListError(stop, true)) break;
         if (numHorizTabs_ < 32) horiztabs_[numHorizTabs_++] = stop;
         // A FULL RACK DROPS THE STOP, IT DOES NOT ABANDON THE COMMAND. The
         // continuation used to be conditional on there being room, so the
@@ -2307,6 +2299,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x29: {                                // ESC ) nnn,  delete tabs
         spacesToZeros(3);
         const double stop = tabStop();
+        if (tabListError(stop, false)) break;
         for (uint8_t i = 0; i < numHorizTabs_; ++i)
             if (horiztabs_[i] == stop) horiztabs_[i] = 0.0;
         if (params_[3] == ',') {

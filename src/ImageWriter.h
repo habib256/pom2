@@ -1062,7 +1062,8 @@ private:
     void verticalTab();
     bool usChannel(int n);
     bool prowriterEsc(uint8_t& ch);
-    bool prowriterTabError();        // ImageWriter_CItoh.cpp
+    bool tabListError(double stop, bool set);              // ImageWriter_CItoh.cpp
+    void setLeftMarginColumn(int column, double cpi);
     uint8_t  numParam_ = 0, neededParam_ = 0;
     uint8_t  params_[20]{};
 

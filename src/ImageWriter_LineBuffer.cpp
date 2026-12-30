@@ -99,7 +99,8 @@ constexpr double kLineBandIn = 12.0 / 72.0;
 // [A] The NEC PC-8023A the same: the printout in its manual for Apple users
 // (archive.org pc-8023-a-c-printer-users-manual-for-apple-users, PDF pp. 47-49,
 // page images, program and output): 288 characters at 12 cpi are three full
-// lines, and the CR LF after them feeds once. [F] ImageWriter I, DMP, 8510A.
+// lines, and the CR LF after them feeds once. [C] ImageWriter I ROM (8510B-APL.bin,
+// SHA-1 1602786a) $0509-$0518: the same, the feed if A-6 is closed ($03FD). [F] DMP, 8510A.
 // It only FEEDS when A-6 is set: [B] TR pp. 34 / 79 / 83, see
 // kSwitchALfWhenLineFull; the default is overprinting. The Epson heads feed when
 // auto LF is on ([B] the same page 57: "if AUTO FEED XT is at 'LOW' level, the
