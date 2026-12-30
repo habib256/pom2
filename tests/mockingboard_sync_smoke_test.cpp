@@ -238,9 +238,36 @@ bool testNoEndOfStepOvershoot()
 
 }  // namespace
 
+// A phoneme's countdown starts at the store that wrote it: the four cycles of
+// STA $C440 before it are not taken off, as on the Phasor.
+bool testSpeechCountsFromTheStore()
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    auto owned = std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::SoundII);
+    MockingboardCard* card = owned.get();
+    card->setCpu(&cpu);
+    mem.slotBus().plug(4, std::move(owned));
+    // CTL set, DURPHON $C2, rate $F, CTL clear; then the store that starts phoneme $05.
+    const uint8_t prog[] = { 0xA9, 0x80, 0x8D, 0x43, 0xC4, 0xA9, 0xC2, 0x8D, 0x40, 0xC4, 0xA9, 0xF0,
+                             0x8D, 0x42, 0xC4, 0xA9, 0x0F, 0x8D, 0x43, 0xC4, 0xA9, 0xC5, 0x8D, 0x40, 0xC4 };
+    for (uint16_t i = 0; i < sizeof prog; ++i) mem.memWrite(uint16_t(0x300 + i), prog[i]);
+    cpu.setProgramCounter(0x300);
+    while (cpu.getProgramCounter() != 0x300 + sizeof prog) cpu.run(1);
+    MockingboardCard::Ssi263Snap snap;
+    if (!card->snapshotSsi263(&snap) || snap.phonemeRemainingCycles != 4096) {
+        std::printf("FAIL: phoneme countdown %d just after the store, 4096 expected\n",
+                    static_cast<int>(snap.phonemeRemainingCycles));
+        return false;
+    }
+    return true;
+}
+
 int main()
 {
     bool ok = true;
+    ok &= testSpeechCountsFromTheStore();
     ok &= testLazySyncOnReadIfr();
     ok &= testFallbackBatchedAdvance();
     ok &= testSyncAcrossMultipleAccesses();

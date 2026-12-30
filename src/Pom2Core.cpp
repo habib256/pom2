@@ -929,8 +929,8 @@ bool Core::attachDriveSounds(std::string_view sampleDirectory)
         drive->setCpuClock(impl_->cpuClockHz * (drive == sound35.get() ? impl_->appliedSpeed : 1.0));
         drive->setSampleRate(impl_->audioSampleRate);
     }
-    // The //c family's Sony drives spin faster than the Shugart the samples
-    // were recorded on: the application raises their pitch the same way.
+    // [F] An ear setting for the //c family, over samples of a Chinon FZ502:
+    // the application raises their pitch the same way.
     if (impl_->iicClass()) sound525->setMotorPitch(1.4f);
     // Retire the old devices only after the drives point at the new ones.
     if (impl_->diskII) impl_->diskII->setFloppySound(sound525.get());
@@ -1512,7 +1512,7 @@ void Core::hardReset()
     // card's shadow does not depend on this core owning an IWM.
     impl_->memory.slotBus().iwmReset();
     impl_->speaker.reset();
-    impl_->cassette.resetCpuSide();
+    impl_->cassette.resetForTimeJump();     // the output keeps its level (resetCpuSide())
     impl_->mousePushOut = false;
     impl_->cpu.hardReset();
 }

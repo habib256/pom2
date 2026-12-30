@@ -42,7 +42,7 @@
 //     schematic is the PROTOTYPE's; that the production die is wired the same
 //     is not proven (Appletini says so itself).
 //
-// The parameter ROM is a CHIP DUMP and is not in POM2's source (CLAUDE.md:
+// The parameter ROM is the chip's own data (read from die photos) and is not in POM2's source (CLAUDE.md:
 // no firmware in the repository). AppleWin embeds the table; POM2 reads
 // `roms/ssi263a.bin` (2 KiB, CRC32 CC0A72EE, SHA-256 kImageSha256 — the
 // image Appletini calls `ssi263a.bin`, whose first 512 bytes are the table

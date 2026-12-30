@@ -876,8 +876,8 @@ bool EmulationController::bootFromSlot(int slot)
     if (spk)    spk->reset();
     if (iwmDev) iwmDev->reset();
     if (hub)    hub->reset();
-    // Same CPU-side cassette wipe hardReset() and coldBoot() do: the output
-    // flip-flop and the cycle timebase are clobbered by the reset line, the
+    // Same CPU-side cassette wipe coldBoot() does: the output flip-flop
+    // (a //e's /POC) and the cycle timebase go at power-on, the
     // tape position and recording buffer are not (a real deck does not
     // rewind because the computer was reset). bootFromSlot is documented as
     // "coldBoot-equivalent, inlined" (CLAUDE.md § Reset architecture) and

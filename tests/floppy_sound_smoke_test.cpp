@@ -314,7 +314,52 @@ void testMotorHandoverHasNoHole(const std::string& dir)
         }
     }
     assert(firstAudible >= 0);
+    // Inside one large buffer too: the loop starts on the frame the spin-up ends.
+    FloppySoundDevice big;
+    assert(big.loadSamples(dir));
+    big.setSampleRate(44100);
+    big.setVolume(1.0f);
+    big.motor(true, true);
+    int run = 0, longest = 0;
+    bool heard = false;
+    for (int i = 0; i < 25; ++i) {
+        buf.assign(4096, 0.0f);
+        big.fillAudioBuffer(buf.data(), 4096);
+        for (const float v : buf) {
+            if (v != 0.0f) { heard = true; run = 0; }
+            else if (heard) longest = std::max(longest, ++run);
+        }
+    }
+    assert(heard && longest <= 8 && "the motor loop waits for the next buffer");
     std::puts("OK motor_handover_has_no_hole");
+}
+
+/// A drive stopped while muted is silent when the sound comes back.
+void testMutedDriveRunsOut(const std::string& dir)
+{
+    FloppySoundDevice fs;
+    assert(fs.loadSamples(dir));
+    fs.setSampleRate(44100);
+    fs.setVolume(1.0f);
+    fs.motor(true, true);
+    std::vector<float> buf(1024, 0.0f);
+    auto play = [&](int n) {
+        float energy = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            buf.assign(1024, 0.0f);
+            fs.fillAudioBuffer(buf.data(), 1024);
+            energy += bufferEnergy(buf);
+        }
+        return energy;
+    };
+    assert(play(100) > 0.0f);
+    fs.setMuted(true);
+    fs.motor(false, true);
+    fs.step(1, 50'000'000);
+    assert(play(20 * 44100 / 1024) == 0.0f);
+    fs.setMuted(false);
+    assert(play(200) == 0.0f && "sounds kept from before the mute");
+    std::puts("OK muted_drive_runs_out");
 }
 
 // Bug hunt #10: a backwards cycle stamp — a rewind or a snapshot restore —
@@ -703,6 +748,7 @@ int main()
     testMotorHandoverHasNoHole(dir);
     testStepAfterTimeJumpIsAClick(dir);
     testMuteSilencesOutput(dir);
+    testMutedDriveRunsOut(dir);
     testRapidMotorTogglePreservesLoop(dir);
     testRapidStepsNoHang(dir);
     testSameCycleStepsClampGracefully(dir);

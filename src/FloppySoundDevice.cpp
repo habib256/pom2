@@ -631,23 +631,23 @@ void FloppySoundDevice::retireStepVoice()
     fadeLeft_  = kFadeFrames;
 }
 
-void FloppySoundDevice::mixOneShot(int sampleIdx, double& pos, double pitch,
-                                   float* out, int frames, float gain)
+int FloppySoundDevice::mixOneShot(int sampleIdx, double& pos, double pitch,
+                                  float* out, int frames, float gain)
 {
-    if (sampleIdx < 0 || sampleIdx >= SAMPLE_COUNT) return;
+    if (sampleIdx < 0 || sampleIdx >= SAMPLE_COUNT) return 0;
     const Sample& s = samples_[sampleIdx];
-    if (s.data.empty()) return;
+    if (s.data.empty()) return 0;
     const double rate = pitch * static_cast<double>(s.sourceRate)
                               / static_cast<double>(hostSampleRate()) * pacing_;
     // Defensive: a non-finite rate (NaN/INF) from pathological pitch
     // values would hang the wrap-loop in mixLoop. Bail silently — the
     // caller's state machine will recover on its next event.
-    if (!(rate > 0.0) || rate > 1e6) { pos = static_cast<double>(s.data.size()); return; }
+    if (!(rate > 0.0) || rate > 1e6) { pos = static_cast<double>(s.data.size()); return 0; }
     const size_t n = s.data.size();
     for (int i = 0; i < frames; ++i) {
         if (pos < 0.0 || pos >= static_cast<double>(n - 1)) {
             pos = static_cast<double>(n);     // mark done
-            break;
+            return i;
         }
         const size_t k = static_cast<size_t>(pos);
         const float  f = static_cast<float>(pos - static_cast<double>(k));
@@ -655,6 +655,7 @@ void FloppySoundDevice::mixOneShot(int sampleIdx, double& pos, double pitch,
         out[i] += v * gain;
         pos += rate;
     }
+    return frames;
 }
 
 void FloppySoundDevice::mixLoop(int sampleIdx, double& pos, double pitch,
@@ -858,13 +859,13 @@ void FloppySoundDevice::mixVii(int idx, double& pos, double pitch, bool loop,
 void FloppySoundDevice::fillVirtualII(float* output, int frameCount)
 {
     drainCommands();
-    if (!viiReady_.load(std::memory_order_acquire) ||
-        muted_.load(std::memory_order_relaxed)) {
+    if (!viiReady_.load(std::memory_order_acquire)) {
         audioFrameCounter_.fetch_add(static_cast<uint64_t>(frameCount),
                                      std::memory_order_relaxed);
         return;
     }
-    const float gain = volume_.load(std::memory_order_relaxed);
+    const float gain = muted_.load(std::memory_order_relaxed)     // muted: the voices still run out
+        ? 0.0f : volume_.load(std::memory_order_relaxed);
     const double motorPitch =
         static_cast<double>(motorPitch_.load(std::memory_order_relaxed));
 
@@ -975,16 +976,17 @@ void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
 
     drainCommands();
 
-    if (!samplesLoaded_.load(std::memory_order_acquire) ||
-        muted_.load(std::memory_order_relaxed)) {
-        // Still advance the frame counter so step-rate measurements stay
-        // consistent across mute toggles.
+    if (!samplesLoaded_.load(std::memory_order_acquire)) {
+        // Still advance the frame counter: the step rate is measured on it.
         audioFrameCounter_.fetch_add(static_cast<uint64_t>(frameCount),
                                      std::memory_order_relaxed);
         return;
     }
 
-    const float gain = volume_.load(std::memory_order_relaxed);
+    // A muted drive goes on at gain 0: its voices end on time, instead of
+    // waiting to be heard when the sound comes back.
+    const float gain = muted_.load(std::memory_order_relaxed)
+        ? 0.0f : volume_.load(std::memory_order_relaxed);
 
     // ── Wall-clock motor-off hold-off ───────────────────────────────────
     // When the controller fires MotorOff at turbo speed, we defer the
@@ -1012,21 +1014,15 @@ void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
     // faster mechanism.
     const double motorPitch =
         static_cast<double>(motorPitch_.load(std::memory_order_relaxed));
-    // Retire the spin-up BEFORE the choice, not inside its arm: retiring it
-    // inside `if (startIdx_ >= 0)` consumed the whole buffer on the handover
-    // — the one-shot no longer played and the `else if` was not reached — so
-    // a motor that is running produced 5.3 ms of pure silence at every
-    // spin-up (measured: RMS 0.006 -> 0.000 -> 0.006 across three 256-frame
-    // buffers), a tick in the middle of a continuous whirr (bug hunt #10).
-    if (startIdx_ >= 0 &&
-        startPos_ >= static_cast<double>(samples_[startIdx_].data.size())) {
-        startIdx_ = -1;
-    }
+    // The loop takes over on the frame where the spin-up ends, inside the
+    // buffer: at the next one it left up to 78 ms of silence in 4096 frames.
+    int used = 0;
     if (startIdx_ >= 0) {
-        mixOneShot(startIdx_, startPos_, motorPitch, output, frameCount, gain);
-    } else if (spinLoopIdx_ >= 0 && audioMotorOn_) {
-        mixLoop(spinLoopIdx_, spinLoopPos_, motorPitch, output, frameCount, gain);
+        used = mixOneShot(startIdx_, startPos_, motorPitch, output, frameCount, gain);
+        if (used < frameCount) startIdx_ = -1;
     }
+    if (used < frameCount && spinLoopIdx_ >= 0 && audioMotorOn_)
+        mixLoop(spinLoopIdx_, spinLoopPos_, motorPitch, output + used, frameCount - used, gain);
 
     if (endIdx_ >= 0) {
         const size_t endLen = samples_[endIdx_].data.size();

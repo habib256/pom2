@@ -305,7 +305,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 			while (this_sample < -16384) this_sample += 32768;
 			if (false == 0) // analog SPK pin output is only 8 bits, with clipping
 				buffer[buf_count] = clip_analog(this_sample);
-			else // digital I/O pin output is 12 bits
+			else // [B] digital I/O pin output is 10 bits: TI TMS5220C manual (1984) § 4.5 p. 4-4
 			{
 				this_sample &= ~0xF;
 				// input:  ssss ssss ssss ssss ssnn nnnn nnnn 0000
@@ -381,7 +381,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 				s_.m_subcycle = s_.m_subc_reload;
 				s_.m_PC++;
 			}
-			buffer[buf_count] = -1; /* should be just -1; actual chip outputs -1 every idle sample; (cf note in data sheet, p 10, table 4) */
+			buffer[buf_count] = -1; /* [B] TI TMS 5220 Data Manual (June 1981) § 8.3 and Table 4, p. 10: at rest the Y latch holds -1, the 750 uA level. */
 		}
 	buf_count++;
 	size--;
@@ -391,6 +391,7 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 int16_t Tms5220::clip_analog(int16_t cliptemp) const
 {
 	/* [B] Clipping: US patent 4,335,277, truncation logic 425 (Google Patents text).
+	 * [B] TI TMS 5220 Data Manual (June 1981) § 8.2 p. 9 and Table 4 p. 10: same rule.
 	 * [D] MAME :1245-1255 @ mame0289: the top 10 bits also show on the digital IO pin.
 	 * next, if the top 3 bits of the 14 bit result are all the same, the
 	 * lowest of those 3 bits plus the next 7 bits are the signed analog

@@ -95,7 +95,7 @@ public:
     /// Full reset of every cassette-side state (loaded tape preserved,
     /// recording and playback progress wiped). Called at construction and by loadSessionState for a session with no cassette record.
     void reset();
-    /// Apple II hard-reset: clears the output flip-flop + cycle base.
+    /// Power-on: clears the output flip-flop + cycle base (RESET keeps the level).
     /// Loaded tape, playback position, recording buffer, paused flag and
     /// rewinding flag all survive — a real deck doesn't rewind itself just
     /// because the host got power-cycled.

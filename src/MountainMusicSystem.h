@@ -79,7 +79,7 @@
 //    the frequencies at $0040 because the card's own detection sets none and
 //    expects the pointers to move; done the same.
 //
-// Not modelled: the light pen (bit 7 reads 0, no light); a DMA fetch from
+// Not modelled: DMA off within 500 us of on ([B] p. IX-16 forbids it); the light pen (bit 7 reads 0); a DMA fetch from
 // $C000-$C0FF, which would throw soft switches on the real bus, reads POM2's
 // side-effect-free view (Memory::peekCpuView).
 //

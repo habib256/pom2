@@ -281,9 +281,11 @@ void checkSoundIIWarmReset(uint32_t sr)
     double audible = 0.0;
     for (int block = 0; block < 28; ++block) {
         const auto now = static_cast<uint64_t>((block + 1) * frames * 1022727.0 / sr);
+        // As Memory does it: the slice is counted while the CPU still holds it.
+        memory.setCycleCounter(now + (now - previous));
+        for (auto* target : {&card, &reference}) target->advanceCycles(static_cast<int>(now - previous));
         memory.setCycleCounter(now);
         for (auto* target : {&card, &reference}) {
-            target->advanceCycles(static_cast<int>(now - previous));
             // This stays in the speech jitter buffer across Ctrl-Reset.
             if (block == 4) target->slotRomWrite(0x40, 0xD2);
         }

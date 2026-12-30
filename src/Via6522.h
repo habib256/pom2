@@ -255,8 +255,8 @@ struct Via6522
     /// SR ([B] WDC W65C22 data sheet § 3.9 "Reset (RESB)", p. 36: "Reset
     /// clears all internal registers (except T1 and T2 counters and latches,
     /// and the SR"; MAME `6522via.cpp:329-362 @ mame0289` device_reset never
-    /// touches m_t1l*/m_t2l*/m_sr; AppleWin `6522.cpp:39-61` @ d3c98bae keeps them on
-    /// Ctrl-RESET). Only `powerCycle` puts them back to a deterministic
+    /// touches m_t1l*/m_t2l*/m_sr; [A by report] mb-audit's reset
+    /// test @ 3b6eb43f, real cards, for the T1 latch). Only `powerCycle` puts them back to a deterministic
     /// $FFFF — AppleWin's choice, as a latch < ~7 defeats MB detection.
     inline void reset(bool powerCycle = false)
     {
@@ -283,7 +283,8 @@ struct Via6522
     }
 
     // ─── Snapshot (rewind) ───────────────────────────────────────────────
-    // Fixed 24-byte layout of the full register/timer state. Lazily-synced
+    // Fixed 25-byte layout (24 before 2026-07-30) of the register/timer
+    // state. Lazily-synced
     // counters are captured as-is (the next syncToCpuCycle re-advances them,
     // exactly as it would have on the live machine).
     // NOT carried: `t1Pb7` and `latchA`. No POM2 card wires PB7 or a
@@ -686,8 +687,8 @@ struct Via6522
             // W65C22 § 2.6 p. 17: "reset by either writing high order T1
             // latch, or by reading low order T1 counter"; [B] MOS MCS6522
             // preliminary (Nov 1977) p. 6 table, "Reset T1 interrupt flag",
-            // and p. 13 (page images); its p. 7 prose omits this write. [D] MAME 6522via.cpp:921-925 @ mame0289:
-            // `m_t1lh = data; clear_int(INT_T1);`; AppleWin's SY6522 too.
+            // and p. 13 (page images); its p. 7 prose omits this write, as does Synertek's p. 3-92.
+            // [A by report] mb-audit test 15 @ 3b6eb43f, on real cards. [D] MAME and AppleWin too.
             t1Latch = (t1Latch & 0x00FF) | (static_cast<uint16_t>(v) << 8);
             ifr &= ~IFR_T1;
             break;
@@ -956,7 +957,7 @@ struct Via6522
                 t1Counter = static_cast<int32_t>(lin - extra);
             }
             // Counter on 0 now = the underflow was this advance's last cycle.
-            if (t1Counter + extra == 0 && (ifr & IFR_T1) && !(ifrBefore & IFR_T1))
+            if (underflows == 1 && t1Counter + extra == 0 && (ifr & IFR_T1) && !(ifrBefore & IFR_T1))
                 ifrFresh_ |= IFR_T1;
         }
         // T2 advance — phase-2 mode only.
