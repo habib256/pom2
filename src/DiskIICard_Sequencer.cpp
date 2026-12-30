@@ -139,14 +139,14 @@ void DiskIICard::recordWriteLine(DiskImage& img, int qt, int64_t revStart, bool 
 }
 
 // ── The IWM's asynchronous write, mode bit 1 ─────────────────────────────
-// [B] IWM Device Specification rev 19 (Apple, 1982-09-24), pp. 2, 3, 7, 9 (page
+// [B] IWM Device Specification rev 19 (Apple, 1982-09-24), pp. 2, 3, 6, 7, 9 (page
 //     images): the byte
 //     goes to a buffer, the shift register takes it when it has sent the last
 //     one, and the handshake register's bit 7 says the buffer is empty; bit 6
 //     falls on an underrun, which also ends /WRREQ: nothing more is written or
 //     erased, whatever the CPU gives, until Q7 falls. P. 2: the first load is
-//     seven CLK (2 us) after the write begins, and a one is a transition at
-//     the cell boundary.
+//     seven CLK (2 us) after the write begins. P. 6: a transition for each one
+//     bit; [E] that it falls at the start of the cell.
 // [C] apple2cp.rom bank 1: its 5.25" WriteBlock ($CBE5-$CC7E, entry $C64E) and
 //     Format ($F5D6) pace every nibble by bit 7 alone. Until 2026-12-30 POM2
 //     always answered "empty" and the track did not decode.
