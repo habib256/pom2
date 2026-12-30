@@ -54,6 +54,10 @@ static bool senseIsolation(Memory& mem, pom2::scsi::AppleScsiCard& card)
     if (!command(5,sense,bytes,0) || bytes.size()!=18 || bytes[2] || bytes[12]) return false;
     if (!command(6,sense,bytes,0) || bytes.size()!=18) return false;
     if (bytes[2]!=5 || bytes[12]!=0x21) return false;
+    // The first invalid block, with Valid: X3.131-1986 pp. 65, 96.
+    if (bytes[0]!=0xf0 || bytes[3] || bytes[4]!=0x1f || bytes[5]!=0xff || bytes[6]!=0xff) return false;
+    // The link bit: refused, key 5 (p. 58).
+    if (!command(6,{0,0,0,0,0,1},bytes,2) || !command(6,sense,bytes,0) || bytes[0]!=0x70 || bytes[2]!=5) return false;
     return command(6,sense,bytes,0) && bytes.size()==18 && !bytes[2] && !bytes[12];
 }
 

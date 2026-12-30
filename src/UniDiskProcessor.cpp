@@ -17,7 +17,8 @@ namespace pom2 {
 // [C] ROM $E58A/$EBFD: the IWM in its 8 MHz mode, 16 clocks a cell.
 // [B] UniDisk TN #5: downloaded code runs "at slightly under 2 MHz". So the
 // CPU is FCLK / 4, 1.9584 MHz: inferred, [F] for the divider itself. Settled
-// by: a scope on the 65C02's clock pin.
+// by: a scope on the 65C02's clock pin. [A] That chip is a GTE G65SC02P-2
+// (bitsavers, apple/disk/sony/Liron/liron_t.jpg, a photo of the board).
 // IWMDevice accepts groups of seven ticks. Convert absolute timestamps
 // so the fractional remainder carries across sparse register accesses.
 static constexpr double kDriveIwmHz = 7'833'600.0;
@@ -31,6 +32,9 @@ UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
     memory_.setForeignBus(this);
     cpu_.setDiagnostics(false);
     cpu_.setCpuMode(M6502::CpuMode::CMOS);
+    // [B] GTE 1987 data book p. 1-11 (page image): on that G65SC02 the X3, X7,
+    // XB and XF opcodes are one-byte NOPs, as on NCR's part: no RMB, BBR, WAI, STP.
+    cpu_.setNcr65C02(true);
     drive_.setStandardClock(kDriveIwmHz / POM2_IWM_TICKS_PER_CPU_CYCLE);
     drive_.setImage(&image_);
     // Not an Apple 3.5 Drive port. [C] unidisk.bin strobes MotorOn at
@@ -39,7 +43,7 @@ UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
     // through neither, so a /ENBL preset (Sony35Drive::monW) could leave a
     // downloaded routine with a stopped motor (see control). [F] How the
     // UniDisk board gates its mechanism's enable and motor. Settled by: its
-    // schematic.
+    // schematic; bitsavers' Unidisk_Schematic.pdf is another drive's interface chip.
     drive_.setEnablePresets(false);
     iwm_.setPhasesCallback([this](uint8_t phases) {
         if (!(gate0_ & 2) && (gate1_ & 2)) drive_.seekPhaseW(phases, iwm_.emuCycles());
@@ -122,6 +126,11 @@ uint8_t UniDiskProcessor::read(uint16_t address)
         // [C] Drive ROM, disassembly brouhaha/a2-liron @ 3984c767 liron.asm:205-212:
         // the names and bits. [D] Casso c57c591 UniDisk35Drive::ReadGateArray. IWMDIR
         // selects REQ on the cable or the sense register of the mechanism.
+        // The last-drive bit's polarity: [B] Apple, "Pin assignment on Apple
+        // floppy disk drive" (1985; page 4 of that PDF, page image): DB-19 pin 16
+        // is ground on an input port, +5 V through 2k on the output port. [A]
+        // robertrico/a2m2053_controller @ 9eb1d0f7, research_notes.md § 10: the
+        // pin reaches the drive's gate array. High: no drive behind.
         if (address & 1) {
             const bool sense = (gate0_ & 2) ? request_ && busEnabled_
                 : !(gate1_ & 2) || drive_.senseR(iwm_.emuCycles());
@@ -236,7 +245,8 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
             // a power cycle and a restored session are covered too.
             // [A] robertrico/a2m2053_controller @ 9eb1d0f7, research_notes.md:
             // the mechanism spins "for about 0.5 s on its own" at an insertion,
-            // then stops. [F] So whether an EXECUTE after that finds it
+            // then stops. [B] ERS 699-0452-A sheet 36 § 3.6 (page image): "for 2 seconds
+            // maximum". [F] So whether an EXECUTE after that finds it
             // turning. Settled by: that EXECUTE on the iron.
             const bool side = drive_.side1();
             drive_.ssW(false);   // MotorOn is register 2: SEL low

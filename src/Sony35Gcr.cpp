@@ -120,6 +120,10 @@ int blockIndexFor(int track, int head, int sector)
     return idx + sector;
 }
 
+// [D] MAME flopimg.cpp generate_nibbles_from_bitstream @ mame0289:
+//   1. Align: walk the whole stream, jumping 8 cells from each 1-bit; where
+//      that lands after the wrap is the byte boundary.
+//   2. Read 8 cells (with wrap), emit a byte, skip the zero cells after it.
 //   3. Terminate when `pos < 8` after the skip — meaning we've
 //      wrapped past cell 0, so the byte we just emitted closes the
 //      revolution.

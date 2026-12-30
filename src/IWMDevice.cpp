@@ -903,9 +903,13 @@ void IWMDevice::sync(uint64_t nowCycles)
                     case SR_WINDOW_EDGE_1: {
                         // [A] UncleBernie, Applefritter node 33721 #14 and
                         // #41: rev A could see two pulses only 10 FCLK apart
-                        // in slow 7M. Rev B filters close pulses. This FSM
-                        // ignores new edges during the half window. Its
-                        // cutoff is not a measurement of either revision.
+                        // in slow 7M.
+                        // [B] Rev B ignores an edge closer than 5 FCLK (fast 7M),
+                        // 6 (fast 8M), 10 or 12 (slow), plus one FCLK of doubt, two
+                        // in slow (Apple 343S0061-A, 1988, sheet 53, page image).
+                        // This FSM ignores edges for the whole half window,
+                        // 7/8/14/16: longer. [F] What an edge between the two
+                        // shifts in: the spec's table starts at 7 or 8.
                         const uint64_t endw = nextStateChange_ +
                             (rwState_ == SR_WINDOW_EDGE_0 ? windowSize() : halfWindowSize());
                         if (rwState_ == SR_WINDOW_EDGE_0 &&

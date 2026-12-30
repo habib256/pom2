@@ -12,7 +12,8 @@ namespace pom2 {
 namespace {
 
 constexpr uint64_t kBlock = 512;
-// [B] ProDOS 8 Technical Reference Manual § B.2.2: total_blocks is 16 bits.
+// The 65536-block stride of a card's partitions (cffa() below). [B] A ProDOS
+// volume itself holds 65535 at most: Technical Reference Manual § B.2.2.
 constexpr uint64_t kMaxVolume = 65536;
 using Block = std::array<uint8_t, kBlock>;
 using Partition = PartitionTable::Partition;

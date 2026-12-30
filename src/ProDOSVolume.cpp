@@ -697,7 +697,8 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
         } else {
             // [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), § "Is it
             // that easy?" (Developer CD March 1993 p. 689, page image):
-            // sparse, as ProDOS writes it — an all-zero 512-byte chunk gets
+            // sparse, as the GS/OS ProDOS FST writes it (ProDOS 8 itself does not on
+            // a plain WRITE, p. 688) — an all-zero 512-byte chunk gets
             // NO block, its index entry is 0 and reads back as zeros — except
             // the first: "ProDOS 8 always allocates the very first block of
             // a file when you create it". A host file that is mostly zeros (a

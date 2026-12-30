@@ -77,6 +77,10 @@ private:
         Block512Backing& disk;
         const int id;
         uint8_t sense = 0, asc = 0;
+        /// The first invalid block of an ASC $21, for REQUEST SENSE. Not in a
+        /// session: after one the sense data only lacks its Valid bit.
+        uint32_t invalidBlock = 0;
+        bool     invalidBlockKnown = false;
         /// A pending UNIT ATTENTION, as its additional sense code: kPowerOnReset
         /// or kMediumChanged; 0 = none. A target is powered on with it.
         static constexpr uint8_t kPowerOnReset = 0x29, kMediumChanged = 0x28;

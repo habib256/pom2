@@ -139,7 +139,7 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
 // from there the cells are counted on the WRITE's clock, eight LSS cycles
 // each, one image cell per written cell. [B] Sather, Understanding the Apple
 // II p. 9-13 (page image): "The sequencing and data transfer clock is Q3
-// falling" — the controller's, whatever the platter does. Until 2026-12-30
+// falling": the controller's. [F] One image cell for each is POM2's model (DEV.md). Until 2026-12-30
 // every transition was put in the cell of its own angle: on a track played at
 // 33 two ones fell in one cell now and then, at 30 a zero crept in, and a
 // saved sector could not be read back (bug hunt 2026-12-30). A track played
@@ -496,15 +496,24 @@ bool DiskImage::growWozForTrack(int qt)
             wozQtByteOff[a] += extra;
     // TMAP normally precedes TRKS, but nothing says it must.
     const size_t tmap = tmapData >= insertAt ? tmapData + extra : tmapData;
-    wozRaw[tmap + static_cast<size_t>(qt)] = static_cast<uint8_t>(index);
-
-    wozQtByteOff[qt]  = insertAt;
-    wozQtByteLen[qt]  = capacity;
-    wozQtBitCount[qt] = bits;
-    bitStream[qt].assign(bits, 0);    // blank surface: no flux yet
-    bitStreamValid[qt]  = true;
-    fluxStreamValid[qt] = false;
-    fluxStream[qt].clear();
+    // [B] WOZ 2.1 reference, TMAP: the head reads a track a quarter-track off too ("the
+    // data of track 1.00 is actually visible while reading from track 0.75 or
+    // 1.25"), so the record goes to both neighbours, as saveAsWoz gives it — to a
+    // free one only: a neighbour that has data, or names a record, keeps it. A
+    // later write at a neighbour lands on this same ring, as writeWozBits' aliases do.
+    for (int q = std::max(qt - 1, 0); q <= std::min(qt + 1, kQuarterTracks - 1); ++q) {
+        uint8_t& entry = wozRaw[tmap + static_cast<size_t>(q)];
+        if (q != qt && (entry != 0xFF || wozQtBitCount[q] != 0 || wozQtFluxPeriodTicks[q] != 0))
+            continue;
+        entry = static_cast<uint8_t>(index);
+        wozQtByteOff[q]  = insertAt;
+        wozQtByteLen[q]  = capacity;
+        wozQtBitCount[q] = bits;
+        bitStream[q].assign(bits, 0);    // blank surface: no flux yet
+        bitStreamValid[q]  = true;
+        fluxStreamValid[q] = false;
+        fluxStream[q].clear();
+    }
     // The file layout changed even if the write that follows changes no
     // cell: the new TRK has to reach the file.
     wozQtDirty[qt] = true;

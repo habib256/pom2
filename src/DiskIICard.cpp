@@ -1131,6 +1131,7 @@ void DiskIICard::legacyAdvance(int cycles)
             // //c+ IWM forwarding leaves the shadow Disk II in write
             // mode while the 3.5" boots, and its 5.25" must take ZERO
             // flux from that traffic.
+            iwmWhd |= 0x80;   // the IWM's buffer is taken (iwmAsyncWriteStep)
             // Between two tracks: not stored (DiskImage::betweenTracks).
             if (DiskImage::betweenTracks(headQuarterTrack[activeDrive])) {
                 img.noteBetweenTracksWrite();
@@ -1234,6 +1235,9 @@ void DiskIICard::lssStart()
         (static_cast<int64_t>(lssCycle) >= stoppedPosition[activeDrive])
             ? static_cast<int64_t>(lssCycle) - stoppedPosition[activeDrive]
             : static_cast<int64_t>(lssCycle);
+    // [B] IWM spec rev 19 p. 3: clearing L7 resets the underrun flag; nothing there says
+    // the motor does. An underrun reads 0 in bit 6 and the count (rest: $BF).
+    if (iwmAsyncWrite() && (iwmWhd & 0x4F)) { iwmWhd = static_cast<uint8_t>(0x40 | (iwmWhd & 0x80)); seqCount_ = 4; }
     if (writeMode && img.isLoaded()) {
         img.setWriteSplice(headQuarterTrack[activeDrive], writeStartTime);
     }
@@ -1395,6 +1399,7 @@ void DiskIICard::lssSync(uint64_t extraCycles)
     const uint64_t cyclesLimit = cpuCycleTotal * 2 + extraCycles;
     if (lssCycle > cyclesLimit) return;        // safety: never go back
 
+    const bool asyncWrite = iwmAsyncWrite();
     while (lssCycle < cyclesLimit) {
         // Advance to the next "transition" — either the catch-up limit,
         // the next flux rising edge, or the falling edge after it.
@@ -1409,6 +1414,11 @@ void DiskIICard::lssSync(uint64_t extraCycles)
         }
 
         while (static_cast<int64_t>(lssCycle) < cyclesNextTrans) {
+            if (asyncWrite) {                // the IWM's own timing
+                iwmAsyncWriteStep(img, qt, revStart);
+                ++lssCycle;
+                continue;
+            }
             if (!lssTable_) {                // no P6: POM2's own sequencer
                 ownSequencerStep(img, qt, revStart);
                 ++lssCycle;
@@ -1497,7 +1507,7 @@ void DiskIICard::selectDrive(int newDrive)
     if (active != MODE_IDLE) {
         // Flush in-flight writes to OLD drive (mon_w(true) → commit_image).
         DiskImage& oldImg = images[oldDrive];
-        if (writeMode && oldImg.isLoaded() && writeBackEnabled   // a WOZ: an erase too
+        if (writeCurrentOn() && oldImg.isLoaded() && writeBackEnabled   // a WOZ: an erase too
             && (writePosition > 0 || oldImg.isWoz()) && !writingInhibited()) {
             // Anchored on the OLD drive's revolution start (read before
             // it's reset to kNeverRev below) — same anchor its reads used.
@@ -1664,8 +1674,9 @@ void DiskIICard::control(int offset)
         case 0xe:
             if (writeMode) {
                 if (active) address = static_cast<uint8_t>(address & ~0x08);
+                if (writeCurrentOn()) endWriteBurst();   // DiskIICard_Cycles.cpp
                 writeMode = false;
-                endWriteBurst();   // DiskIICard_Cycles.cpp
+                iwmWhd = 0xBF;
             }
             break;
         case 0xf:
@@ -1690,6 +1701,8 @@ void DiskIICard::control(int offset)
                     address = static_cast<uint8_t>(address | 0x08);
                     writeStartTime = static_cast<int64_t>(lssCycle);
                     writePosition  = 0;
+                    if (iwmAsyncWriteMode()) { iwmWhd = 0xC0; seqCount_ = 4; }
+                    else if (!p6RomLoaded && loadMode) seqCount_ = 4;   // DiskIICard_Sequencer.cpp
                     DiskImage& img = images[activeDrive];
                     if (img.isLoaded()) {
                         img.setWriteSplice(headQuarterTrack[activeDrive],
@@ -1872,15 +1885,17 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         // runs first now; only the returned BYTE is the IWM's.
         // POM2 doesn't run an IWM bit-shift timer in parallel with
         // the CPU, so we model whd at its idle resting value (0xBF):
-        // bit 7 ("not-underrun" — 1 = ready) high, bit 6 ("write
-        // request pending") low. The transient bit-6-set state that
+        // bit 7 (buffer ready for data) high, bit 6 (write state, 0 after an
+        // underrun) low, bits 0-5 ones ([B] IWM spec rev 19 p. 9, page image). The transient bit-6-set state that
         // a real IWM enters on entering MODE_WRITE only matters for
         // software with bit-cell-accurate timing requirements; the
         // //c+ alt firmware's `$C8A6: BIT $C0EC / BPL` ready loop and its `$C960`
         // companion both pass with bit-6-clear ([C] roms/apple2cp.rom, bank 1).
+        // That is the synchronous mode. In the asynchronous one the chip times the
+        // nibbles and bit 7 is its buffer: iwmAsyncWriteStep.
         if (iwmHost_ && low4 == 0xC && writeMode) {
             lssSync(1);
-            return iwmWhd;
+            return iwmHandshake();
         }
         if (!(low4 & 1)) {
             lssSync(1);
@@ -1937,7 +1952,7 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     // a disk in the library.
     if (iwmHost_ && !(low4 & 1) && loadMode && !writeMode) return iwmStatus();
     if (iwmHost_ && low4 == 0xC && writeMode) {
-        return iwmWhd;
+        return iwmHandshake();
     }
     // [B] 050-0005-01: MOTOR ON gates C3's clock. Once the 556
     // expires every even read sees the same byte, even after an eject.
@@ -2018,6 +2033,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
             iwmMode = v;
         }
         writeLatch = v;
+        if ((low4 & 1) && loadMode && iwmAsyncWrite() && (iwmWhd & 0x40)) iwmWhd &= 0x7F;
         seqLoaded_ = loadMode && !lssTable_;   // read by POM2's own sequencer only
         return;
     }
@@ -2037,7 +2053,8 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         iwmMode = v;
     }
     writeLatch = v;
-    if (writeMode && low4 == 0xD) {
+    if ((low4 & 1) && loadMode && iwmAsyncWrite()) iwmWhd &= 0x7F;
+    if (writeMode && low4 == 0xD && !iwmAsyncWriteMode()) {   // else the chip keeps the time
         cycleAccum = 0;
     }
 }

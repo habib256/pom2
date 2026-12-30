@@ -36,9 +36,39 @@ static bool parameterCounter()
     return true;
 }
 
+// [B] The same reference pp. 21, 22, 25: Setup reads back, the phase levels cross the
+// change of mode, Handshake bit 4 follows Mode bit 7.
+static bool registersReadBack()
+{
+    std::array<uint8_t, 32768> rom{};
+    std::size_t at = 0;
+    const auto put = [&](std::initializer_list<int> bytes) { for (int b : bytes) rom[at++] = uint8_t(b); };
+    const auto store = [&](int value, int reg) { put({0xA9, value, 0x8D, reg, 0x0A}); };
+    const auto keep = [&](int reg, int to) { put({0xAD, reg, 0x0A, 0x8D, to, 0x7C}); };
+    put({0xAD, 0x01, 0x0A, 0xAD, 0x05, 0x0A, 0xAD, 0x0D, 0x0A});     // PH0, PH2, Q6 on
+    for (int mode : {0x57, 0x17, 0x57, 0x57}) store(mode, 0x0F);
+    keep(0x0C, 0);
+    store(0x62, 5);
+    keep(0x0D, 1);
+    store(0x80, 7);
+    keep(0x0F, 2);
+    put({0xDB});
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    pom2::SuperDriveGcrCard card(rom);
+    card.advanceCycles(2000);
+    const int want[] = {0xF5, 0x62, 0x10};
+    for (int i = 0; i < 3; ++i)
+        if (card.expansionRomRead(uint16_t(0x400 + i)) != want[i]) {
+            std::fprintf(stderr, "SWIM register %d reads %02x, not %02x\n", i, card.expansionRomRead(uint16_t(0x400 + i)), want[i]);
+            return false;
+        }
+    return true;
+}
+
 int main()
 {
-    if (!parameterCounter()) return 1;
+    if (!parameterCounter() || !registersReadBack()) return 1;
     const auto host = pom2::findResource("roms/apple2e.rom");
     const auto path = pom2::findResource("roms/341-0438-a.bin");
     const auto disk = pom2::findResource("disks_3.5/A2DeskTop-1.5-en_800k.2mg");

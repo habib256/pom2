@@ -437,6 +437,10 @@ int main()
         CHECK((talk(e, request(0xC3, "..")) == Bytes{0x06}));               // above the folder
         CHECK((talk(e, request(0xC3, "/etc")) == Bytes{0x06}));             // absolute
         CHECK((talk(e, request(0xDA, "GAME.DSK")) == Bytes{0x18, 0x01, 0x00}));
+        // The image a Size kept is not served from another folder.
+        CHECK((talk(e, request(0xC3, "SUB")) == Bytes{0x00}));
+        CHECK((talk(e, request(0xC7, "GAME.DSK", {16})) == Bytes{0x02}));
+        CHECK((talk(e, request(0xC3, "..")) == Bytes{0x00}));
     }
     // ── VSDrive on the same line: a read of block 2 ───────────────────
     {

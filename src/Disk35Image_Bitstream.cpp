@@ -254,8 +254,9 @@ bool Disk35Image::serializeBitstreamOf(const Disk35Bitstream& bs, std::vector<ui
         std::array<bool, 160> used{};
         for (size_t other = 0; other < 160; ++other) {
             if (other == slot) continue;
-            const uint8_t index = fluxMap[other] != 0xFF ? fluxMap[other] : bits[other];
-            if (index < 160) used[index] = true;
+            // Both maps: a reader without FLUX still follows the TMAP entry under it.
+            for (const uint8_t index : { fluxMap[other], bits[other] })
+                if (index < 160) used[index] = true;
         }
         const auto free = std::find(used.begin(), used.end(), false);
         if (free == used.end()) return fail("No free capture track descriptor.");

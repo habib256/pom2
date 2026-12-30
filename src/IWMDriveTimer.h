@@ -14,9 +14,16 @@ namespace pom2 {
 // the same first observable bus cycle at seven FCLK per cycle.
 // [B] Apple spec rev 19 p. 8 and 343-0041-A sheet 10 (page images) give
 // 2^23 +/- 100 with LATCH clear. The measured long count is outside it.
+// [B] SWIM Chip User's Reference p. 12 (page image): "If the latch mode bit
+// is set the timer is not guaranteed to count up to 2^23"; mode bit 5
+// (test) makes it 100 ms instead of 1 s: not modelled.
 // US 4,742,448 col. 6 gives only a nominal 0.5 ms with LATCH set.
 // [F] This models the rev B bench interval. Repeat with /ENBL and FCLK
 // after a transfer and on rev A to resolve the reported history dependence.
+// [B] Not modelled: on rev A, a mode write that clears MOTIM within the
+// timeout turns the drive back on for the full period (Apple, Protocol
+// Converter Code for A//c, 04-JUN-85, PAGES 32 and 44, page images).
+// [F] Rev B on that write: settle with /ENBL on a scope.
 constexpr int iwmDisableCycles(uint8_t mode)
 {
     if (mode & 0x04) return 0;

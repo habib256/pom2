@@ -13,7 +13,7 @@
 // Pinned here, for WOZ2 and WOZ1: the write lands, survives saveDirty and a
 // reload (TMAP points at the new slot, the old track is untouched), a chunk
 // after TRKS keeps its bytes, and a physically write-protected image is
-// still never mutated.
+// still never mutated. The new record is mapped at both neighbours too.
 
 #include "TestTempPath.h"
 #include "DiskImage.h"
@@ -284,8 +284,44 @@ void checkReservedFluxFieldOnV2(uint8_t fluxBlock)
     expect(back.loadFile(path) && back.fluxEvents(8).size() == 1, "v2 +46: the track reloads");
 }
 
+// [B] WOZ 2.1 reference, TMAP: "the data of track 1.00 is actually visible while
+// reading from track 0.75 or 1.25". An added track goes to both neighbours,
+// unless one has data already; tracks 3/4 apart keep a record each.
+void checkNeighbours()
+{
+    const std::string path = writeTemp(buildWoz2(false), "neighbours");
+    const int at[3] = {8, 11, 14};                    // tracks 2, 2.75, 3.5
+    {
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        expect(img.loadFile(path), "neighbours: mounts");
+        for (int k = 0; k < 3; ++k) {
+            int64_t t[1] = { (20 + 10 * k) * 8 + 4 };
+            img.writeFlux(at[k], 0, int64_t(kBits) * 8, 1, t);
+        }
+        int64_t t[1] = { 90 * 8 + 4 };
+        img.writeFlux(1, 0, int64_t(kBits) * 8, 1, t);   // 0.25: track 0 is not its to take
+        expect(img.saveDirty(), "neighbours: saves");
+    }
+    DiskImage back;
+    expect(back.loadFile(path), "neighbours: reloads");
+    for (int k = 0; k < 3; ++k)
+        for (int q = at[k] - 1; q <= at[k] + 1; ++q) {
+            const auto& f = back.fluxEvents(q);
+            expect(f.size() == 1 && f[0] == (20 + 10 * k) * 8 + 4, "neighbours: a quarter-track off reads the same");
+        }
+    expect(back.fluxEvents(0).size() == 1 && back.fluxEvents(0)[0] == 4, "neighbours: a track with data is kept");
+    expect(back.fluxEvents(1).size() == 1 && back.fluxEvents(2).size() == 1, "neighbours: 0.25 and 0.5 read the write");
+    const auto b = readFile(path);
+    const uint8_t* m = b.data() + 88;
+    expect(m[0] == 0 && m[1] == m[2] && m[1] != 0 && m[7] == m[8] && m[8] == m[9] && m[10] == m[11] &&
+           m[11] == m[12] && m[13] == m[14] && m[14] == m[15] && m[8] != m[11] && m[11] != m[14] &&
+           m[3] == 0xFF && m[6] == 0xFF && m[16] == 0xFF, "neighbours: the map says so");
+}
+
 int main()
 {
+    checkNeighbours();
     checkFormat("woz2", buildWoz2(false));
     checkFormat("woz1", buildWoz1());
     checkWriteProtected();

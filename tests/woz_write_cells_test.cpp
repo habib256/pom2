@@ -26,6 +26,7 @@
 // The P6 PROM is used when it is there; POM2's own sequencer always.
 
 #include "DiskIICard.h"
+#include "DiskImage.h"
 #include "TestTempPath.h"
 
 #include <algorithm>
@@ -35,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -161,6 +163,73 @@ bool roundTrip(const std::string& path, unsigned cell, const std::string& p6, in
     };
     return whole(0x96) && whole(0xAD);
 }
+
+// One burst handed to the image whole, in random slices, and in slices with the
+// write session saved and restored between them: the same track each time, and
+// every cell of it what was sent, a burst longer than the turn included.
+int slicedBursts(const fs::path& dir)
+{
+    std::mt19937 rnd(7);
+    const auto below = [&rnd](int n) { return static_cast<int>(rnd() % static_cast<unsigned>(n)); };
+    const std::string path = (dir / "sliced.woz").string();
+    int bad = 0;
+    for (unsigned cell : { 28u, 32u, 33u, 36u, 40u })
+        for (int t = 0; t < 40; ++t) {
+            const Bytes blank = blankWoz(cell);
+            { std::ofstream f(path, std::ios::binary);
+              f.write(reinterpret_cast<const char*>(blank.data()), std::streamsize(blank.size())); }
+            DiskImage whole, sliced, restored;
+            for (DiskImage* d : { &whole, &sliced, &restored }) {
+                d->setWriteBackEnabled(true);
+                if (!d->loadFile(path)) return 1;
+            }
+            const int turn = whole.trackBitLength(0);
+            const int cells = t % 10 == 9 ? turn + 100 + below(500) : 200 + below(3000);
+            std::vector<uint8_t> sent(static_cast<std::size_t>(cells));
+            int zeros = 0;
+            for (auto& b : sent) { b = zeros >= 2 || below(2); zeros = b ? 0 : zeros + 1; }
+            sent[0] = 1;
+            const int period = whole.trackPeriod(0);
+            const int64_t rev = 10'000'000 + below(1000);
+            const int64_t first = rev + int64_t(period) * 3 + (t & 1 ? period - below(8000) : below(period));
+            const int64_t start = first - below(40), end = first + 8LL * cells;
+            std::vector<int64_t> flux;
+            for (int i = 0; i < cells; ++i)
+                if (sent[std::size_t(i)]) flux.push_back(first + 4 + 8LL * i);
+            whole.writeFlux(0, start, end, int(flux.size()), flux.data(), rev);
+            bool ok = true;
+            std::size_t next = 0;
+            for (int64_t at = start; at < end;) {
+                const int64_t to = std::min<int64_t>(end, at + 1 + below(600));
+                std::vector<int64_t> part;
+                while (next < flux.size() && flux[next] < to) part.push_back(flux[next++]);
+                sliced.writeFlux(0, at, to, int(part.size()), part.data(), rev);
+                restored.writeFlux(0, at, to, int(part.size()), part.data(), rev);
+                std::vector<uint8_t> session;
+                restored.appendWriteFraming(session);
+                restored.resetWriteFraming();
+                ok &= restored.loadWriteFraming(session.data(), session.size());
+                at = to;
+            }
+            for (int i = 0; i < turn; ++i)
+                ok &= whole.bitAt(0, i) == sliced.bitAt(0, i) && whole.bitAt(0, i) == restored.bitAt(0, i);
+            // The burst's place on the turn, to a cell or two of its angle.
+            const int guess = int((flux[0] - rev) % period * turn / period);
+            bool placed = false;
+            for (int d = -2; d <= 2 && !placed; ++d) {
+                placed = true;
+                for (int i = std::max(0, cells - turn); i < cells && placed; ++i)
+                    placed = whole.bitAt(0, (guess + d + i + turn) % turn) == sent[std::size_t(i)];
+            }
+            // Erase current that starts inside a cell leaves that cell's old 1.
+            const int64_t angle = (start - rev) % period;
+            if (cell == 32 && cells < turn && period == turn * 8 && angle % 8 != 0)
+                ok &= whole.bitAt(0, int(angle / 8)) == 1;
+            if (!ok || !placed) ++bad;
+        }
+    std::printf("%s sliced bursts: %d damaged\n", bad ? "FAIL" : "OK  ", bad);
+    return bad;
+}
 }  // namespace
 
 int main()
@@ -171,7 +240,7 @@ int main()
     for (const char* p : { "../roms/diskii_p6.rom", "roms/diskii_p6.rom", "../../roms/diskii_p6.rom" })
         if (fs::exists(p)) { sequencers.push_back(p); break; }
 
-    int failures = 0;
+    int failures = slicedBursts(dir);
     const auto check = [&](unsigned cell, const std::string& p6, int flushes) {
         const Bytes blank = blankWoz(cell);
         const std::string path = (dir / ("c" + std::to_string(cell) + ".woz")).string();

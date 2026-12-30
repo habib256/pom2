@@ -14177,6 +14177,14 @@ add_test(NAME iic_mig_hub_sync
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(iic_mig_hub_sync PROPERTIES TIMEOUT 30)
 
+# The //c Plus ROM's own 5.25" block driver, write then read back.
+add_executable(test_iicplus_rom_blockwrite iicplus_rom_blockwrite_test.cpp)
+target_link_libraries(test_iicplus_rom_blockwrite PRIVATE pom2_core_test)
+add_test(NAME iicplus_rom_blockwrite
+         COMMAND test_iicplus_rom_blockwrite
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(iicplus_rom_blockwrite PROPERTIES TIMEOUT 120)
+
 # ─── HGR paint fill at the canvas edge columns (bug hunt #17) ─────────────
 # fillRegion floods by PERCEIVED colour, and the NTSC sliding window has no
 # context at x = 0/1 and x = 279, so those columns decode as a colour of their

@@ -100,6 +100,11 @@ public:
         bool writeBackEnabled = true;
     };
 
+    struct CffaSnapshot : SlotMediumSnapshot {
+        std::string configKey;    ///< CffaCard::configAreaKey, empty with no firmware
+        std::string configArea;   ///< empty: the dump's own settings, no key
+    };
+
     static constexpr std::size_t kDiskIIDriveCount = 2;
 
     struct DiskIIDriveSnapshot {
@@ -132,7 +137,7 @@ public:
         /// Its drive 2 (2026-09-11), persisted under the `_drive2` keys.
         std::optional<SlotMediumSnapshot> primaryHdvDrive2;
         /// CFFA is multi-instance and therefore restored by slot.
-        std::vector<SlotMediumSnapshot> cffa;
+        std::vector<CffaSnapshot> cffa;
         /// Only the diverted bays: every other bay's keys were written when
         /// its medium went in or out, and those are the keys the rebuild
         /// mounts from (`restoreMediaFromSettings`).

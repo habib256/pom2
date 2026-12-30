@@ -14,6 +14,11 @@ bool ProFileCard::mount(const std::string& path, size_t blocks)
     return false;
 }
 
+// [F] That RESET resets the drive too. [B] Apple's PROM listing of 16 Feb 1984,
+// p. 39 (page image), says only that "ProFile is reset during Apple power up".
+// On the sibling Apple /// card (schematic 050-5007-A) RESET clears the latch,
+// which leaves CRES released. Settled by: the Apple II card's schematic, or
+// status byte 3 bit 7 read after a Ctrl-Reset.
 void ProFileCard::onReset()
 {
     linesOn_ = false;
@@ -51,9 +56,14 @@ void ProFileCard::takeResetBit()
 // page, whose fetches would move the lines, and leave it off when they return.
 // [C] It is off after RESET too: a boot fetches $Cn00-$Cn0F first, which would
 // raise CMD. [F] Whether address bits 4-7 matter while it is on: the PROM only
-// uses $00-$0C. A lead: a continuity trace of a card 820-5006-B (Hackaday project
-// 206886 log 2) shows none of A4-A7 at the latch, in a drawing its author had an
-// AI tool make. Settled by: Apple's schematic, or a second trace.
+// uses $00-$0C. Leads that they do not: Apple's schematic of the sibling Apple ///
+// card (050-5007-A, 8/81, apple3.org, image read) feeds its 9334 A0, A1, A3 and
+// A2 with /IOSEL as the enable, no line above A3, and the same five outputs; a
+// continuity trace of a card 820-5006-B (Hackaday project 206886 log 2) shows
+// none of A4-A7 at the latch, in a drawing its author had an AI tool make.
+// Settled by: the Apple II card's own schematic, or a second trace. Not 050-5006-E
+// on bitsavers: that is the drive's own controller. Photographs of both sides of a
+// 7/12/82 prototype are there: appleII_interface/proto_15_t.JPG and _b.JPG.
 void ProFileCard::selectLine(uint8_t offset)
 {
     if (!linesOn_ || offset >= 16) return;

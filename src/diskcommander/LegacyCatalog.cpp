@@ -143,8 +143,10 @@ LegacyCatalog::PascalRoom LegacyCatalog::pascalRoom() const
 
 // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): the 26-byte entry,
 // dlastbyte 1..512, so a file holds at least one byte.
-// [D] CiderPress II 3134148d DiskArc/FS/Pascal-notes.md: entries in block order;
-// one with no bytes used is silently removed when the system boots.
+// [C] UCSD Pascal II.0 source (jdykstra/ucsd-psystem-os @ f0a8e66f), system.b.text
+// ENTERTEMP: entries in block order; system.a.text FETCHDIR: an entry with no bytes used
+// is removed, and the directory rewritten, when a volume new to its unit is read.
+// [D] CiderPress II 3134148d DiskArc/FS/Pascal-notes.md: the same for Apple's, at boot.
 bool LegacyCatalog::writePascal(std::string name, uint8_t kind, const std::vector<uint8_t>& bytes,
                                 bool replace, uint16_t date, std::string& error)
 {
@@ -251,7 +253,7 @@ bool LegacyCatalog::krunchPascal(std::string& error)
             error = "The files of this Pascal disk overlap or are out of order";
             return false;
         }
-        // A .BAD file (kind 1) marks damaged blocks and stays on them: [B] Apple II
+        // A .BAD file ([C] kind 1, XDSKFILE, which Krunch skips: UCSD Pascal II.0 source, filer.e.text, jdykstra/ucsd-psystem-os @ f0a8e66f) marks damaged blocks and stays on them: [B] Apple II
         // Pascal 1.3 manual p. II-69 (page image), they "will not be shifted
         // during a Krunch operation".
         if ((e[4] & 0x0F) == 1) { to = end = next; continue; }
@@ -480,7 +482,10 @@ bool LegacyCatalog::infocom(const std::vector<uint8_t>& image)
     // [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/InfocomVolume.cpp:55
     // MakeOrders, :103 TryOrder, :153 TryFindStory: the first order that
     // verifies, plain first — the checksum cannot tell apart orders that agree
-    // on the last track's sectors. [B] Z-Machine Standards 1.1 § 11: $1A
+    // on the last track's sectors. [C] Infocom's own interpreters
+    // (erkyrath/infocom-zcode-terps @ d5ac95a8, apple/): the game starts on track 3
+    // (oldzip GAMETRK, ezip ZTRKF) or 4 (xzip ZTRKF); ezip's INTLVE table is the
+    // fourth numbering below, start 0, step 1. [B] Z-Machine Standards 1.1 § 11: $1A
     // length ÷2 (v1-3) ÷4 (v4-5) ÷8 (v6+), $1C checksum, both "3+".
     // The orders: a start and an odd step, in DOS, physical, ProDOS or
     // inverse physical numbering, enumerated in Casso's sequence.

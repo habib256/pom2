@@ -1089,6 +1089,7 @@ set(POM2_FRONTEND_HEADERS
     src/diskcommander/CommanderMediaGuard.h
     src/diskcommander/CommanderFilter.h
     src/diskcommander/CommanderFormats.h
+    src/diskcommander/CopyRules.h
     src/diskcommander/LineEndings.h
     src/diskcommander/AnimationPlayback.h
     src/diskcommander/ExtendedPreview.h

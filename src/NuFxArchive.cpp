@@ -476,8 +476,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                     return false;
                 }
             } else if (format == kFormatSqueeze) {
-                // [D] CiderPress II Squeeze-notes.md @ 3134148d: a NuFX thread
-                //     holds the tree and the data, without SQ's file header.
+                // [B] File Type Note $E0/$8002, thread_format $0001: the thread
+                //     holds the node count, the tree and the data (Squeeze.h).
                 std::string why;
                 if (!squeeze::expandBody(payload, compEof, expanded, why, maxBytes - total, length)) {
                     error = where + ": " + why;
@@ -491,8 +491,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 return false;
             }
             // [B] Apple II File Type Note $E0/$8002, thread header +006:
-            // version 3 checks the original data with a CRC seeded at $FFFF. [D] NuFX
-            // Addendum: 0 and 1 leave the field unused, 2 has the compressed data's CRC.
+            // version 3 checks the original data with a CRC seeded at $FFFF; version 2
+            // (+008, same note) has the compressed data's. [D] NuFX Addendum: 0 and 1 leave the field unused.
             if (!emptyFile && version >= 3 && crc16(0xFFFF, expanded.data(), expanded.size()) != crc) {
                 error = where + ": data fails its CRC";
                 return false;

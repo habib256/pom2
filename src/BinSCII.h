@@ -9,10 +9,14 @@
 // offset and CRCs, so the segments may come in any order and in several
 // posts. POM2 reads it to list and preview what it holds; it never writes one.
 //
+// [B] David C. Whitney, BinSCII's author, comp.sys.apple, 25-26 February 1989
+//     (groups.google.com/g/comp.sys.apple/c/BT_GGUlL8o4): the marker, the
+//     alphabet line, the name's length letter and 15-character field, the order
+//     of the header fields, the MLI layout of the file info, segments of at
+//     most 12K, 64-character lines, three bytes in four characters, zero
+//     padding, XMODEM CRC seeded with 0, the name outside the CRC. The rest:
 // [D] CiderPress II DiskArc/Misc/BinSCII-notes.md and BinSCII.cs @ 3134148d
-//     (Apache-2.0), themselves from Whitney's comp.sys.apple posts of
-//     February 1989 and Neil Parker's "binscii.5" (not read here: grade D
-//     until one of them is):
+//     (Apache-2.0), also from Neil Parker's "binscii.5" (not read here):
 //     - a segment starts at a line "FiLeStArTfIlEsTaRt", then the 64-symbol
 //       dictionary, then a line of 52 characters: the name length + $40,
 //       the name padded to 15 with blanks, 36 characters that decode to 27

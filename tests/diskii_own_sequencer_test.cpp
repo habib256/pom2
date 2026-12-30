@@ -136,6 +136,31 @@ std::vector<uint64_t> bootHashes(const std::string& woz, bool appleP6)
     return out;
 }
 
+// The nibbles read after `$C08D,X` has held Q6 up for `hold` cycles in the
+// middle of a track: the sequencer restarts there (the E7 protection's trick).
+std::vector<uint8_t> afterSense(const std::string& woz, bool appleP6, int lead, int hold)
+{
+    DiskIICard c(6);
+    c.setWriteBackEnabled(false);
+    if (appleP6) c.loadLssRom(pom2test::diskIIRomPath("diskii_p6.rom"));
+    if (!c.insertDisk(0, woz)) std::exit(1);
+    c.driveImage(0).setSpeedDrift(false);
+    c.deviceSelectRead(0x9); c.deviceSelectRead(0xE); c.deviceSelectRead(0xC);
+    c.advanceCycles(30000 + lead);
+    c.deviceSelectRead(0xD);
+    c.advanceCycles(hold);
+    c.deviceSelectRead(0xC);
+    std::vector<uint8_t> out;
+    uint8_t last = 0;
+    for (int i = 0; i < 300; ++i) {
+        c.advanceCycles(1);
+        const uint8_t v = c.deviceSelectRead(0xC);
+        if ((v & 0x80) && !(last & 0x80)) out.push_back(v);
+        last = v;
+    }
+    return out;
+}
+
 // An RWTS-shaped write burst on a writable copy of `woz`; the flux the track
 // holds after it. `lead` moves the burst against the bit cell, `entry` is
 // the Q7H-to-shift delay.
@@ -226,6 +251,14 @@ int main()
     check(flagStaysDown(true), "with Apple's P6 a write leaves no own-sequencer flag");
     check(flagStaysDown(false), "without it, the flag falls with Q6");
     const std::string woz = findFile("disks_5.4/demo/fastloader/fastloader.woz");
+    int senseSame = 0, senseRuns = 0;
+    for (int hold : { 4, 5, 6, 7, 8, 9, 10, 12 })
+        for (int lead = 0; lead < 200; lead += 10, ++senseRuns)
+            senseSame += afterSense(woz, true, lead, hold) == afterSense(woz, false, lead, hold);
+    std::printf("after $C08D: %d of %d streams are the P6's\n", senseSame, senseRuns);
+    // Not all: where a pulse falls beside a decision the two still differ. Frozen
+    // counters gave about a third (bug hunt 2026-12-30).
+    check(senseSame * 3 >= senseRuns * 2, "$C08D restarts the sequencer as Apple's P6 does");
 
     // 1. The read latch, nibble for nibble.
     const Stream apple = readStream(woz, true);

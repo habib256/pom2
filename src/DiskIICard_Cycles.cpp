@@ -753,7 +753,7 @@ pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
 // the new track (WOZ) or framed the first nibble at the OLD start's angle.
 void DiskIICard::commitInFlightWrite(bool evenEmpty)
 {
-    if (active == MODE_IDLE || !writeMode || !writeBackEnabled) return;
+    if (active == MODE_IDLE || !writeCurrentOn() || !writeBackEnabled) return;
     DiskImage& img = images[activeDrive];
     if (writePosition <= 0 && !img.isWoz() && !evenEmpty) return;
     // MAME's write gate — see `writingInhibited()`.
@@ -781,7 +781,7 @@ void DiskIICard::commitInFlightWrite(bool evenEmpty)
 
 // ── The IWM's asynchronous mode, on a //c+'s 5.25" disks ────────────────
 // [B] IWM Device Specification rev 19 (Apple, 1982-09-24), mode register, bit
-// 1 set; [D] MAME iwm.cpp @ mame0289 (`is_sync`, `m_async_update`), as POM2's
+// 1 set, and p. 3 for the 2 us; [D] MAME iwm.cpp @ mame0289 (`is_sync`, `m_async_update`), as POM2's
 // own port IWMDevice has it: a whole byte stays in the data register until
 // the CPU has read it, 2 us more, then the register is 0 until the next one.
 // The Disk II's sequencer lets go of it some eight cycles after it is whole.
@@ -974,7 +974,7 @@ void DiskIICard::stopSpindle()
         // to eliminate.
         DiskImage& img = images[activeDrive];
         // A WOZ takes an empty window too: an erase (commitInFlightWrite).
-        if (writeMode && writeBackEnabled && img.isLoaded()
+        if (writeCurrentOn() && writeBackEnabled && img.isLoaded()
             && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
             img.writeFlux(headQuarterTrack[activeDrive],
                           writeStartTime,

@@ -171,7 +171,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
 {
     // One disk per target, unit 0. [B] X3.131-1994 § 7.5.3, p. 75 (page image),
     // for a unit the target does not have: INQUIRY answers with byte 0 = $7F
-    // (X3.131-1986 Table 7-9, p. 70, "Logical unit not present"), REQUEST SENSE
+    // (X3.131-1986 Table 7-10, p. 70, "Logical unit not present"), REQUEST SENSE
     // with key 5 and ASC $25, anything else is CHECK CONDITION. Unit 0's own
     // sense data and UNIT ATTENTION are not concerned.
     // [B] The same in a drive Apple shipped: Quantum ProDrive 40S/80S Product
@@ -198,7 +198,7 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // p. 113, § 7.6 p. 78 (text layer of the scans): the sense data of a
     // CHECK CONDITION is kept for REQUEST SENSE and cleared by any other
     // command. Kept longer, it reported an old error after a GOOD command.
-    if (cmd != 0x03) sense = asc = 0;
+    if (cmd != 0x03) { sense = asc = 0; invalidBlockKnown = false; }
     // UNIT ATTENTION. [B] X3.131-1986 pp. 52-53 and X3.131-1994 pp. 83, 123
     // (text layer of the scans): after a power-on, a bus reset or a medium
     // change the target refuses one command with CHECK CONDITION, key 6 and
@@ -214,12 +214,22 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
         attention = 0;
         return;
     }
+    // [B] X3.131-1986 Table 6-5 p. 58 (page image): a target without linked
+    // commands refuses the link and flag bits, key 5. [F] The ASC: $24 here.
+    if (cdb.back() & 3) { fail(5, 0x24); return; }
     const uint32_t blocks = static_cast<uint32_t>(disk.blockCount());
     switch (cmd) {
     case 0x00: case 0x01: case 0x1b: case 0x1e: return;
     case 0x03:
         if (attention && !sense) { sense = 6; asc = attention; attention = 0; }
         result.dataIn = senseData(sense, asc, cdb[4]);
+        // [B] X3.131-1986 pp. 96-97 (page image) and Table 7-5 p. 65: Valid, and
+        // "the logical block address of the first invalid address".
+        if (sense == 5 && asc == 0x21 && invalidBlockKnown) {
+            if (!result.dataIn.empty()) result.dataIn[0] |= 0x80;
+            for (size_t i = 3; i < 7 && i < result.dataIn.size(); ++i)
+                result.dataIn[i] = uint8_t(invalidBlock >> (8 * (6 - i)));
+        }
         sense = asc = 0;
         return;
     case 0x12:
@@ -275,7 +285,12 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
                                   uint32_t(cdb[4]) << 8 | cdb[5])
                                : ((cdb[1] & 31u) << 16 | unsigned(cdb[2]) << 8 | cdb[3]);
     const unsigned count = ten ? (unsigned(cdb[7]) << 8 | cdb[8]) : cdb[4] ? cdb[4] : 256u;
-    if (block > blocks || count > blocks - block) { fail(5, 0x21); return; }
+    if (block > blocks || count > blocks - block) {
+        fail(5, 0x21);
+        invalidBlock = std::max(block, blocks);
+        invalidBlockKnown = true;
+        return;
+    }
     const bool compare = cmd == 0x2f && (cdb[1] & 2);   // BytChk
     if (cmd == 0x2f && !compare) {
         uint8_t scratch[512];

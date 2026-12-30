@@ -846,8 +846,11 @@ bool ProDOSDisk::reclaimLost(std::string& error)
     return verify(error);
 }
 
-static void replaceName(uint8_t* e, const std::string& name)
+// The lower-case word goes with the old name. [B] GS/OS Technical Note #8 (page image):
+// entry +$1C, volume header +$1A; bit 15 set makes the other 15 bits case flags.
+static void replaceName(uint8_t* e, const std::string& name, std::size_t caseWord = eVersion)
 {
+    if (e[caseWord+1] & 0x80) wr16(e+caseWord, 0);
     e[0] = uint8_t((e[0] & 0xf0) | name.size());
     std::memset(e+1, 0, 15);
     std::memcpy(e+1, name.data(), name.size());
@@ -857,11 +860,11 @@ bool ProDOSDisk::renameVolume(const std::string& name, std::string& error)
 {
     std::string folded;
     if (catalogOnly_ || !verify(error) || !isValidName(name, &folded, &error)) return false;
-    replaceName(blockPtr(kVolDirKey)+4, folded);
+    replaceName(blockPtr(kVolDirKey)+4, folded, 0x16);
     return true;
 }
 
-bool ProDOSDisk::editEntry(const std::string& path, const Entry& revised, std::string& error)
+bool ProDOSDisk::editEntry(const std::string& path, const Entry& revised, std::string& error, bool dateParents)
 {
     DirRef dir;
     Slot at;
@@ -897,6 +900,7 @@ bool ProDOSDisk::editEntry(const std::string& path, const Entry& revised, std::s
     e[eAccess] = revised.access;
     writeStamp(e+eModified, revised.modDate, revised.modTime);
     writeStamp(e+eCreated, revised.createDate, revised.createTime);
+    if (dateParents) stampAncestors(dir);
     return true;
 }
 
@@ -943,7 +947,7 @@ bool ProDOSDisk::relocate(const std::string& path, const std::string& destinatio
             wr16(header+hParentPtr,dst.block);
             header[hParentEntry] = uint8_t(dst.index+1);
         }
-        if (audit(lost,error)) return true;
+        if (audit(lost,error)) { stampAncestors(from); stampAncestors(to); return true; }
     }
     image_.swap(before);
     return false;
@@ -1275,7 +1279,7 @@ bool ProDOSDisk::freeSlot(const DirRef& dir, Slot& at, std::string& error)
 }
 
 bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, uint32_t& key,
-                           uint32_t& blocksUsed, std::string& error)
+                           uint32_t& blocksUsed, std::string& error, bool sparse)
 {
     const uint32_t size = static_cast<uint32_t>(data.size());
     // [B] TRM § B.3.6: "If you create a file with an EOF of $0, ProDOS
@@ -1291,6 +1295,14 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
         if (off >= data.size()) return;
         const std::size_t len = std::min<std::size_t>(kBlockBytes, data.size() - off);
         std::memcpy(blockPtr(dataBlocks[i]), data.data() + off, len);
+    };
+    uint32_t written = 0;
+    // A hole: no block, and the index entry stays 0.
+    auto hole = [&](uint32_t i) {
+        if (!sparse || i == 0) return false;
+        const auto from = data.begin() + std::ptrdiff_t(std::size_t(i) * kBlockBytes);
+        const auto to = data.begin() + std::ptrdiff_t(std::min(data.size(), (std::size_t(i) + 1) * kBlockBytes));
+        return std::all_of(from, to, [](uint8_t b) { return b == 0; });
     };
     // Allocation order follows the growth TRM § B.3.1 describes for a file
     // written from the start: data block 0 (the seedling's key), then the
@@ -1309,6 +1321,8 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
     setIndexEntry(blockPtr(index0), 0, dataBlocks[0]);
     const uint32_t firstGroupEnd = std::min<uint32_t>(nData, 256);
     for (uint32_t i = 1; i < firstGroupEnd; ++i) {
+        if (hole(i)) continue;
+        ++written;
         if (!allocate(dataBlocks[i], error)) return false;
         setIndexEntry(blockPtr(index0), i, dataBlocks[i]);
         copyChunk(i);
@@ -1316,7 +1330,7 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
     if (size <= kSaplingMax) {
         storage = kSapling;
         key = index0;
-        blocksUsed = nData + 1;
+        blocksUsed = written + 2;
         return true;
     }
     uint32_t master = 0;
@@ -1325,7 +1339,10 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
     uint32_t indexBlocks = 1;
     uint32_t current = index0;
     for (uint32_t i = 256; i < nData; ++i) {
-        if (i % 256 == 0) {
+        if (i % 256 == 0) current = 0;
+        if (hole(i)) continue;
+        ++written;
+        if (current == 0) {
             if (!allocate(current, error)) return false;
             setIndexEntry(blockPtr(master), i / 256, current);
             ++indexBlocks;
@@ -1336,24 +1353,24 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
     }
     storage = kTree;
     key = master;
-    blocksUsed = nData + indexBlocks + 1;
+    blocksUsed = written + 1 + indexBlocks + 1;
     return true;
 }
 
 bool ProDOSDisk::writeFile(const std::string& path, uint8_t fileType, uint16_t auxType,
-                           const std::vector<uint8_t>& data, std::string& error)
+                           const std::vector<uint8_t>& data, std::string& error, bool sparse)
 {
     if (catalogOnly_) { error = "Read-only catalog"; return false; }
     if (image_.empty()) { error = "no volume open"; return false; }
     std::vector<uint8_t> before = image_;
     allocCursor_ = 0;
-    if (writeFileImpl(path, fileType, auxType, data, error)) return true;
+    if (writeFileImpl(path, fileType, auxType, data, error, sparse)) return true;
     image_.swap(before);
     return false;
 }
 
 bool ProDOSDisk::writeFileImpl(const std::string& path, uint8_t fileType, uint16_t auxType,
-                               const std::vector<uint8_t>& data, std::string& error)
+                               const std::vector<uint8_t>& data, std::string& error, bool sparse)
 {
     if (data.size() > kMaxEof) {
         error = "a ProDOS file holds at most 16 777 215 bytes";
@@ -1376,6 +1393,7 @@ bool ProDOSDisk::writeFileImpl(const std::string& path, uint8_t fileType, uint16
     if (!find(dir, leaf, at, found, error)) return false;
     uint16_t cDate = date_, cTime = time_;
     uint8_t access = kAccessNewFile;
+    uint16_t caseWord = 0;
     if (found) {
         uint8_t* e = entryPtr(at);
         const uint8_t storage = static_cast<uint8_t>(e[eStorage] >> 4);
@@ -1399,6 +1417,7 @@ bool ProDOSDisk::writeFileImpl(const std::string& path, uint8_t fileType, uint16
         cDate  = rd16(e + eCreated);
         cTime  = rd16(e + eCreated + 2);
         access = static_cast<uint8_t>(e[eAccess] | kAccessBackup);
+        caseWord = rd16(e + eVersion);   // same name: XDOS.E's flush leaves it
     } else {
         if (!requireCreatable(leaf, error)) return false;
         if (!freeSlot(dir, at, error)) return false;
@@ -1406,11 +1425,33 @@ bool ProDOSDisk::writeFileImpl(const std::string& path, uint8_t fileType, uint16
     }
     uint8_t storage = 0;
     uint32_t key = 0, blocksUsed = 0;
-    if (!writeData(data, storage, key, blocksUsed, error)) return false;
+    if (dir.key == kVolDirKey && sameName(leaf, "PRODOS")) sparse = false;
+    if (!writeData(data, storage, key, blocksUsed, error, sparse)) return false;
     writeEntry(entryPtr(at), leaf, storage, fileType, key, blocksUsed,
                static_cast<uint32_t>(data.size()), cDate, cTime, access, auxType,
                date_, time_, dir.key);
+    wr16(entryPtr(at) + eVersion, caseWord);
+    stampAncestors(dir);
     return true;
+}
+
+// [C] ProDOS 8 2.0.3 XDOS.B (`drevise`, `ripple`): a change in a directory dates
+// its entry, and its parent's, up to the volume directory. Only with a date.
+void ProDOSDisk::stampAncestors(const DirRef& dir)
+{
+    if (date_ == 0) return;
+    uint32_t key = dir.key;
+    for (int depth = 0; depth < 64 && key != kVolDirKey; ++depth) {
+        const uint8_t* header = blockPtr(key) + 4;
+        const uint32_t block = rd16(header + hParentPtr);
+        const unsigned index = header[hParentEntry];
+        if (block < kVolDirKey || block >= totalBlocks_ || index == 0 || index > kEntriesPerBlock) return;
+        uint8_t* e = entryPtr(Slot{block, index - 1});
+        if (e[eStorage] >> 4 != kSubdirEntry || rd16(e + eKey) != key) return;   // not its entry
+        writeStamp(e + eModified, date_, time_);
+        key = rd16(e + eHeaderPtr);
+        if (key < kVolDirKey || key >= totalBlocks_) return;
+    }
 }
 
 bool ProDOSDisk::removeFile(const std::string& path, std::string& error)
@@ -1480,6 +1521,7 @@ bool ProDOSDisk::removeFileImpl(const std::string& path, std::string& error)
     //     exchanged. `deletedFiles` reads a plain and an exchanged index, and
     //     `deletedChain`'s block count refuses a zeroed one.
     e[eStorage] = 0;
+    stampAncestors(dir);
     return adjustFileCount(dir.key, -1, error);
 }
 
@@ -1542,6 +1584,7 @@ bool ProDOSDisk::makeDirectoryImpl(const std::string& path, std::string& error)
     writeEntry(entryPtr(at), leaf, kSubdirEntry, kDirFileType, key, 1,
                static_cast<uint32_t>(kBlockBytes), date_, time_, kAccessNewFile, 0,
                date_, time_, dir.key);
+    stampAncestors(dir);
     return true;
 }
 

@@ -955,6 +955,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             std::lock_guard<std::mutex> lk(mtx_);
             if (rc == 0) {
                 cwd_ = next;
+                cachedName_.clear();   // a name is looked up in the new folder
+                cachedImage_.clear();
                 status_.folder = utf8(cwd_.empty() ? root : root / fsPath(cwd_));
             }
             sendByteLocked(rc);

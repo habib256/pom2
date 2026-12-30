@@ -18,6 +18,7 @@
 #include "Logger.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include <fstream>
@@ -53,7 +54,43 @@ bool CffaCard::loadRom(const std::string& path)
     // and 0). [C] Both stock firmware images hold 04 00 at file offsets
     // $800-$801 (read 2026-12-22).
     romLoaded_ = true;
+    rom65C02_  = path.find("eec02") != std::string::npos;   // cffa20eec02.bin (RomCatalog.h)
+    std::copy_n(rom_.begin() + 0x800, dumpConfig_.size(), dumpConfig_.begin());
     pom2::log().debug("CFFA", "Loaded firmware ROM: " + path);
+    return true;
+}
+
+std::string CffaCard::configAreaKey() const
+{
+    if (!romLoaded_) return {};
+    return "cffa_slot" + std::to_string(slot_) + (rom65C02_ ? "_eeprom_65c02" : "_eeprom_6502");
+}
+
+std::string CffaCard::configArea() const
+{
+    if (!romLoaded_ || std::equal(dumpConfig_.begin(), dumpConfig_.end(), rom_.begin() + 0x800)) return {};
+    static const char kHex[] = "0123456789abcdef";
+    std::string out;
+    for (std::size_t i = 0; i < dumpConfig_.size(); ++i) {
+        out += kHex[rom_[0x800 + i] >> 4];
+        out += kHex[rom_[0x800 + i] & 15];
+    }
+    return out;
+}
+
+bool CffaCard::setConfigArea(const std::string& hex)
+{
+    std::array<uint8_t, 32> area{};
+    // [B] Listing pp. 74-75: the CFFA signature follows the area at $C820.
+    if (!romLoaded_ || rom_[0x820] != 0xCF || rom_[0x821] != 0xFA || hex.size() != 2 * area.size()) return false;
+    for (std::size_t i = 0; i < hex.size(); ++i) {
+        const char c = hex[i];
+        const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) return false;
+        area[i / 2] = static_cast<uint8_t>(area[i / 2] << 4 | v);
+    }
+    if (area[31] != dumpConfig_[31]) return false;   // $C81F: the area's version
+    std::copy(area.begin(), area.end(), rom_.begin() + 0x800);
     return true;
 }
 
@@ -177,8 +214,8 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
     // mistake for real data; the floating bus is what the 6502 actually sees
     // (Memory installs the source via SlotBus::setFloatingBusSource).
     // [B] CFFA Manual 2.11, Listing 1 and Table 9: CS_MASK suppresses
-    // drive selects only on reads. [C] ROM C02 $CB68..$CB83 brackets
-    // the block write loop with LDA $C081,X and LDA $C082,X.
+    // drive selects only on reads. [B] Firmware listing, manual 2.11 p. 64
+    // ($CB68-$CB83): it brackets the block write loop with LDA $C081,X and LDA $C082,X.
     if (maskAtaReads_ && (low4 >= 8 || low4 == 6)) {
         // R_ATA still clocks U1 on a masked data read. [F] Neither
         // undriven ATA byte is known. Sample the bus for both.
@@ -224,7 +261,7 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // ATADevCtrl: SRST and nIEN. [B] CFFA Manual 2.11, Table 9 p. 38 and
         // Listing 1 p. 31: "/CS1 = ... (LA3 # !(LA1 & LA2)) # (CS_MASK & /RW)",
         // so $C0n6 reads the alternate status and the mask covers it too.
-        // [C] Both firmwares write $06 then $02 here before their first scan
+        // [B] Listing p. 66 (C02), [C] the 6502 dump: both write $06 then $02 here before their first scan
         // (cffa20ee02 $CC31/$CC3B, C02 $CC10/$CC1A). $C0n7 also asserts CS1,
         // at an address ATA-2 (Table 7 note 1) leaves unanswered: it floats.
         // [D] MAME a2cffa.cpp @ mame0289 wires CS0 only; so did POM2 until
@@ -243,7 +280,8 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     }
 }
 
-// ── $CnXX slot ROM — [D] MAME a2cffa.cpp read_cnxx (274-280 @ mame0289) ────
+// ── $CnXX slot ROM — [B] CFFA Manual 2.11 Table 8 p. 37: $Cn00-$CnFF is EEPROM
+// offset $n00-$nFF. [D] MAME a2cffa.cpp read_cnxx (274-280 @ mame0289), the same.
 // [C] CFFA 2.0 EEPROMs (02 and C02), pages 1..7: +$0E calls $CnA1
 // on its own slot page, then jumps to the common routine at $C828.
 uint8_t CffaCard::slotRomRead(uint8_t low8)
@@ -251,7 +289,9 @@ uint8_t CffaCard::slotRomRead(uint8_t low8)
     return rom_[static_cast<size_t>(low8) + static_cast<size_t>(slot_) * 0x100];
 }
 
-// ── $C800 expansion ROM — [D] MAME a2cffa.cpp read_c800 / write_c800 (286-297 @ mame0289)
+// ── $C800 expansion ROM — [B] CFFA Manual 2.11 Table 8 p. 37: $C800-$CFFF is
+// EEPROM offset $800-$FFF. [D] MAME a2cffa.cpp read_c800 / write_c800 (286-297 @
+// mame0289); its write has no $C81F limit.
 uint8_t CffaCard::expansionRomRead(uint16_t offset)
 {
     const size_t idx = 0x800 + offset;
@@ -261,7 +301,9 @@ uint8_t CffaCard::expansionRomRead(uint16_t offset)
 void CffaCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
     // [B] Manual 2.11, Table 1 and Listing 1. With JP2 fitted the
-    // override requires /IO_STRB asserted and A5..A10 all low.
+    // override requires /IO_STRB asserted and A5..A10 all low. Not modelled: the
+    // part's 200 us write time (p. 33). The byte lives in this copy of the EEPROM,
+    // in sessions and in the user's settings (configArea), never in roms/.
     if (!writeProtect_ && offset < 0x20) rom_[0x800 + offset] = v;
 }
 

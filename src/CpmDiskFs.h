@@ -63,7 +63,8 @@
 // past block 127, and every block any entry names (user 0-31) is in use.
 //
 // CP/M 3's directory label (user $20), SFCB date stamps (user $21) and XFCB
-// passwords (user $10 + the file's) are accepted and left as they are: they name no blocks.
+// passwords (user $10 + the file's) name no blocks. A file's XFCB is deleted and
+// renamed with it, and its SFCB stamps are cleared when a new file takes the slot, as BDOS 3 does.
 
 #ifndef POM2_CPM_DISK_FS_H
 #define POM2_CPM_DISK_FS_H
@@ -151,8 +152,8 @@ public:
     /// `order` is the extension's guess, and the directory is looked for in
     /// all three orders. A nearly empty disk reads as a valid directory in
     /// more than one: an order whose files start with a never-written record
-    /// (all $E5, or all $00 unless that would rule out the order `order`
-    /// names) is set aside; if two or more remain the disk is AMBIGUOUS —
+    /// (all $E5, or all $00) is set aside, but if `order` itself is, those set
+    /// aside for $00 alone count again; if two or more remain the disk is AMBIGUOUS —
     /// it opens in `order` (or the first that fits), lists and reads, and
     /// refuses every write, which in the wrong order lands on another file's
     /// sectors. `orderKnown` (the user named it: `pom2_cpm --order`) skips

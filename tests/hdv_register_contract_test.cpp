@@ -169,6 +169,7 @@ void testWriteProtectLatchesPerBlock()
     c->deviceSelectWrite(0x2, 0xDE);
     c->setHostWriteProtected(true);
     c->deviceSelectWrite(0x2, 0xAD);          // same block, latch still open
+    for (size_t i = 2; i < kBlock; ++i) c->deviceSelectWrite(0x2, expected(0, i));   // it lands whole
     selectBlock(*c, 0);
     CHECK(c->deviceSelectRead(0x2) == 0xDE);
     CHECK(c->deviceSelectRead(0x2) == 0xAD &&
@@ -278,6 +279,7 @@ void testResetMovesTheCursorsAndNothingElse()
     c->deviceSelectWrite(0x6, 0x00);
     selectBlock(*c, 0);
     c->deviceSelectWrite(0x2, 0x5A);
+    for (size_t i = 1; i < kBlock; ++i) c->deviceSelectWrite(0x2, expected(0, i));
 
     c->onReset();
 
@@ -323,8 +325,57 @@ void testSwapInTheMiddleOfABlock()
     }
 }
 
+// A block goes to the medium whole or not at all: RESET, a new command and an
+// eject inside the driver's 512-byte loop used to leave a mixture, and the
+// autosave took it to the user's file (bug hunt 2026-12-30).
+void testABlockCutShortIsNotWritten()
+{
+    for (int how = 0; how < 3; ++how) {
+        auto c = cardWith(3);
+        selectBlock(*c, 1);
+        for (size_t i = 0; i < 100; ++i) c->deviceSelectWrite(0x2, 0xEE);
+        CHECK(!c->backing(0).hasUnsavedChanges());
+        if (how == 0) c->onReset();
+        else if (how == 1) c->deviceSelectWrite(0x6, 0x00);
+        else {                                   // a snapshot mid-block, then the rest
+            std::vector<uint8_t> blob;
+            c->appendSnapshotState(blob);
+            c->onReset();
+            c->loadSnapshotState(blob.data(), blob.size());
+            for (size_t i = 100; i < kBlock; ++i) c->deviceSelectWrite(0x2, 0xEE);
+        }
+        CHECK(c->backing(0).hasUnsavedChanges() == (how == 2));
+        selectBlock(*c, 1);
+        for (size_t i = 0; i < kBlock; ++i)
+            CHECK(c->deviceSelectRead(0x2) == (how == 2 ? 0xEE : expected(1, i)));
+    }
+    // The notch closed inside the block: the record still loads as it was saved.
+    {
+        auto p = cardWith(3);
+        selectBlock(*p, 1);
+        for (size_t i = 0; i < 200; ++i) p->deviceSelectWrite(0x2, 0xEE);
+        std::vector<uint8_t> blob, again;
+        p->appendSnapshotState(blob);
+        p->backing(0).setHostWriteProtected(true);
+        p->loadSnapshotState(blob.data(), blob.size());
+        p->appendSnapshotState(again);
+        CHECK(again == blob);
+    }
+    // A write that starts inside the block, or stops for reads, keeps the rest.
+    auto c = cardWith(2);
+    selectBlock(*c, 1);
+    for (size_t i = 0; i < kBlock; ++i) {
+        if (i == 10 || i == 11) c->deviceSelectWrite(0x2, 0xEE);
+        else CHECK(c->deviceSelectRead(0x2) == expected(1, i));
+    }
+    CHECK(c->backing(0).hasUnsavedChanges());
+    for (size_t i = 0; i < kBlock; ++i)
+        CHECK(c->deviceSelectRead(0x2) == ((i == 10 || i == 11) ? 0xEE : expected(1, i)));
+}
+
 int main()
 {
+    testABlockCutShortIsNotWritten();
     testCursorAdvanceAndWrap();
     testSwapInTheMiddleOfABlock();
     testBlockWriteResetsCursorEvenWhenTheBlockIsUnchanged();

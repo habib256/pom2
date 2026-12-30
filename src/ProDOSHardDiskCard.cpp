@@ -101,7 +101,7 @@ void ProDOSHardDiskCard::mediumChanged(int drive)
     }
     selectedBlock = 0;
     streamOffset  = 0;
-    blockWriteLatched_ = false;
+    blockWriteLatched_ = writePrimed_ = false;
 }
 
 bool ProDOSHardDiskCard::loadDrive(int drive, const std::string& path)
@@ -275,7 +275,7 @@ void ProDOSHardDiskCard::onReset()
 {
     selectedBlock = 0;
     streamOffset = 0;
-    blockWriteLatched_ = false;
+    blockWriteLatched_ = writePrimed_ = false;   // a block cut here stays the old one
     abortStream_ = abortFailed_ = false;
     drive_ = 0;
 }
@@ -297,7 +297,7 @@ void ProDOSHardDiskCard::failInterruptedTransfer(int bay, int offset)
     streamOffset = static_cast<size_t>(offset) % kBlockBytes;
     abortStream_ = streamOffset != 0;
     abortFailed_ = true;
-    blockWriteLatched_ = false;
+    blockWriteLatched_ = writePrimed_ = false;
 }
 
 // $CnFC-$CnFD is the medium's size in blocks, $0000 = "ask STATUS" ([B] ProDOS
@@ -350,7 +350,7 @@ void ProDOSHardDiskCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //   $C0D3 read  = bit-7 = imageLoaded, bit-6 = isWriteProtected
     //   $C0D6 write = drive select, bit 7 (ProDOS's unit byte, verbatim)
     if (low4 == 0x0 || low4 == 0x1 || low4 == 0x6) {
-        blockWriteLatched_ = false;
+        blockWriteLatched_ = writePrimed_ = false;
         abortStream_ = abortFailed_ = false;   // a new transfer
     }
     if (low4 == 0x6) {
@@ -390,8 +390,7 @@ uint8_t ProDOSHardDiskCard::deviceSelectRead(uint8_t low4)
         // Bit 5 is what makes the driver able to fail an out-of-range
         // transfer at all (bug hunt 4 #5). Before it, a READ past the end
         // streamed 512 × $FF and a WRITE dropped its bytes, and BOTH returned
-        // CLC "success" — so a truncated .hdv (or a 2MG whose header claims
-        // more blocks than the file carries) looked to ProDOS like a healthy
+        // CLC "success" — so a truncated .hdv looked to ProDOS like a healthy
         // volume full of $FF. The ATA/CFFA path has always refused
         // (AtaBlockDevice::startCommand); this is the synthetic card catching
         // up. Only meaningful with media present — the ROM's error tail reads
@@ -438,15 +437,29 @@ uint8_t ProDOSHardDiskCard::readDataByte()
 
     const size_t absolute =
         static_cast<size_t>(selectedBlock) * kBlockBytes + streamOffset;
+    // A block being written is read ahead of the cursor: the medium's bytes still.
     const uint8_t out = cur().readByte(absolute);
     streamOffset = (streamOffset + 1) % kBlockBytes;
+    if (streamOffset == 0) commitWrittenBlock();
     return out;
+}
+
+// The block goes to the medium whole, when the cursor wraps. Each byte used to
+// land as it came, so a RESET (or an eject, a quit) inside the driver's loop left
+// half of the new block over half of the old one, and the autosave took it to the
+// user's file (bug hunt 2026-12-30, 424 bytes of 512). The CFFA and SmartPort cards
+// commit whole blocks too.
+void ProDOSHardDiskCard::commitWrittenBlock()
+{
+    if (!writePrimed_) return;
+    writePrimed_ = false;
+    (void)cur().writeBlockLatched(selectedBlock, writeBuf_.data());
 }
 
 void ProDOSHardDiskCard::writeDataByte(uint8_t v)
 {
-    // Writes always land in the in-memory image so the running session sees a
-    // fully writable volume (a real hard disk is read/write to ProDOS). Only
+    // Writes land in the in-memory image, a block at a time (commitWrittenBlock),
+    // so the running session sees a fully writable volume (a real hard disk is read/write to ProDOS). Only
     // a protected medium (2MG header lock or the notch, latched per block
     // below) blocks the write. Persisting those RAM changes to the host
     // .hdv/.2mg file is a separate policy — on by default, writeBackEnabled —
@@ -471,11 +484,15 @@ void ProDOSHardDiskCard::writeDataByte(uint8_t v)
                      inRange ? "" : " (OUT-OF-RANGE -> dropped)");
     }
 
-    const size_t absolute =
-        static_cast<size_t>(selectedBlock) * kBlockBytes + streamOffset;
-    cur().writeByteLatched(absolute, v);
+    if (!writePrimed_) {
+        // Primed with the medium's bytes: a write that starts inside the block
+        // (after some reads) keeps what is before it.
+        writePrimed_ = true;
+        if (!cur().readBlock(selectedBlock, writeBuf_.data())) writeBuf_.fill(0xFF);
+    }
+    writeBuf_[streamOffset] = v;
     streamOffset = (streamOffset + 1) % kBlockBytes;
-    if (streamOffset == 0) blockWriteLatched_ = false;
+    if (streamOffset == 0) { blockWriteLatched_ = false; commitWrittenBlock(); }
 }
 
 void ProDOSHardDiskCard::buildRom()
@@ -804,11 +821,14 @@ void ProDOSHardDiskCard::buildRom()
 namespace {
 constexpr uint8_t kHdvSnapMagicV1[4] = { 'H', 'D', 'V', '1' };
 constexpr uint8_t kHdvSnapMagic[4]   = { 'H', 'D', 'V', '2' };   // + drive
+// + the block being written, only in the middle of one.
+constexpr uint8_t kHdvSnapMagicV3[4] = { 'H', 'D', 'V', '3' };
 }
 
 void ProDOSHardDiskCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    out.insert(out.end(), kHdvSnapMagic, kHdvSnapMagic + 4);
+    const uint8_t* magic = writePrimed_ ? kHdvSnapMagicV3 : kHdvSnapMagic;
+    out.insert(out.end(), magic, magic + 4);
     out.push_back(static_cast<uint8_t>(selectedBlock));
     out.push_back(static_cast<uint8_t>(selectedBlock >> 8));
     // streamOffset ∈ [0, 512]; two bytes are plenty.
@@ -817,15 +837,17 @@ void ProDOSHardDiskCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // v2: the latched drive. A rewind into a drive-2 transfer that came back
     // on drive 1 would stream the rest of the block out of the other volume.
     out.push_back(static_cast<uint8_t>(drive_));
+    if (writePrimed_) out.insert(out.end(), writeBuf_.begin(), writeBuf_.end());
 }
 
 void ProDOSHardDiskCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (data == nullptr || len < 8) return;
-    const bool v2 = std::memcmp(data, kHdvSnapMagic, 4) == 0;
+    const bool v3 = std::memcmp(data, kHdvSnapMagicV3, 4) == 0;
+    const bool v2 = v3 || std::memcmp(data, kHdvSnapMagic, 4) == 0;
     if (!v2 && std::memcmp(data, kHdvSnapMagicV1, 4) != 0)
         return;   // foreign blob — a different card sat here
-    if (v2 && len < 9) return;
+    if (v2 && len < (v3 ? kSnapshotMaxBytes : 9)) return;
     selectedBlock = static_cast<uint16_t>(data[4] | (data[5] << 8));
     streamOffset  = static_cast<size_t>(data[6] | (data[7] << 8));
     // An HDV1 blob predates drive 2: everything it recorded was drive 1.
@@ -836,7 +858,11 @@ void ProDOSHardDiskCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (streamOffset >= 512) streamOffset = 0;   // untrusted input
     // An interrupted transfer belongs to the timeline left behind.
     abortStream_ = abortFailed_ = false;
-    // Not in the blob: a block restored mid-stream is decided again here.
-    blockWriteLatched_ = streamOffset != 0 && cur().isLoaded() &&
-                         !cur().isWriteProtected();
+    // An HDV3 record is a block already promised: the notch is not asked again
+    // (dropping it here made the record differ, and the session was refused).
+    // Otherwise a block restored mid-stream is decided again.
+    writePrimed_ = v3 && streamOffset != 0 && cur().isLoaded();
+    blockWriteLatched_ = writePrimed_ || (streamOffset != 0 && cur().isLoaded() &&
+                                          !cur().isWriteProtected());
+    if (writePrimed_) std::copy_n(data + 9, kBlockBytes, writeBuf_.begin());
 }

@@ -464,7 +464,18 @@ void testCpm3LabelAndStamps()
     CHECK(d.removeFile(0, "BIG.DAT", err));
     const uint8_t* after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
     CHECK(std::memcmp(after, before.data(), 32) == 0);           // label kept
-    CHECK(std::memcmp(after + 96, before.data() + 96, 32) == 0); // SFCB kept
+    // Entry 1 was the file's: its ten SFCB bytes are cleared, its neighbours' kept.
+    for (int i = 0; i < 32; ++i)
+        CHECK(after[96 + i] == (i >= 11 && i <= 20 ? 0 : before[96 + size_t(i)]));
+
+    // The password entry follows its file: renamed with it, deleted with it.
+    CHECK(d.writeFile(0, "TYPE.COM", data, err));
+    CHECK(d.renameFile(0, "TYPE.COM", 3, "SHOW.COM", err));
+    after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
+    CHECK(after[64] == 0x13 && std::memcmp(after + 65, "SHOW    COM", 11) == 0);
+    CHECK(d.removeFile(3, "SHOW.COM", err));
+    after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
+    CHECK(after[64] == 0xE5);
 }
 
 // The same disk in ProDOS order reads the same files.

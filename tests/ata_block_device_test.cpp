@@ -347,6 +347,16 @@ int main() {
     // ── IDENTIFY reports the LBA28 capacity ───────────────────────────────
     {
         AtaBlockDevice a;
+        // A full 32 MiB image announces one block less there: the firmware's
+        // STATUS keeps 16 bits of the last partition's size, and said 0.
+        {
+            AtaBlockDevice full;
+            assert(full.backing().loadFromBytes(std::vector<uint8_t>(65536u * 512u), "full", ""));
+            full.cs0_w(7, AtaBlockDevice::kCmdIdentify);
+            uint16_t w[256];
+            for (auto& x : w) x = full.cs0_r(0);
+            assert(w[57] == 0xFFFF && w[58] == 0 && w[60] == 0 && w[61] == 1);
+        }
         const uint32_t blocks = 100;
         assert(a.backing().loadFromBytes(makeImage(blocks), "ata-test", ""));
         a.cs0_w(7, AtaBlockDevice::kCmdIdentify);
@@ -444,8 +454,8 @@ int main() {
     }
 
     // ── Out-of-range READ is ID NOT FOUND, not a clean zero-filled sector ──
-    // ATA-1 §9.1 / ATA-2 §7.2.6: IDNF ($10) = "the requested sector could not
-    // be found". POM2 handed the caller 512 zeros with DRDY|DSC and no ERR —
+    // [B] ATA-2 rev 4c § 6.2.8 (text layer): IDNF ($10) = "the requested sector's
+    // ID field could not be found". POM2 handed the caller 512 zeros with DRDY|DSC and no ERR —
     // so a driver walking past the end of a truncated image read an empty
     // block as real data. WRITE already refused; READ is the half that was
     // missing (bug hunt 4 #11).

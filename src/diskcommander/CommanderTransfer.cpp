@@ -3,6 +3,7 @@
 #include "AtomicFileReplace.h"
 #include "HostFileTag.h"
 #include "diskcommander/CommanderMediaGuard.h"
+#include "diskcommander/CopyRules.h"
 #include "Utf8Path.h"
 #include "imgui.h"
 #include <algorithm>
@@ -303,7 +304,7 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
                 error="Extract this format to a host folder first"; return;
             }
         }
-        if (!target.host() && !flat && !row.directory && (host() || (!catalog_.usesDosTypes(row) && dosTarget)) && item.meta.type==4)
+        if (!target.host() && !flat && !row.directory && (host() || row.hostFile || (!catalog_.usesDosTypes(row) && dosTarget)) && item.meta.type==4)
             item.data=dosTarget ? dos33fs::Dos33Disk::textToDos(item.data) : textToProdos(item.data);
         if (flat) {
             FlatVolume::Source from;
@@ -403,8 +404,8 @@ DiskCommander_ImGui::State::CatalogPane::prepareCopy(const CatalogPane& target, 
         uint64_t need=0;
         for (const auto& item:plan.items) {
             if (item.meta.directory) { need+=!item.exists; continue; }
-            const auto blocks=std::max<size_t>(1,(item.data.size()+511)/512);
-            need+=blocks+(blocks>256 ? 1+(blocks+255)/256 : size_t(blocks>1));
+            need+=!host() && copyrules::isSparse(item.meta) ? item.meta.blocks
+                                                          : copyrules::denseBlocks(uint32_t(item.data.size()));
         }
         plan.estimate="Estimated "+std::to_string(need)+" blocks before replacements and directory growth, "+
             std::to_string(pro->freeBlocks())+" free";
@@ -485,13 +486,14 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
                 }
                 std::vector<uint8_t> check;
                 if (pro) {
-                    if (!pro->writeFile(i.dest,i.meta.type,i.meta.aux,i.data,error)) return false;
+                    if (!pro->writeFile(i.dest,i.meta.type,i.meta.aux,i.data,error,copyrules::isSparse(i.meta))) return false;
                     prodosfs::Entry entry;
                     if (!pro->readFile(i.dest,check,&entry,error)) return false;
                     if (!host()) {
                         entry.access=i.meta.access;
-                        entry.createDate=i.meta.created;entry.createTime=i.meta.creationTime;
-                        entry.modDate=i.meta.modified;entry.modTime=i.meta.modificationTime;
+                        // A source without dates leaves the ones just stamped.
+                        if (i.meta.created) { entry.createDate=i.meta.created; entry.createTime=i.meta.creationTime; }
+                        if (i.meta.modified) { entry.modDate=i.meta.modified; entry.modTime=i.meta.modificationTime; }
                         if (!pro->editEntry(i.dest,entry,error)) return false;
                     }
                 } else {
@@ -502,7 +504,7 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
                     check=dos33fs::Dos33Disk::payload(type,check);
                     if (!host() && !(i.meta.access & 2) && !dos->editEntry(i.dest,i.dest,true,error)) return false;
                 }
-                if (check!=i.data) {error="Verification failed: "+i.dest;return false;}
+                if (pro ? check!=i.data : !copyrules::sameOnDos33(check,i.data)) {error="Verification failed: "+i.dest;return false;}
             }
             return true;
         };

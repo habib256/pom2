@@ -75,8 +75,9 @@ bool pascalLeaf(const std::string& leaf, const std::string& suffix, std::string&
     return true;
 }
 // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): month 0-12, day, year
-// 0-99 (100 marks a temporary file). [D] The bits, YYYYYYY DDDDD MMMM:
-// CiderPress II 3134148d DiskArc/FS/Pascal-notes.md.
+// 0-99 (100 marks a temporary volume). Fields in that order: also the Apple Pascal
+// technical note, Developer CD March 1993 p. 612. [D] That the first field takes the
+// low bits (YYYYYYY DDDDD MMMM): CiderPress II 3134148d DiskArc/FS/Pascal-notes.md.
 uint16_t pascalToday()
 {
     const std::time_t now = std::time(nullptr);
@@ -214,7 +215,8 @@ bool FlatVolume::place(Source source, std::vector<uint8_t>& data, std::string& p
             if (text) data = std::move(lines);
         }
     } else if (source.pascalKind == LegacyCatalog::kPascalText || source.prodosType == 3) {
-        // [D] CiderPress II 3134148d: ProDOS type $03 (PTX) is a Pascal text file.
+        // [B] ProDOS 8 Technical Reference, Table B-1 (prodos8.com
+        // transcription): $03 is "Pascal text file", an Apple III (SOS) type.
         if (cpm() && laidOut) {
             auto lines = textFromPascal(data);
             text = plainText(lines);
