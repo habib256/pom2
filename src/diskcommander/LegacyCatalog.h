@@ -40,8 +40,9 @@ struct LegacyCatalog {
     static bool pascalNameKept(const std::string& name);
     struct PascalRoom { unsigned blocks = 0, largest = 0, entries = 0; };
     PascalRoom pascalRoom() const;
-    /// Moves every file down so that all the free blocks are in one piece, at
-    /// the end, as the Pascal Filer's K(runch does.
+    /// Moves the files down so that the free blocks are in one piece, at the
+    /// end, as the Pascal Filer's K(runch does. A .BAD file stays where it is,
+    /// so there may be one more piece before each.
     bool krunchPascal(std::string& error);
     /// An empty volume of `blocks` blocks, without boot code; `name` is 1 to 7
     /// characters. Empty with `error` when the name does not fit.

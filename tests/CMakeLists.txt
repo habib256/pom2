@@ -6297,6 +6297,44 @@ endif()
 add_test(NAME woz_writeflux_smoke COMMAND test_woz_writeflux)
 set_tests_properties(woz_writeflux_smoke PROPERTIES TIMEOUT 10)
 
+# ─── A sector written to a WOZ reads back at every cell width ─────────────
+# Bug hunt 2026-12-30: cells counted on the write's clock, and the cell a
+# flush cuts in two. See woz_write_cells_test.cpp.
+add_executable(test_woz_write_cells
+    woz_write_cells_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Sequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
+    ${CMAKE_SOURCE_DIR}/src/IWMDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/SmartPortHub.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive_Session.cpp
+    ${POM2_TEST_CORE_SOURCES}
+)
+target_include_directories(test_woz_write_cells PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_woz_write_cells PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_woz_write_cells PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_woz_write_cells PRIVATE winmm)
+endif()
+add_test(NAME woz_write_cells COMMAND test_woz_write_cells)
+set_tests_properties(woz_write_cells PROPERTIES TIMEOUT 120)
+
 # ─── STORAGE-012: a WOZ write to a track TMAP leaves out ─────────────────
 # writeFlux adds a TRKS slot instead of dropping the write; WOZ2 + WOZ1,
 # save + reload, and a write-protected image never mutated.

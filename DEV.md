@@ -8821,8 +8821,19 @@ multiple of 4 that is the old integer grid (32: `8i + 4`, `8·bits`), byte for
 byte; for 33 (Prisoner 2) it is 8.25 cycles a cell, which the earlier
 `optimalBitTiming / 4` truncated to 8. `lssCyclesPerCell()` stays as the
 nominal integer for the non-WOZ write framer. Pinned:
-`woz_bit_timing_smoke` (obt 32/40/28/33 + WOZ1 fallback, a write splice at
-33) and the protected corpus's `prisoner2`.
+`woz_bit_timing_smoke` (obt 32/40/28/33 + WOZ1 fallback, one transition
+written at 33) and the protected corpus's `prisoner2`.
+
+**A write counts its cells on the controller's clock** (`writeWozBits`,
+2026-12-30). The angle places the first transition; after it, each 4 µs
+written fills one image cell, whatever the track's own width. Putting every
+transition in the cell of its own angle lost or added bits on any track not
+played at 32: a saved data field could not be read back, and the file kept it.
+On such a track `endWriteBurst` also moves the head to the last cell written.
+The cell a flush cuts in two is carried to the next flush (`writeFraming`); it
+used to keep its old value when the new one was 0. Pinned: `woz_write_cells`.
+[F] A real drive would leave 4 µs cells among wider ones; a WOZ bit track has
+one width, so the sector plays at the track's.
 
 **A declared fast cell is checked against the platter** (`WozBitTiming.h`,
 2026-11-23). A value under 32 is raised by one 125 ns step when the median

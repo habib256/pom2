@@ -148,6 +148,16 @@ std::optional<cpmfs::SectorOrder> FlatVolume::order() const
     return std::nullopt;
 }
 
+bool FlatVolume::reopens() const
+{
+    const auto* disk = std::get_if<cpmfs::CpmDisk>(&disk_);
+    if (!disk) return true;
+    cpmfs::CpmDisk again;
+    std::string ignored;
+    return again.open(disk->image(), disk->namedOrder(), ignored) && !again.orderAmbiguous() &&
+           again.order() == disk->order();
+}
+
 bool FlatVolume::empty() const
 {
     if (const auto* disk = std::get_if<cpmfs::CpmDisk>(&disk_)) return disk->list().empty();

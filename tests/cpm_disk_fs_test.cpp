@@ -553,6 +553,24 @@ void testOrderAmbiguity()
     CHECK(misnamed.readFile(0, "HELLO.TXT", back, err));
     CHECK(back.size() == 128 && std::memcmp(back.data(), rec, 128) == 0);
 
+    // A file that begins with zeros does not rule out the order the name gives
+    // (bug hunt 2026-12-30): one 1 KB file, 512 zeros, 256 bytes of data, 256
+    // zeros, in a DOS-order .dsk. Read in CP/M order its first record is data;
+    // that order was taken without a word, and a write destroyed the file.
+    std::vector<uint8_t> zero(kImageBytes, 0xE5);
+    entry[15] = 8;                    // eight records
+    std::memcpy(at(zero, 3, 0), entry, 32);
+    for (const int n : { 8, 9, 11 }) std::memset(at(zero, 3, n), 0, 256);
+    std::memset(at(zero, 3, 10), 'Z', 256);
+    entry[15] = 1;
+    CpmDisk zeros;
+    CHECK(zeros.open(zero, SectorOrder::Dos, err));
+    CHECK(zeros.order() == SectorOrder::Dos);
+    back.clear();
+    CHECK(zeros.readFile(0, "HELLO.TXT", back, err));
+    CHECK(back.size() == 1024 && back[0] == 0 && back[512] == 'Z' && back[768] == 0);
+    if (zeros.orderAmbiguous()) CHECK(!zeros.writeFile(0, "NEW.COM", pattern(100, 3), err));
+
     // Truly ambiguous: every track-3 sector that neither the DOS nor the
     // ProDOS reading takes as directory holds data, so HELLO.TXT's first
     // record is written in both readings. Writes are refused, the image is

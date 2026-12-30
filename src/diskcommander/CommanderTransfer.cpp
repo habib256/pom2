@@ -98,6 +98,13 @@ bool DiskCommander_ImGui::State::CatalogPane::mutateFlat(const CommitCatalogImpo
         catalogError_ = "A CP/M disk is recognised by its files: the last one stays";
         return false;
     }
+    // Nor may the edit leave a disk whose sector order can no longer be told:
+    // the next write would be refused, or land in the wrong one (CpmDiskFs.cpp).
+    if (!volume->empty() && !volume->reopens()) {
+        catalogError_ = "The files left would not tell this disk's sector order: they begin with "
+                        "zeros or are empty. Copy another file first.";
+        return false;
+    }
     DiskFileImport pending;
     return pending.stageBlocks(catalogPath_,before,volume->blocks(),volume->order(),catalogError_) &&
         finishMutation(commit,pending);

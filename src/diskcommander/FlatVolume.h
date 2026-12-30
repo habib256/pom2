@@ -28,6 +28,9 @@ public:
     std::vector<uint8_t> blocks() const;
     /// The sector order the CP/M directory was found in; none for Pascal.
     std::optional<cpmfs::SectorOrder> order() const;
+    /// CP/M: whether the volume as it is now would open again in its own
+    /// sector order and take a write. True for Pascal.
+    bool reopens() const;
     /// No file left.
     bool empty() const;
     /// What is free, for the copy dialog.
@@ -55,7 +58,7 @@ public:
     /// CP/M: "NAME.EXT" keeps the user area, "4/NAME.EXT" changes it.
     bool rename(const std::string& path, const std::string& name, std::string& error);
 
-    /// Pascal: all the free blocks in one piece (LegacyCatalog::krunchPascal).
+    /// Pascal: the free blocks together (LegacyCatalog::krunchPascal).
     bool krunch(std::string& error);
 
     /// New empty disks, in ProDOS block order: CP/M 2.2 (140 KB) and Pascal.

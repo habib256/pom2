@@ -238,17 +238,18 @@ uint8_t orderBit(SectorOrder o) { return uint8_t(1u << int(o)); }
 // $E5 from CP/M's format, or of $00 from a tool that formatted only the
 // directory) means this order is not the one the files were written in.
 // [F] A heuristic: a file whose first record really is 128 $E5 or $00 bytes
-// sets the right order aside too; the disk then falls back to every order
-// that shows files, and is ambiguous if there are several — refused, not
-// misread.
-bool CpmDisk::firstRecordNeverWritten() const
+// sets the right order aside too. Zeros are common in a real file (a picture,
+// a table), so `open` does not let them alone rule out an order: `zeros` false
+// asks about $E5 only. A file that really begins with 128 $E5 bytes, on a
+// nearly empty disk, can still be read and written in the wrong order.
+bool CpmDisk::firstRecordNeverWritten(bool zeros) const
 {
     uint8_t blk[kBlockBytes];
     for (const auto& e : dir_) {
         if (!holdsFile(e) || extentNumber(e) != 0 || !e[15] || !e[16]) continue;
         readBlock(e[16], blk);
         if (std::all_of(blk, blk + 128, [](uint8_t b) { return b == kDeleted; }) ||
-            std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; })) return true;
+            (zeros && std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; }))) return true;
     }
     return false;
 }
@@ -268,7 +269,7 @@ std::string CpmDisk::ambiguityNote() const
 bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error,
                    bool orderKnown)
 {
-    order_ = order;
+    order_ = namedOrder_ = order;
     orderOverridden_ = false;
     ambiguousOrders_ = 0;
     if (image.size() != kImageBytes) {
@@ -315,18 +316,23 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         image_.clear();
         return false;
     }
-    uint8_t withFiles = 0, written = 0;
+    uint8_t withFiles = 0, written = 0, zeroed = 0;
     auto tryOrder = [&](SectorOrder o) {
         if (directoryIn(o) <= 0) return;
         withFiles |= orderBit(o);
-        if (!firstRecordNeverWritten()) written |= orderBit(o);
+        if (!firstRecordNeverWritten(true)) written |= orderBit(o);
+        else if (!firstRecordNeverWritten(false)) zeroed |= orderBit(o);
     };
     for (const SectorOrder o : all) tryOrder(o);
     if (!written && named < 0) {
         slots = kDirEntries;
         for (const SectorOrder o : all) tryOrder(o);
     }
-    const uint8_t fits = written ? written : withFiles;
+    uint8_t fits = written ? written : withFiles;
+    // The order the name gives is out: for $E5 the disk is misnamed; for zeros
+    // alone, the file may begin with them. The other order was then taken
+    // without a word, and a write in it destroyed the file (bug hunt 2026-12-30).
+    if (written && !(written & orderBit(order))) fits |= zeroed;
     if (fits) {
         SectorOrder pick = order;
         if (!(fits & orderBit(order)))

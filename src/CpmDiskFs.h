@@ -151,7 +151,8 @@ public:
     /// `order` is the extension's guess, and the directory is looked for in
     /// all three orders. A nearly empty disk reads as a valid directory in
     /// more than one: an order whose files start with a never-written record
-    /// (all $E5) is set aside; if two or more remain the disk is AMBIGUOUS —
+    /// (all $E5, or all $00 unless that would rule out the order `order`
+    /// names) is set aside; if two or more remain the disk is AMBIGUOUS —
     /// it opens in `order` (or the first that fits), lists and reads, and
     /// refuses every write, which in the wrong order lands on another file's
     /// sectors. `orderKnown` (the user named it: `pom2_cpm --order`) skips
@@ -161,6 +162,8 @@ public:
     /// The order the directory was found in, and whether it is not the one
     /// `open` was given (the extension's).
     SectorOrder order() const { return order_; }
+    /// The order `open` was given.
+    SectorOrder namedOrder() const { return namedOrder_; }
     bool orderOverridden() const { return orderOverridden_; }
     /// More than one order reads as this CP/M directory (see `open`).
     bool orderAmbiguous() const { return ambiguousOrders_ != 0; }
@@ -234,10 +237,11 @@ private:
     std::vector<int> entriesOf(int user, const std::string& name11, bool unseen = false) const;
     std::vector<int> locate(int user, const std::string& name, bool unseen, std::string& error) const;
     std::string noSuchFile(int user, const std::string& name, bool unseen) const;
-    bool firstRecordNeverWritten() const;
+    bool firstRecordNeverWritten(bool zeros) const;
 
     std::vector<uint8_t> image_;
     SectorOrder order_ = SectorOrder::Dos;
+    SectorOrder namedOrder_ = SectorOrder::Dos;
     bool orderOverridden_ = false;
     uint8_t ambiguousOrders_ = 0;   // bit per SectorOrder that also fits
     uint8_t dir_[kDirSlots][32] = {};

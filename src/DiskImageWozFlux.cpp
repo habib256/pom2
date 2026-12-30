@@ -133,8 +133,25 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
 }
 
 // A bit-cell WOZ track: the window's cells spliced straight into
-// bitStream[qt], which saveDirty() later packs back into wozRaw. Same
-// cell-window rule as the nibble path (a PULSE timestamp picks its cell).
+// bitStream[qt], which saveDirty() later packs back into wozRaw.
+//
+// The surface says WHERE a burst starts (the angle of its first transition);
+// from there the cells are counted on the WRITE's clock, eight LSS cycles
+// each, one image cell per written cell. [B] Sather, Understanding the Apple
+// II p. 9-13 (page image): "The sequencing and data transfer clock is Q3
+// falling" — the controller's, whatever the platter does. Until 2026-12-30
+// every transition was put in the cell of its own angle: on a track played at
+// 33 two ones fell in one cell now and then, at 30 a zero crept in, and a
+// saved sector could not be read back (bug hunt 2026-12-30). A track played
+// at 32 has the same cells either way.
+//
+// `writeFraming[]` carries the burst from one flush to the next, the cell a
+// flush cuts in two included: neither half may clear it alone, and until
+// 2026-12-30 no one did, so an old 1 stayed there. Fields, on a WOZ:
+//   origin    LSS start of the cell in progress (before the first transition:
+//             of the burst)            nextCell  that cell's index on the track
+//   heldBit   it already has its transition
+//   nibbleIdx 0 = no transition yet, 1 = counting       heldCell  quarter track
 void DiskImage::writeWozBits(int qt, int64_t start, int64_t end, int count,
                              const int64_t* transitions, int64_t revolutionStart)
 {
@@ -144,41 +161,8 @@ void DiskImage::writeWozBits(int qt, int64_t start, int64_t end, int count,
         (count <= 0 || pom2::replayWithholdsMediaWrite() || !allocateWozTrack(qt))) return;
     const int period = trackPeriod(qt);
     if (period <= 0 || end <= start) return;
-    // A window longer than one revolution writes the surface over itself:
-    // what stays is the LAST revolution, as in writeWozFlux. Until 2026-12-04
-    // this recursed once per revolution, ~7 KB of stack a level: a write
-    // left on (Q7 high, the motor on) for 15 s overflowed the CPU worker's
-    // 512 KiB stack on macOS and killed the process (bug hunt 2026-12-04,
-    // `diskii_write_window`). Now at most one split, two levels deep.
-    if (end - start > period) start = end - period;
-    // Reduce to angular offset through the revolution anchor — MAME
-    // `find_position`, the same reduction getNextTransition applies.
-    const int64_t origin = (revolutionStart >= 0) ? revolutionStart : int64_t{0};
-    const int64_t startMod = (((start - origin) % period) + period) % period;
-    const int64_t endMod   = startMod + (end - start);
-    if (endMod > period) {   // across the index: two halves, each inside one turn
-        const int64_t split = start + period - startMod;
-        writeWozBits(qt, start, split, count, transitions, revolutionStart);
-        writeWozBits(qt, split, end, count, transitions, revolutionStart);
-        return;
-    }
-    // Bit-cell width in LSS cycles: the read path's (expandTrackFlux), or a
-    // WOZ2 whose optimal_bit_timing != 32 is scattered into the wrong cells.
-    const int firstCell = static_cast<int>(cellAtLss(startMod));
-    const int lastCell  = static_cast<int>(cellAtLss(endMod - 1) + 1);
-    const int spanCells = lastCell - firstCell;
-    std::vector<bool> newBits(static_cast<size_t>(spanCells), false);
-    const int64_t origBase = start - startMod;
-    for (int i = 0; i < count; ++i) {
-        // Only this window's own transitions: a split half, or the earlier
-        // revolutions of a long window, must not fold in.
-        if (transitions[i] < start || transitions[i] >= end) continue;
-        const int64_t t = ((transitions[i] - origBase) % period + period) % period;
-        const int cell  = static_cast<int>(cellAtLss(t)) - firstCell;
-        if (cell >= 0 && cell < spanCells) newBits[static_cast<size_t>(cell)] = true;
-    }
     auto& bits = bitStream[qt];
-    const int bitCount = static_cast<int>(wozQtBitCount[qt]);
+    const int64_t bitCount = static_cast<int64_t>(wozQtBitCount[qt]);
     // Every TMAP entry that names this TRK is the SAME ring of surface (real
     // images give a track two or three quarter-track slots — fastloader.woz:
     // TMAP[3] = TMAP[4] = TMAP[5] = 1), unpacked each into its own bitStream:
@@ -191,22 +175,80 @@ void DiskImage::writeWozBits(int qt, int64_t start, int64_t end, int count,
         if (a != qt && wozQtBitCount[a] == wozQtBitCount[qt] &&
             wozQtByteOff[a] == wozQtByteOff[qt] && bitStream[a].size() == bits.size())
             alias[nAlias++] = a;
+    // A diverging replay changes no WOZ cell (Block512Backing.h).
+    const bool withheld = pom2::replayWithholdsMediaWrite();
     bool changed = false;
-    for (int c = 0; c < spanCells; ++c) {
-        // Seam rule: an edge cell only PARTLY inside the window (a long write
-        // is flushed in ~30-transition chunks) is set by a transition in it,
-        // never cleared — the adjacent chunk owns the rest of that cell.
-        const bool partial = (c == 0 && cellStartLss(firstCell) != startMod) ||
-                             (c == spanCells - 1 && cellStartLss(lastCell) != endMod);
-        if (partial && !newBits[static_cast<size_t>(c)]) continue;
-        const int dst = ((firstCell + c) % bitCount + bitCount) % bitCount;
-        const uint8_t v = newBits[static_cast<size_t>(c)] ? 1 : 0;
-        if (bits[static_cast<size_t>(dst)] == v) continue;
-        // A diverging replay changes no WOZ cell (Block512Backing.h).
-        if (!changed && pom2::replayWithholdsMediaWrite()) return;
-        bits[static_cast<size_t>(dst)] = v;
-        for (int k = 0; k < nAlias; ++k) bitStream[alias[k]][static_cast<size_t>(dst)] = v;
+    const auto put = [&](int64_t cell, uint8_t v) {
+        const auto dst = static_cast<size_t>(cell % bitCount);
+        if (withheld || bits[dst] == v) return;
+        bits[dst] = v;
+        for (int k = 0; k < nAlias; ++k) bitStream[alias[k]][dst] = v;
         changed = true;
+    };
+
+    WriteFraming& fr = writeFraming[static_cast<size_t>(std::min(qt / 4, kTracks - 1))];
+    if (fr.nextCycle != start || fr.nibbleIdx < 0 || fr.heldCell != qt) {
+        fr = WriteFraming{};
+        fr.nibbleIdx = 0;
+        fr.origin    = start;
+        fr.heldCell  = qt;
+    }
+    fr.nextCycle = end;
+
+    constexpr int64_t kWriteCell = 8;       // LSS cycles, 4 us
+    int i = 0;
+    while (i < count && transitions[i] < start) ++i;
+    if (fr.nibbleIdx == 0) {
+        // Nothing but erase current so far: the cells it covers whole, by angle.
+        // Reduced through the revolution anchor — [D] MAME `find_position`,
+        // floppy.cpp:1067-1089 @ mame0289, the reduction getNextTransition applies.
+        const bool found = i < count && transitions[i] < end;
+        const int64_t stop = found ? transitions[i] : end;
+        const int64_t from = std::max(start, stop - period);   // the last turn stays
+        const int64_t origin = (revolutionStart >= 0) ? revolutionStart : int64_t{0};
+        const int64_t angle = (((from - origin) % period) + period) % period;
+        const int64_t turnBase = from - angle;                 // LSS cycle of cell 0
+        const auto cellAt = [&](int64_t lss) {
+            const int64_t t = lss - turnBase;
+            return (t / period) * bitCount + cellAtLss(t % period);
+        };
+        const auto cellBegins = [&](int64_t cell) {
+            return turnBase + (cell / bitCount) * period + cellStartLss(cell % bitCount);
+        };
+        const int64_t last = cellAt(stop);                     // the cell `stop` is in
+        for (int64_t c = cellAt(from); c < last; ++c)
+            if (cellBegins(c) >= fr.origin) put(c, 0);
+        if (found) {
+            fr.nibbleIdx = 1;
+            fr.origin    = stop - kWriteCell / 2;              // mid-cell, as it is read
+            fr.nextCell  = static_cast<int>(last % bitCount);
+        }
+    }
+    if (fr.nibbleIdx == 1) {
+        int64_t cells = (end - fr.origin) / kWriteCell;        // whole ones
+        if (cells > bitCount) {          // more than a turn: only the last one stays
+            const int64_t skip = cells - bitCount;
+            fr.origin  += skip * kWriteCell;
+            fr.nextCell = static_cast<int>((fr.nextCell + skip) % bitCount);
+            fr.heldBit  = false;
+            cells       = bitCount;
+        }
+        const auto transitionBefore = [&](int64_t limit) {
+            bool any = false;
+            for (; i < count && transitions[i] < limit; ++i) any |= transitions[i] >= fr.origin;
+            return any;
+        };
+        for (; cells > 0; --cells) {
+            const bool one = transitionBefore(fr.origin + kWriteCell) || fr.heldBit;
+            put(fr.nextCell, one ? 1 : 0);
+            fr.heldBit  = false;
+            fr.origin  += kWriteCell;
+            fr.nextCell = static_cast<int>((fr.nextCell + 1) % bitCount);
+        }
+        // The cell this window ends in: a 1 is certain, a 0 is for the flush
+        // that completes it.
+        if (transitionBefore(end)) fr.heldBit = true;
+        if (fr.heldBit) put(fr.nextCell, 1);
     }
     if (!changed) return;
     wozQtDirty[qt] = true;
@@ -758,11 +800,21 @@ int DiskImage::laidByGate(int track, int slot)
 
 // Where the burst that ended at `endLssCycle` left the head: the angle, in LSS
 // cycles from the start of the track, of the slot its next nibble would take.
-// -1 for a WOZ (its cells do not move under a write) and when no burst ended
-// there (a protected disk, a head between two tracks).
+// -1 for a WOZ played at 32 (its cells do not move under a write), a FLUX
+// track, and when no burst ended there (a protected disk, a head between two
+// tracks). A WOZ played at another cell took one cell per 4 us written
+// (writeWozBits), so the head is where the last one went: left at the angle of
+// the clock, a formatter's next burst would start inside the one before.
 int64_t DiskImage::burstEndAngle(int qt, int64_t endLssCycle) const
 {
-    if (!loaded || wozFormat || qt < 0 || qt >= kQuarterTracks || betweenTracks(qt)) return -1;
+    if (!loaded || qt < 0 || qt >= kQuarterTracks) return -1;
+    if (wozFormat) {
+        const WriteFraming& fr = writeFraming[static_cast<std::size_t>(std::min(qt / 4, kTracks - 1))];
+        if (cellQuarters() == 32 || wozQtBitCount[qt] == 0 || fr.nibbleIdx != 1 ||
+            fr.heldCell != qt || fr.nextCycle != endLssCycle) return -1;
+        return (cellStartLss(fr.nextCell) + std::max<int64_t>(0, endLssCycle - fr.origin)) % trackPeriod(qt);
+    }
+    if (betweenTracks(qt)) return -1;
     const int track = wholeTrackOf(qt);
     if (track < 0 || track >= kTracks) return -1;
     const WriteFraming& fr = writeFraming[track];

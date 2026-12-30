@@ -836,8 +836,8 @@ uint8_t DiskIICard::legacyShiftRegister() const
 // revolution anchor as the read path (write_flux → find_position, floppy.cpp
 // :1209-1243, :1067-1089).
 //
-// Then the head is where the burst ended. A WOZ needs nothing for that: its
-// cells do not move. A nibble image does: its angles come from the width of
+// Then the head is where the burst ended. A WOZ played at 32 needs nothing for
+// that: its cells do not move (another cell width: burstEndAngle). A nibble image does: its angles come from the width of
 // every nibble (DiskImage::computeCellWidths, 10 cells for a $FF of a run),
 // so a burst that changes the widths BEFORE the head moves the head. DOS 3.2's
 // INIT fills its 13 data fields with $FF written at 8 cells each, the track

@@ -251,6 +251,10 @@ bool LegacyCatalog::krunchPascal(std::string& error)
             error = "The files of this Pascal disk overlap or are out of order";
             return false;
         }
+        // A .BAD file (kind 1) marks damaged blocks and stays on them: [B] Apple II
+        // Pascal 1.3 manual p. II-69 (page image), they "will not be shifted
+        // during a Krunch operation".
+        if ((e[4] & 0x0F) == 1) { to = end = next; continue; }
         std::copy(data.begin() + first*512, data.begin() + next*512, copy.begin() + to*512);
         putWord(e, to);
         to += next - first;
@@ -266,6 +270,7 @@ bool LegacyCatalog::krunchPascal(std::string& error)
             std::equal(data.begin() + a.offset, data.begin() + a.offset + a.length, checked.data.begin() + b.offset);
     }
     if (!same) { error = "Pascal verification failed"; return false; }
+    if (copy == data) { error = "The files are already together: only .BAD files, which stay in place, part the free blocks"; return false; }
     *this = std::move(checked);
     return true;
 }
