@@ -1597,7 +1597,7 @@ static void testWriteBackRoundTripsHostStructure()
         assert(pom2::buildVolumeFromFolder(src.string(), "HOST", img).ok);
         writeFile(dst / "NOTES", {'x'});
         assert(pom2::decodeVolumeToFolder(img, dst.string()).ok);
-        assert(fs::is_regular_file(dst / "NOTES") && fs::exists(dst / "NOTES.1" / "n.txt"));
+        assert(fs::is_regular_file(dst / "NOTES") && fs::exists(dst / "NOTES.1" / "N.txt"));   // its guest name
         fs::permissions(shut, fs::perms::owner_read | fs::perms::owner_exec, ec);
         const bool refused = !fs::create_directory(shut / "probe", ec);   // root and Windows still can
         const auto lost = pom2::decodeVolumeToFolder(img, shut.string());
