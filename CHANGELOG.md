@@ -10,6 +10,31 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-30 — Ten passes against the documents
+
+[The hunt](docs/audits/bug-hunt-2026-12-30.md): sources, what was declined, what was not read.
+
+- **A sector saved to a WOZ could be unreadable** when the track's bit cell is not
+  32: transitions were placed on the track's grid, where the controller counts
+  cells on its own clock. A flush in the middle of a write also left an old bit
+  behind, at any width. Both are in 1.3.4. Pitfall: a test that writes one
+  transition sees neither.
+- **A CP/M disk could be opened, and written, in the wrong sector order** when its
+  first file began with 128 zeros. The disk is now ambiguous and refused, and
+  Disk Commander refuses an edit that would make it so. 1.3.4's `pom2_cpm` has the
+  defect.
+- Krunch leaves Pascal `.BAD` files on their blocks.
+- **The 65C02 makes its discarded reads on the bus**, like the NMOS part: the RTS
+  trick into `$C100` touches `$C0FF` on an enhanced //e too.
+- **Z8530**: six corrections to interrupts, latches and the reset value of WR14,
+  from Zilog's 1986 and 1992 manuals. One undoes a change of the day before.
+  Pitfall: the external/status latch closes with interrupts off, so a driver
+  sends Reset Ext/Status twice before enabling them, as Zilog's examples do.
+- ProFile: CMD ends a transfer, not a byte count. SuperDrive card: only Mode 0
+  rewinds the parameters. UltraTerm: no video RAM above `$CDFF` on reads.
+- Some thirty grades raised, two lowered, and the comments and line references
+  that went with them.
+
 **v1.3.5 marker** — 2026-12-29. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
 ## 2026-12-29 — Unstable tests, three bugs behind them, dead code

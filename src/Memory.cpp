@@ -1245,8 +1245,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         return isWrite ? 0 : floatingBus();
     }
 
-    // $C040 utility strobe — [D] MAME `apple2e.cpp:1916-1922 @ mame0289` pulses the
-    // game I/O connector's STRB pin (high → low → high) on every access, the //c excepted.
+    // $C040 utility strobe — [B] Sather, Understanding the Apple IIe p. 2-12
+    // (page image): C040 STROBE' "goes low for one half of a microsecond when
+    // $C04X is on the address bus". [D] The //c has none (MAME apple2e.cpp:1916-1922 @ mame0289).
     // No POM2 peripheral consumes the strobe, but the address is UNDRIVEN,
     // so a read returns the floating bus like every other undriven $C0xx —
     // matching real hardware (a vapor-lock loop polling $C040 must see the
@@ -1758,7 +1759,9 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     // Uses iieMemMode, as iieMemRead does, so II/II+ (no 80STORE bit) are unaffected.
     const int Page2 = (ds.page2 && !(iieMemMode & MF_80STORE)) ? 1 : 0;
 
-    // [D] MAME `apple2video.cpp:136 @ mame0289`: two 0-states ([0, 0..63]).
+    // Two 0-states ([0, 0..63]). [B] Sather, Understanding the Apple IIe p. 3-13
+    // (page image): "The 65 states of the horizontal counter are 0000000 and
+    // 1000000 through 1111111".
     const int h_state = h_clock - (h_clock > 0);
     const int h_0 = (h_state >> 0) & 1;
     const int h_1 = (h_state >> 1) & 1;

@@ -291,8 +291,8 @@ public:
     /// test can diff all four rows against upstream: a slip in a row Apple
     /// firmware never selects (0x18 carried 18 instead of 16 until the
     /// 2026-09-07 audit) is invisible from every other angle.
-    uint64_t windowSize()     const;                        // [D] MAME iwm.cpp:349 @ mame0289
-    uint64_t halfWindowSize() const;                        // [D] MAME iwm.cpp:335 @ mame0289
+    uint64_t windowSize()     const;                        // [B] IWM spec rev 19 p. 4; Q3 [D] MAME iwm.cpp:349 @ mame0289
+    uint64_t halfWindowSize() const;                        // [B] the same page; Q3 [D] MAME iwm.cpp:335 @ mame0289
 
 private:
     // [D] MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes

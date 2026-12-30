@@ -72,9 +72,9 @@ std::string keepUnsaved(const std::string& target, const std::vector<uint8_t>& d
 /// DIR: names per screen ([D] `sendDirectoryWide`, pageLength = 18).
 constexpr std::size_t kDirPageLength = 18;
 
-// [D] CRC-16/XMODEM, as `doCrc` / `makeCrcTable` compute it. [C] the client
-// agrees: crc.asm:24-72 (UPDCRC / MAKETBL, "FLIP BITS" = poly $1021, MSB
-// first) and serproto.asm:544-545 (init 0) @ v_2_1_0 = 31227fe4.
+// [C] CRC-16/XMODEM, the client's: crc.asm:24-72 (UPDCRC / MAKETBL, "FLIP BITS"
+// = poly $1021, MSB first) and serproto.asm:544-545 (init 0) @ v_2_1_0 =
+// 31227fe4. [D] The server's `doCrc` / `makeCrcTable` agree.
 uint16_t crc16(const uint8_t* bytes, std::size_t count)
 {
     uint16_t crc = 0;

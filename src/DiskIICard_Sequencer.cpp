@@ -161,7 +161,8 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
 // [A] Measured: AppleWin issue #926, comments of 2024-09-22 and 2024-09-28
 //     (logic analyser on a real card's drive connector): $C0E8 does not
 //     change PH0 (pin 2) nor /DRVEN (pin 14); the phases follow the CPU
-//     with the drives off.
+//     with the drives off. (A first probe, 2024-06-23, had seen PH0 cleared;
+//     its author could not reproduce it.)
 //
 // So, while MOTOR ON is low (the 556 timed out, or RESET cleared it): state
 // 0, no pulse, WR DATA low, and the data register keeps its byte: MOTOR ON

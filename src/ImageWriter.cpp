@@ -51,7 +51,7 @@ static_assert(sizeof(kPapers) / sizeof(kPapers[0]) ==
                   static_cast<size_t>(ImageWriter::PaperSize::Count),
               "kPapers must cover every PaperSize");
 
-// [D] imagewriter.cpp:87-98 @ d0d70958 — soft switch A.
+// Soft switch A. [B] ImageWriter II Technical Reference Table A-5 p. 139, A-8 = bit 7.
 constexpr uint8_t kSwitchALfAfterCr      = 0x80;
 // A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
 // Reference p. 34: "The default is for no line feed to be inserted"; p. 79:
@@ -89,15 +89,14 @@ constexpr uint8_t kSwitchBEighthDataBit  = 0x20;
 constexpr double  kPerforationSkipIn     = 0.5;
 
 // Ten ASCII positions the international charset switches (A-1..A-3) remap
-// ([D] imagewriter.cpp:450-460 @ d0d70958): # @ [ \ ] ` { | } ~.
+// ([B] Technical Reference Fig. 2-2 p. 24, page image): # @ [ \ ] ` { | } ~.
 constexpr uint8_t kIntlSlots[10] = {
     0x23, 0x40, 0x5b, 0x5c, 0x5d, 0x60, 0x7b, 0x7c, 0x7d, 0x7e
 };
 
-// [D] iw_charmaps.h:50-60 @ d0d70958, transcribed from Unicode to the CP437 code points
-// the bundled 8x8 font is indexed by. Where CP437 has no glyph (O-slash,
-// diaeresis) the closest ASCII stand-in is used — the alternative would be
-// a blank cell.
+// [B] The same figure, order of Table 4-3 p. 43, in the CP437 code points the bundled
+// 8x8 font is indexed by. Where CP437 has no glyph (O-slash, diaeresis) the
+// closest ASCII stand-in is used — the alternative would be a blank cell.
 constexpr uint8_t kIntlCharSets[8][10] = {
     { 0x23, 0x40, 0x5b, 0x5c, 0x5d, 0x60, 0x7b, 0x7c, 0x7d, 0x7e }, // USA
     { 0x9c, 0x15, 0xf8, 0x87, 0x82, 0x97, 0x85, 0x95, 0x8a, 0x8d }, // Italian
@@ -158,7 +157,7 @@ const IwRomBank kBankEpson    { iwrom::kEpsonFx,      nullptr, 0, 9, 1.0 / 72.0,
 // a 2 on these heads. POM2 swallowed the parameters until 2026-12-25.
 //
 //   w W   half-height              x y z  super/subscript
-//   m M   alternate character map (MouseText)      & MouseText enable
+//   m M   font select (= ESC a 0 / ESC a 2)        & MouseText enable
 //   a     font (quality) select    K      colour select
 constexpr uint8_t kIw1Ignored[] = {
     0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x26, 0x61, 0x4B,
@@ -331,8 +330,8 @@ constexpr double kMaxMotionSeconds = 3600.0;
 constexpr double kMaxUnitSeconds = 60.0;
 
 /// Bit-image horizontal density (dots per inch) per pitch index.
-/// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical),
-/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi).
+/// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical; [B] Table 8-2 p. 106),
+/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi; [D] @ d0d70958).
 /// SIXTEEN entries: `printRes_` reaches 8-15 on the LQ pitches, and the
 /// status line used to index a truncated 8-entry copy with `printRes_ & 7`,
 /// reporting 72 dpi for a 144 dpi pass.
@@ -1063,7 +1062,8 @@ void ImageWriter::printCharInternal(uint8_t ch)
                                above ? ys + defaultPageHeight_ : ys, lineStart, ch });
     }
 
-    // Slashed zero when soft switch B-1 is closed ([D] imagewriter.cpp:1324-1325 @ d0d70958).
+    // Slashed zero when soft switch B-1 is closed ([B] Table A-5 p. 139; [D] the overstrike:
+    // imagewriter.cpp:1324-1325 @ d0d70958).
     // Overstrike, not substitution: the real switch prints a slash THROUGH
     // the zero, and with a ROM face both glyphs come from the same bank, so
     // simply rendering '/' on top at the same origin is what the head does.
@@ -2126,7 +2126,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         break;
 
     // Pitch selection — each also fixes the graphics density and the unit
-    // used by ESC F / ESC h ([D] imagewriter.cpp:765-836 @ d0d70958).
+    // used by ESC F / ESC h ([B] Technical Reference Table 4-5 p. 47, page image).
     case 0x6e: cpi_ =  9.0; printRes_ = 0; definedUnit_ =  72;
                style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
     case 0x4e: cpi_ = 10.0; printRes_ = 1; definedUnit_ =  80;

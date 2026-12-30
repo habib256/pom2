@@ -25,7 +25,7 @@ struct tms5100_coeffs
 // column E (0, 1, 2, 3, 4, 6, 8, $0B ... $72, 0): the 16 codes are equal; TI's
 // manual prints an RMS scale instead. Interpolation shifts: [B] same patent,
 // Table I (page image), N = 8 8 8 4 4 2 2, then 1. Chirp: [D] MAME, as above,
-// which says it is read off the die; the patent's Table III is an older one.
+// which says it matches a TMS5220CNL die (sum $3DA, as here); the patent's Table III is an older one.
 static const struct tms5100_coeffs tms5220_coeff =
 {
  128,

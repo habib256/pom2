@@ -138,8 +138,8 @@ inline constexpr float kVolumeTable[16] = {
 ///            `while (tone->count >= period)`; :1120 for the envelope).
 ///            Lowering a period below the running count fires at once.
 ///            Every emulator does this; it is POM2's default.
-///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001. [B] Phasor
-///   Owner's Manual (ReactiveMicro v1.4, 2024) p. 26, on the card's 8913s:
+///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001. [B] Applied
+///   Engineering, Phasor manual v1.1 p. 26 (text), on the card's 8913s:
 ///   tone period 0 "doesn't make sense unless you think of it as 4096",
 ///   envelope period 0 is 65536 — the full count the equality model gives.
 ///   https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED
@@ -393,6 +393,9 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     // same >= comparator (NP 0 = NP 1), the shift clock every second carry,
     // a 17-bit register fed (r[16] ^ r[13]) | all-zero — x^17 + x^14 + 1
     // (POM2 shifts right: the mirror image).
+    // Period 0 is 32 on the 8913, the slowest: [B] frozen-signal reference @
+    // 189282fd, "R6 = 0 gives 512 input clocks per shift"; [B] AE Phasor manual
+    // v1.1 p. 26 (text), "0 and 31 are highest".
     const unsigned noisePer = r[6] & 31;
     if constexpr (kEqualityCompare) {
         cs.noiseCounter = (cs.noiseCounter + 1) & 31;

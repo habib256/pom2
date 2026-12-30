@@ -174,6 +174,8 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // (X3.131-1986 Table 7-9, p. 70, "Logical unit not present"), REQUEST SENSE
     // with key 5 and ASC $25, anything else is CHECK CONDITION. Unit 0's own
     // sense data and UNIT ATTENTION are not concerned.
+    // [B] The same in a drive Apple shipped: Quantum ProDrive 40S/80S Product
+    // Manual (June 1988) § 5.7.1.2 p. 5-16.
     // [F] Whether an Apple II utility scans the units: before 2026-12-24 every
     // number answered as the same disk. Settled by: such a utility's bus scan.
     if (lun != 0) {
@@ -246,7 +248,9 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, in
     // (SmartPort Set Block Size) overwrites the block length in this data and
     // sends it back with MODE SELECT, so it needs the descriptor.
     // [B] A2G0029 p. 16 (page image): the firmware answers a Status call with it.
-    // [F] Whether Apple's own drives gave one. Settled by: a capture.
+    // [B] A drive Apple shipped gives one: Quantum ProDrive 40S/80S Product
+    // Manual (June 1988) p. 5-56, "BLOCK DESCRIPTOR LENGTH = 8", with 0 blocks.
+    // [F] Apple's own firmware for that drive. Settled by: a capture.
     // A count past 24 bits is 0, "all of the remaining" blocks (p. 111, text).
     case 0x1a: {
         const uint32_t n = blocks > 0xffffff ? 0 : uint32_t(blocks);

@@ -68,8 +68,9 @@
 //    (HL)) always does: a soft switch there is reached twice. R/W is flip-flop
 //    U6, cleared by /WR and set again by the next rising clock edge: a store
 //    is `write` or `read, write`, an OUT `write, write` or `read, write`.
-//    Derived from the drawing and Zilog's figures 5-7 (UM008011-0816 pp. 9-11,
-//    page images), not measured: a logic analyser on a card settles it.
+//    [F] The double access is DERIVED from the drawing and Zilog's figures 5-7
+//    (UM008011-0816 pp. 9-11, page images); neither states it. Settled by: a
+//    logic analyser on a card.
 //    Only $C000-$CFFF is replayed; elsewhere the second access has no effect.
 //  - The grant ends in phase 2 of the cycle after the store (U5's second half,
 //    clocked by /phase 1), so the Z80 always restarts on an odd T-state.

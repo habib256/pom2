@@ -287,7 +287,7 @@ public:
     // ── Bus ──────────────────────────────────────────────────────────────
     /// Apple II RESET: does NOT re-arm the latch — [B] the patent gives it a
     /// power-on circuit and no reset input; [A] nicolho, a real //c adapter
-    /// keeps its latch across a reboot (AppleWin #633); [D] AppleWin
+    /// keeps its latch across a reboot (AppleWin #631); [D] AppleWin
     /// `RGB_ResetState` @ 7fd7fd7c re-arms colour, which POM2 no longer
     /// copies. On the Eve clears the eight switches unless LOCKRES is on
     /// ([B] manual p. 119). CPREG is not a switch and keeps its value [E].
@@ -402,7 +402,7 @@ public:
     // the mixed mode; matches [D] AppleWin's `-rgb-card-invert-bit7`
     // (`RGB_SetInvertBit7`, RGBMonitor.cpp @ 7fd7fd7c) — a convenience, not
     // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
-    // (nicolho, AppleWin #633; fenarinarsa, #764). Off = strict patent
+    // (nicolho, AppleWin #631; fenarinarsa, #764). Off = strict patent
     // semantics (default). Not applied to the HGR bank bit.
     /// The Video-7's text colour outside F/B — DIP switches on the board: a
     /// setting (`chatmauve_video7_text`) and, like every card's switches, in

@@ -214,6 +214,10 @@ void main()
     // chebyshevWindow/lanczosWindow + OpenGLCanvas.cpp, [D] @ 8288db41) at
     // the AppleColor Composite Monitor IIe config — luma 2.0 MHz, chroma 0.6
     // MHz, Y'UV. Coeffs are symmetric, [0]=centre … [8]=edge.
+    // [B] Apple's guide for that monitor (030-2053-C, App. p. 11, page image)
+    // gives more: "Video bandwidth" 3.0 MHz for NTSC colour graphics, 8.0 MHz for
+    // text. lumaK is 25 dB down at 3.0 MHz (computed). Kept on [D]: Apple gives
+    // no dB criterion. [F] The real response. Settled by: a sweep on the monitor.
     //   lumaK  : sum 1, NOTCHES the fs/4 colour subcarrier (|H(0.25)| ≈ 0.002,
     //            -3 dB ≈ 1.64 MHz) — kills the dot-crawl the old gaussian
     //            (sigmaY=0.8, |H(0.25)| ≈ 0.46) produced.

@@ -73,8 +73,9 @@ public:
     /// Sather, Understanding the Apple II, ch. 9: 300 rpm, so 200 ms, and a
     /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells. [B] Apple
     /// Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image): "Average
-    /// rotational delay: 100 msec", half that turn. [F] How
-    /// far a Disk II drive is from 300 rpm: no figure with its unit found;
+    /// rotational delay: 100 msec", half that turn. [B] Shugart ES 30172-0
+    /// (Aug. 1981) § 4.1.1 (page image) specifies the SA400's head at 300 ± 9 RPM,
+    /// 194 to 206 ms a turn. [F] How far a given Disk II is from 300:
     /// settled by index-to-index timings on drives. POM2 lays 51 194, like
     /// most WOZ captures (51 200):
     /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector

@@ -26,7 +26,7 @@ bool plainText(const std::vector<uint8_t>& data)
     });
 }
 // [B] Apple II Pascal 1.3 manual p. IV-16; [D] CiderPress II 3134148d
-// DiskArc/FS/ApplePascal-notes.md: a 1024-byte header page, then pages of
+// FileConv/Code/ApplePascal-notes.md: a 1024-byte header page, then pages of
 // whole lines filled up with NULs; 2 KB at least.
 bool pascalTextLayout(const std::vector<uint8_t>& data)
 {
@@ -74,7 +74,9 @@ bool pascalLeaf(const std::string& leaf, const std::string& suffix, std::string&
     name += suffix;
     return true;
 }
-// [D] CiderPress II 3134148d DiskArc/FS/Pascal-notes.md: YYYYYYY DDDDD MMMM.
+// [B] Apple II Pascal 1.3 manual p. IV-15 (page image): month 0-12, day, year
+// 0-99 (100 marks a temporary file). [D] The bits, YYYYYYY DDDDD MMMM:
+// CiderPress II 3134148d DiskArc/FS/Pascal-notes.md.
 uint16_t pascalToday()
 {
     const std::time_t now = std::time(nullptr);

@@ -76,3 +76,6 @@ coding tables, Philips TP101, the speaker circuit, drive sounds. Z80 flags and
 block instructions, SoftCard II, the ALS card. FujiNet and the Uthernet cards
 (skimmed), the CS8900A sheet. Clock and mouse cards, 6821, 6850, joysticks, the
 ImageWriter's heads. The CFFA schematic. No PAL //c schematic was found.
+
+Reached on 2026-12-30: the Phasor manual v1.1, the SC-01 application note, the
+TMS5220 patents, Philips TP101.

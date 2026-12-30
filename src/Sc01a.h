@@ -162,8 +162,9 @@ public:
         // A record with a phone waiting and no countdown left: advance() never
         // commits it and write() never re-arms, so the driver waiting on CB1
         // hung until a reset. 72 master-clock periods (four chip samples), as
-        // a fresh strobe gets: [B] Votrax SC-01 data sheet (1980) Table 3,
-        // "Strobe must remain low (72x Master Clock Period)".
+        // a fresh strobe gets: [D] MAME votrax.cpp:130-136 @ b6b3f419a7. Not the
+        // data sheet's 72 ([B] p. 4 Table 3, page image; 64 in another 1980
+        // printing): how long STB stays low BEFORE its rising edge.
         if (pending && remaining == 0) remaining = 72;
         inflection(data);              // the card then gives the live pins
         if (loaded && ticks && !pending) commit();

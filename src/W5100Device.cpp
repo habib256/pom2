@@ -1283,7 +1283,8 @@ void W5100Device::sendData(size_t i)
         data.push_back(mem(static_cast<uint16_t>(base + offset)));
     }
 
-    // The read pointer catches up with the write pointer — in the guest's own
+    // The read pointer catches up with the write pointer ([B] WIZnet W5100 errata
+    // v2.6 p. 2, text: equal once "a transmission process was completed") — in the guest's own
     // unmasked counter space, so its next `wr = read(Sn_TX_WR); wr += len`
     // still describes the same ring position we do.
     setMem(static_cast<uint16_t>(s.registerAddress + kW5100SnTxRd0), indexByte(wr, 8));

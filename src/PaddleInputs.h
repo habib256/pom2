@@ -181,7 +181,7 @@ public:
 
     // ── The 558 timer, from Sather's formula ──────────────────────────────
     //
-    // [B] `Understanding the Apple II` (1983) p. 7-11 (OCR): the paddle knobs are on
+    // [B] `Understanding the Apple II` (1983) p. 7-11 (page image): the paddle knobs are on
     // 150 kOhm pots, each part of an R/C network feeding one output of a
     // quad timer, "designed so that the pulse width in microseconds will be
     // equal to (RP + 100) X .022 where RP is the resistance of a paddle.
@@ -266,12 +266,12 @@ public:
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //
     // Sather says the same in his own words, which is a stronger claim than
-    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (OCR), on exactly
+    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (page image), on exactly
     // this Applesoft symptom: "the timer pulse may still be high from the
     // previous PREAD routine which read Timer 0, and the timers are not
     // retriggered by C07X if they have not yet reset from the previous
-    // trigger." He also notes the 558's RESET input "is not utilized in the
-    // Apple" and that all four triggers are tied to the one $C07X line, which
+    // trigger." He also notes (p. 7-11) that the 558's RESET input "is not utilized
+    // in the Apple" and that all four triggers are tied to the one $C07X line, which
     // is why POM2 re-arms all four axes here rather than the addressed one.
 
     // `stockSince(axis)`: stock cycles since that axis was triggered.

@@ -69,9 +69,9 @@ using namespace pom2::a2disp;
 // (the rmode 0/1/2/3 Video-7 decode against the card's palette, chatMauvePalette():
 // kChatMauveDacPalette or kChatMauveLoResPalette, ChatMauvePalette.h); this
 // HGR table is the standard-HGR (non-DHGR) 6-colour decode only.
-// On standard HGR the $5 / $A bit patterns that NTSC reads as "gray"
-// actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
-// Chat Mauve too — they're never grays on plain HGR.
+// $5 / $A are greys only as 4-bit codes (lo-res, DHGR). On standard HGR
+// alternating dots are VIOLET / GREEN (or BLUE / ORANGE with MSB=1), under
+// Chat Mauve as on composite.
 //
 // Single HGR under a Le Chat Mauve card — docs/chatmauve_plan.md § 3.2.
 // [A] fenarinarsa, every bit combination on the //c adapter

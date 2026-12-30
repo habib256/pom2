@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AppleParallelCard — the Apple II Parallel Interface Card (1979, 670-0012),
+// AppleParallelCard — the Apple II Parallel Interface Card (670-0012; [B] manual (c) 1982),
 // a port of MAME `bus/a2bus/a2pic.cpp` @ mame0289 (catalog key `pic`).
 //
 // [D] a2pic.cpp:86-89, 109-111: a 512-byte PROM (341-0057) with the two firmwares SW1:6 picks

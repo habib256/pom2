@@ -19,7 +19,8 @@ $C000-$C00F  IIe paging (80STORE/RAMRD/RAMWRT/INTCXROM/ALTZP/SLOTC3ROM/
              80COL/ALTCHAR — ignored on II+)
 $C010        Clear keyboard strobe
 $C011/$C012  IIe language-card status (bank 2 on / RAM read on)
-$C013-$C018  IIe paging status reads (bit 7 = on)
+$C013-$C018  IIe paging status reads (bit 7 = on); //c: $C015/$C017 are
+             the mouse X0/Y0 interrupt flags
 $C019        IIe vertical blanking (bit 7 = 0 in VBL); //c: VBL interrupt flag
 $C01A-$C01D  IIe RDTEXT / RDMIXED / RDPAGE2 / RDHIRES
 $C01E/$C01F  IIe RDALTCHAR / RD80COL
@@ -36,8 +37,10 @@ $C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead;
 $C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
 $C061-$C063  Push-buttons (negative when pressed; $C063 floats high with
              no third button fitted)
-$C064-$C067  Paddle inputs (negative while the timer runs)
-$C070        Paddle reset latch (mirrored $C070-$C07F)
+$C064-$C067  Paddle inputs (negative while the timer runs); //c: $C066/$C067
+             are the mouse X1/Y1 direction bits
+$C070        Paddle reset latch (mirrored $C070-$C07F); //c: any access
+             also acknowledges the VBL interrupt
 $C071/3/5/7  RamWorks III aux-bank select (write `data & 0x7F`)
 $C078-$C07D  //c mirrors of $C07E/F, //c-class only: a write SETs IOUDIS
              (even) or CLRs it (odd); a read gives RDIOUDIS (even) or
@@ -107,7 +110,7 @@ and RESET keeps the claim — the latch Apple recommends has no RESET input
 off each schematic (`SlotPeripheral::releasesC800At` / `releasesC800OnReset`):
 the Super Serial Card lets go on any `$CFxx` and on RESET, the two Grapplers
 on `$CFF0-$CFFF`, the Liron on `$CFFE-$CFFF` and on RESET, the CFFA 2.0 on
-`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`, the ThunderClock
+`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`, the UltraTerm on `$CFE0-$CFFF`, the ThunderClock
 Plus on `$CC00-$CFFF` and on RESET. A card nobody read keeps the default. Pinned
 `c800_release`; table in DEV § Super Serial Card.
 

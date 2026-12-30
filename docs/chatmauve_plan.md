@@ -201,7 +201,7 @@ ne prévoient pas ces commutations seront toujours en couleur» — the Féline
 comes up in colour. [D] AppleWin and MAME (`m_rgbmode = 3`) both default to
 colour, and AppleWin re-arms it on Ctrl-Reset (`CtrlReset` →
 `VideoResetState` → `RGB_ResetState`, Utilities.cpp @ 7fd7fd7c). [A]
-nicolho, //c adapter (AppleWin #633, 2019-04-28): Renegade's title «in
+nicolho, //c adapter (AppleWin #631, 2019-04-27; quoted in #633): Renegade's title «in
 color after a cold start … after one reboot or more, it always shows up in
 B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` clocks it once with 80COL off — always since 2026-12-22, RESET' leaving AN3 low ([B] Sather IIe p. 7-3, Table 7.1 p. 7-5) (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
 
@@ -428,7 +428,7 @@ latch per 4 dots and pins the cases with the AppleWin oracle and the golden
 `cm/feline/dhgr-mixed-boundary`; Extasie's mixed-DHGR title page is pinned
 by `chatmauve_feline_screens`. Dragon Wars encodes bit 7 the other way
 round — and on real //c adapters its title shows in **B&W** ([A] nicolho,
-#633; [A] fenarinarsa, #764): POM2's `invertBit7` is AppleWin's convenience
+#631; [A] fenarinarsa, #764): POM2's `invertBit7` is AppleWin's convenience
 (`-rgb-card-invert-bit7`) [D], not the hardware's behaviour.
 
 ### 3.4 The Eve: switches, CPREG, and table IX-1

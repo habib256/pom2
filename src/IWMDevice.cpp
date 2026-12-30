@@ -666,8 +666,9 @@ uint64_t IWMDevice::halfWindowSize() const
 
 uint64_t IWMDevice::windowSize() const
 {
-    // [D] MAME `iwm.cpp:349-361 @ mame0289 window_size`, verbatim except row
-    // 0x10. See halfWindowSize.
+    // [B] IWM spec rev 19 p. 4 (page image): "window is 28 clks" (slow 7M), 14
+    // (fast 7M), 16 (fast 8M); row 0x10 below. [D] The Q3 rows: MAME
+    // `iwm.cpp:349-361 @ mame0289 window_size`, which agrees on all but 0x10.
     if (q3ClockActive_) {
         return (mode_ & 0x08) ? 4 : 8;
     }

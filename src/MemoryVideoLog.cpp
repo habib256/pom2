@@ -502,7 +502,7 @@ bool Memory::vblintEdgeInFlight() const
 // [D] MAME apple2e.cpp:1369-1375 @ mame0289 — line 192, mask sampled there.
 // Cleared by any access to $C070-$C07F ([B] same manual p. 73 and Table 9-2;
 // [B] Apple's listing, 1987 manual p. 445: $C10B STA $C079 "Enable iou access & clear VBL
-// interrupt"), never by a $C019 read ([B] IIc Technical Note #9, which corrects both editions).
+// interrupt"), never by a $C019 read ([B] IIc Technical Note #9, correcting the 2nd edition).
 void Memory::latchVblEdge()
 {
     if (!iieMode || !vblIrqMask) return;

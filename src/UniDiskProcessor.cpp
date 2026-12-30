@@ -119,7 +119,8 @@ uint8_t UniDiskProcessor::read(uint16_t address)
         return value;
     }
     if (address >= 0x800 && address < 0xa00) {
-        // [D] Casso c57c591 UniDisk35Drive::ReadGateArray. IWMDIR
+        // [C] Drive ROM, disassembly brouhaha/a2-liron @ 3984c767 liron.asm:205-212:
+        // the names and bits. [D] Casso c57c591 UniDisk35Drive::ReadGateArray. IWMDIR
         // selects REQ on the cable or the sense register of the mechanism.
         if (address & 1) {
             const bool sense = (gate0_ & 2) ? request_ && busEnabled_

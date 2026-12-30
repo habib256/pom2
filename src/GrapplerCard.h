@@ -40,7 +40,7 @@
 //   buffer is full, which `setPrinterBusy` reports back (the firmware
 //   spins on the ACK bit, so that is what throttles a printing guest to
 //   the mechanism's real speed). Bytes the
-//   Grappler firmware emits for its graphic-dump commands (^I G / ^I H)
+//   Grappler firmware emits for its graphic-dump command (^I G)
 //   are captured verbatim into the spool exactly as a real Epson-class
 //   printer would have seen them. (An earlier revision spooled offset 1
 //   only — on real hardware that's the BANK SELECT, so the genuine

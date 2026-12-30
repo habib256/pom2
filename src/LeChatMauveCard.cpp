@@ -145,7 +145,7 @@ void LeChatMauveCard::onReset()
 {
     // The latch is NOT reset by Ctrl-Reset: [B] the patent gives it a
     // power-on circuit and no reset input; [A] nicolho, a real //c adapter
-    // (AppleWin #633, 2019-04-28): Renegade's title «in color after a cold
+    // (AppleWin #631, 2019-04-27): Renegade's title «in color after a cold
     // start … after one reboot or more, it always shows up in B&W» — the
     // latch kept its state, and the reset's AN3 rise clocked it once with
     // 80COL off. POM2 reproduces that edge as the hardware makes it: RESET'

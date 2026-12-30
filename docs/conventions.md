@@ -273,7 +273,7 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   sets it from `profileConfig(...).noPhysicalSlots`. It **defaults to true**,
   so a hand-built card in a test keeps the old behaviour (`iicplus_boot35`
   relies on that); only the factory path (and the SDK's `Core::attachDiskII`,
-  Pom2Core.cpp:287) narrows it.
+  Pom2Core.cpp:288) narrows it.
 - **`cmake --build build --target probes` builds the manual tools** deliberately excluded from
   ctest tests (`EXCLUDE_FROM_ALL`; they assert nothing reproducible and some
   need untracked media). Run it before concluding a capability is missing —

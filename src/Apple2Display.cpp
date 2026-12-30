@@ -1151,6 +1151,9 @@ namespace {
 //     0.1 % in 32 ms (peak 530 nm) — a factor of about 0.03 per 60 Hz frame.
 //     POM2's 0.85 per frame takes 42.5 frames (~0.7 s at 60 Hz) to reach
 //     0.1 %: some twenty times P31's afterglow, a look and not the tube.
+// [B] Apple Service, Monitor III (Oct. 1988) p. 1.3 (page image): its phosphor
+//     differs from the Monitor II's, which flickers in the Apple III's
+//     interlace mode. [F] Its type and decay: not named.
 // [E] The amber tint and its 0.96 decay are a chosen LOOK too: no document
 //     names the phosphor of an Apple amber tube. [B] US 4,405,880 (Google text):
 //     a display orange, x 0.550 y 0.440, falls to 10 % in "at least 35" ms; 0.96 takes 0.94 s.
@@ -2104,7 +2107,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // partial cell painted from the mixed nibble) is the
                 // approximation this replaces. Dragon Wars encodes bit 7
                 // the other way round — and [A] on real //c adapters its
-                // title shows in B&W (nicolho, AppleWin #633; fenarinarsa,
+                // title shows in B&W (nicolho, AppleWin #631; fenarinarsa,
                 // #764): `invertBit7` is [D] AppleWin's compatibility
                 // switch (`-rgb-card-invert-bit7` @ 7fd7fd7c), not the
                 // hardware's behaviour.

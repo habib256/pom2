@@ -1142,6 +1142,8 @@ private:
     ///     settling); the shortest pulse of a seek from 0 to 9 is 8.5 ms.
     /// [B] Apple Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image):
     ///     track to track 25 ms, across all tracks 600 ms.
+    /// [B] Sather, Understanding the Apple II p. 9-13 (page image): "approximately
+    ///     20 milliseconds for motor response after turning a phase on".
     /// [F] The 256, far under those: no source gives the shortest pulse that
     ///     moves a rotor. Settled by: VALIDATION-001.
     static constexpr uint64_t kStepperResponseCycles = 256;   // 0.25 ms

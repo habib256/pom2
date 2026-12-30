@@ -156,7 +156,8 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
 //   T $00 → TXT $04      I $01 → INT $FA
 //   A $02 → BAS $FC      B $04 → BIN $06
 //
-// Those four are the equivalences ProDOS's own CONVERT uses, and they are
+// [B] Apple II File Type Note $E0/$8000, "DOS 3.3 Considerations" (HTML text):
+// those four, and R -> $FE (it gives S, new A and new B $06). They are
 // already what `prodosTypeFromExtension` assigns to `.txt` / `.int` /
 // `.bas` / `.bin`, so one tag means the same thing on a DOS disk, in a
 // ProDOS host folder and in the HGR Paint editor.
