@@ -288,7 +288,7 @@ private:
                     }
                     modem.feed(byte,stamps[i],port_,isValidSocket(clientFd_),reply,dial,hang,
                                [&](uint8_t b) { pending.push_back(b); });
-                    if (byte == 13) card_.forceModemCarrier(modem.forceCarrier);
+                    if ((byte & 0x7F) == 13) card_.forceModemCarrier(modem.forceCarrier);
                 }
             }
             // The trailing guard, in the machine's time: `now` is read

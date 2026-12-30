@@ -1260,6 +1260,14 @@ void testPersist()
     rig.pump(1);
     const auto data = rig.segments();
     CHECK(data.size() == 1 && data[0].sequence == ours + 1 && data[0].payload == text("bc"));
+    // One that refused it gets it again, first and at once.
+    Rig shut;
+    const auto first = handshake(shut, 6101, kPublicIp, 80, 0);
+    shut.world.last()->toGuest = {'a', 'b', 'c'};
+    shut.pump(1); shut.pump(1000); CHECK(shut.segments().size() == 1);
+    shut.sendTcp(kPublicIp, 6101, 80, kTcpAck, kGuestIsn + 1, first, {}, 100); shut.pump(1);
+    const auto again = shut.segments();
+    CHECK(again.size() == 1 && again[0].sequence == first && again[0].payload == text("abc"));
 }
 
 void testInbound()

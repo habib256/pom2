@@ -1015,7 +1015,7 @@ void Cs8900aDevice::latchInterruptStatusQueue()
 //     disagrees with itself: § 3.11.4 says the Link-Loss timer ends "between
 //     25 and 150 ms" (tLN5's range); the table and § 4.4.17's "at least
 //     50 ms" agree on 50-150 ms. [F] Here both edges are immediate.
-// [B] DS271F2 § 3.10.2 p. 35 / § 4.4.17 p. 63 — CRS is high for the whole
+// [B] DS271F2 § 3.10.2 p. 36 / § 4.4.17 p. 63 — CRS is high for the whole
 //     frame and 1.3-2.3 bit times past its EOF: ≈58 µs for a minimum frame,
 //     ≈1.2 ms for a 1518-byte one at 10 Mb/s, so a polling guest can catch
 //     it on a real card. [F] POM2 delivers frames whole: CRS reads 0.

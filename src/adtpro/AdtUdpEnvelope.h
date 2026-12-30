@@ -21,7 +21,7 @@
 //     follow at offset 1. A datagram whose number equals the previous one's
 //     is dropped as a duplicate. `vuiidriveio.asm:48,191` reads the number
 //     and ignores it.
-// [C] ADTPro 2.1.0 server, `src/org/adtpro/transport/UDPTransport.java` @
+// [D] ADTPro 2.1.0 server, `src/org/adtpro/transport/UDPTransport.java` @
 //     3580637b: `_packetNum` starts at 1 and is incremented before the first
 //     byte of each datagram (:47, :156-161), so the first reply carries 2 and
 //     the number wraps modulo 256; the reply goes to the address and port the
@@ -40,7 +40,7 @@ namespace pom2 {
 namespace adtudp {
 
 inline constexpr uint16_t    kPort = 6502;
-/// The largest reply datagram, packet number included ([C] above).
+/// The largest reply datagram, packet number included ([D] above).
 inline constexpr std::size_t kMaxDatagram = 1500;
 
 /// The reply datagrams' packet numbers: 2, 3, … 255, 0, 1, 2, …

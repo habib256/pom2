@@ -141,6 +141,14 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
         return;
     }
     if (question.type != kTypeA) {
+        // A name the host is known to block is blocked for every type.
+        if (resolver_) {
+            const W5100Resolver::Result known = resolver_->peek(question.name);
+            if (known.status == W5100Resolver::Status::Failed && known.blocked) {
+                emit(guestPort, reply(asked, kNxDomain, nullptr));
+                return;
+            }
+        }
         queryRaw(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
         return;
     }

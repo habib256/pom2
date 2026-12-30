@@ -593,6 +593,10 @@ static void testHayes()
         type("ATE0\r"); expect("OK");
         type("ATDT1\r"); expect("NO CARRIER");
         assert(waitSocket(server,SocketWait::Read,100)!=WaitResult::Ready);
+        // AT&C1 as Applesoft prints it, bit 7 set, the return too: DCD follows the call.
+        for (const char c : std::string("AT&C1\r")) ssc.deviceSelectWrite(8,uint8_t(c|0x80));
+        expect("OK");
+        assert(until([&] { return !ssc.inputLines().dcd; }));
         ssc.stopListening();
     }
     ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true));

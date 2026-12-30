@@ -103,7 +103,12 @@ void TcpConnection::onAck(const TcpSegment& segment, uint64_t nowMs)
     const uint32_t delta = segment.acknowledgment - ourUnacked_;
     if (delta > inFlight()) return;
     guestWindow_ = segment.window;
-    if (guestWindow_) { persisting_ = false; persistBackoff_ = 0; }
+    if (guestWindow_) {
+        // The guest refused the probe's byte: resume at it, not after it.
+        if (persistBackoff_ && delta == 0 && !finSent_ && inFlight() == 1) ourNext_ = ourUnacked_;
+        persisting_ = false;
+        persistBackoff_ = 0;
+    }
     if (delta == 0) return;
 
     const std::size_t dataAcked = std::min<std::size_t>(delta, toGuest_.size());
