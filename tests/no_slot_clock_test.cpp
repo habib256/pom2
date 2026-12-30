@@ -690,10 +690,10 @@ void testSetInTheSkippedHour()
     if (oldTz) ::setenv("TZ", saved.c_str(), 1); else ::unsetenv("TZ");
     ::tzset();
     if (!loaded || a != 0x0230 || b != 0x0230) {
-        std::fprintf(stderr, "set to 02:30 in the skipped hour: reads %04X, %04X restored\n", a, b);
+        std::fprintf(stderr, "set to 02:30, an hour the clock jumps over: reads %04X, %04X restored\n", a, b);
         std::abort();
     }
-    std::printf("  a time set in the host's skipped hour is kept: OK\n");
+    std::printf("  a time set in the hour the host's clock jumps over is kept: OK\n");
 }
 
 // An input recording's clock gives local fields as UTC: starting or stopping one
