@@ -119,8 +119,28 @@ static bool asyncCallCompletes(const std::string& romPath)
     return ok;
 }
 
+/// The card's 65C02 is a G65SC02: $07 and $0F, RMB0 and BBR0 on a Rockwell
+/// part, are one-byte NOPs, so the INC after each of them runs.
+static void cardCpuHasNoRockwellOpcodes()
+{
+    std::vector<uint8_t> rom(0x10000, 0xEA);
+    const uint8_t code[] = {0xA9, 0xFF, 0x85, 0x10, 0x85, 0xE6,   // LDA #$FF, STA $10, STA $E6
+                            0x64, 0x11, 0x64, 0x12,               // STZ $11, STZ $12
+                            0x07, 0xE6, 0x11,                     // NOP, INC $11
+                            0x0F, 0xE6, 0x12,                     // NOP, INC $12
+                            0x80, 0xFE};                          // BRA *
+    std::copy(std::begin(code), std::end(code), rom.begin() + 0xC000);
+    rom[0xFFFC] = 0x00; rom[0xFFFD] = 0xC0;
+    pom2::WorkstationCard card(4);
+    assert(card.installRom(rom));
+    card.advanceCycles(400);
+    assert(card.cardRam(0x10) == 0xFF && card.cardRam(0xE6) == 0xFF);
+    assert(card.cardRam(0x11) == 1 && card.cardRam(0x12) == 1);
+}
+
 int main()
 {
+    cardCpuHasNoRockwellOpcodes();
     const std::string romPath = findRom();
     if (romPath.empty()) {
         std::printf("workstation_card_smoke: SKIP "

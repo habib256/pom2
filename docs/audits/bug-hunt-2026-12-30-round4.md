@@ -27,7 +27,7 @@ open points included. Every defect below was checked in the code before it was c
 | No-Slot Clock, ThunderClock (idem) | A clock set by a program moved by the host's time zone when an input recording started or stopped | Reproduced | `no_slot_clock` |
 | Disk Commander | A rename, an edit or a move did not date the ProDOS directories above | [C] the same source | `prodos_disk_fs` |
 | S.A.M. | A stream of writes with no pause lost 14 % of its level at x16 | Reproduced | none (artificial load) |
-| Input recording | A character a serial card typed lost the mark that stops it being typed twice | By reading | none |
+| Input recording | A character a serial card typed lost the mark that stops it being typed twice | By reading | `input_recording` |
 | 68705 | The timer register's low bits, and its initial values with TOPT clear. The mouse does not use either | [B] MC68705P5 sheet pp. 8, 16 | `m68705_decode_smoke` |
 
 The NEC printout comes from its *User's Manual for Apple Users* (archive.org), which prints a whole test program

@@ -17,8 +17,8 @@ checked in the code before it was changed.
 | AY-3-8910 / 8912 | With no register selected a read gave `$FF`; two real chips give `$00` | [A] tomcw, mb-audit issue 38 | `ay_mame_parity` |
 | Z80 | A push wrote its low byte first | [D] SingleStepTests z80 v1 @ ebe1875d; [B] Zilog's PUSH, high byte then low | `softcard2_card` |
 | DOS 3.3 disks | A catalog chain ended only on track 0 and sector 0; DOS tests the track alone | [B] *Beneath Apple DOS* ch. 4 | `disk_catalog_media` |
-| DiskCopy 4.2 | An image whose tag sum counts the first twelve bytes was called damaged | Two readings of Apple's note, both met | none |
-| 3.5" WOZ | A track shared by two map entries was marked changed on one side only | Read in the code | none |
+| DiskCopy 4.2 | An image whose tag sum counts the first twelve bytes was called damaged | Two readings of Apple's note, both met | `exchange_media` |
+| 3.5" WOZ | A track shared by two map entries was marked changed on one side only | Read in the code | `disk35_flux_write` |
 | ShrinkIt, AppleSingle | A resource fork was left out without a word | Read in the code | `disk_archive` |
 
 The sequencer without the P6, against Apple's on the same track after `$C08D`: 130 streams of 160
@@ -61,4 +61,4 @@ are identical, 51 before. A write that follows a sense lays down the P6's flux a
 ## Not covered
 
 Nothing was measured on a machine. Pages behind a lending library or a bot wall stayed closed; each
-is marked in the code where it matters. The Workstation card's 65C02 setting and the two "none" above have no test.
+is marked in the code where it matters.

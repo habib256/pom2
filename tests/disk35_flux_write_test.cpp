@@ -227,4 +227,34 @@ void testWriteCreatesAbsentTrack(bool moof) {
     pom2::Disk35Image again; assert(again.loadFile(path.string()));
     assert(again.trackPeriod125ns(0, 0) != 0 && "the new track did not reach the file");
 }
-int main() { test(false); test(true); testWriteCreatesAbsentTrack(false); testWriteCreatesAbsentTrack(true); }
+// A FLUX entry hides the TMAP entry of the same slot, and a reader without FLUX
+// still follows that one: a write elsewhere must not take its descriptor.
+void testHiddenTmapEntryKeepsItsTrack() {
+    std::vector<std::vector<uint8_t>> tracks(160);
+    std::vector<uint8_t> payload(12 * 512);
+    for (int s = 0; s < 12; ++s) fillBlock(payload.data() + s * 512, s);
+    tracks[0] = encodeTrack(0, 0, payload.data());
+    auto bytes = buildWoz(tracks);
+    bytes[88 + 1] = 0;                                  // head 1 is descriptor 0 too
+    const auto path = writeTemp("pom2-hidden35.woz", bytes);
+    const auto write = [&](int part) {   // a transition elsewhere each time, or nothing changes
+        pom2::Disk35Image image;
+        assert(image.loadFile(path.string())); image.setWriteBackEnabled(true);
+        const int64_t period = image.trackPeriod125ns(0, 0), at[] = {period / part};
+        assert(image.writeFlux125ns(0, 0, period / 6, period / 2, at, 1, period) && image.saveDirty());
+        return read(path);
+    };
+    auto saved = write(3);                              // head 0 now has a FLUX track of its own
+    const char id[] = {'F', 'L', 'U', 'X', char(0xF8), 1, 0, 0};
+    const auto flux = std::search(saved.begin(), saved.end(), std::begin(id), std::end(id),
+                                  [](uint8_t a, char b) { return a == uint8_t(b); });
+    assert(flux != saved.end() && flux[8] != 0xFF && saved[88 + 1] == 0);
+    flux[9] = flux[8];                                  // head 1: the same, over its TMAP entry
+    std::fill_n(saved.begin() + 8, 4, uint8_t(0));      // no CRC
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(saved.data()), std::streamsize(saved.size()));
+    const auto again = write(5);
+    assert(again[88 + 1] == 0 && std::equal(saved.begin() + 256, saved.begin() + 264, again.begin() + 256));
+    const size_t start = (saved[256] | saved[257] << 8) * 512u, size = (saved[258] | saved[259] << 8) * 512u;
+    assert(size && std::equal(saved.begin() + start, saved.begin() + start + size, again.begin() + start));
+}
+int main() { testHiddenTmapEntryKeepsItsTrack(); test(false); test(true); testWriteCreatesAbsentTrack(false); testWriteCreatesAbsentTrack(true); }

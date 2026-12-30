@@ -27,8 +27,8 @@ What changed is in the [CHANGELOG](../../CHANGELOG.md) entry of the day.
 | Printers | A full line returned the carriage before the next character came: on the ImageWriter I, DMP, 8510A and NEC, 80 columns and a CR LF fed twice; the Epson heads never fed on overflow with auto LF on | [F] the moment, on the older C. Itoh heads; [B] MX-80 Type II manual p. 57 for the Epson feed | `imagewriter_escape`, `imagewriter_residue` |
 | Printers | RX-80 and FX-80 obeyed codes they lack; Graftrax tabs were fixed inches; impossible margins were taken; the 630 moved on a tab with no stop | [B] Epson FX vol. 1 and 2, MX-80 Type II, Diablo 630 | `imagewriter_escape` |
 | Phasor | Echo+ mode dropped the first VIA's two AYs from the left speaker | [A], cited in `PhasorCard.h` | `phasor_timeline` |
-| Echo+ (TMS5220) | A read with both AYs selected returned one chip only | [F], as the Phasor's | none |
-| UniDisk, Workstation card | Their 65C02 had Rockwell instructions the NCR part lacks | [B] the part numbers | `unidisk_control` (UniDisk; the Workstation card's setting is not tested) |
+| Echo+ (TMS5220) | A read with both AYs selected returned one chip only | [F], as the Phasor's | `echoplus_tms5220` |
+| UniDisk, Workstation card | Their 65C02 had Rockwell instructions the NCR part lacks | [B] the part numbers | `unidisk_control`, `workstation_card_smoke` |
 | Apple SCSI card | REQUEST SENSE omitted the block that was out of range; link and flag bits were ignored | [B] SCSI-1 | `apple_scsi_firmware` |
 | SoftCard II, FASTChip | Undriven registers answered with invented values | [B] / [F], in the code | `softcard2_card`, `fast_chip` |
 | 65C02 | A taken `BBRn`/`BBSn` dropped no read; page-crossing `abs,X` loads neither | [B] Sather IIe Table 4.3 | `m6502_undoc_access_timing` |
