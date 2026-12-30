@@ -47,7 +47,8 @@ areas it had not read. Every defect below was checked in the code before it was 
 - The SC-01A's pitch counter chops unvoiced noise too ([D]); the patent gates voiced sounds only.
 - Some twenty glyphs of the ImageWriter I differ from its ROM by a dot or a column. The published drawings stay: the ROM is
   Apple's, and its shapes are not copied here.
-- ImageWriter I, small: a bad digit in a count, `ESC s` before `ESC p`, two backspaces, a second BOF in a `GS` load.
+- ImageWriter I, small: a bad digit in a count, `ESC s` before `ESC p`, two backspaces, a second BOF in a `GS` load
+  (all four corrected with the [seventh round](bug-hunt-2026-12-30-round7.md)).
 - The Video-7's hi-res table stays [D]: its manual's "6 color HIRES" may only be a count.
 
 ## Unknown

@@ -10,6 +10,40 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
+
+## 2026-12-30 — Eighth round: wide WOZ tracks, protected hard disks, F12 and the tape
+
+[The round](docs/audits/bug-hunt-2026-12-30-round8.md): sources, what stays open, what is unknown.
+
+- **The hard disk card's STATUS says a medium is protected** (`$2B`): without it ProDOS leaves files
+  open. The SmartPort card keeps the Liron's silence.
+- WOZ: separate tracks sharing one record mount read-only. Pitfall: one wide track may cover five
+  quarter tracks (The Bilestoad), and CiderPress II also puts track 0 in the last map entry (159),
+  which no head reaches: the first versions of the rule called both damage.
+- F12 no longer puts an edge in a tape being recorded: only power-on clears the output.
+- Built-in network: a guest that refuses the window probe gets its stream back at once.
+- E-Z Color: the lines before a register store are scanned with the registers of before it.
+- A CFFA session keeps its settings key; a rewind clears the SCSI card's bad block.
+- A zip made to be slow is given up at once; a guest file whose host name is taken by another
+  entry gets a suffix instead of going to `.pom2-conflicts/`.
+- Undocumented NOPs read their operand; a Diablo 630 page holds its last half line.
+
+## 2026-12-30 — Seventh round: flux captures safe, programs from $4001, drive sounds
+
+[The round](docs/audits/bug-hunt-2026-12-30-round7.md): sources, what stays open, what is unknown.
+
+- **A flux WOZ whose map is lost or misplaced is no longer mounted blank and writable**: a format
+  would have been saved over the capture. `pom2_disk recover` keeps a last track that only lacks
+  its padding, and refuses a file whose FLUX map is gone.
+- **An Applesoft program saved from `$4001` lists under ProDOS**: its address is read in its line
+  links, which BASIC.SYSTEM moves by load address minus aux.
+- **Two defects of the sixth round**: the ImageWriter I cut a wide picture on narrow paper, and
+  `AT&C1` from Applesoft left carrier on. Pitfall: Applesoft ends the line with `$8D`.
+- No more silence between a drive's start and its whirr, and a muted drive forgets its old sounds.
+- Epson forms hold their last line (`ESC N 12` leaves 54). Pitfall: 11 - 12/6 - 1/6 is not exact.
+- The ImageWriter I's odd commands (`CTRL-H`, bad digits, `ESC s`, `GS`) follow its ROM.
+
 ## 2026-12-30 — Sixth round: a modem that dials, 3.5" writes that stop, the ImageWriter I's own ROM
 
 [The round](docs/audits/bug-hunt-2026-12-30-round6.md): sources, what stays open, what is unknown.
@@ -128,8 +162,6 @@ marker and the previous one.
   rewinds the parameters. UltraTerm: no video RAM above `$CDFF` on reads.
 - Some thirty grades raised, two lowered, and the comments and line references
   that went with them.
-
-**v1.3.5 marker** — 2026-12-29. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
 ## 2026-12-29 — Unstable tests, three bugs behind them, dead code
 

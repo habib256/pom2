@@ -1239,6 +1239,8 @@ sessions have this bit clear. Older readers cannot restore a session
 with the bit set because the runtime fails their canonical encoding check.
 TransWarp identity is empty or its 4096-byte firmware; volatile state uses
 the existing versioned snapshot, including displaced motherboard ROM.
+Its slow-window count reaches half a second since 2026-12-25; 1.3.4 clamps it
+near 2,900 cycles and refuses a session saved with more.
 Sound II (MBS3), Echo (EP2) and Phasor (PHS3) retain their record sizes.
 In each trailing SSI-263 record, sessions encode the latched phoneme in
 the playback field and zero the PCM offset and fractional resampler.
@@ -1494,13 +1496,15 @@ disk's file and flushes and ejects it there. The lower-level `restoreSession` re
 strict same-configuration primitive used by reconstruction preflight.
 
 Kind 46 stores the Apple SCSI Rev C’s 16 KiB firmware as its identity.
-The state contains a length-prefixed controller record (version 1, or version
-2 while a UNIT ATTENTION is pending: the same bytes, then one additional sense
-code per target, `$29`, `$28` or 0) followed by
+The state contains a length-prefixed controller record followed by
 two length-prefixed block media records (IDs 6 and 5). It preserves the RAM
 banks, the NCR registers, the selected ID, the REQ/ACK phase, transfer bytes
 and cursor, and each target’s pending WRITE and sense data. A pending WRITE
 remembers whether the medium present at capture still matched the command.
+The controller record's version is 1, plus 2 with a message state (identify
+byte, resume phase, message), plus 4 with a stopped disk (one byte, bits 0-1),
+plus 1 with a pending UNIT ATTENTION (one sense code per target, `$29`, `$28`
+or 0). The extras follow the RAM in that order. 1.3.4 refuses versions 5-8.
 
 `alf_music_card` covers kind 45 and `sam_megaaudio` kind 17 identity `01`:
 byte-identical recapture into a fresh machine, the two machines continuing
