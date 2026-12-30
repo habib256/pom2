@@ -615,6 +615,26 @@ void hostArchives()
 
 }  // namespace
 
+// The name says DOS order, a Pascal volume header at ProDOS's block 2 says not.
+void pascalOrder()
+{
+    using Order = DiskImage::SectorOrder;
+    const auto orderOf = [](const std::string& name, std::size_t at, uint8_t next) {
+        Bytes image(143360, 0);
+        const Bytes header{0, 0, next, 0, 0, 0, 6, 'A', 'P', 'P', 'L', 'E', '1', 0, 0x18, 1};
+        if (at) std::copy(header.begin(), header.end(), image.begin() + std::ptrdiff_t(at));
+        DiskImage disk;
+        expect(disk.loadFile(save(name, image)), "the Pascal image loads");
+        return disk.getSectorOrder();
+    };
+    expect(orderOf("pascal1.dsk", 0x400, 6) == Order::ProDOS, "a ProDOS-order Pascal .dsk");
+    expect(orderOf("pascal2.po", 0xB00, 6) == Order::Dos33, "a DOS-order Pascal .po");
+    expect(orderOf("pascal3.dsk", 0xB00, 6) == Order::Dos33 && orderOf("pascal4.po", 0x400, 6) == Order::ProDOS,
+           "honest names stay");
+    expect(orderOf("pascal5.dsk", 0x400, 7) == Order::Dos33 && orderOf("pascal6.dsk", 0, 6) == Order::Dos33,
+           "no such header: the name decides");
+}
+
 int main()
 {
     std::error_code ec;
@@ -627,6 +647,7 @@ int main()
     hardDisks();
     unusualDisks();
     copyRules();
+    pascalOrder();
     hostArchives();
     if (failures) {
         std::printf("disk_catalog_media: %d failure(s)\n", failures);

@@ -49,6 +49,22 @@ inline bool sectorOrderIsProdos(const uint8_t* base, std::size_t n, bool byName)
     if (prodosVol != dosVol) return prodosVol;
     if (prodosVol) return byName;
 
+    // An Apple Pascal volume has its directory at block 2 too. A ProDOS-order `.dsk`
+    // reformatted by the guest as Pascal came back in DOS order (bug hunt 2026-12-30).
+    // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): the 26-byte entry. [D] CiderPress2
+    // DiskArc/FS/Pascal-notes.md: first block "always 0", next "always 6", type 0, a name
+    // of 1-7 characters, the volume's blocks. [E] 280 of them on this medium.
+    const auto looksLikePascal = [base, n](std::size_t off) -> bool {
+        if (off + 26 > n) return false;
+        const uint8_t* p = base + off;
+        if (p[0] || p[1] || p[2] != 6 || p[3] || p[4] || p[5] || p[6] < 1 || p[6] > 7) return false;
+        for (uint8_t i = 0; i < p[6]; ++i)
+            if (p[7 + i] <= 0x20 || p[7 + i] >= 0x7F) return false;
+        return p[14] == 0x18 && p[15] == 0x01;
+    };
+    const bool prodosPascal = looksLikePascal(0x400), dosPascal = looksLikePascal(0xB00);
+    if (prodosPascal != dosPascal) return prodosPascal;
+
     // A DOS 3.3 disk: the vol-dir sniff says nothing about one, so a DOS 3.3
     // master named `.po` was read ProDOS-skewed and booted to a blank screen.
     // The VTOC cannot tell the orders apart — it is track 17 sector 0, and

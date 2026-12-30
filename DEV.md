@@ -7869,7 +7869,7 @@ after a track of `$FF` fields, and lost it otherwise (`diskii_boot13` § D).
 
 **The extension is a hint; the content decides.** `.po` means ProDOS order
 and everything else DOS order, unless the bytes say otherwise
-(`detectFormat`, the "143 360-byte image" branch). Two sniffs, one per
+(`detectFormat`, the "143 360-byte image" branch). Three sniffs, one per
 operating system, each armed only by its own signature so neither can trip
 on the other's disk:
 
@@ -7885,10 +7885,14 @@ on the other's disk:
   ProDOS-order one. Before this half existed a DOS 3.3 master named `.po`
   was read ProDOS-skewed and booted to a blank screen.
 
-Any other content (Pascal, CP/M, a disk with no VTOC) keeps the extension's
-order, so a `.dsk` mounted ProDOS by its contents and then reformatted as one
-of these is read in DOS order at the next mount: the "Sector order" switch
-recovers it.
+- *Apple Pascal* (2026-12-30): the volume header (first block 0, next 6, a name
+  of 1-7 characters, 280 blocks) at the same two offsets as ProDOS's. A `.dsk` in
+  ProDOS order reformatted by the guest as Pascal used to come back in DOS order.
+  Pinned by `disk_catalog_media`.
+
+Any other content (CP/M, a disk with no VTOC) keeps the extension's order, so a
+`.dsk` mounted ProDOS by its contents and then reformatted as one of these is
+read in DOS order at the next mount: the "Sector order" switch recovers it.
 
 Pinned by `sector_order_smoke` with the real systems as the oracle: ProDOS
 2.4.3 boots, SAVEs and writes back on the `.po`, its DOS-order twin and each

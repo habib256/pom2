@@ -41,8 +41,9 @@ Ten passes before the 1.3.5 release: one on the day's own corrections, the other
 
 ## Not changed
 
-- **A `.dsk` in ProDOS order, reformatted as Pascal**, is read in DOS order at the next mount. The bytes are all there, and the
-  "Sector order" switch recovers them. Rewriting the user's file in another order is the owner's decision.
+- **A `.dsk` in ProDOS order, reformatted as CP/M**, is read in DOS order at the next mount. The bytes are all there, and the
+  "Sector order" switch recovers them. Pascal had the same defect: corrected after the eighth round, its volume header now
+  gives the order (`SectorOrderSniff.h`), and the user's file is never rewritten in another one.
 - The MX-80's backspaces: the Type II deletes a character, the Graftrax-Plus moves one double width a run. Both documented only.
 
 ## Unknown
