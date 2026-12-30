@@ -1430,7 +1430,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // re-aligned to the absolute 4-sample grid, since 14 ≡ 2 mod 4).
     // The `rotl4` that the COLOUR path applies to the aux nibble is the
     // colour that stream demodulates to — MAME's own square filter turns
-    // aNib[absX&3] into rotl4(aNib,1) — so applying it to the BIT STREAM as
+    // aNib[absX&3] into rotl4(aNib,1) ([C] AppleColor demo $A89F: aux stored ror 1) — so applying it to the BIT STREAM as
     // well rotated every DLGR hue by a further 90° and shifted the mono
     // picture one 560-dot column right.
     const bool monochrome = (hiResMode == HiResMode::MonoWhite ||
@@ -2043,7 +2043,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // [B] Aux byte first, codes not rotated: Video-7 64K RGB
                 //     Interface Manual § 7.6.3 p. 39.
                 // [A] Low nibble first: D. C. Johnson, owner, AAL 1986-08;
-                //     [C] Video-7's own plot driver.
+                //     [C] Video-7's own plot driver and the AppleColor demo's ($A182-$A202).
                 // [F] The 4 + 3 split (no half dot). [D] AppleWin `UpdateDHiRes160Cell`
                 //     (RGBMonitor.cpp:963-989 @ 7fd7fd7c): the same, two
                 //     dots further right. Settled by: a Video-7 capture.
@@ -2070,8 +2070,8 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // line's fixed grid is one colour, the nibble (bit 0 =
                 // leftmost dot) rotated LEFT by one into lo-res numbering
                 // ([B] Apple IIe Technical Note #3, Table 2 (text), all 16
-                // rows: the composite numbering, not a card's; [B] the Eve's
-                // own PLA, T30-T33; [D] AppleWin `UpdateDHiResCellRGB` @
+                // rows: the composite numbering, not a card's; [B] Video-7 manual § 7.6.2 p. 38 (page image),
+                // "rotated right one bit"; [B] the Eve's own PLA, T30-T33; [D] AppleWin `UpdateDHiResCellRGB` @
                 // 7fd7fd7c, MAME @ e1479b7a :975). No fringing.
                 for (int cell = 0; cell < kWidth80 / 4; ++cell) {
                     const int d = cell * 4;

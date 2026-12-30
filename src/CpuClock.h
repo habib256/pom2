@@ -206,9 +206,11 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // A ][ / ][+ on PAL timing takes the same figure. [B] Apple II Reference Manual
 // (1979) p. 10 (page image): the 50 Hz "Eurapple" modification "requires the
 // installation of a different main crystal". Sather's 50.32 Hz (UtA II p. 3-12,
-// page image) keeps the 14.31818 MHz one: jumpers alone. [F] That crystal's
-// value: Apple does not print it. Settled by: a counter on 14M of a Europlus.
-// Until then,
+// page image) keeps the 14.31818 MHz one: jumpers alone. [A] (by report)
+// It is marked 14.250450: two taken from European Apple IIs (CVT, applefritter node/33137
+// #21, 2023-03-04), which ran at 14.2383-14.2472 MHz in that 7404 oscillator, rebuilt on
+// a test board with six different chips: 0.02 to 0.08 % under POM2's figure at 912
+// periods a line. [F] A given Europlus. Settled by: a counter on its 14M. Until then,
 // expect ~0.13 % drift when diffing a DIX capture against `apple2eefr`, and
 // do not move POM2's constant on the strength of that diff.
 //

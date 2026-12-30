@@ -131,7 +131,7 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
         const bool slotC3    = (iieMemMode & MF_SLOTC3ROM) != 0;
         bool internal = (iieMemMode & MF_INTCXROM) != 0 || forcedInt;
         if (!internal && c3 && !slotC3)               internal = true;
-        if (!internal && intC8Rom && addr >= 0xC800)  internal = true;
+        if (!internal && intC8Rom && addr >= 0xC800 && addr != 0xCFFF) internal = true;
         if (internal) {
             // A card the //c lets through its forced INTCXROM, in memRead's
             // order (Memory.cpp, the internal branch of memReadSlowBody): an

@@ -247,8 +247,10 @@ public:
     //        GI's own AY-5-3600 sheet (1980 catalog p. 3-26, page image), "The code of the last key
     //        encoded remains in the output data buffer". So A held and B tapped
     //        repeats B. Shift and Control are latched with the key, so a repeat keeps
-    //        them: [B] Sather, UtA IIe p. 7-13 (page image). [F] There AKD leads the
-    //        strobe by about 10 ms (pp. 7-12, 7-15); POM2 raises both at once. Only keys that typed a character count (typedKeys_): a
+    //        them: [B] Sather, UtA IIe p. 7-13 (page image). [B] There AKD leads the
+    //        strobe by about 10 ms (pp. 7-12, 7-15, page images; 13 ms measured on
+    //        his). Known departure: POM2 raises both at once, a real delay added to
+    //        every key otherwise. Only keys that typed a character count (typedKeys_): a
     //        host key with no Apple counterpart closes no switch.
     //
     // The press is stamped at the first CPU slice after it (stampRepeat,

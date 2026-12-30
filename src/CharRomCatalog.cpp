@@ -252,9 +252,14 @@ ProfileCharRom read(const std::string& candidate)
 
 bool charRomPresent(const CharRomEntry& e)
 {
-    if (resolveCharRomPath(std::string(e.path)).empty()) return false;
-    return !e.addMouseText || std::any_of(std::begin(kEnhancedUs), std::end(kEnhancedUs),
-        [](const char* p) { return !resolveCharRomPath(std::string(p)).empty(); });
+    const std::string own = resolveCharRomPath(std::string(e.path));
+    if (own.empty()) return false;
+    const auto is4K = [](const std::string& path) {      // what addMouseText() takes
+        std::error_code ec;
+        return !path.empty() && std::filesystem::file_size(fsPath(path), ec) == 4096 && !ec;
+    };
+    return !e.addMouseText || (is4K(own) && std::any_of(std::begin(kEnhancedUs), std::end(kEnhancedUs),
+        [&](const char* p) { return is4K(resolveCharRomPath(std::string(p))); }));
 }
 
 ProfileCharRom loadCatalogCharRom(const CharRomEntry& e)

@@ -189,7 +189,7 @@ ProfileCharRom loadCharRomSet(const std::vector<std::string>& order,
 bool removeMouseText(std::vector<uint8_t>& rom);
 /// The reverse: `rom`'s codes $40-$5F taken from `enhanced`. False when either
 /// is not 4 KB. [C] 341-0161-A's German set with the US one's MouseText, then
-/// the US Enhanced set, has the CRC32 of Apple's 342-0275-A, dac59882, as [D]
+/// the US Enhanced set, has the CRC32 (dac59882) and SHA-1 (882ee692) of Apple's 342-0275-A, as [D]
 /// MAME apple2e.cpp @ 4033598f lists it (`char_rom_catalog`).
 bool addMouseText(std::vector<uint8_t>& rom, const std::vector<uint8_t>& enhanced);
 

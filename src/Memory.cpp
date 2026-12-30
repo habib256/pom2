@@ -1499,7 +1499,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // [B] US patent 4,601,018 (15 Jul 1986), FIG. 5A (page image) and text:
         // the bank register loads on a $C07X write with A0 = 1 and A3 = 0,
         // $C071/3/5/7, an earlier design. [B] RamWorks III manual: $C073 (p. 45), and p. 47
-        // needs $C076 ignored. [F] $C071/5/7 on that card: write a bank there, read a marker.
+        // needs $C076 ignored. [E] $C071/5/7 on that card too (AppleWin #1534). Settled by: write a bank there, read a marker.
         // [D] MAME a2eramworks3.cpp:108-115 @ mame0289, the same four.
         if (isWrite && iieMode && ramWorksBanks_ > 1
             && (low & 0x09) == 0x01) {
@@ -2093,7 +2093,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // at $C300-$C3FF and the expansion ROM page at $C800-$C8FF, where the
             // ProDOS NSC drivers (SMT's NS.CLOCK.SYSTEM, a2stuff's rework) walk the
             // magic key, not $F800; ProDOS 8 has none of its own. [D] AppleWin Memory.cpp
-            // :903-909 @ d3c98bae IsPotentialNoSlotClockAccess (its "UAIIe:5-28" unchecked).
+            // :903-909 @ d3c98bae IsPotentialNoSlotClockAccess (its "UAIIe:5-28", page image, says nothing of a clock).
             if (noSlotClock_ &&
                 ((addr >= 0xC300 && addr <= 0xC3FF) ||
                  (addr >= 0xC800 && addr <= 0xC8FF))) {
@@ -2132,19 +2132,19 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         }
         // $C800-$CFFF with `intC8Rom` set: shared expansion window
         // mapped to internal ROM. Reading $CFFF also clears it and releases the
-        // card ([A], see memWrite). [F] its own byte: the ROM's here, as [D] MAME c800_int_r;
-        // [B] Apple SK3519-00 sheet 2 (preliminary) clears the flip-flop in phase 0, so the
-        // slot would drive it. Settled by: a //e, BIT $C300, LDA $CFFF.
+        // card ([A], see memWrite). Its own byte is the slots': inferred from [B] Synertek
+        // 3134 "ADAM REDO" and [B] Apple SK3519-00 sheet 2 (page images): $CFFF clears the latch in
+        // phase 0, inside the read. [D] MAME c800_int_r: the ROM's. Settled by: a //e, BIT $C300, LDA $CFFF.
         if (intC8Rom && addr >= 0xC800 && addr <= 0xCFFF) {
+            if (addr == 0xCFFF) {
+                intC8Rom = false;
+                return slots.expansionRomRead(addr);   // the owner's byte, then its release
+            }
             uint8_t v = internalIORom[addr - 0xC000];
             // NSC hook at $C800-$C8FF (AppleWin parity: only page 8 is
             // watched, the rest of $C800-$CFFF is left alone).
             if (noSlotClock_ && addr >= 0xC800 && addr <= 0xC8FF) {
                 v = noSlotClock_->interceptRead(addr, v);
-            }
-            if (addr == 0xCFFF) {
-                intC8Rom = false;
-                slots.deactivateExpansion();
             }
             return v;
         }
