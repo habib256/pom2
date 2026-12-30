@@ -80,6 +80,10 @@ the parser gates on it:
 | italics `ESC 4/5` | — | ✅ | ✅ | ✅ |
 | master select `ESC !` | — | — | — | ✅ |
 | scripts `ESC S/T` | — | ✅ | ✅ | ✅ |
+| tabs `ESC D` | ✅ | ✅ | — | ✅ |
+| vertical tabs `ESC B` | ✅ | — | — | ✅ |
+| `ESC e`, `ESC f` | — | — | ✅ | — |
+| reverse feed `ESC j` | — | — | — | ✅ |
 | proportional | — | — | — | ✅ |
 
 The MX columns are [B]: *MX-80 Type II Operation Manual* pp. 56-57 and *FX-80
@@ -281,7 +285,7 @@ so a future reader can re-check it rather than trust it:
 | `Apple //e Boot` | `0x0D5A8` | The netboot path — a //e booting from an AppleShare server, which is what this card was for. |
 | `%%IncludeProcSet IWEm 1 1` | `0x04A1D` | A LaserWriter print path. `IWEm` is the **ImageWriter Emulator** procset: the card sends PostScript that asks the LaserWriter to render an ImageWriter-shaped page. |
 | 8 × 8 KiB banks, all distinct | — | 64 KiB of real content, banked — no mirroring, so the whole dump is live. |
-| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct, and it means less than it looked like — see § 5.2. An AppleTalk card is neither a Pascal device nor a ProDOS block device, so the absence is what a *correct* `$Cn00` page for this card looks like — but the page served is not 256-aligned: see § 5.2. |
+| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct, and it means less than it looked like — see § 5.2. An AppleTalk card is no ProDOS block device, so the absence is what a *correct* `$Cn00` page for this card looks like — but the page served is not 256-aligned: see § 5.2. |
 
 The "8 × 8 KiB banks, all distinct" row is the one to distrust: bank 3 (file
 `0x6000-0x7FFF`) is `$FF` fill apart from six bytes of vector table. § 5.2
@@ -370,7 +374,7 @@ That also disposes of the "no Pascal 1.1 signature" worry. The page as the
 host sees it (file `0xC3DA` on) does carry the ProDOS / autostart boot
 signature in the `LDY #` idiom (`$Cn01 = $20`, `$Cn03 = $00`, `$Cn05 = $03`,
 `$Cn07 = $3C`), so the //e scan sees a bootable slot — the network boot. It
-has no Pascal 1.1 signature. Software finds it as an AppleTalk card —
+has no Pascal 1.1 signature until the card replaces `$Cn00-$Cn13` (ROM `$C4D0`), about 4 s after power-on. Software finds it as an AppleTalk card —
 note the `ATLK` string at `0xC518` — not by scanning `$Cn05`/`$Cn07`.
 
 **What the host actually pokes.** The sixteen `$C08x,X` registers are the
@@ -454,7 +458,8 @@ precisely so this evidence did not have to wait for step 2 below.
    **no interrupt path** for any of it (`$EE07` counts anything that is
    neither SCC nor timer as spurious), so the handshake is presumably a poll
    of the shared page. `WorkstationCard::hostStrobeLog()` records what a guest
-   does; that plus an AppleTalk disk is the way in.
+   does; that plus an AppleTalk disk is the way in. (The card does interrupt the
+   host when an asynchronous call completes: `$C51D`, `$7B00` bit 2.)
 5. ~~SDLC framing.~~ **Done** — from the Zilog manual rather than MAME,
    which does not model it; marked `SDLC (datasheet, not MAME)` at every site.
    With it, the card's firmware acquires a LocalTalk node address and

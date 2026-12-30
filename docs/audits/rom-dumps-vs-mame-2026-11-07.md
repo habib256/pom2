@@ -29,7 +29,7 @@ other difference is explained below.
 | `dan2_eprom.bin` | The DAN ][ controller; not in MAME (izapple2). |
 | `341-0358-A.bin` | The Workstation Card firmware; not in MAME's `a2bus`. Catalogued with its own CRC in `RomCatalog.h`. |
 | `342-0326-a.f12` | The //e international keyboard-decode ROM (FR); MAME's `apple2eefr` lists no separate keyboard ROM. Catalogued with its own CRC. |
-| `apple2e_char_de`, `_de_improved`, `_fr`, `_frca`, `_frca_unenh`, `_uk`, `_uk_unenh`, `_us_mt_iigs`, `_reactive` | National, improved or third-party character sets. MAME carries the French one only as the 8 KB `342-0274-a.e9`, which `apple2e_char_fr_8k.rom` matches. `_fr` and `_frca_unenh` are the same file (`ab0be706`). |
+| `apple2e_char_de`, `_de_improved`, `_fr`, `_frca`, `_frca_unenh`, `_uk`, `_uk_unenh`, `_us_mt_iigs`, `_reactive` | National, improved or third-party character sets. MAME holds the national ones as 8 KB pairs (national + US; `apple2e_char_fr_8k.rom` is `342-0274-a.e9`): joined to the US set of the same generation, `_uk_unenh`, `_uk`, `_de`, `_frca` and `_fr` give 341-0160-a, 342-0273-a, 341-0161-a, 342-0274-a and 341-0163-a (BAD_DUMP) by CRC32 and SHA-1 (2026-12-30). `_fr` and `_frca_unenh` are the same file (`ab0be706`). Only `_de_improved`, `_us_mt_iigs` and `_reactive` have no match. |
 
 ## What would settle the rest
 

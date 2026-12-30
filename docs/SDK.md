@@ -264,8 +264,8 @@ published — and a bus reset resets it.
   (`ezcolor_card` pins it): **8 cycles apart is never dropped** in any mode;
   7 drops in Graphics I / II, while Multicolor needs 7 and Text 3; in VBlank
   or with the display off 2 or 3, except on VBlank's last line, which with
-  sprites (every mode but Text) has the display's window: end a burst about
-  4 490 cycles after F. A program keeping ≥ 18 cycles is well inside. A stream
+  sprites (every mode but Text) has the display's window: end a burst within
+  4 360 cycles after F (TI promises 4.3 ms: 4 398 on NTSC, 4 367 on PAL). A program keeping ≥ 18 cycles is well inside. A stream
   that comes too close loses a few bytes and stays in step: the slot takes the
   newer byte, the next address is left unwritten, and the pointer advances for
   both, as measured on real chips (sources at `TMS9918::owedIncrements`); a
@@ -283,7 +283,7 @@ published — and a bus reset resets it.
 
 `attachMouse(slot, model, romDirectory)` installs the Apple Mouse Interface
 Card in an empty slot (4 by convention), reading `mouse_341-0270-c.bin`
-(and, for `MouseModel::AppleMouse`, the MC68705 mask ROM
+(and, for `MouseModel::AppleMouse`, the MC68705 program ROM
 `mouse_341-0269.bin`) from `romDirectory`. `AppleMouse` runs Apple's firmware
 on both chips, as MAME does; `AppleMouseAppleWin` runs the slot EPROM
 against AppleWin's high-level MCU. Movement, button and VBL interrupts

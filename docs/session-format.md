@@ -28,7 +28,9 @@ dropping its cards and disks.
   fraction of a standard-clock cycle not yet counted follows as an IEEE double
   (`CLK1` grows from 54 to 62 bytes). Until 2026-11-30 the record held a TP
   period in accelerated cycles and such a session was refused by its own
-  loader.
+  loader. A clock the guest has set is written as `CLK2`, and a set No-Slot
+  Clock as version 4 (since 2026-12-30): their offset is in no time zone. An
+  older POM2 refuses both; a clock never set keeps the older record.
 - Read-only or writable 5.25-inch media: DOS/ProDOS
   sector images, 13-sector images and nibble images, including normalized
   supported wrappers. Both drives of every Disk II are embedded as nibble
@@ -1163,6 +1165,8 @@ blocks are zero; dirty zero blocks remain explicit. Geometry is bounded at
 65536 blocks (32 MiB), with the same aggregate 128 MiB expansion limit.
 2IMG container metadata is omitted after decoding; its protection flag is
 preserved. ProDOS HDV records contain a runtime blob and two media blobs.
+The runtime blob is 9 bytes, or 521 (`HDV3`) when the session was saved inside a
+block write; builds before 2026-12-30 refuse the second.
 Their identity is the card's slot ROM. The loader ignores `$CnFC-$CnFD` in
 the saved identity because some builds captured the mounted size there.
 The guest reads the size from the restored media. A machine rebuilt for the

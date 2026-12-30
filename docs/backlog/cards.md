@@ -97,8 +97,8 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 
      Until 2026-12-25 the call returned but carried nothing (error `$88`):
      `$C0n0` pages a 1 KB window on the card's memory at `$C800-$CBFF`, and
-     POM2 ignored it. GetInfo now answers. Still open: bit 6 of `$C0n0` and
-     bit 4 of `$C0nF`; `hostStrobeLog()` records them.
+     POM2 ignored it. GetInfo now answers. Still open: bit 6 of `$C0n0`;
+     `hostStrobeLog()` records it.
 
      ✅ **Verified end to end**: `disks_3.5/AppleShare IIe Workstation.po`
      boots in POM2, its ATINIT passes the card's power-up diagnostics and
@@ -121,10 +121,10 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
   **Done** — `Scc8530Device::appendSnapshot`/`restoreSnapshot`, carried by the
   card's own blob.
 
-  **Smaller gaps, worth knowing.** The interval timer's period is a **chosen**
-  1 ms, not a derived one: the dump does not settle it and the firmware boots
-  with it. And the card runs a second 6502 at the Apple II's own rate, so
-  plugging it roughly doubles the emulation work.
+  **Smaller gaps, worth knowing.** The interval timer's period is 2048 card cycles,
+  derived from the IRQ handler's correction cascade ([C], DEV.md). The card runs a
+  second 6502 at Q3, twice the Apple II's rate, so plugging it roughly triples the
+  emulation work.
 
   **Do not "optimise" `advanceCycles`.** Its 24-cycle interleave is
   correctness, not tuning: the POST's self-test has a fixed poll budget, and

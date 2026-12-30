@@ -10,6 +10,78 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-30 — Fifth round: AppleTalk calls that end, speech pitch, CP/M passwords
+
+[The round](docs/audits/bug-hunt-2026-12-30-round5.md): sources, what stays open, what is unknown.
+
+- **The Workstation Card interrupts the Apple II**: an asynchronous AppleTalk call now ends.
+- The formant voice sings above 400 Hz and glides in the transitioned mode.
+- The loopback fence of the built-in network sees the IPv4 address inside NAT64 and 6to4 ones.
+- CP/M Plus: a file's password is renamed and deleted with it, and a new file starts without dates.
+- `ATZ` answers before it resets, so `ATQ1` keeps it silent, as the manual says.
+- A paddle's pulse starts at the access, a UDP SEND is cut at 1472 bytes, an even slot shows
+  the Videoterm's other page.
+- Pitfall: a Sony drive hears the SuperDrive card only while Setup bit 1 is set.
+
+## 2026-12-30 — Fourth round: CFFA settings, card conflicts, a real NEC printout
+
+[The round](docs/audits/bug-hunt-2026-12-30-round4.md): sources, what stays open, what is unknown.
+
+- **What the CFFA's own menu saves is kept**, in the settings (`cffa_slot<N>_eeprom_...`); `roms/`
+  is never written. It was lost at every slot change.
+- Two cards selected on `$C800`: five cards follow the rank measured on a real II+.
+- The No-Slot Clock counts hundredths. Pitfall: the second and its hundredths come from two
+  calls, so a pair that straddles a second is read again.
+- A `BRA` and the 65C02's extra decimal cycle make their dropped reads.
+- A tone of narrow speaker pulses is as loud in either polarity.
+- FujiNet `N:` checks Content-Length: a cut page is an error, a page on an open line comes at once.
+- The 8510A and the NEC obey their own manuals; the NEC follows the printout in its manual.
+- The Hayes modem accepts ordinary initialisation strings, and `A/` repeats a command.
+- The MusicSystem sounds at x12 to x16.
+
+## 2026-12-30 — Third round: //c Plus self-test, disks without the P6, grades
+
+[The round](docs/audits/bug-hunt-2026-12-30-round3.md): sources, what stays open, what is unknown.
+
+- **The //c Plus fails its own ROM test no more**: `$CC00-$CDFF` reads its ROM. MAME answers
+  the floating bus there, and POM2 had copied it.
+- Without Apple's P6, `$C08D` restarts POM2's own sequencer, as copy protections expect.
+- **Two fixes of the second round were wrong** and are redone: a session saved inside a block
+  write could be refused whole, and a telnet key could eat a letter of a paste.
+- `IN#2` no longer runs again what telnet typed before it.
+- An AY-3-8910 or 8912 with no register selected reads `$00`; a Z80 push writes its high byte first.
+- Disk Commander: DOS 3.3 catalogs end on track 0, both DiskCopy tag sums are taken, and a
+  resource fork left out is mentioned.
+- The //c Plus ROM's own 5.25" block write works: the IWM now times nibbles in its asynchronous
+  mode. Pitfall: this card also shadows the 3.5" traffic, so with nothing turning it must
+  answer "ready" and "not in a write", or a //c Plus hangs at `$C8A6` and a //c at `$C9B2`.
+- A clock set by a program ignores the host's daylight-saving change (new `CLK2` and No-Slot
+  Clock v4 records, written only for a set clock).
+- The 8910's tones start high, a Z80 RESET keeps its registers, a renamed ProDOS file loses the
+  old lower-case bits, and directories above a change are dated.
+- Some twenty grades corrected from primary documents, films and captures; two went down.
+
+## 2026-12-30 — Second round: disks, copies, serial, printers
+
+[The round](docs/audits/bug-hunt-2026-12-30-round2.md): sources, what stays open, what is unknown.
+
+- **A reset inside a ProDOS hard disk write left half a block on the user's disk.**
+  The card now hands the medium whole blocks. A session saved inside a block write has
+  a new record, `HDV3`.
+- **Disk Commander** keeps the holes of a sparse file, gives files from a Zip, 7z or
+  gzip normal access and Apple line ends, and no longer rejects sound DOS 3.3 copies.
+- CFFA: a 32 MB image is no longer announced as 0 blocks.
+- FujiNet, Uthernet II: bounded reads, a clean close, small raw rings served.
+- Super Serial: a telnet key is typed once after `IN#2`. Pitfall: the card gives a
+  program 4096 cycles to take the byte before the keyboard gets it.
+- Printers: the carriage returns on the character that does not fit, not on the
+  last that does; each Epson obeys its own codes.
+- Phasor in Echo+ mode has its left speaker whole. ThunderClock's TEST gives 32 Hz.
+- **The 65C02's dropped reads were mostly untested**, against what the first round
+  said. Each has a test, and `BBR`/`BBS` make theirs.
+- AppleColor: colour bandwidth from Apple's 3.0 MHz, so a sharper picture. A track
+  added to a WOZ is visible from its quarter-track neighbours.
+
 ## 2026-12-30 — Ten passes against the documents
 
 [The hunt](docs/audits/bug-hunt-2026-12-30.md): sources, what was declined, what was not read.

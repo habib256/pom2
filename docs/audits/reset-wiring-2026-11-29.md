@@ -45,8 +45,8 @@ ROM that repo publishes (`341-0358-A_ROM_U5.bin`) has the same SHA-1 as POM2's
   - U10 **G65SC02P-3** pin 40 `RESET` (the card CPU is a GTE 65SC02).
   - U15 **74HCT175** pin 1 `/MR`, the "Soft Switch" block.
   - The custom ASIC U11, pin 34 `RESET`.
-- **[A] Nothing else on the card has a reset input.** The SRAMs (HY6264 +
-  62256) have none. The SCC (Z85C30) has no RESET pin: its /RD and /WR come
+- **[A] Nothing else on the card has a reset input.** The SRAMs (U6 and
+  U7, both HY6264LP-10) have none. The SCC (Z85C30) has no RESET pin: its /RD and /WR come
   from the ASIC (`~{SCC_RD}`, `~{SCC_WR}`), and the trace does not show
   whether the ASIC pulls both low at once during `~{LRESET}` (the Z8530
   hardware-reset condition).
@@ -215,7 +215,7 @@ All three documents are on mirrors.apple2.org.za,
 - **[B] The high-byte latches U1/U3 (SN74HCT373) have no clear input.** They
   keep their content across a reset.
 - **[B] What a hardware reset does to the drive.** ATA-2 X3T10/948D rev 4c,
-  <https://stuff.mit.edu/afs/sipb/contrib/doc/specs/protocol/ata/d0948r4c.pdf>:
+  <https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF>:
   - § 8.1.1 (p. 60), after RESET-: the device sets BSY, "may revert to its
     default condition", then sets **Sector Count = 01h, Sector Number = 01h,
     Cylinder Low = 00h, Cylinder High = 00h, Device/Head = 00h**. § 8.2.1

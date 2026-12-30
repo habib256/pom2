@@ -27,6 +27,8 @@ now keeps both cards selected for this pair and combines the bytes on
 each read. [D] Other pairs retain the first claimant, following MAME
 `apple2e.cpp` at `mame0289`. Other intersections on the same screen show
 one card’s value. The matrix gives no general rule for all pairs.
+(Later, 2026-12-30: its nine other pairs follow one rank, SSC or Liron, Grappler+,
+Grappler, Videoterm; POM2 follows it.)
 
 The [regression](../../../tests/c800_release_test.cpp) loads both ROMs,
 reads the bytes through the CPU memory map and checks both orders. A

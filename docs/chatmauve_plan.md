@@ -157,7 +157,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 | COL280A/B | the 560 stream in **2-dot cells** (code = dot + 2·next), palettes in the manual's order — read off Purplesoft's `& PLOT` bytes (§ 6) | smoke § 10, goldens `cm/eve/dhgr-hr*-col280*` |
 | SPEC1 / SPEC2 | 5-dot window: `11011` → black (SPEC1), plus `00100` → white (SPEC2); alternating runs stay coloured. HR2 alone is the white-dot rule only | `chatmauve_dot_rules` § 5 (every dot == the PLA's terms), goldens `cm/eve/hgr-spec*`, `cm/eve/hgr-hr2-only` ([B] PLA, § 3.5.1) |
 | DASH | HR3: every one-dot gap black, alone or with HR1 / HR1+HR2 | `chatmauve_dot_rules` § 5, goldens `cm/eve/hgr-*dash` |
-| Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `LeChatMauveCard.cpp:28-34`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
+| Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `variantFromKey`, `LeChatMauveCard.cpp`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
 | Snapshot | blob v3 = latch + switch byte + CPREG; v2's two toggles map onto TXT16 / TXTGREEN. **v5** carries the RVB Graph's control byte, CT and eight colour registers (a v4 blob's old mode strobe restores power-on registers) | smoke § 12, § 13 |
 
 The mode latch now beam-races (P6 first rung); the RVB Graph is complete
@@ -979,7 +979,7 @@ rule. Pinned by `le_chat_mauve_smoke` § 13, which replays the manual's
 own POKEs.
 
 **P5 — //c adapter quirk (½-1 d, optional). Not started** (the
-`IIcAdapter` variant still behaves as the Féline, `LeChatMauveCard.h:33-36`).
+`IIcAdapter` variant still behaves as the Féline, the variant list in `LeChatMauveCard.h`).
 Model 80COL as inferred from
 the LDPS cadence rather than read from the switch, behind a toggle,
 so the PoP regression reproduces as on the real box. Off by default.
