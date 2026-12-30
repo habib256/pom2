@@ -9,7 +9,7 @@ read. Every defect below was checked in the code before it was changed.
 |---|---|---|---|
 | Workstation Card | It never interrupted the Apple II: an asynchronous AppleTalk call never ended, and the card's 65C02 waited for ever | [A] trace of the board, U11 pin 47 to /IRQ; [C] 341-0358-A `$C51D`, `$CE6F`; the two bits are inferred | `workstation_card_smoke` |
 | SSI 263, formant voice | No note above 400 Hz; the transitioned mode jumped to its pitch, and its speed bits shifted the pitch | [B] SSI 263A data sheet p. 2 | `ssi263_formant` |
-| Sound/Speech I | In the handshake mode a store during a phone started another at once | [B] W65C22 § 2.4 | none |
+| Sound/Speech I | In the handshake mode a store during a phone started another at once | [B] W65C22 § 2.4 | `mockingboard_smoke` |
 | Built-in network | IPv6 forms that carry an IPv4 address (NAT64, 6to4, `::ffff:0:0:0/96`) passed by the loopback fence | [B] RFC 6052, 8215, 3056 | `builtin_nat` |
 | Built-in network | A guest's RST closed the host's connection politely; a bad ACK while connecting got no RST; an ACK did not restart the resend timer | [B] RFC 9293, RFC 6298 | `builtin_nat` |
 | Uthernet II | A UDP SEND above 1472 bytes left as one datagram | Inferred from the W5100's sibling chips | `w5100_socket_seam` |
@@ -39,11 +39,18 @@ read. Every defect below was checked in the code before it was changed.
 - The Workstation Card's board carries 16 KB of RAM, not 28: POM2 models the larger of the two sizes its ROM accepts.
 - The address of the 65C02's extra decimal cycle is inferred from the captures, not read on them.
 
+## The open points, corrected the same day
+
+| Was open | Now | Source | Pinned by |
+|---|---|---|---|
+| A name the host could not resolve was always "no such name" to the guest | The DNS server is asked, and its answer passed on: no such name, no IPv4 address, or a failure when nobody answers | [B] RFC 1035 § 4.1.1 | `builtin_nat` |
+| The Enhanced German set was not offered | Built from the unenhanced one and the US MouseText; the pair has the CRC32 of Apple's 342-0275-A | [C] the dumps; [D] MAME's checksum | `char_rom_catalog` |
+| Videoterm: 8-dot cells were not modelled | An access with A1 set gives 640 dots a line at 9/8 the frame rate | [B] schematic V8010, manual p. 5-9 | `videx_videoterm_render` |
+| The Sound/Speech I's handshake mode had no test | It has one, which fails on the old code | [B] W65C22 § 2.4 | `mockingboard_smoke` |
+
 ## Not changed
 
-- A name that cannot be resolved is always "no such name" to the guest: the host does not say more.
 - ProFile: A4-A7 of the slot page. Apple's schematic of the Apple /// card says they do not count; it is another card.
-- The genuine Enhanced German set could be built from two files POM2 has. Not offered.
 - The IWM's half window is longer than the filter of rev B: nothing says what an edge between the two gives.
 
 ## Unknown

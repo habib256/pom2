@@ -802,6 +802,42 @@ void testSoundI()
     }
 }
 
+// CB2 handshake mode (PCR 7-5 = 100): CB2 stays low until the phone ends, so a
+// store meanwhile makes no strobe ([B] W65C22 § 2.4). In pulse mode (101) every
+// store strobes, and the phone starts again.
+void testSoundIHandshake()
+{
+    const char* rom = std::getenv("POM2_TEST_SC01A");
+    const auto ended = [](MockingboardCard& mb) { return (mb.slotRomRead(13) & 0x10) != 0; };
+    const auto length = [&](uint8_t pcr, long again, long& after) {
+        MockingboardCard mb(4, MockingboardCard::Variant::SoundI);
+        if (rom) assert(mb.loadSc01a(rom));
+        mb.slotRomWrite(2, 255);
+        mb.slotRomWrite(12, pcr);
+        mb.slotRomWrite(0, 0);
+        long cycles = 0;
+        while (!ended(mb) && cycles < 1000000) {
+            mb.advanceCycles(1);
+            if (++cycles == again) mb.slotRomWrite(0, 0);
+        }
+        mb.slotRomWrite(0, 0);                   // the phone is over: this one strobes
+        assert(!ended(mb));
+        for (after = 0; !ended(mb) && after < 1000000; ++after) mb.advanceCycles(1);
+        return cycles;
+    };
+    long next = 0;
+    const long phone = length(0x90, 0, next);
+    assert(phone > 60 && phone < 1000000 && std::labs(next - phone) <= 2);
+    // A store at every moment of the phone (its last clock alone can restart it
+    // without the ROM, whose phones last one clock after the strobe's 72).
+    long longest = 0;
+    for (long at = 1; at < phone; at += phone < 1000 ? 1 : phone / 10) {
+        assert(length(0x90, at, next) == phone && std::labs(next - phone) <= 2);
+        longest = std::max(longest, length(0xb0, at, next));
+    }
+    assert(longest > phone * 3 / 2);
+}
+
 // The SC-01A's phoneme length is machine time: the same on an NTSC and a PAL
 // bus and under an accelerator. [B] Votrax data sheet p. 3 Table 1: EH3 59 ms.
 void testSoundIOwnClock()
@@ -941,6 +977,7 @@ int main()
     testSoundIOwnClock();
     testSc01aDurationTable();
     testSoundIReset();
+    testSoundIHandshake();      std::printf("Sound/Speech I, handshake mode ........ OK\n");
     testSoundIOneAy();          std::printf("Sound/Speech I ........ OK\n");
     testAddressDecode();        std::printf("address decode ........ OK\n");
     testSnapshotTimerBounds();  std::printf("snapshot timer bounds . OK\n");

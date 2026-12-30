@@ -1594,7 +1594,9 @@ A plain 4 KB ROM leaves AN2 a no-op (as on a US //e whose X2 / X3
 pads are as delivered: [B] Sather, *Understanding the Apple IIe* Fig. 7.4 p. 7-11 and
 p. 8-11, page images: X3 on Rev B puts AN2 on ENVID', which blanks the stock ROM and
 picks the second keyboard set; X2 on Rev A, the keyboard ROM's A10); the 342-0274-A FR/US
-entries stay single-bank (`bank` 0/1). Pinned by `char_rom_catalog`.
+entries stay single-bank (`bank` 0/1). Apple's Enhanced German set, 342-0275-A, is
+built from the unenhanced one and the US set's MouseText (`addMouseText`); the pair
+has the CRC32 MAME lists, `dac59882`. Pinned by `char_rom_catalog`.
 
 **National keys** (2026-12-25, `keyboard/NationalKeys.h`). The same switch turned
 the keyboard ROM, so a French, Canadian, German or British set also names the
@@ -2487,9 +2489,11 @@ schematic, V8010 (Videx, 10 Aug 1980, page image), not from MAME: RS = A0 (MAME
 decodes offsets 0 and 1), the page latches take reads and writes and no RESET
 (MAME's `device_reset` puts them on bank 0), and a 74LS139 over A9-A10 clears
 the `$C800` latch. On the same sheet, in an even slot `$CnXX` shows
-firmware[`$200` + low byte] (`slotRomPage`), so v2.4 has no ID bytes there. One
-known gap: a latch of A1 on each `$C0nX` access gives 8-dot cells instead of 9
-(POM2 always draws 9; v2.4 does not use it). Pinned `videx_videoterm_bus`, `c800_release`. The v2.4 firmware
+firmware[`$200` + low byte] (`slotRomPage`), so v2.4 has no ID bytes there. A
+latch of A1 on each `$C0nX` access gives 8-dot cells instead of 9 (`eightDots_`,
+[B] also the manual p. 5-9): a 640-dot picture, 9/8 the frame rate, back to 9 at
+the next access with A1 clear, which v2.4 always makes. Pinned `videx_videoterm_bus`,
+`videx_videoterm_render`, `c800_release`. The v2.4 firmware
 hard-codes `$C0B0/$C0B1`, so it only works in **slot 3**; the Slot Config row
 says so in red anywhere else (the card itself decodes in any slot). A foreign
 card in slot 3 already blocks the Chat Mauve Eve's `$C0B0-$C0BF` window
@@ -15148,7 +15152,7 @@ it exists: it is the more complete stack.
 |---|---|
 | `NatPacket.*` | Ethernet / ARP / IPv4 / IPv6 / ICMP echo / UDP / TCP, checksums, bounded fragment reassembly |
 | `NatDhcp.*` | one guest, one fixed lease |
-| `NatDns.*` | DNS at 10.0.2.3 and fd00:2::3; asynchronous host lookups and native DNS records |
+| `NatDns.*` | DNS at 10.0.2.3 and fd00:2::3; asynchronous host lookups and native DNS records; a host "no" is checked with the DNS server (`sayNo`), so the guest hears NXDOMAIN, no data or SERVFAIL as it is |
 | `NatUdp.*`, `NatTcp.*` | the two relays |
 | `NatHost.h`, `NatHostSockets.cpp` | the host socket seam and its real implementation |
 | `BuiltinNatBackend.*` | the gateway (ARP, ping, DHCP), the frame queue, **the fence** |

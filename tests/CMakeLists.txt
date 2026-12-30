@@ -54,6 +54,8 @@ if(TARGET pom2_libretro)
         --disk-persistence "${CMAKE_SOURCE_DIR}/roms" "${CMAKE_SOURCE_DIR}/disks_5.4/dsk/dos33_master.dsk")
     set_tests_properties(pom2_libretro_abi pom2_libretro_media pom2_libretro_disk_persistence PROPERTIES
         TIMEOUT 30 SKIP_RETURN_CODE 77)
+    # 16 s alone, 30 s with the rest of the suite beside it.
+    set_tests_properties(pom2_libretro_disk_persistence PROPERTIES TIMEOUT 120)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     foreach(scenario IN ITEMS keyboard dix desktop formats utf8)
         set(media)

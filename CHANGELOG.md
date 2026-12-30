@@ -22,6 +22,10 @@ marker and the previous one.
 - A paddle's pulse starts at the access, a UDP SEND is cut at 1472 bytes, an even slot shows
   the Videoterm's other page.
 - Pitfall: a Sony drive hears the SuperDrive card only while Setup bit 1 is set.
+- Network down is no longer "no such name" to the guest: when the host finds no address, the
+  DNS server is asked and its own answer passed on.
+- The Enhanced German character set is Apple's own, rebuilt from two dumps to the checksum of
+  342-0275-A. The Videoterm draws 8-dot cells when a program asks for them.
 
 ## 2026-12-30 — Fourth round: CFFA settings, card conflicts, a real NEC printout
 
