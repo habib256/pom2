@@ -1174,6 +1174,7 @@ void testRefusalsWarnOncePerCause()
 void testFinishSendsAFinPastUnreadData()
 {
 #if POM2_HAS_SOCKETS
+    ensureSocketStack();                 // first in main: nothing has started Winsock yet
     socket_t lis = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in at{};
     at.sin_family = AF_INET;

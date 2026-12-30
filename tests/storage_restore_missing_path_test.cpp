@@ -165,19 +165,19 @@ int main()
             SlotBus b;
             auto card = std::make_unique<pom2::CffaCard>(3);
             pom2::CffaCard* c = card.get();
-            bool good = c->loadRom(rom.string());
+            bool fine = c->loadRom(rom.string());
             b.plug(3, std::move(card));
             const auto r = coordinator.restoreMediaFromSettings(b, store);
-            good = good && r.warnings.empty() != warned && c->expansionRomRead(3) == partition;
+            fine = fine && r.warnings.empty() != warned && c->expansionRomRead(3) == partition;
             c->deviceSelectWrite(3, 0);          // the write enable
             c->expansionRomWrite(3, 2);
             c->deviceSelectWrite(4, 0);
             coordinator.persistRebuildSettings(store, coordinator.captureRebuildSnapshot(b));
-            good = good && store.getString(key, "").size() == 64;
+            fine = fine && store.getString(key, "").size() == 64;
             c->deviceSelectWrite(3, 0);
             if (partition == 2) c->expansionRomWrite(3, 1);
             c->deviceSelectWrite(4, 0);
-            return std::pair{ good, coordinator.captureRebuildSnapshot(b) };
+            return std::pair{ fine, coordinator.captureRebuildSnapshot(b) };
         };
         const auto first = rebuilt(1, false), second = rebuilt(2, false);
         coordinator.persistRebuildSettings(store, second.second);   // the dump's own again
