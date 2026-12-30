@@ -510,6 +510,24 @@ void testHandRom()
                "hand page: PR#2 sends the output");
         if (out.find("HELLO") == std::string::npos) rig.dump("PR#2");
     }
+    {   // $C207 prints what A holds and returns; $C205 waits for a key ([B] Table A-9).
+        FirmwareRig rig;
+        if (!rig.boot(rom, {})) return;
+        rig.card->setPrinterTap(true);
+        rig.card->setModemLinesTied(true);
+        // STA $C006 (the slots' pages) / LDA #$DA / JSR $C207 / JSR $C205 / STA $06 / JMP *
+        const uint8_t call[] = { 0x8D, 0x06, 0xC0, 0xA9, 0xDA, 0x20, 0x07, 0xC2,
+                                 0x20, 0x05, 0xC2, 0x85, 0x06, 0x4C, 0x0D, 0x03 };
+        for (uint16_t i = 0; i < sizeof call; ++i) rig.mem.memWrite(uint16_t(0x300 + i), call[i]);
+        rig.cpu.setProgramCounter(0x300);
+        rig.run(2000);
+        expect(rig.spooled() == "Z", "hand page: $C207 sends A");
+        expect((rig.cpu.getProgramCounter() >> 8) == 0xC2, "hand page: $C205 waits");
+        const uint8_t key = 'K';
+        rig.card->deliverRxBytes(&key, 1);
+        rig.run(2000);
+        expect(rig.mem.data()[0x06] == 0xCB, "hand page: $C205 returns the key");
+    }
     {   // IN#2 — the peer types a command and BASIC runs it.
         FirmwareRig rig;
         if (!rig.boot(rom, {})) return;

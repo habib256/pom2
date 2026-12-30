@@ -399,6 +399,11 @@ void testProgrammedResetKeepsLineInterrupt()
         (void)ssc.deviceSelectRead(kStatusAddr);
         ssc.advanceCycles(1);
         assert(!ssc.slotIrqAsserted());
+        ssc.setCable(SuperSerialCard::Cable::Modem);            // no call: DCD drops
+        (void)ssc.deviceSelectRead(kStatusAddr);
+        assert(!(ssc.deviceSelectRead(kStatusAddr) & 0x80));
+        ssc.forceModemCarrier(true);                            // AT&C0 is an edge too
+        assert(ssc.deviceSelectRead(kStatusAddr) & 0x80);
         ssc.setCable(SuperSerialCard::Cable::PrinterOffline);   // DCD drops
         ssc.advanceCycles(1);
         assert(ssc.slotIrqAsserted());

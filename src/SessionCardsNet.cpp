@@ -422,7 +422,7 @@ bool SuperSerialCard::loadSessionState(const uint8_t* data, std::size_t len)
     {
         std::lock_guard<std::mutex> lk(bufferMtx);
         rxBuf.clear();
-        if (len == 19) rxBuf.push_back(data[18]);
+        if (len == 19) { rxBuf.push_back(data[18]); ++rxPushed_; }   // received, not yet typed
         clearTxLocked();
         txPendingCr_ = false;
     }

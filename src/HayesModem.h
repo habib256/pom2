@@ -70,14 +70,19 @@ struct HayesModem {
     std::string line, previous;     ///< being typed, and the last one run (A/)
     unsigned pointer = 0;           ///< the register `Sr` points at
     unsigned plus = 0;
-    bool forceCarrier = false, hangOnDtr = false, extended = false;
+    bool forceCarrier = true, hangOnDtr = false, extended = false;
     bool data = false, echo = true, verbose = true, quiet = false, overflow = false;
 
     void factory() {
         static constexpr uint8_t kFactory[kRegisters] = { 0, 0, 43, 13, 10, 8, 2, 30, 2, 6, 7, 70, 50 };
         for (int i = 0; i < kRegisters; ++i) s[i] = kFactory[i];
         echo = verbose = true;
-        quiet = extended = forceCarrier = hangOnDtr = false;
+        // [B] Hayes 44-012 p. 1-21 (text): the V-series factory profile is
+        // "&C0 &D0", DCD on at all times; so PR#n, which waits for DCD, can dial.
+        // [F] A Smartmodem 1200's DIP switch as shipped. [B] § 1.2.1: X0 is the
+        // factory setting up to 1200 bps. This profile mixes the two families.
+        forceCarrier = true;
+        quiet = extended = hangOnDtr = false;
     }
     double guardSeconds() const { return s[12] / 50.0; }
     bool escapeArmed() const { return s[2] <= 127; }

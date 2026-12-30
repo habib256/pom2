@@ -492,6 +492,7 @@ static void testHayesRegistersAndResults()
 static void testHayesDestination()
 {
     pom2::HayesModem modem("bbs.example.org");
+    assert(modem.forceCarrier);            // &C0, the factory profile
     int calls = 0;
     auto command = [&](std::string line) {
         for (auto ch : line + "\r")
@@ -508,6 +509,10 @@ static void testHayesDestination()
     command("ATDT1");
     assert(calls == 2);
     assert(!pom2::HayesModem("http://server").validHost());
+    command("AT&C1");
+    assert(!modem.forceCarrier);
+    command("AT&F");
+    assert(modem.forceCarrier);
 }
 
 // The dial fence: the GUEST places the call, so POM2's own listener ports
@@ -582,6 +587,8 @@ static void testHayes()
         fence.ownPorts = { port };
         ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true,"127.0.0.1",fence));
         assert(ssc.startListening(port));
+        // DCD is on before any command: Apple's firmware waits for it to send one.
+        assert(until([&] { return ssc.inputLines().dcd; }));
         ssc.deviceSelectWrite(0xa,1);
         type("ATE0\r"); expect("OK");
         type("ATDT1\r"); expect("NO CARRIER");

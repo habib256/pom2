@@ -98,7 +98,7 @@ constexpr double kSscXtalHz = 1843200.0;
 //     — "RTS high, transmitter disabled" — cannot be distinguished from a
 //     transmitter with nothing to say. A guest that de-asserts RTS still
 //     gets its bytes; the silicon holds them ([B] Synertek SY6551, 1981-1982
-//     Data Catalog p. 3-176, page image: 00 is "Transmitter: Off").
+//     Data Catalog p. 3-175, page image: 00 is "Transmitter: Off").
 //   * BREAK. `cmd[3:2] == 11` holds TxD at SPACE for as long as it is set,
 //     which is a LINE CONDITION, not a byte: there is nothing to put in the
 //     stream that means it, and a telnet peer would have to be sent the
@@ -1654,11 +1654,12 @@ void SuperSerialCard::buildRom()
     //   $Cn0C = $31   (device class: serial-port aka "Communications")
     a.region("prEntry", 0x00, 0x05).jmp("dispatch");
 
-    // IN#n entry at $Cn08. Apple BASIC calls $Cn00 for both PR# and IN# but
-    // distinguishes by zero-page contents; many ROMs publish IN#n at $Cn00+8.
-    a.region("inEntry", 0x08, 0x0B).jmp("inBind");
+    // [B] SSC manual 1981 Tables A-9 p. 55 and A-12 p. 57 (page images): $Cn05 is
+    // the BASIC input entry, $Cn07 the output entry. [C] 341-0065-A tells them
+    // apart by carry: SEC, BCC over the CLC (never taken), CLC, both into $Cn08.
+    a.region("inEntry", 0x08, 0x0B).jmp("entries");
 
-    a.region("pascalSig", 0x05, 0x08).poke(0x05, 0x38).poke(0x07, 0x18);
+    a.region("pascalSig", 0x05, 0x08).poke(0x05, 0x38).poke(0x06, 0x90).poke(0x07, 0x18);
 
     // ── Pascal 1.1 firmware protocol entry block ─────────────────────────
     // Apple II Pascal recognises a Pascal-1.1 card by the ID bytes above,
@@ -1688,7 +1689,7 @@ void SuperSerialCard::buildRom()
      .byteOf("pinit").byteOf("pread").byteOf("pwrite").byteOf("pstatus");
 
     // $Cn00 is BOTH hooks: the Monitor's PR#n stores $Cn00 in CSW and its
-    // IN#n stores $Cn00 in KSW, so the $Cn08 entry above is never what IN#n
+    // IN#n stores $Cn00 in KSW, so the $Cn05 entry above is never what IN#n
     // reaches. The decision is the real firmware's ([C] 341-0065-A, $C245-$C25C
     // with the card in slot 2):
     //   CSWH == $Cn and CSW not yet bound → bind CSW, output;
@@ -1736,7 +1737,12 @@ void SuperSerialCard::buildRom()
      .jmp("cout")
      .label("toInput")
      .emit({ 0x68 })                 // PLA
-     .jmp("inBind");
+     .label("goInput")
+     .jmp("inBind")
+     .label("entries")               // from $Cn05 (carry set) or $Cn07 (clear)
+     .branch(0xB0, "goInput")        // BCS goInput
+     .emit({ 0x48 })                 // PHA         (prOut takes it back)
+     .jmp("prOut");
 
     // IN#n bind — same ACIA init, then patch KSWL/KSWH (input vector) and
     // read the key the caller is waiting for.

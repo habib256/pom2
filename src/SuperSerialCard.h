@@ -58,6 +58,11 @@
 // all interrupts". Kept for the telnet console, which types before any PR#n:
 // those bytes then wait in the ring for IN#n.
 //
+// A THIRD: bytes are received with DCD off. [B] Synertek SY6551, 1981-1982 Data
+// Catalog p. 3-174 (page image): DCD "must be low for the Receiver to operate";
+// DSR has no effect. Kept: a modem on AT&C1 would answer no command between
+// calls, and on Cable::Auto a peer's first bytes could beat its carrier.
+//
 // With Apple's EPROM loaded (`loadFirmware`) the card runs the real firmware
 // and everything below about the slot ROM is moot. Without it, the
 // hand-assembled slot ROM ($Cs00-$CsFF, s=2 → $C200-$C2FF) advertises the SSC
@@ -378,7 +383,8 @@ public:
     // Drops of the connector's DTR (RTS* on a //c port, applyCommandReg): the
     // serial worker samples the count so even a short pulse survives.
     uint32_t dtrDrops() const { return dtrDrops_.load(); }
-    void forceModemCarrier(bool high) { forcedCarrier_.store(high); }
+    /// The modem's AT&C0 (on at all times). A line like the others: it interrupts.
+    void forceModemCarrier(bool high);
     void onTransportDisconnected();
 
     /// Printer tap — the //c's real printer port IS this card (slot 1),
