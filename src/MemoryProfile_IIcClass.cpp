@@ -96,7 +96,7 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
     // apple2cp.rom) that is only reachable if bank 1 is still mapped. That
     // stub's bank-0 toggle then clears the selects (romBankToggle).
     // [B] IIc TechRef 2nd ed. Table 11-15 p. 328 (page image): the MIG's
-    // RESET* pin is "System reset or ROM address 14" — the chip is held reset
+    // RESET* pin is "System reset or ROM address 14" (Fig. 11-58 sheet 5: UC6 ANDs them) — the chip is held reset
     // by RESET and whenever bank 0 is mapped, so the selects drop either way;
     // POM2 drops them at the bank-0 edge, which the bank-1 RESET stub reaches
     // at once. [F] Whether HDSEL (pin 19, a latched output) clears under
@@ -229,19 +229,18 @@ bool IIcClassProfile::ioWriteIWM(uint16_t addr, uint8_t value, uint64_t cyc)
 
 bool IIcClassProfile::internalRomRead(uint16_t addr, uint8_t floatBus, uint8_t& out)
 {
-    // //c+ MIG window ($CC00/$CE00) when bank 1 (ROMSWITCH) is active —
-    // [D] MAME `apple2e.cpp:3198-3203 c800_b2_int_r` @ mame0289, gated `m_isiicplus &&
-    // m_romswitch`. Plain //c rev-0/3/4 also has a bank 1 (alt firmware)
+    // //c+ MIG window ($CE00-$CFFF, no A8: migWrite) when bank 1 (ROMSWITCH)
+    // is active. Plain //c rev-0/3/4 also has a bank 1 (alt firmware)
     // but NO MIG — its reads must return ROM bytes (D-2-2).
-    if (isPlus_ && romBank_) {
-        if (addr >= 0xCC00 && addr <= 0xCCFF) {
-            out = migRead(static_cast<uint16_t>(addr - 0xCC00), floatBus);
-            return true;
-        }
-        if (addr >= 0xCE00 && addr <= 0xCEFF) {
-            out = migRead(static_cast<uint16_t>(addr - 0xCC00), floatBus);
-            return true;
-        }
+    // $CC00-$CDFF READS are the ROM's. [C] apple2cp.rom bank 1: its self-test
+    // ($D249) sums $C100-$CDFF and compares with $FFF7-$FFF9 = B2 E6 60, which
+    // the dump gives only with $CCxx in it; its 5.25" WriteBlock runs code at
+    // $CC00-$CC7E and reads its table at $CC80-$CCFF. [D] MAME
+    // `apple2e.cpp:3198-3203 c800_b2_int_r` @ mame0289 answers the floating
+    // bus there, as POM2 did until 2026-12-30: the self-test failed.
+    if (isPlus_ && romBank_ && (addr & 0xFE00) == 0xCE00) {
+        out = migRead(static_cast<uint16_t>(0x200 | (addr & 0xFF)), floatBus);
+        return true;
     }
     // Bank-1 alt firmware bytes (plain //c rev-0/3/4 AND //c+ outside the
     // MIG windows). Bank 0 → caller returns its internal I/O ROM.
@@ -259,12 +258,8 @@ bool IIcClassProfile::internalRomWrite(uint16_t addr, uint8_t value)
     // MIG RAM cache. Plain //c bank-1 writes fall through and are
     // absorbed by the caller (ROM is read-only on real silicon).
     if (isPlus_ && romBank_) {
-        if (addr >= 0xCC00 && addr <= 0xCCFF) {
-            migWrite(static_cast<uint16_t>(addr - 0xCC00), value);
-            return true;
-        }
-        if (addr >= 0xCE00 && addr <= 0xCEFF) {
-            migWrite(static_cast<uint16_t>(addr - 0xCC00), value);
+        if ((addr & 0xFC00) == 0xCC00) {            // no A8: migWrite
+            migWrite(static_cast<uint16_t>(addr & 0x2FF), value);
             return true;
         }
     }
@@ -294,16 +289,11 @@ uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
     // Side-effects on read are part of the MIG contract — the firmware
     // walks the MIG RAM page cursor and flips 3.5" head select through
     // them.
-    // [F] $CCC0 on a READ: the ROM does `LDA $CCC0` for a unit other than 1
-    // ([C] $E9D4, $EEC4), where unit 1 gets `STA $CC80`: it expects a read to
-    // release the internal drive as a write does. POM2 and MAME act on the
-    // write only. The MIG does get R/W ([B] Fig. 11-58 sheet 5 p. 416, page
-    // image, pin 9), and $CE40 / $CE60 do one thing read and another written,
-    // so it could go either way; M.G.'s MIG notes (2018-08-01) infer
-    // "write only" from the ROM too, with no test of the read.
-    // The dispatcher ($E411) and $E6A9 call $E4F2 first, which
-    // writes $CCC0, so nothing was seen to depend on the read. Settled by:
-    // STA $CC80, LDA $CCC0 in bank 1 on a real //c+, then the INTEN* pin (16).
+    // $CCxx is not here: a read there is the ROM's byte and moves no latch.
+    // [C] apple2cp.rom bank 1: the 5.25" write loop fetches from $CC40-$CC5F and
+    // $CC80-$CCFF during a sector, across the $CC40 (IWM reset) and $CC80
+    // (internal drive) blocks. So `LDA $CCC0` ($E9D4, $EEC4) releases nothing,
+    // by inference; the callers write $CCC0 through $E4F2 first.
     // The composed index is masked (not just the page cursor) so migRam_
     // can never be indexed past its end however migPage_ was set.
     if (migOffset >= 0x200 && migOffset < 0x220) {
@@ -333,9 +323,9 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
     // MAME mig_w, with external-select polarity checked against the //c+ ROM.
     // Each control is a 32-byte block: [B] Apple IIc Technical Reference 2nd
     // ed. Table 11-15 p. 328 (page image) gives the MIG address pins A5, A6,
-    // A7, A9, A10 and A11 only — no A0-A4 (and no A8: [F] read as a typo,
-    // POM2 decodes $CCxx and $CExx only; settled by probing $CF00-$CF1F in
-    // bank 1 on a real //c+). [D] KEGS moremem.c mig_read/mig_write @
+    // A7, A9, A10 and A11 only — no A0-A4 (and no A8: Fig. 11-58
+    // sheet 5 p. 416, page image, draws the same pins, so $CDxx = $CCxx and
+    // $CFxx = $CExx to the chip; [C] bank 1 is blank in both $CE00 and $CF00). [D] KEGS moremem.c mig_read/mig_write @
     // d8f405ca decode `loc & 0xfe0`; MAME apple2e.cpp:666/719 @ mame0289 tests
     // single bytes, as POM2 did until 2026-12-22. In those two blocks the shipped ROM uses only the
     // first byte.

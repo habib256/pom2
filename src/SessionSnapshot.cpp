@@ -87,7 +87,7 @@ bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio, bool 
 }
 bool safeClockState(const Blob& bytes)
 {
-    // CLK1: six shift bytes, edge/mode latches, offset, three timer words,
+    // CLK1, or CLK2 once a guest set the clock: six shift bytes, edge/mode latches, offset, three timer words,
     // and three boolean lines — plus, since 2026-11-01, an optional 9-byte
     // tail: a Time Set's counter hold (flag + held instant, ClockCard.cpp),
     // and since 2026-11-07 a second one: DATA_OUT's pulse (level + cycles);
@@ -99,7 +99,7 @@ bool safeClockState(const Blob& bytes)
     // timers; a session requires exact state.
     if ((bytes.size() != 36 && bytes.size() != 45 && bytes.size() != 54 && bytes.size() != 62) ||
         bytes[0] != 'C' ||
-        bytes[1] != 'L' || bytes[2] != 'K' || bytes[3] != '1' ||
+        bytes[1] != 'L' || bytes[2] != 'K' || (bytes[3] != '1' && bytes[3] != '2') ||
         bytes[11] > 7 || bytes[12] > 1 || bytes[33] > 1 || bytes[34] > 1 ||
         bytes[35] > 2 || (bytes.size() >= 45 && bytes[36] > 1) ||
         (bytes.size() >= 54 && bytes[45] > 1))

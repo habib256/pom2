@@ -32,10 +32,22 @@ std::tm NoSlotClock::defaultTimeFn()
     return hostLocalTimeNow();
 }
 
-NoSlotClock::NoSlotClock() : timeFn_(&NoSlotClock::defaultTimeFn) {}
+NoSlotClock::NoSlotClock() : timeFn_(&NoSlotClock::defaultTimeFn), centi_(&hostCentisecondsNow) {}
 
-NoSlotClock::NoSlotClock(TimeFn fn, std::function<bool()> zoneless)
-    : timeFn_(fn ? std::move(fn) : TimeFn(&NoSlotClock::defaultTimeFn)), zoneless_(std::move(zoneless)) {}
+NoSlotClock::NoSlotClock(TimeFn fn, std::function<bool()> zoneless, std::function<int()> centi)
+    : timeFn_(fn ? std::move(fn) : TimeFn(&NoSlotClock::defaultTimeFn)), zoneless_(std::move(zoneless)),
+      centi_(std::move(centi)) {}
+
+std::tm NoSlotClock::sampleTime(int& centi) const
+{
+    // The second may turn between the two calls: take a pair that did not.
+    for (;;) {
+        const int before = centi_ ? centi_() : 0;
+        const std::tm tm = timeFn_();
+        centi = centi_ ? centi_() : 0;
+        if (centi >= before) return tm;
+    }
+}
 
 void NoSlotClock::onReset()
 {
@@ -56,19 +68,18 @@ NoSlotClock::Phase NoSlotClock::phase() const
     return Phase::Idle;
 }
 
-std::time_t NoSlotClock::toTime(std::tm& tm) const
+std::time_t NoSlotClock::toTime(std::tm& tm, bool zoned) const
 {
-    return zoneless_ && zoneless_() ? pom2::utcToTime(tm) : pom2::hostClockToTime(tm);
-}
-
-std::tm NoSlotClock::fromTime(std::time_t t) const
-{
-    return zoneless_ && zoneless_() ? pom2::utcTime(t) : pom2::hostClockFromTime(t);
+    if (zoneless_ && zoneless_()) return pom2::utcToTime(tm);
+    return zoned ? pom2::hostClockToTime(tm) : pom2::hostClockInstant(tm);
 }
 
 std::tm NoSlotClock::addSeconds(std::tm tm, int64_t seconds) const
 {
-    if (seconds == 0) return tm;
+    if (!set_) return tm;
+    // The chip's counters are in no zone ([B] DS1215 sheet): the offset gives their
+    // fields as UTC. Through the host's zone, a time set across its daylight-saving
+    // change moved by an hour (bug hunt 2026-12-30).
     // `tm` came from localtime (a zoneless source's goes through no zone at
     // all): its tm_isdst already says which of a
     // repeated autumn hour it is. Forcing -1 let mktime pick summer time for
@@ -76,10 +87,10 @@ std::tm NoSlotClock::addSeconds(std::tm tm, int64_t seconds) const
     // jumped ([B] DS1216E: the chip counts elapsed time; bug hunt 2026-11-17).
     // While a recording of host input runs, its clock is not the host's local
     // time and is converted without the host's zone (HostClock.h).
-    std::time_t t = toTime(tm);
+    std::time_t t = toTime(tm, zoned_);
     if (t == static_cast<std::time_t>(-1)) return tm;
     t += static_cast<std::time_t>(seconds);
-    return fromTime(t);
+    return zoned_ && !(zoneless_ && zoneless_()) ? pom2::hostClockFromTime(t) : pom2::utcTime(t);
 }
 
 namespace {
@@ -144,7 +155,8 @@ void NoSlotClock::endTransfer()
         set.tm_hour = hourFromRegister(byte(3));
         set.tm_mday = fromBcd(byte(5) & 0x3F);
         set.tm_mon  = fromBcd(byte(6) & 0x1F) - 1;
-        const std::tm now = timeFn_();
+        int nowCenti = 0;
+        const std::tm now = sampleTime(nowCenti);
         // The chip keeps a two-digit year ([B] p. 5-24, Figure 2: register 7,
         // 00-99). POM2 puts it in the HOST's century: a guest that writes 96
         // in 2026 gets 2096, and reads 96 back. Year 00 is a leap year, as
@@ -155,13 +167,19 @@ void NoSlotClock::endTransfer()
         std::tm host = now;   // its tm_isdst as resolved (see addSeconds)
         // Without the host's zone while a recording's clock is in place
         // (HostClock.h): the offset must not depend on where it replays.
-        const std::time_t a = toTime(set), b = toTime(host);
+        const std::time_t a = pom2::utcToTime(set), b = toTime(host, false);
         if (a != static_cast<std::time_t>(-1) && b != static_cast<std::time_t>(-1)) {
             offsetSec_ = static_cast<int64_t>(a) - static_cast<int64_t>(b);
+            // [B] SMT manual pp. 28-29 (register 0, "1/100", 00-99): written too.
+            const int centi = centi_ ? std::min<int>(fromBcd(byte(0)), 99) - nowCenti : 0;
+            offsetSec_  -= centi < 0 ? 1 : 0;
+            offsetCenti_ = static_cast<uint8_t>(centi < 0 ? centi + 100 : centi);
+            set_ = true;
+            zoned_ = false;
             // DAY counts on its own (Figure 2, 01-07): keep the written value
             // as an offset from the date's weekday. Out of range: derived.
             const int day = fromBcd(byte(4) & 0x07);
-            const int wday = fromTime(a).tm_wday;
+            const int wday = pom2::utcTime(a).tm_wday;
             dowAdjust_ = (day >= 1 && day <= 7)
                 ? static_cast<uint8_t>((day - 1 - wday + 14) % 7) : 0;
         }
@@ -178,7 +196,11 @@ void NoSlotClock::endTransfer()
 
 void NoSlotClock::loadClockSnapshot()
 {
-    const std::tm tm = addSeconds(timeFn_(), offsetSec_);
+    int centisecond = 0;
+    const std::tm host = sampleTime(centisecond);
+    centisecond += offsetCenti_;
+    const std::tm tm = addSeconds(host, offsetSec_ + centisecond / 100);
+    centisecond %= 100;
     auto packBcd = [](int lsb, int msb) -> uint8_t {
         lsb = std::clamp(lsb, 0, 9);
         msb = std::clamp(msb, 0, 9);
@@ -199,14 +221,18 @@ void NoSlotClock::loadClockSnapshot()
     //   byte 5 : date            (BCD, 01-31)
     //   byte 6 : month           (BCD, 01-12)
     //   byte 7 : year            (BCD, 00-99)
-    const int centisecond = 0;   // POSIX std::tm has no sub-second field
+    // Hundredths: [B] Dallas DS1215 sheet, Figure 5, 00-99.
     // [B] DS1216E data sheet (Dallas 1992 Product Data Book) p. 5-24,
     // Figure 2 (page image): register 1 holds BCD 00-59.
     // Represent a host leap second by repeating the final second.
     const int sec = std::clamp(tm.tm_sec, 0, 59);
     const int min = tm.tm_min;
     const int hr  = tm.tm_hour;
-    const int dow = (tm.tm_wday + dowAdjust_) % 7 + 1;   // 1 = Sunday (AppleWin)
+    // [B] 1 = Sunday: SMT, No-Slot Clock Utilities Disk text (04/21/91), v1.4: "A 1
+    // represents Sunday, a 2 Monday, ... up to a 7 for Saturday". Against it, [B] SMT's
+    // Users Manual p. 29 (page image): "01 = Monday, 07 = Sunday". The chip only counts
+    // 1-7; a day the guest writes is kept (dowAdjust_). [D] AppleWin @ d3c98bae: Sunday.
+    const int dow = (tm.tm_wday + dowAdjust_) % 7 + 1;
     // [B] p. 5-23 / p. 5-24 Figure 2: in 12-hour mode bit 7 is set, bit 5 is
     // PM and the hour runs 01-12. [D] MAME ds1215.cpp:152-166 @ mame0289.
     const int hr12 = hr % 12 == 0 ? 12 : hr % 12;
@@ -331,12 +357,14 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
 
 // ─── Snapshot / rewind ──────────────────────────────────────────────────
 // See the header for why the bit cursors have to travel. Fixed layout per
-// version (v1 18 bytes, v2 35, v3 37), self-identifying, tolerant of a
+// version (v1 18 bytes, v2 35, v3 37, v4 38), self-identifying, tolerant of a
 // foreign blob and refusing a truncated one.
 
 namespace {
 constexpr uint32_t kNscSnapMagic   = 0x43534E32u;   // '2NSC'
-constexpr uint16_t kNscSnapVersion = 3;   // v2: + the set-time offset and transfer
+constexpr uint16_t kNscSnapVersion = 4;   // v2: + the set-time offset and transfer
+                                          // v4: a set clock's offset gives UTC fields,
+                                          //     + its hundredths
                                           // v3: + 12-hour mode, day offset
 /// Highest version this reader understands. TOLERANT on purpose — see the
 /// same constant in `Sony35Drive.cpp`: a strict equality test turns the next
@@ -347,7 +375,7 @@ constexpr uint16_t kNscSnapVersionMax = kNscSnapVersion;
 void NoSlotClock::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     byteio::putU32(out, kNscSnapMagic);
-    byteio::putU16(out, kNscSnapVersion);
+    byteio::putU16(out, set_ && !zoned_ ? kNscSnapVersion : uint16_t{3});   // v3 reads in older builds
     out.push_back(writeEnabled_ ? 1 : 0);
     out.push_back(readingClock_ ? 1 : 0);
     out.push_back(bitsMatched_);
@@ -358,6 +386,15 @@ void NoSlotClock::appendSnapshotState(std::vector<uint8_t>& out) const
     byteio::putU64(out, static_cast<uint64_t>(offsetSec_));
     out.push_back(twelveHour_ ? 1 : 0);                     // v3
     out.push_back(dowAdjust_);
+    if (set_ && !zoned_) out.push_back(offsetCenti_);       // v4
+}
+
+std::size_t NoSlotClock::snapshotSize(const uint8_t* data, std::size_t len)
+{
+    byteio::Reader r(data, len);
+    if (!r.has(6) || r.u32() != kNscSnapMagic) return 0;
+    const uint16_t version = r.u16();
+    return 6 + 4 + 8 + (version >= 2 ? 8 + 1 + 8 : 0) + (version >= 3 ? 2 : 0) + (version >= 4 ? 1 : 0);
 }
 
 bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -370,7 +407,7 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     if (version == 0 || version > kNscSnapVersionMax) return false;
     // v2 carries the write path (shifter + written flag + offset): a v2 blob
     // without it is truncated, not a v1 one, and must be refused whole.
-    if (!r.has(4 + 8 + (version >= 2 ? 8 + 1 + 8 : 0) + (version >= 3 ? 2 : 0))) return false;
+    if (!r.has(4 + 8 + (version >= 2 ? 8 + 1 + 8 : 0) + (version >= 3 ? 2 : 0) + (version >= 4 ? 1 : 0))) return false;
     if (!commit) return true;
 
     writeEnabled_ = r.u8() != 0;
@@ -406,6 +443,8 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     } else {
         writeShift_ = clockShift_; written_ = false; offsetSec_ = 0;
     }
+    set_ = version >= 4 || offsetSec_ != 0;
+    zoned_ = version < 4 && set_;   // it counts in the host's zone until the next set
     // v3: an older record predates both and reads back 24-hour, day derived.
     twelveHour_ = false;
     dowAdjust_  = 0;
@@ -414,6 +453,7 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
         const uint8_t adj = r.u8();
         dowAdjust_ = adj <= 6 ? adj : 0;   // a crafted value is not trusted
     }
+    offsetCenti_ = version >= 4 ? static_cast<uint8_t>(std::min<int>(r.u8(), 99)) : uint8_t{0};
     return true;
 }
 

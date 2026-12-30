@@ -77,7 +77,7 @@ enum class CharRomLocale : uint8_t {
     // 8 KB INTERNATIONAL //e video ROM (342-0274-A), which carries TWO 4 KB
     // sets in one part — the real French //e switches between them. POM2
     // offers each bank as its own entry rather than modelling the switch:
-    // bank 0 is the FR-CA set, bank 1 the US set (verified by CRC against
+    // bank 0 is the French set, bank 1 the US set (verified by CRC against
     // POM2's standalone 4 KB dumps; pinned by `char_rom_8k_bank`).
     AppleIIeFrench8k_FR,
     AppleIIeFrench8k_US,

@@ -73,8 +73,18 @@ struct Rig {
 
 } // namespace
 
+// RESET clears PC, I, R, IM and the interrupt flags, and keeps the rest.
+static void testResetKeepsRegisters()
+{
+    Rig r;
+    r.runInstr({0x3E, 0x12, 0x21, 0x34, 0x56}, 2);   // LD A,$12 ; LD HL,$5634
+    r.cpu.reset();
+    assert(r.cpu.getA() == 0x12 && r.cpu.getHL() == 0x5634 && r.cpu.getPC() == 0);
+}
+
 int main()
 {
+    testResetKeepsRegisters();
     // ── 8-bit loads + ALU flags ──────────────────────────────────────
     {
         Rig r;

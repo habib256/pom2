@@ -52,6 +52,7 @@
 #include "SmartPortCard.h"
 #include "SoftCardZ80.h"
 #include "SuperSerialCard.h"
+#include "SuperSerialKeyboard.h"
 #include "SuperSerialTcpTransport.h"
 #include "SuperSerialTransport.h"
 #include "SystemProfile.h"
@@ -173,11 +174,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             if (!made.resourcePath.empty())
                 pom2::log().info("SSC", "slot " + std::to_string(slot) +
                                  ": Apple firmware " + made.resourcePath);
-            // Preserve terminal control bytes and CR/LF state across calls.
-            serial->setKeyboardSink([&mem = st.memory()](uint8_t b) {
-                const char buf[1] = {static_cast<char>(b)};
-                mem.pasteKeyStream(buf, 1);
-            });
+            pom2::wireTelnetKeyboard(*serial, st.memory());
         }
 
         audioCoordinator_->configureMixerCard(*card, slot, *settings, &st.cpu());

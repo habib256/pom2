@@ -159,10 +159,10 @@ public:
         // Fitted: 0 at rest, 1 pressed (setThirdButton). A //c has no PB2.
         if ((iieMod || iiPlus) && connected() && thirdButton()) return button_[2];
         // PB2 is a TTL input with NOTHING pulling it down in an Apple or a
-        // Kraft plug: [B] Sather p. 7-4 ("the three pushbutton inputs ... are
-        // actually TTL inputs") and pp. 7-9/7-10 ("the two pull-down
-        // resistors in a paddle set are installed in the plug" — two, for
-        // PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
+        // Kraft plug: [B] Sather, UtA IIe p. 7-7 ("The three pushbutton inputs ... are
+        // actually TTL inputs") and Understanding the Apple II (1983) p. 7-9
+        // (page image: "The two pull-down resistors in a paddle set are
+        // installed in the plug" — two, for PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
         // 1 1 1 1 on $C061-$C063, a //e enhanced 1 0 0 1, a Kraft joystick
         // leaves SW2 high; the SWITCHES photos (input_io_smoke_test.cpp) too. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
         // here — the mame0287 rule, since corrected upstream — so a program
@@ -194,9 +194,9 @@ public:
     // [C] PREAD at $FB25 in the II, II Plus and both IIe ROMs executes
     // LDA $C064,X / BPL / INY / BNE. Each continuing iteration costs
     // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3; [B] Apple IIe Technical Note #6
-    // calls it "a 11 usec. loop" (the firmware listing's 12 is wrong). At the
-    // machine's real
-    // composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
+    // calls it "a 11 usec. loop" (the firmware listing's 12 is wrong);
+    // Sather, *Understanding the Apple II* p. 7-24 (page image), says the same. At
+    // the machine's real composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
     // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
     //

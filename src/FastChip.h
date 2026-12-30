@@ -22,7 +22,9 @@
 // From the FASTChip IIe User's Guide v0.06 (a2heaven.com, 18 July 2017),
 // "Programmer's Reference", pp. 22-25:
 //
-//   $C06A  W  $6A four times in a row unlocks; $A6 locks. [B] p. 22 (text
+//   $C06A  W  $6A four times in a row unlocks; $A6 locks ([F] what breaks the
+//             run: here another value at $C06A only, not a write elsewhere, as
+//             the Zip's manual says of the Zip). [B] p. 22 (text
 //             layer): "While unlocked, any write other than $A6 or $6A will
 //             initiate an indefinate syncronous sequence" (sic). The Guide
 //             does not say what that is. [F] Inferred from Zip's manual, which

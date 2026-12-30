@@ -155,12 +155,11 @@ uint8_t Memory::peekUnpatched(uint16_t addr) const
             if (iicProfile_ && iicExpansionAwake_ && slotPage)
                 if (const SlotPeripheral* p = slots.peripheralForIicRomPage((addr >> 8) & 7))
                     return cardPeek(p, false);
-            // //c-class bank-1 alt firmware. The //c+ MIG windows
-            // ($CC00-$CCFF / $CE00-$CEFF) are excluded on purpose: migRead
+            // //c-class bank-1 alt firmware. The //c+ MIG window
+            // ($CE00-$CFFF) is excluded on purpose: migRead
             // walks a RAM page cursor and flips 3.5" head select, so it is
             // emphatically not a peek.
-            if (iicProfile_ && !(addr >= 0xCC00 && addr <= 0xCCFF) &&
-                !(addr >= 0xCE00 && addr <= 0xCEFF)) {
+            if (iicProfile_ && addr < 0xCE00) {
                 uint8_t out = 0;
                 if (iicProfile_->internalRomRead(addr, 0xFF, out)) return out;
             }
@@ -339,7 +338,7 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
             slots.getActiveExpansionSlot() == 5)
             return {B::Slot,5};
         if (iicProfile_ && iicProfile_->isIIcPlus() && iicProfile_->debugRomBank() &&
-            ((addr >= 0xCC00 && addr <= 0xCCFF) || (addr >= 0xCE00 && addr <= 0xCEFF)))
+            addr >= 0xCE00 && addr <= 0xCFFF)
             return {B::Io};
         return {B::Rom, iicProfile_ ? iicProfile_->debugRomBank() : uint8_t{0}};
     }

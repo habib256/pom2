@@ -69,7 +69,12 @@ bool Core::attachNoSlotClock(std::int64_t startEpoch)
     impl_->clockStartEpoch = startEpoch;
     impl_->clockUtcOffset = startEpoch >= 0 ? utcOffsetSeconds(static_cast<std::time_t>(startEpoch)) : 0;
     impl_->noSlotClock = std::make_unique<pom2::NoSlotClock>(
-        std::move(source), [impl]() { return impl->clockStartEpoch >= 0; });
+        std::move(source), [impl]() { return impl->clockStartEpoch >= 0; },
+        [impl]() {
+            if (impl->clockStartEpoch < 0) return hostCentisecondsNow();
+            const double elapsed = static_cast<double>(impl->memory.videoNow()) / impl->cpuClockHz;
+            return static_cast<int>((elapsed - std::floor(elapsed)) * 100.0);
+        });
     impl_->memory.setNoSlotClock(impl_->noSlotClock.get());
     impl_->error.clear();
     return true;

@@ -119,7 +119,7 @@ uint8_t VidexVideotermCard::slotRomRead(uint8_t low8)
 {
     // [C] VideoTerm 2.4 (50 and 60 Hz), +$311: JMP $C800. Both slot
     // pages enter the expansion firmware whose first instruction is LDA $077B.
-    return rom_[0x300u + low8];   // [D] MAME a2videoterm.cpp:417-420 @ dc524e15
+    return rom_[slotRomPage() + low8];   // [D] MAME a2videoterm.cpp:417-420 @ dc524e15: $300 always
 }
 
 uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)

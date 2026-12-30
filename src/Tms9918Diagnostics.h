@@ -43,7 +43,7 @@ struct Tms9918DropDiagnostics {
     uint64_t total       = 0;          // == droppedWrites (all too-fast events)
     uint64_t writeData   = 0;          // $CC00 data-port writes (newest-wins overwrite)
     uint64_t readData    = 0;          // $CC00 data-port reads (prefetch overwritten)
-    uint64_t writeCtrl   = 0;          // $CC01 control-port writes (gated, discarded)
+    uint64_t writeCtrl   = 0;          // $CC01 control-port writes (never gated: stays 0)
     uint64_t byTable[kSlotTableCount] = {0, 0, 0, 0};
     uint64_t inActive    = 0;          // in a GATED active-display zone (ActiveGfx12/Text/Multi) — expected
     uint64_t inVBlank    = 0;          // in a FREE zone (Blanked|VBlank, ScreenOff slots) — anomalous

@@ -57,8 +57,12 @@
 //  - **The ROM** is on at power-up and after $C0n5, repeated over $0000-$7FFF;
 //    while it is on the low 32 KB of RAM is neither read nor written ([B] the
 //    schematic: A15 low with the shadow flip-flop set selects U12 and holds
-//    the RAM's CAS off). Not modelled: the wait states U22/U26 add while it
-//    is on, where jumper E8-E9 is fitted. The
+//    the RAM's CAS off). Not modelled: while it is on and jumper E8-E9 is
+//    fitted, every memory cycle, ROM or RAM, gets wait states (U22, and U26
+//    counting to QC: four by our reading of the drawing, an inference). [F]
+//    Whether boards shipped with the jumper; settled by: a board, or the
+//    ROM's timeout with a stopwatch (OEM manual p. 18: about two minutes;
+//    84 s here, about 154 s with four waits). The
 //    RAM keeps its contents across a reset (the ROM skips its memory test
 //    on a warm start).
 //  - **Clock**: [B] OEM manual p. 15: "4 MHZ or 6 MHZ Z-80" — two versions.
@@ -112,7 +116,7 @@ public:
     /// DRAM powers up in no known pattern; the state of a freshly plugged card
     /// (all zero, the array's initialiser) stands in for it; POM2 does not
     /// model the decay.
-    void onPowerCycle() override { ram_.fill(0); resetZ80(); }
+    void onPowerCycle() override { ram_.fill(0); z80_.powerOn(); resetZ80(); }
     void advanceCycles(int cycles) override;
     /// The Z80 owes kZ80Hz / hz T-states per 6502 cycle, so a clock no
     /// machine runs at is refused and the last one kept: at 1 Hz (a damaged

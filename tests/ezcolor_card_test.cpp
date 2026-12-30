@@ -574,6 +574,19 @@ int main(int argc, char** argv)
     CHECK(card->vdp().droppedWriteCount() == spaced && "40 cycles apart: every byte lands");
     CHECK(card->vdp().vramData()[0x0503] == 0xB3);
 
+    // The zone is judged at the access too: a store that starts 2 cycles before the
+    // vertical retrace and reaches the chip inside it finds a free slot.
+    {
+        TMS9918 v;
+        v.setSiliconStrictMode(true);
+        v.writeControl(0x40); v.writeControl(0x81);
+        v.advanceCycles(TMS9918::kActiveDisplayCycles - 2);
+        v.writeData(1, 3);
+        v.advanceCycles(4);
+        v.writeData(2, 3);
+        CHECK(v.droppedWriteCount() == 0 && "the access falls in the retrace");
+    }
+
     // The gap a stream of data writes needs during the display, three frames
     // of it in each mode (openMSX's slot tables): 8 cycles is always enough,
     // 7 is not in Graphics I / II (Multicolor needs 7, Text 3). What a

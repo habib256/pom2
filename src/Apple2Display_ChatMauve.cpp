@@ -436,8 +436,8 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
     }
 }
 
-// Text in one colour: Eve TXTGREEN ([B] Eve manual ch. IX: "blanc → vert",
-// 40 and 80 columns; the shade is palette code 12, [B] — see textTintPass)
+// Text in one colour: Eve TXTGREEN ([B] Eve manual p. 119: «remplace la visualisation monochrome
+// blanche des écrans texte 40 et 80 colonnes par une visualisation monochrome verte»; the shade is palette code 12, [B] — see textTintPass)
 // and the RVB Graph's CT. The text
 // painters put pure white on pure black, so remapping white in the text
 // rows of the band is the whole effect.

@@ -68,10 +68,14 @@ const std::vector<CharRomEntry>& catalogStorage()
           "//e/c — UK Enhanced (342-0273-A)",      "roms/apple2e_char_uk.rom",          true },
         { CharRomLocale::AppleIIeUK_Unenhanced,
           "//e — UK Unenhanced (341-0160-A)",      "roms/apple2e_char_uk_unenh.rom",    true },
+        // [D] MAME apple2e.cpp @ 4033598f: this set + the 1983 US one is
+        // 341-0161-A (CRC32 0862a145). Apple's Enhanced German part, 342-0275-A
+        // (dac59882), is this set with MouseText at $40-$5F; the "Improved" file
+        // below is not it: its ä ö ü ß are redrawn, by whom is unknown [F].
         { CharRomLocale::AppleIIeGerman,
           "//e — German (341-0161-A)",             "roms/apple2e_char_de.rom",          true },
         { CharRomLocale::AppleIIeGermanImproved,
-          "//e/c — German Improved",               "roms/apple2e_char_de_improved.rom", true },
+          "//e/c — German with MouseText (not Apple's)", "roms/apple2e_char_de_improved.rom", true },
 
         // The genuine 342-0274-A: one 8 KB part holding BOTH sets, as fitted
         // to the French //e (MAME `apple2eefr` gfx1). Offered as two entries

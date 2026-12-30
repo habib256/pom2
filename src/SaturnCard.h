@@ -36,8 +36,8 @@
 //    it takes the writes (`Memory::LcInhibitor`); with neither, it is
 //    invisible and the machine's own language card answers.
 //  - **Power-up**: [B] Saturn Operations Manual p. 71, note * (page image):
-//    the card comes up in the $C0N2 state (4K bank A, ROM read, write
-//    protect) "and Bank 1 is selected" — POM2's bank2_ = true, block 0.
+//    ROM read, write protect, "and Bank 1 is selected" (block 0). [F] The 4K
+//    bank: the * marks $C0N2 (bank A) and $C0NA (B) alike; POM2 takes A.
 //    **Reset** changes nothing: a card reading RAM still reads RAM, so the
 //    6502 takes its reset vector there. [A] Photos of a 1982 board, both
 //    sides (mirrors.apple2.org.za, Interface Cards/Memory/Saturn systems

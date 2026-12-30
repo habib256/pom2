@@ -567,9 +567,54 @@ void testPaddleStop()
     std::printf("[ OK ] a stick at its stop runs to the end of its pot (%d passes)\n", stop.first);
 }
 
+// The pulse runs from the bus access of the strobe, whatever its instruction: read
+// N cycles after it, value 2 (24 cycles) is high up to N = 23 each time.
+void testPaddlePulseStart()
+{
+    static constexpr uint8_t kStrobes[][3] = {
+        { 0x8D, 0x70, 0xC0 },   // STA $C070
+        { 0x9D, 0x70, 0xC0 },   // STA $C070,X
+        { 0xB1, 0x20, 0xEA },   // LDA ($20),Y
+        { 0x91, 0x20, 0xEA },   // STA ($20),Y
+    };
+    static constexpr int kGap[] = { 0, 0, 2, 2 };         // the NOP after the short ones
+    // An indexed store reads $C070 on the cycle before it writes, and that read starts
+    // the pulse; the 65C02's (zp),Y one reads its pointer again instead.
+    static constexpr int kLast[2][4] = { { 23, 22, 23, 22 }, { 23, 22, 23, 23 } };
+    for (int i = 0; i < 8; ++i) {
+        const int k = i & 3, cmos = i >> 2;
+        int last = -1;
+        for (int nops = 0; nops < 16; ++nops)
+            for (int odd = 0; odd < 2; ++odd) {
+                Memory mem;
+                M6502 cpu(&mem);
+                mem.setCpu(&cpu);
+                cpu.setCpuMode(cmos ? M6502::CpuMode::CMOS : M6502::CpuMode::NMOS);
+                mem.memWrite(0x20, 0x70);
+                mem.memWrite(0x21, 0xC0);
+                uint16_t at = 0x0300;
+                for (const uint8_t b : { 0xA2, 0x00, 0xA0, 0x00 }) mem.memWrite(at++, uint8_t(b));
+                for (const uint8_t b : kStrobes[k]) mem.memWrite(at++, b);
+                if (odd) { mem.memWrite(at++, 0xA5); mem.memWrite(at++, 0x00); }      // LDA $00: 3 cycles
+                for (int n = 0; n < nops; ++n) mem.memWrite(at++, 0xEA);
+                for (const uint8_t b : { 0xAD, 0x64, 0xC0 }) mem.memWrite(at++, uint8_t(b));
+                mem.setPaddle(0, 2);
+                mem.advanceCycles(5000);
+                cpu.setProgramCounter(0x0300);
+                while (cpu.getProgramCounter() != at) cpu.step();
+                const int gap = 4 + kGap[k] + 3 * odd + 2 * nops;   // access to access
+                if (cpu.getAccumulator() & 0x80) last = std::max(last, gap);
+            }
+        if (last != kLast[cmos][k]) std::printf("strobe %d: last charged read %d cycles after it\n", k, last);
+        assert(last == kLast[cmos][k] && "the pulse starts at $C070's bus access");
+    }
+    std::printf("[ OK ] a paddle pulse runs from the bus access of its strobe\n");
+}
+
 int main()
 {
     testKeyboardLatch();
+    testPaddlePulseStart();
     testButtons();
     testShiftKeyMod();
     testIiShiftWirings();

@@ -63,6 +63,8 @@ void SoftCardZ80::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
     }
 }
 
+// [B] Rev E schematic (page image): /RES (pin 31), synchronised to phase 1 by U6,
+// drives the Z80's /RESET (pin 26) and clears the toggle U5.
 // [D] MAME a2softcard.cpp:80-84 @ mame0289 `reset_from_bus`: z80 reset + device_reset
 // (disarm, re-latch FirstZ80Boot, assert WAIT).
 void SoftCardZ80::onReset()

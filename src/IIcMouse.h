@@ -28,7 +28,7 @@ public:
     bool iicMouseAccess(uint8_t low, bool write, bool ioudis,
                         uint8_t bus, uint8_t& out) override;
     void advanceCycles(int cycles) override;
-    // The IOU steps the quadrature once per SCANLINE, a beam-time event: 65
+    // The model steps the quadrature once per SCANLINE ([D] MAME, see IIcMouse.cpp), a beam-time event: 65
     // ticks of the unaccelerated bus clock, not 65 CPU cycles. advanceCycles
     // gets CPU cycles, which the //c Plus's built-in 4x makes ~3.9 times as
     // many per line. Same divider and the same fan-out order as MouseCard:

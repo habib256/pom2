@@ -127,7 +127,9 @@
 //    by: a scope on the masked clock, or a timed NOP loop on a card.
 //    [B] While the 6502 owns the bus the Z80 stops, card RAM included: U22
 //    pin 8, a toggle clocked by a write to $CnXX (U28, U30), is the Z80's
-//    /WAIT with no address or bank term. [D] The mildstorm port lets it run
+//    /WAIT with no address or bank term. [A by report] After RESET a real card
+//    under repair reads about 0.2 V there (mildstorm/TheCPMCard @ fdeb2f36,
+//    repair/README.md), a static level only. [D] The mildstorm port lets it run
 //    on from its own RAM. LEAD, by reading: the Apple address and write path
 //    has no /MREQ term, so an OUT or IN with A15 = 0 in bank 0 may also run a
 //    cycle on the Apple's bus. ALS's BIOS never does one.
@@ -181,7 +183,7 @@ public:
     /// in for it; POM2 does not model the decay. [F] Nor is the power-up
     /// state of the CD4020 and of the tick flip-flop known: no request, and a
     /// tick one period after the next run, stand in.
-    void onPowerCycle() override { ram_.fill(0); tickPending_ = false; nextTick_ = 0; onReset(); }
+    void onPowerCycle() override { ram_.fill(0); tickPending_ = false; nextTick_ = 0; z80_.powerOn(); onReset(); }
     /// The tick deadline is an absolute cycle: after a jump to a LOWER
     /// counter no tick came until it climbed back. clockTicks re-arms from 0
     /// — but only a deadline the counter can no longer be heading for (more

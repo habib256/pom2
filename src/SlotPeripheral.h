@@ -26,7 +26,7 @@
 //                    slot ROM space; $C000-$C0FF is the I/O page).
 //   $C800-$CFFF      2 KB expansion ROM, shared between all slots —
 //                    the first claimant normally serves it. SlotBus also
-//                    models the measured SSC / Liron overlap.
+//                    models the measured overlaps (C800Driver).
 //
 // All callbacks are invoked from the CPU thread under EmulationController's
 // stateMutex; cards don't need to lock state for those. Lifecycle hooks
@@ -160,10 +160,11 @@ public:
     /// `expansionRomRead` override this too.
     virtual bool takesC800() const { return false; }
 
-    /// [A] @retro-mike's II+ matrix, MAME #15619, INTC8ROM_2p. Only
-    /// these two cards have a measured mixed value in POM2's model.
-    /// Unknown pairs keep the single-owner fallback (SlotBus.h).
-    enum class C800Driver { Other, SuperSerial, Liron };
+    /// How strongly the card drives $C800 against another that is selected too.
+    /// [A] (by report) @retro-mike's II+ matrix, MAME #15619, INTC8ROM_2p: ten
+    /// pairs of these five, each the same in either order (SlotBus.h). A pair
+    /// with any other card keeps the single-owner fallback.
+    enum class C800Driver { Other, Videoterm, Grappler, GrapplerPlus, SuperSerial, Liron };
     virtual C800Driver c800Driver() const { return C800Driver::Other; }
 
     /// Does an access at `offset` (0-$7FF, from $C800) clear THIS card's

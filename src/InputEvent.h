@@ -24,7 +24,7 @@ struct InputEvent {
         ReleaseHeld,
         Paste,            // text, Memory::pasteText
         PasteRaw,         // text, Memory::pasteRawKeys
-        PasteStream,      // text, Memory::pasteKeyStream (a terminal)
+        PasteStream,      // text, Memory::pasteKeyStream (a terminal); b = 1: a serial card's
         Paddle,           // a = index, b = value
         PaddleButton,     // a = index, b = down
         OpenApple,        // b = down

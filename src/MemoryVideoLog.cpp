@@ -443,8 +443,9 @@ void Memory::setDhiresSwitch(uint8_t low)
 // The IOU's GR output at this access: low in TEXT, and in MIXED while V4 and
 // V2 are both set (the four text lines, and part of VBL).
 // [B] "Graphics mode enable", IIc Technical Reference 2nd ed. (text layer).
-// [F] That it drops in MIXED's text lines on a //c is inferred from the //e's
-//     picture; settled by: `LDA $C071` at line 170 of a MIXED screen.
+// [B] Apple SK3518-00 sheet 1 (IOU emulator logic, preliminary; page image):
+// NOR(ITEXT, MIX AND V2 AND V4), then two registers before the pin. [F] the
+// //c's $C071 there, lag included; settled by: `LDA $C071` at line 170 of MIXED.
 bool Memory::graphicsLine() const
 {
     if (display.textMode) return false;

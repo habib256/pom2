@@ -64,11 +64,15 @@
 //    A alone: the NEC part's behaviour (zexall is blind to it).
 //    [D] redcode/Z80 sources/Z80.c @ 0f1244c3: a DD/FD prefix and an interrupt
 //    entry leave Q = 0, as here. [A by report] Not every Zilog part follows Q:
-//    date code 8039 does, 8811 copies A, 8634 is unstable (hoglet67/Z80Decoder
+//    date code 8039 does, 8811 copies A, 8644 is unstable (hoglet67/Z80Decoder
 //    wiki, "Unstable CCF SCF Behaviour"). [A] The SoftCard photographed on
 //    mirrors.apple2.org.za (Z80 Cards/Microsoft SoftCard, "v1 - Front")
 //    carries a Zilog Z8400A PS of 8304. [F] Which of the three that date
 //    does; settled by z80test's "ccf" on a card.
+//    [A by report] The SoftCard II and the Applicard are settled: both boards
+//    photographed there carry an SGS Z8400BB1 (28341, 88337), the part of the
+//    same wiki's "SGS NMOS" (photo: Z8400BB1, 88346), which follows Q, with no
+//    random element, at 2.0, 3.5 and 6.0 MHz.
 //  - Not modelled, and out of reach of POM2's cards, none of which wires both
 //    lines: [D] (Z80 netlist simulation, A. Weissflog, "A new cycle-stepped
 //    Z80 emulator", 2021-12-17) a RETN / RETI that changes IFF1 holds INT off
@@ -193,8 +197,11 @@ public:
 
     explicit Z80(Z80Bus& bus);
 
-    /// Power-on / RESET pin: PC=0, I=R=0, IFF=0, IM0, SP=AF=$FFFF (grades: reset()).
+    /// RESET pin: PC=0, I=R=0, IFF=0, IM0, the other registers
+    /// keep their values (grades: reset()).
     void reset();
+    /// Power applied: every register at its start value, then as reset().
+    void powerOn() { st = State{}; reset(); }
 
     /// Execute one instruction (or service a pending interrupt, burn a
     /// HALT idle M-cycle, or retire one DD/FD prefix M1 — see
@@ -279,7 +286,8 @@ private:
     void     wr16(uint16_t a, uint16_t v) { wr(a, uint8_t(v)); wr(uint16_t(a + 1), uint8_t(v >> 8)); }
     uint8_t  fetch8()  { return rd(st.pc++); }
     uint16_t fetch16() { uint16_t v = rd16(st.pc); st.pc += 2; return v; }
-    void     push16(uint16_t v) { ++busT_; st.sp -= 2; wr16(st.sp, v); }   // 5-T M1/internal first
+    // 5-T M1/internal first, then the HIGH byte: [B] Zilog UM008011-0816 pp. 115, 281.
+    void     push16(uint16_t v) { ++busT_; wr(--st.sp, uint8_t(v >> 8)); wr(--st.sp, uint8_t(v)); }
     uint16_t pop16() { uint16_t v = rd16(st.sp); st.sp += 2; return v; }
     void     bumpR() { st.r = uint8_t((st.r & 0x80) | ((st.r + 1) & 0x7F)); }
 

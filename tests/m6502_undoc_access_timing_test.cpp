@@ -83,10 +83,11 @@ void same(const char* what, const std::vector<uint8_t>& doc,
 
 int main()
 {
+    for (const auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS})
     for (bool nmi : {false, true}) {
         Memory mem;
         M6502 cpu(&mem);
-        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        cpu.setCpuMode(mode);
         auto recorder = std::make_unique<Recorder>();
         recorder->cpu = &cpu;
         auto* bus = recorder.get();
@@ -150,6 +151,50 @@ int main()
         check("CMOS RTS", 0x0300, 0xC0C1, 6, {0}, {5});
         cpu.setStatusRegister(0x20);
         check("CMOS taken BNE", 0xC0C0, 0xC0C5, 3, {0, 1, 2}, {0, 1, 2});
+        bus->bytes[0] = 0x80;   // BRA is a taken branch (Table 4.4 rows 9-10)
+        check("BRA", 0xC0C0, 0xC0C5, 3, {0, 1, 2}, {0, 1, 2});
+        bus->bytes[1] = 0x7F;   // to $C141: the fall-through PC twice
+        check("cross-page BRA", 0xC0C0, 0xC141, 4, {0, 1, 2, 2}, {0, 1, 2, 3});
+        // The extra decimal cycle reads the PC (Table 4.3, "D" cycles).
+        for (const uint8_t op : {0x69, 0xE9}) {
+            cpu.setStatusRegister(0x28);
+            bus->bytes[0] = op;
+            check("decimal ADC / SBC #", 0xC0C0, 0xC0C2, 3, {0, 1, 2}, {0, 1, 2});
+        }
+        bus->bytes[0] = 0xEA;
+        // A crossing branch reads the fall-through PC twice (rows 34-35), a Rockwell
+        // BBS as well: BBS0 $70 at $C0C0, to $C142.
+        cpu.setStatusRegister(0x22);
+        bus->bytes[0] = 0xF0;
+        check("CMOS cross-page BEQ", 0xC0C0, 0xC141, 4, {0, 1, 2, 2}, {0, 1, 2, 3});
+        cpu.setNcr65C02(false);
+        mem.memWrite(0x70, 1);
+        bus->bytes[0] = 0x8F;
+        bus->bytes[1] = 0x70;
+        bus->bytes[2] = 0x7F;
+        check("CMOS cross-page BBS", 0xC0C0, 0xC142, 7, {0, 1, 2, 3, 3}, {0, 1, 4, 5, 6});
+        mem.memWrite(0x70, 0);
+        bus->bytes[0] = 0x0F;
+        check("CMOS cross-page BBR", 0xC0C0, 0xC142, 7, {0, 1, 2, 3, 3}, {0, 1, 4, 5, 6});
+        // Indexed zero page re-reads its operand (LDA $00,X at $C0C0).
+        bus->bytes[0] = 0xB5;
+        bus->bytes[1] = 0x00;
+        check("CMOS LDA zp,X", 0xC0C0, 0xC0C2, 4, {0, 1, 1}, {0, 1, 2});
+        // Table 4.3 rows 21 and 24: a page crossing re-reads the last operand byte,
+        // on the cycle before the access. X = 1: $30FF,X is $3100.
+        cpu.setXRegister(1);
+        cpu.setYRegister(1);
+        bus->bytes[1] = 0xFF;
+        bus->bytes[2] = 0x30;
+        for (uint8_t opcode : {0xBD, 0xB9, 0x9D, 0x99}) {   // LDA, STA abs,X / abs,Y
+            bus->bytes[0] = opcode;
+            check("CMOS crossing abs,X", 0xC0C0, 0xC0C3, 5, {0, 1, 2, 2}, {0, 1, 2, 3});
+        }
+        bus->bytes[0] = 0x1E;                               // ASL abs,X
+        check("CMOS crossing ASL", 0xC0C0, 0xC0C3, 7, {0, 1, 2, 2}, {0, 1, 2, 3});
+        bus->bytes[1] = 0x00;
+        bus->bytes[0] = 0xBD;
+        check("CMOS LDA abs,X, no crossing", 0xC0C0, 0xC0C3, 4, {0, 1, 2}, {0, 1, 2});
     }
 
     {
@@ -224,14 +269,25 @@ int main()
 
         // T2 reads the old stack slot, including at the page wrap.
         for (auto addr : {0x01FF, 0x0100, 0x0101, 0x0102}) mem.setReadWatch(addr, true);
-        for (uint8_t op : {0x68, 0x28}) {
+        for (const auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS}) {
+            cpu.setCpuMode(mode);
+            for (uint8_t op : {0x68, 0x28, 0xFA, 0x7A}) {   // PLA, PLP, and the 65C02's PLX, PLY
+                if (mode == M6502::CpuMode::NMOS && op != 0x68 && op != 0x28) continue;
+                cpu.setStackPointer(0xFF);
+                mem.memWrite(0x0300, op);
+                check("pull", 4, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3}});
+            }
             cpu.setStackPointer(0xFF);
-            mem.memWrite(0x0300, op);
-            check("PLA/PLP", 4, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3}});
+            mem.memWrite(0x0300, 0x40);
+            check("RTI", 6, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3},{0x0101,4},{0x0102,5}});
+            cpu.setStackPointer(0xFF);
+            mem.memWrite(0x0300, 0x20);
+            check("JSR", 6, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0302,5}});
+            cpu.setStackPointer(0xFF);
+            mem.memWrite(0x0300, 0x60);
+            check("RTS stack read", 6, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3},{0x0101,4}});
         }
-        cpu.setStackPointer(0xFF);
-        mem.memWrite(0x0300, 0x40);
-        check("RTI", 6, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3},{0x0101,4},{0x0102,5}});
+        cpu.setXRegister(1);
 
         cpu.setCpuMode(M6502::CpuMode::CMOS);
         mem.memWrite(0x0300, 0x7C); // JMP ($33FF,X) via $3400/$3401

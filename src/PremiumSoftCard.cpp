@@ -39,6 +39,7 @@ PremiumSoftCard::PremiumSoftCard() : z80_(*this)
 void PremiumSoftCard::onPowerCycle()
 {
     dram0400_.fill(0);
+    z80_.powerOn();
     onHardReset();
 }
 

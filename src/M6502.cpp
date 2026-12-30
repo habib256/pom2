@@ -204,7 +204,8 @@ void M6502::Imp(void)
     // [B] MOS MCS6500 Hardware Manual, appendix A: discarded operand fetch at T1.
     // [A] hoglet67/6502Decoder: an R65C02 and a 65C12 do the same (one read of
     //     175 264 unexplained). [B] Sather IIe Table 4.3 rows 1-2.
-    // Only code run from $C0xx tells: AppleWin GH#728.
+    // Only code run from $C0xx tells: AppleWin GH#728. [A] (by report, photograph) a real
+    // ][+ takes an opcode and its two operands off the floating bus: GH#1549 (2026-12-17).
     discard(programCounter);
     cycles++;
 }
@@ -261,7 +262,7 @@ void M6502::Abs(void)
 // [B] MCS6500 Hardware Manual (Jan. 1976, page images) has both readings: "ADH: BAH"
 // for STA (zp),Y (A.3.6), "BAH + C", the corrected page, for STA/INC abs,X
 // (A.3.4, A.4.4). [B] Sather IIe Table 4.1 p. 4-23 (page image): the un-fixed page,
-// as in the 58 loads of [A] 6502Decoder that tell. 65C02: cmosIndexedWriteDummyRead below.
+// as in the 58 loads of [A] 6502Decoder that tell. 65C02: cmosIndexDummyRead below.
 void M6502::nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always)
 {
     if (cpuMode == CpuMode::CMOS) return;
@@ -285,29 +286,28 @@ void M6502::indexDummyRead(uint16_t addr)
     else discard(addr);
 }
 
-// [A] 65C02 indexed-WRITE dummy read (STA/STZ/INC/DEC abs,X, STA abs,Y). The
-// 65C02 fixed the NMOS's read of the WRONG page, not the double access: with
-// no page crossing the extra cycle still READS the target, the page-crossing
-// one re-reads the operand's high byte (PC+2, nothing emitted here). Read off
+// [A] 65C02 dummy read of abs,X and abs,Y. The 65C02 fixed the NMOS's read of the
+// WRONG page, not the double access: a page crossing re-reads the operand's high byte,
+// load, store or shift ([B] Sather IIe Table 4.3 rows 21, 24 p. 4-27, page image);
+// without one, STA/STZ/INC/DEC abs,X and STA abs,Y READ the target. Read off
 // two real-machine bus captures (hoglet67/6502Decoder test/beebr65c02 — a
 // Rockwell R65C02 — and test/master — a 65C12): over ~2 900 STA abs,X/abs,Y
 // with a low AAL the dummy cycle carries the target's old value, not AAH
 // (e.g. `9D 04 01 | 0F | 09`, STA $0104,X reading $0F then writing $09).
-// The same as Kent Dickey (KEGS) and Nick Westgate (AppleWin) in "Phantom
-// reads on 6502, 65C02 and 65816", comp.sys.apple2.programmer 2020, and what
-// mb-audit T263_1 needs on an enhanced //e — the "Willy Byte" false read that
-// clears a Mockingboard's T1 IRQ through `STA $C444,X`. SingleStepTests'
+// As Kent Dickey and Nick Westgate say ("Phantom reads on 6502, 65C02 and 65816",
+// comp.sys.apple2.programmer 2020), and what mb-audit T263_1 needs on an enhanced
+// //e: the "Willy Byte" read that clears a Mockingboard's T1 IRQ, `STA $C444,X`. SingleStepTests'
 // 65C02 vectors show PC+2 there; they are generated from an emulator core,
 // and this cycle is one of their known mismatches with silicon (cf. the
-// JMP (a) report, TomHarte/CLK#1924). STA (zp),Y re-reads the pointer's
-// high byte (zp+1) on both captures, 100 % — never the target — and the
-// 6-cycle CMOS shifts (RmwAbsX) have no cycle before the read: neither
-// comes here.
-void M6502::cmosIndexedWriteDummyRead(uint16_t base, uint16_t indexed)
+// JMP (a) report, TomHarte/CLK#1924). (zp),Y re-reads the pointer's high byte
+// (zp+1; rows 27-28, both captures), which nothing can see: not emitted. The
+// 6-cycle CMOS shifts (RmwAbsX, no crossing) have no cycle before the read.
+void M6502::cmosIndexDummyRead(uint16_t base, uint16_t indexed, bool readsTarget)
 {
-    if (cpuMode != CpuMode::CMOS || (base & 0xFF00) != (indexed & 0xFF00)) return;
+    const bool crossed = (base & 0xFF00) != (indexed & 0xFF00);
+    if (cpuMode != CpuMode::CMOS || !(crossed || readsTarget)) return;
     --cycles;                       // the bus cycle just before the access
-    indexDummyRead(indexed);
+    if (crossed) discard(static_cast<uint16_t>(programCounter - 1)); else indexDummyRead(indexed);
     ++cycles;
 }
 
@@ -316,9 +316,9 @@ void M6502::AbsX(void)
     const uint16_t base = vectorRead(programCounter);
     programCounter += 2;
     op = base + xRegister;
-    if ((base & 0xFF00) != (op & 0xFF00))
-        cycles++;
+    if ((base & 0xFF00) != (op & 0xFF00)) cycles++;
     nmosIndexDummyRead(base, op, /*always=*/false);
+    cmosIndexDummyRead(base, op, /*readsTarget=*/false);
 }
 
 void M6502::AbsY(void)
@@ -326,9 +326,9 @@ void M6502::AbsY(void)
     const uint16_t base = vectorRead(programCounter);
     programCounter += 2;
     op = base + yRegister;
-    if ((base & 0xFF00) != (op & 0xFF00))
-        cycles++;
+    if ((base & 0xFF00) != (op & 0xFF00)) cycles++;
     nmosIndexDummyRead(base, op, /*always=*/false);
+    cmosIndexDummyRead(base, op, /*readsTarget=*/false);
 }
 
 void M6502::Ind(void)
@@ -427,7 +427,7 @@ void M6502::WAbsX(void)
     op = base + xRegister;
     cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
-    cmosIndexedWriteDummyRead(base, op);
+    cmosIndexDummyRead(base, op, /*readsTarget=*/true);
 }
 
 // abs,X for the 65C02 RMW shift/rotate ops (ASL/LSR/ROL/ROR). On the 65C02
@@ -446,6 +446,7 @@ void M6502::RmwAbsX(void)
     op = base + xRegister;
     if (cpuMode != CpuMode::CMOS || (base & 0xFF00) != (op & 0xFF00)) cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
+    cmosIndexDummyRead(base, op, /*readsTarget=*/false);
 }
 
 void M6502::WAbsY(void)
@@ -455,7 +456,7 @@ void M6502::WAbsY(void)
     op = base + yRegister;
     cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
-    cmosIndexedWriteDummyRead(base, op);
+    cmosIndexDummyRead(base, op, /*readsTarget=*/true);
 }
 
 void M6502::WIndZeroY(void)
@@ -594,6 +595,9 @@ void M6502::adcValue(uint8_t Op2)
             // operand, carry), here and in SBC. [F] The //e's NCR part.
             setStatusRegisterNZ(accumulator);
             (void)carryIn;
+            // The extra cycle reads the PC: [B] Sather IIe Table 4.3 p. 4-27, its "D"
+            // cycles (page image). The captures above agree by inference: no address bus.
+            discard(programCounter);
             cycles++;
         }
     }
@@ -680,6 +684,7 @@ uint8_t Op1 = accumulator;
                 statusRegister |= M6502::Status::V;
             else
                 statusRegister &= ~M6502::Status::V;
+            discard(programCounter);   // as adcValue
             cycles++;
         } else {
             setStatusRegisterNZ((uint8_t)tmp);
@@ -1238,13 +1243,7 @@ void M6502::NOP(void)
 
 void M6502::BRA(void)
 {
-    // Unconditional branch. Mirrors the cycle-cost rules of any other
-    // taken branch (1 extra cycle for the branch, +1 if it crosses a page
-    // boundary). The Rel() addressing mode has already computed `op` as
-    // the destination address.
-    cycles++;
-    if ((programCounter & 0xFF00) != (op & 0xFF00)) cycles++;
-    programCounter = op;
+    branch();   // always taken: [B] Sather IIe Table 4.4 p. 4-28 (page image), rows 9-10, as BEQ
 }
 
 void M6502::STZ(void)
@@ -1394,10 +1393,8 @@ void M6502::BBRn(void)
     const int8_t offset = static_cast<int8_t>(memory->memRead(programCounter++));
     cycles++;                                                // cycle 4
     if ((v & (1u << N)) == 0) {
-        const uint16_t old = programCounter;
-        programCounter = static_cast<uint16_t>(programCounter + offset);
-        cycles += 1;
-        if ((old & 0xFF00u) != (programCounter & 0xFF00u)) cycles += 1;
+        op = static_cast<uint16_t>(programCounter + offset);
+        branch();   // its dropped reads too ([B] Sather IIe Table 4.3 rows 34-35, page image)
     }
 }
 
@@ -1413,10 +1410,8 @@ void M6502::BBSn(void)
     const int8_t offset = static_cast<int8_t>(memory->memRead(programCounter++));
     cycles++;
     if ((v & (1u << N)) != 0) {
-        const uint16_t old = programCounter;
-        programCounter = static_cast<uint16_t>(programCounter + offset);
-        cycles += 1;
-        if ((old & 0xFF00u) != (programCounter & 0xFF00u)) cycles += 1;
+        op = static_cast<uint16_t>(programCounter + offset);
+        branch();   // its dropped reads too ([B] Sather IIe Table 4.3 rows 34-35, page image)
     }
 }
 
@@ -2232,7 +2227,7 @@ void M6502::step(void)
     // wakes on either interrupt line, masked or not, and goes on below.
     if (halted) {
         if (waiting_ && (NMI || irqSourceMask.load(std::memory_order_relaxed) != 0u)) {
-            halted = waiting_ = false;
+            halted = waiting_ = nmiHold_ = false;   // WAI had not ended: its interrupt follows directly
         } else {
             cycles = 2;
             if (memory != nullptr) memory->advanceCycles(cycles);
@@ -2244,7 +2239,9 @@ void M6502::step(void)
     // RTI pulls P early enough for the returned I to take effect here.
     // [A] blargg cpu_interrupts_v2/1-cli_latency, Ricoh 2A03 (NMOS);
     // [A] AppleWin #1303, CLI/SEI with IRQ held on an Enhanced //e.
-    // Ordinary instructions still approximate IRQ sampling at the boundary.
+    // Ordinary instructions still approximate IRQ sampling at the boundary: a line
+    // that falls in the last cycle is too late on the chip. [A] gfoot's WDC bus logs
+    // (6502.org f=8 t=1797); hoglet, t=1634, 2018-09-10, scope, SY6502A and R65C02P2.
     const auto irqPoll = std::exchange(irqPoll_, IrqPoll::Live);
     int interruptCycles = 0;
     if (NMI && !std::exchange(nmiHold_, false) && !afterOneCycleNop()) {

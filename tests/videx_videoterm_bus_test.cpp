@@ -89,6 +89,13 @@ int main()
         expect(c.loadFirmware(std::vector<uint8_t>(1024, 0x11)), "the 1 KB v2.4 is accepted");
         expect(c.expansionRomRead(0x3FF) == 0x11, "1 KB firmware: $CBFF is its last byte");
         expect(c.slotRomRead(0xFF) == 0x11, "1 KB firmware: $CnFF = rom[$3FF]");
+        // A8 is the bus's own: an even slot shows page $200, an odd one $300.
+        std::vector<uint8_t> pages(1024);
+        for (std::size_t i = 0; i < pages.size(); ++i) pages[i] = static_cast<uint8_t>(i >> 8);
+        VidexVideotermCard even(4);
+        expect(even.loadFirmware(pages) && even.slotRomRead(0) == 2, "slot 4 shows firmware page 2");
+        expect(c.loadFirmware(pages) && c.slotRomRead(0) == 3, "slot 3 shows firmware page 3");
+        expect(c.loadFirmware(std::vector<uint8_t>(1024, 0x11)), "the 1 KB v2.4 again");
         // The upper KB is never visible on the bus, but the padding is what
         // MAME's ROMREGION_ERASEFF leaves there.
         expect(!c.loadCharRoms(std::vector<uint8_t>(100), {}), "a short char ROM is refused");

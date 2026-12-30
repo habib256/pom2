@@ -291,6 +291,7 @@ private:
     // captured once and the effective time stays pinned — matching the
     // existing fixed-snapshot behaviour the smoke test relies on.
     bool        userOffsetActive  = false;
+    bool        zoned_            = false;   // from a CLK1 record: times in the host's zone
     std::time_t userOffsetSeconds = 0;
     bool        counterHeld_      = false;   // Time Set seen, not released
     std::time_t heldTime_         = 0;       // the set instant while held

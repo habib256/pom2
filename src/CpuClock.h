@@ -88,7 +88,7 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // clock is 14 318 180 / 912 × 65 = 1 020 484 Hz.
 //
 // CONFIRMED IN PRINT 2026-11-01, where this used to be POM2's own derivation.
-// [B] Jim Sather, `Understanding the Apple II` (1983), p. 3-3/3-4 (OCR), p. 3-12, p. 8-28:
+// [B] Jim Sather, `Understanding the Apple II` (1983), p. 3-3, Table 3.1 p. 3-4, p. 3-12, p. 8-28 (page images):
 // "The normal 6502 machine cycle lasts 14 PERIODS or about .978
 // microseconds. The long cycle lasts 16 PERIODS or about 1.12 microseconds.
 // There are three frequencies involved here: the primary frequency at which
@@ -172,11 +172,14 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 //                 palhal2.csv, PAL/HAL-PHASE0: 1 015 649.5 Hz averaged over
 //                 57 whole lines, with ONE long cycle (16 periods of 14M
 //                 instead of 14) exactly every 65 cycles — 912 periods a
-//                 line; palhal2.csv: 1 015 647 Hz over 23 lines; palhal.csv,
+//                 line. logic_ana/palhal2.csv (another capture, same name):
+//                 1 015 649.8 Hz over 23 lines; logic_ana/palhal.csv,
 //                 PAL/HAL-14M: 14 250 350 Hz, x 65/912 = 1 015 650.
-//                 Counted by a reviewer's own script on 2026-12-03 (bug
-//                 hunt of that day), not re-counted since; the analyser's
-//                 timebase tolerance is not stated in that repository.
+//                 Counted again on 2026-12-30 on the public copy at Software
+//                 Heritage (origin gitlab.com/wiz21/accurapple.git, revision
+//                 6add7ec1, 2025-01-26, older than 69f45f3); GitLab's
+//                 repository pages answer 404 since that day. The analyser's
+//                 timebase tolerance is not stated there.
 //
 // So the PAL board's divider is 912 crystal periods a line of 65 cycles
 // (64 x 14 + 16: the long cycle), and the nominal crystal gives
@@ -200,6 +203,11 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // used in the Apple IIc ... the export version ... is 14.25 MHz" (-> exactly
 // 1 015 625, POM2's figure). The AccurApple trace (14 250 350 Hz) is a
 // discrete board. The //c PAL is not measured; Sather puts it on the hybrid.
+// A ][ / ][+ on PAL timing takes the same figure. [B] Apple II Reference Manual
+// (1979) p. 10 (page image): the 50 Hz "Eurapple" modification "requires the
+// installation of a different main crystal". Sather's 50.32 Hz (UtA II p. 3-12,
+// page image) keeps the 14.31818 MHz one: jumpers alone. [F] That crystal's
+// value: Apple does not print it. Settled by: a counter on 14M of a Europlus.
 // Until then,
 // expect ~0.13 % drift when diffing a DIX capture against `apple2eefr`, and
 // do not move POM2's constant on the strength of that diff.
@@ -283,7 +291,7 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 //
 // What a ruler finds on a correctly adjusted monitor, which is NOT 4:3 and
 // NOT the square-pixel 280:192. Sather derives it for NTSC in
-// [B] `Understanding the Apple II` p. 8-28 (OCR), § ASPECT RATIO IN THE APPLE DISPLAY,
+// [B] `Understanding the Apple II` p. 8-28 (page image), § ASPECT RATIO IN THE APPLE DISPLAY,
 // and the method is: the broadcast raster is 4:3 over its OWN active
 // fractions, and the Apple fills only part of that raster.
 //

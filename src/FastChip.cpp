@@ -89,8 +89,9 @@ void FastChip::onReset(uint64_t /*now*/)
     // [B] Guide p. 11 (text layer): the saved speed is the default "each time
     // the Apple //e is switched on". [F] That Ctrl-Reset reloads it too.
     config_[0] = powerOnSpeed_;
-    // [F] The slot mask, left at 0 (every slot normal): the manual gives no default.
-    config_[2] = 2;          // speaker delay NORMAL
+    // [F] The slot mask, left at 0 (every slot normal): the Guide gives no default,
+    // only a "Sample Configuration" (p. 12, text layer: 1, 3, 5, 7 fast).
+    config_[2] = 2;          // speaker delay NORMAL, [B] "the standard settings" (p. 14, text layer)
     config_[3] = 2;          // joystick delay LONG, [B] the manual's advice (p. 14, text layer)
     slowUntil_ = 0;
 }
@@ -115,7 +116,7 @@ CpuSocketAccelerator::ReadResult FastChip::ioRead(uint8_t low, uint64_t now, uin
         case 0x6C: r.value = config_[1]; break;
         case 0x6D: r.value = config_[0]; break;
         case 0x6E: r.value = index_; break;
-        case 0x6F: r.value = config_[index_ & 7]; break;
+        case 0x6F: r.value = index_ < config_.size() ? config_[index_] : 0; break;   // [F] past 7: the Guide stops there
         default: break;
     }
     return r;

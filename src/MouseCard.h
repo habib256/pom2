@@ -103,7 +103,7 @@ public:
 
     /// Load both Apple-copyright ROMs. `slotRomPath` must be exactly
     /// 2048 bytes (the EPROM dump, Apple 341-0270-c.4b); `mcuRomPath`
-    /// must also be 2048 bytes (the MCU mask ROM, Apple 341-0269.2b).
+    /// must also be 2048 bytes (the MCU program ROM, Apple 341-0269.2b).
     /// Returns false on size mismatch or open failure. Without both
     /// ROMs the card refuses to plug — MainWindow's
     /// `plugSlotsFromSettings()` checks the result.

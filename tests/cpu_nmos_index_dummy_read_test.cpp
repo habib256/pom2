@@ -9,8 +9,9 @@
 // page-crossing `LDA $C0F0,X` (un-fixed $C030, fixed $C130) clicks it once
 // on its way past. The 65C02 fixed the wrong-PAGE read only: an indexed
 // store with no page crossing still reads its target first (silicon, see
-// M6502::cmosIndexedWriteDummyRead), a crossing one and `STA (zp),Y` re-read
-// an operand / pointer byte, and a crossing load re-reads PC+2. Cycle counts were already right, so the
+// M6502::cmosIndexDummyRead), a crossing one and `STA (zp),Y` re-read
+// an operand / pointer byte, and a crossing load re-reads PC+2. Cycle counts
+// were already right, so the
 // speaker toggle counter is the bus witness here, and the cycle totals are
 // asserted unchanged so the pin guards the timing too.
 
@@ -64,7 +65,7 @@ int main()
     // LDX #0 : STA $C030,X — dummy read at the target itself on NMOS.
     check("LDX #0 : STA $C030,X", NMOS, {0xA2, 0x00, 0x9D, 0x30, 0xC0}, 2, 2, 2 + 5);
     // The 65C02 too, without a page crossing (silicon: hoglet67/6502Decoder
-    // R65C02 and 65C12 captures — M6502::cmosIndexedWriteDummyRead).
+    // R65C02 and 65C12 captures — M6502::cmosIndexDummyRead).
     check("LDX #0 : STA $C030,X", CMOS, {0xA2, 0x00, 0x9D, 0x30, 0xC0}, 2, 2, 2 + 5);
     // Page crossing: NMOS reads the un-fixed $C030, the 65C02 re-reads PC+2.
     check("LDX #$40 : STA $C0F0,X", NMOS, {0xA2, 0x40, 0x9D, 0xF0, 0xC0}, 2, 1, 2 + 5);

@@ -138,8 +138,10 @@
 //     [B] The v3 manual p. 16 (page image) reads the other way: "Pressing the
 //     <SPACE> bar during any reset directs the ZIP CHIP not to reset its
 //     configuration to the default configuration" — without Space, a reset
-//     restores the defaults, as POM2 does. It documents the later ZIP CHIP
-//     II, so the two manuals may describe different firmware.
+//     restores the defaults, as POM2 does. That manual covers the 4 MHz ZIP
+//     CHIP II-4 (Model 4000) as well as the II-8 (its guarantee page, page image
+//     of asimov 8MHZ_ZIPCHIP.pdf), and its p. 15 repeats the 1987 sentence, so
+//     both readings stand in one manual. The 1987 chip may differ.
 //     [A by report] MAME PR #15464 (hardware, § Sources): reset is "always
 //     restoring default register state on a //e or //c configured with Zip
 //     Chip". [F] The 4 MHz Zip 4000 itself was not measured.

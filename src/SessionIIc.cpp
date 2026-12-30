@@ -201,7 +201,7 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
         auto* live = static_cast<ProDOSHardDiskCard*>(card);
         auto hdv = std::make_unique<ProDOSHardDiskCard>(slot);
         sessionio::Reader r(record.state.data(), record.state.size());
-        if (!r.blob(runtime, 32)) { error = "invalid session HDV runtime"; return false; }
+        if (!r.blob(runtime, ProDOSHardDiskCard::kSnapshotMaxBytes)) { error = "invalid session HDV runtime"; return false; }
         for (int i = 0; i < 2; ++i) {
             Blob media;
             if (!live->backing(i).sessionReplaceable()) { error = "HDV medium has pending host writes"; return false; }

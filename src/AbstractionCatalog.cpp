@@ -440,9 +440,9 @@ const std::vector<AbsEntry>& abstractionCatalog()
 
     // ── Input & clocks ───────────────────────────────────────────────────
     { "mouse", "Input & clocks", "Mouse Card — MAME", AbsLevel::L0,
-      "An M68705P3 MCU EXECUTING its real 2 KB mask ROM at 2x CPU clock, plus "
+      "An M68705P3 MCU EXECUTING its real 2 KB program at half the bus clock, plus "
       "an MC6821 PIA and quadrature edge generation",
-      "Only the PAL16R4 chip-select sequencer is skipped (firmware-invisible).",
+      "The PAL16R4 sequencer is skipped; its sync latch is answered by the ROM's contract.",
       "MouseCard.*" },
     { "iicmouse", "Input & clocks", "Apple //c IOU mouse", AbsLevel::L1,
       "Unmodified system ROM over IOU axis/edge/IRQ registers",
@@ -451,7 +451,7 @@ const std::vector<AbsEntry>& abstractionCatalog()
     { "mouseaw", "Input & clocks", "Mouse Card — AppleWin HLE", AbsLevel::H1,
       "Same slot EPROM, but the MCU is a C++ command-byte state machine; the "
       "position is copied from the host delta",
-      "Ships BECAUSE the MCU mask ROM is not always available. Smoother and "
+      "Ships BECAUSE the MCU program ROM is not always available. Smoother and "
       "less correct: no quadrature rate limit.",
       "MouseCardAppleWin.*" },
     { "joystick", "Input & clocks", "Joystick / paddles", AbsLevel::L1,

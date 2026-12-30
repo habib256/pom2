@@ -419,7 +419,7 @@ void testTimeSetRoundTrip()
     // hour might shift ±1 across DST, but for Dec 31 / May 9 the
     // injector pair sits comfortably outside any DST transition; we
     // still allow a window of ±1 to keep the test portable.
-    assert(got[2] == 0x23 || got[2] == 0x22 || got[2] == 0x00);
+    assert(got[2] == 0x23);
     assert(got[3] == 0x31);              // day
     // mthDow: month (high nibble) must be 12. dow may be normalised by
     // mktime against the real Dec 31 1995 (Sunday → tm_wday=0). Either
@@ -736,14 +736,13 @@ void testModeSevenIsTestNotTp4096()
     assert(card->tpRateHz() == 2048);
     assert(!card->testModeActive());
 
-    // Latch code 7: test mode on, TP untouched — NOT 4096 Hz.
+    // Latch code 7: test mode on, TP at 32 Hz ([B] NEC p. 1112) — NOT 4096 Hz.
     const uint8_t seven = static_cast<uint8_t>(0x07 << 3);
     card->deviceSelectWrite(0, seven);
     card->deviceSelectWrite(0, seven | kBitStb);
     card->deviceSelectWrite(0, seven);
     assert(card->testModeActive() && "code 7 must latch MODE_TEST");
-    assert(card->tpRateHz() == 2048 &&
-           "MODE_TEST does not reprogram TP, and 4096 Hz is unreachable here");
+    assert(card->tpRateHz() == 32 && "TP is the 32 Hz output under TEST");
 
     // A TIME_READ latch while in test mode drops TP to 32 Hz.
     const uint8_t timeRead = static_cast<uint8_t>(0x03 << 3);
@@ -774,6 +773,20 @@ void testModeSevenIsTestNotTp4096()
     card->deviceSelectWrite(0, tp256 | kBitStb);
     card->deviceSelectWrite(0, tp256);
     assert(!card->testModeActive());
+}
+
+// The TP rates are taps of one divider ([B] NEC p. 793): the same command again,
+// sooner than a half-period, does not hold TP still.
+void testRepeatedTpCommandKeepsPulsing()
+{
+    auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    bool pulsed = false;
+    for (int i = 0; i < 8; ++i) {
+        armTpInterrupts(*card, 0x04);             // 64 Hz: 7 990 cycles a half-period
+        card->advanceCycles(6000);
+        pulsed |= card->slotIrqAsserted();
+    }
+    assert(pulsed);
 }
 
 // With interrupts disabled, TP still toggles internally but never pulls IRQ.
@@ -1295,6 +1308,7 @@ int main()
     testModeSevenIsTestNotTp4096();
     std::printf("Mode code 7 is MODE_TEST on the parallel part: OK\n");
 
+    testRepeatedTpCommandKeepsPulsing();
     testNoIrqWhenDisabled();
     std::printf("TP toggles but no IRQ while disabled: OK\n");
 

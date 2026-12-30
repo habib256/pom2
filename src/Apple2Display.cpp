@@ -235,7 +235,7 @@ void Apple2Display::renderInternalBandImpl(Memory& mem, const Memory::DisplaySta
     // Every single-HGR state under the card comes here: AN3 on (ordinary
     // HGR), and AN3 off with 80COL off — where the Féline goes monochrome
     // ([B] Féline manual p. 38, `POKE -16290,0`), the Video-7 shows its
-    // foreground/background mode ([D] MAME `hgr_update` @ e1479b7a:
+    // foreground/background mode ([B] at LeChatMauveCard::hgrMode; [D] MAME `hgr_update` @ e1479b7a:
     // rgb_monitor && m_dhires && !m_80col) and the Eve keeps decoding but for HR 110 and 111 ([F]
     // settled by: an Eve owner). AN3 off WITH 80COL on is DHGR: it takes
     // the IIe path below and renderDhgr asks the card again
@@ -269,7 +269,7 @@ void Apple2Display::renderInternalBandImpl(Memory& mem, const Memory::DisplaySta
     }
 
     // ── Le Chat Mauve / Video-7 RGB card — colour TEXT ───────────────────
-    // Video-7 F/B (AN3 OFF, 80COL off, hi nibble = fg — [D] MAME
+    // Video-7 F/B (AN3 OFF, 80COL off, hi nibble = fg — [B] at LeChatMauveCard::textMode; [D] MAME
     // `text_update` @ e1479b7a, m_dhires) and the Eve's TXT16 ([B] Eve
     // manual IV-2.2: $C0B9, 80COL off, hi nibble = bg). Plain and Green
     // fall through to the motherboard's text painters (Green is tinted
@@ -1201,7 +1201,7 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     col1 = std::min(40, col1);
     if (col0 >= col1) return;
     // IIe scanner routing for text/lo-res page 1 ($0400-$07FF):
-    // [D] MAME apple2video.cpp:772-783 @ mame0289 (text_update: m_ram_ptr alone in 40-col) —
+    // [B] Sather IIe p. 8-26 (page image): the aux data "is not used unless 80COL is set" —
     // 40-column text always displays MAIN page 1; the //e video scanner only
     // multiplexes aux RAM in 80-column mode (renderText80) — NOT here. The
     // page-1/page-2 base is already chosen by videoTextPage2() = page2 &&
@@ -1421,8 +1421,9 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // fillCompositeSignal's paintLoResDouble; the pattern generator is locked
     // to the subcarrier, not restarted per 7-dot half-cell).
     //
-    // [D] The phases are MAME `lores_update<Double>`'s word builder, verbatim
-    // (apple2video.cpp:719-720 @ mame0289):
+    // [C] The phases are the //e video ROM's own (342-0265-A, every byte and column compared
+    // 2026-12-30). [B] Sather IIe pp. 8-12, 8-26 (page images): rotated two bits when H0 = 1.
+    // [D] MAME `lores_update<Double>` (apple2video.cpp:719-720 @ mame0289), the same:
     //     aux  = (NIBBLE(vaux) * 0x111) & 0x007f    → dot absX = aNib[absX & 3]
     //     main = (NIBBLE(vram) * 0x0880) & 0x3f80   → dot absX = mNib[(absX+1) & 3]
     // (the odd-column `>>2` / `0x2220` variants are the same two rules
@@ -1909,8 +1910,8 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
             return;
         }
         if (dm == DhgrMode::Blank) {
-            // [B] Table IX-1 (Eve manual p. 118) "écran noir": HR1+HR2
-            // without HR3. CPREG keeps working underneath (Memory's aux
+            // [B] Table IX-1 (Eve manual p. 118) «écran bloqué au noir»: HR1+HR2
+            // without HR3; 001 and 101 come here too. CPREG keeps working underneath (Memory's aux
             // shadow), the picture is black.
             for (int y = firstScanline; y < lastScanline; ++y)
                 std::fill_n(frame80.data() + static_cast<size_t>(y) * kWidth80,

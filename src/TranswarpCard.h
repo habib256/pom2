@@ -30,7 +30,8 @@
 // Assembly Line 6:6, March 1986 (B. Sander-Cederlof, "Review of Applied
 // Engineering Transwarp", txbobsc.com/aal/1986/aal8603.html): the card also
 // has 256 KB of its own RAM, which holds a copy of the Apple ROM
-// ($D000-$FFFF) and stands in for main and the first two aux banks. Writes
+// ($D000-$FFFF) and stands in for main and, by AAL alone, the first two aux
+// banks. By AAL too, writes
 // to $400-$BFF and $2000-$5FFF go through to the motherboard RAM at 1 MHz,
 // and every $C000-$CFFF access costs one 1 MHz cycle. POM2 keeps one memory
 // and models none of these stalls (TODO.md row, TransWarp).
@@ -65,6 +66,10 @@
 // keeps 3.5 and no refresh stall. [A] The card takes its clock from the bus:
 // the component side of a v1.4 board (photo, M6502::ncrDispatch) has no
 // crystal and no oscillator. That it is 7M is MAME's reading, and the ratio's.
+//
+// [B] A documented limit POM2 does not reproduce: manual v1.1 p. 7 (OCR), "The
+// TransWarp card must be deactivated before running CP/M software on Z-80 cards
+// which do use the DMA bus". Here a SoftCard runs beside it.
 //
 // ─── Software interface ─────────────────────────────────────────────────
 //
@@ -204,7 +209,8 @@ public:
     /// DSW2 bit 5 = 0 puts slot 6 (the Disk II) at stock speed. [B] Manual
     /// p. 3 and the sample configuration of Fig. 2 p. 5 recommend 1 MHz for
     /// a floppy controller, serial and clock cards; [F] the factory setting
-    /// is not in the manual.
+    /// is not in the manual. A lead: ReactiveMicro's sheet for the v1.4 ROM (a
+    /// reseller, not AE) says "Normally all switches are CLOSED" for 1-7.
     static constexpr uint8_t kDsw1Default = 0x7F;
     static constexpr uint8_t kDsw2Default = 0x5F;
 

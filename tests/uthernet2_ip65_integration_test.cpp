@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -73,6 +74,7 @@ public:
             if (!isValidSocket(peer_)) return;
             require(setNonBlocking(peer_), "nonblocking peer");
             received.clear();
+            finSent_ = false;
             if (onAccept) onAccept();
         }
         char buffer[4096];
@@ -82,7 +84,9 @@ public:
             received += chunk;
             if (echo) outgoing += chunk;
             if (onRead) onRead();
-        } else if (count == 0) {
+        } else if (count == 0 || (finSent_ && errReset(lastSocketError()))) {
+            // IP65's client may abort a connection the server has already ended;
+            // since 2026-12-30 the NAT carries that reset to the server.
             closeHostSocket(peer_);
             peer_ = kInvalidSocket;
             return;
@@ -104,6 +108,7 @@ public:
             ::shutdown(peer_, SHUT_WR);
 #endif
             finish = false;
+            finSent_ = true;
         }
     }
     uint16_t port = 0;
@@ -111,7 +116,16 @@ public:
     std::string received, outgoing;
     std::function<void()> onAccept, onRead;
 private:
+    static bool errReset(int e)
+    {
+#ifdef _WIN32
+        return e == WSAECONNRESET;
+#else
+        return e == ECONNRESET;
+#endif
+    }
     socket_t listener_ = kInvalidSocket, peer_ = kInvalidSocket;
+    bool finSent_ = false;
 };
 
 class Machine {

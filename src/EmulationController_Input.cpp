@@ -71,6 +71,7 @@
 #include "Logger.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <map>
@@ -174,6 +175,14 @@ std::tm journalTime(void* context)
     const uint64_t now = j->memory ? j->memory->videoNow() : j->epochCycle;
     const double elapsed = static_cast<double>(now - std::min(now, j->epochCycle)) / j->epochHz;
     return pom2::utcTime(static_cast<std::time_t>(j->epoch + j->utcOffset + static_cast<int64_t>(elapsed)));
+}
+
+int journalCentiseconds(void* context)
+{
+    auto* j = static_cast<EmulationController::InputJournalState*>(context);
+    const uint64_t now = j->memory ? j->memory->videoNow() : j->epochCycle;
+    const double elapsed = static_cast<double>(now - std::min(now, j->epochCycle)) / j->epochHz;
+    return static_cast<int>((elapsed - std::floor(elapsed)) * 100.0);
 }
 
 // The game port's and the keyboard's LEVELS — paddles, PB0-2, the Apple /
@@ -332,7 +341,7 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     j.entries.push_back(wiring);
     j.nextCheckpoint = now + static_cast<uint64_t>(kCheckpointFrames) *
         static_cast<uint64_t>(pom2VideoTiming(videoStandard_.load()).cyclesPerFrame);
-    pom2::setHostTimeOverride(&journalTime, &j);
+    pom2::setHostTimeOverride(&journalTime, &j, &journalCentiseconds, j.utcOffset);
     j.mode.store(kRecording, std::memory_order_release);
     mem.setInputTap(&j);
     j.setStatus("Recording host input");
@@ -536,7 +545,7 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
     j.epochHz = static_cast<double>(pom2VideoTiming(videoStandard_.load()).cpuClockHz);
     j.memory = &mem;
     inputPlaybackDiverged_.store(false);
-    pom2::setHostTimeOverride(&journalTime, &j);
+    pom2::setHostTimeOverride(&journalTime, &j, &journalCentiseconds, j.utcOffset);
     j.mode.store(kPlaying, std::memory_order_release);
     mem.setInputTap(&j);
     j.setStatus("Playing a recording");
