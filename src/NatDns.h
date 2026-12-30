@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NatDns — DNS on the virtual IPv4/IPv6 network. Host-name A queries use W5100Resolver
-// (getaddrinfo, including the hosts file). Root queries and other IN types use the native
+// (getaddrinfo, including the hosts file); its "no" is checked on the wire (sayNo). Root queries and other IN types use the native
 // DNS wire exchange on bounded workers: AAAA, MX, TXT, PTR, SRV and unknown
 // record types retain their RDATA, compression pointers and response codes.
 // The CPU thread never waits. Queries are validated, retries share a lookup,
@@ -89,7 +89,11 @@ private:
     Lookup lookup_;
     void handleQuery(uint16_t guestPort, View payload, uint16_t flags, uint64_t nowMs,
                      const Emit& emit);
-    void queryRaw(uint16_t port, const Bytes& query, uint64_t now, const Emit& emit);
+    void queryRaw(uint16_t port, const Bytes& query, uint64_t now, uint64_t deadline, const Emit& emit);
+    /// The host's resolver found no address. That is also what it says with no
+    /// network, or for a name with other records only, so the DNS server is asked
+    /// and its own answer passed on: NXDOMAIN, no data, or SERVFAIL for silence.
+    void sayNo(uint16_t port, const Bytes& query, uint64_t now, uint64_t deadline, const Emit& emit);
     void pumpRaw(uint64_t now, const Emit& emit);
 };
 

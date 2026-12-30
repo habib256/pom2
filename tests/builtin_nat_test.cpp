@@ -1704,6 +1704,7 @@ using pom2test::Listener;
 using pom2test::until;
 
 #include "builtin_nat_mapped_cases.h"
+#include "builtin_nat_dns_cases.h"
 
 void testRealSockets()
 {
@@ -1972,6 +1973,7 @@ int main()
     testRestricted();
     testAudit20261111();
     testMappedOverIpv6();
+    testNoIsCheckedOnTheWire();
     testRealSockets();
     testTwoNatInstances();
     testRealIpv6();
