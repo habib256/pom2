@@ -53,16 +53,6 @@ static_assert(sizeof(kPapers) / sizeof(kPapers[0]) ==
 
 // Soft switch A. [B] ImageWriter II Technical Reference Table A-5 p. 139, A-8 = bit 7.
 constexpr uint8_t kSwitchALfAfterCr      = 0x80;
-// A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
-// Reference p. 34: "The default is for no line feed to be inserted"; p. 79:
-// "if you send a long string of characters to the printer without any line
-// feeds, each line of text overprints the previous line"; p. 83, on ESC R:
-// "the excess characters print over other characters on the same line unless
-// the 'automatic line feed when line is full' function is enabled". Set and
-// cleared by `ESC D SP NUL` / `ESC Z SP NUL` (Table 5-16). POM2 and the
-// GSport reference always fed; web-a2e does too — three emulators against
-// the manual. `docs/audits/parite-imagewriter-2026-11-01.md`, constat 1.
-constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 // Bit 4 of switch A is A-5, "Soft select response" (manual, software-switch
 // table: "A-5 | Soft select response | Enabled | Disabled | Disabled"), NOT
 // the perforation skip — the reference read the skip off this bit and so did
@@ -173,6 +163,17 @@ constexpr uint8_t kDmpIgnored[] = {
     0x65, 0x73, 0x63, 0x67, 0x75,
 };
 
+// [B] 8510A manual (Nov 1982) § 13 pp. 46-53 (page images) and NEC PC-8023A-C
+// Apple supplement § 5 pp. 40-43 (text): their whole command lists, without any of
+// these ImageWriter letters (& selects letters POM2 has not; G stays an alias of S).
+// [F] What the two do with an unknown one: the DMP's rule. Settled by: either ROM.
+constexpr uint8_t kProwriterIgnored[] = {
+    0x6E, 0x65, 0x71, 0x70, 0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x61,
+    0x4B, 0x63, 0x67, 0x75, 0x73, 0x6C, 0x44, 0x5A, 0x48, 0x76, 0x43, 0x55,
+    0x68, 0x74, 0x6B, 0x3D, 0x3F, 0x40, 0x4F, 0x6F, 0x2D, 0x2B, 0x49, 0x27,
+    0x2A, 0x2E, 0x26,
+};
+
 // ── The heads ───────────────────────────────────────────────────────────
 //
 // Sources: Apple ImageWriter II Technical Reference; ImageWriter I User's
@@ -213,13 +214,15 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // for graphics. Keep ESC G as a compatibility alias.
     { "C. Itoh Prowriter 8510A", false, false,
       &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
+      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0,
+      kProwriterIgnored, sizeof(kProwriterIgnored), kLf10 },
     // [B] NEC PC-8023A-C User's Manual §§1, 13: 100 cps, four pitches.
     { "NEC PC-8023A", false, false,
       &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
+      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0,
+      kProwriterIgnored, sizeof(kProwriterIgnored), kLf10 },
     // Epson MX-80 Type II, without Graftrax ([B] its Operation Manual pp.
-    // 56-57, page images): ESC K / L graphics; what it lacks is in mxLacks
+    // 56-57, page images): ESC K / L graphics; what it lacks is in headLacks
     // (ImageWriter_EscP.cpp). 80 cps, Pica.
     { "Epson MX-80 Type II", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
@@ -331,7 +334,8 @@ constexpr double kMaxUnitSeconds = 60.0;
 
 /// Bit-image horizontal density (dots per inch) per pitch index.
 /// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical; [B] Table 8-2 p. 106),
-/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi; [D] @ d0d70958).
+/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi; [B] LQ User's
+/// Guide 030-3068-B Table C-1 p. 185, page image: 144-272 and 320; 288 is [D] @ d0d70958).
 /// SIXTEEN entries: `printRes_` reaches 8-15 on the LQ pitches, and the
 /// status line used to index a truncated 8-entry copy with `printRes_ & 7`,
 /// reporting 72 dpi for a 144 dpi pass.
@@ -474,7 +478,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // the ImageWriter's 1/4 inch left margin ([D] imagewriter.cpp:281 @ d0d70958).
     leftMargin_   = kHomeX;
     epsonHTabs_.clear(); epsonHTabsSet_ = false; epsonHighBit_ = EpsonHighBit::AsSent;
-    epsonVTabs_.clear(); epsonVTabsSet_ = false;
+    epsonVTabs_.clear(); epsonVTabsSet_ = false; epsonRightSet_ = false;
     pageWidthIn_  = defaultPageWidth_;
     // The ImageWriter and the FX-80 strike an 8-inch line (80 Pica columns)
     // from column one, whatever the paper; the Diablo 630 is a wide carriage.
@@ -1045,8 +1049,30 @@ void ImageWriter::printCharInternal(uint8_t ch)
 
     if (ch == 0x01) ch = 0x20;
 
-    const double lineStart = curX_;
     const CustomGlyph* custom = customGlyphFor(ch);
+    // A proportional face advances by the glyph's own escapement; a fixed
+    // one by the pitch cell. `hmi_` (ESC 1..6 / the LQ drivers' explicit
+    // motion index) still overrides both — it is the guest saying "move
+    // exactly this far", which outranks the font.
+    double advance = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
+    if (hmi_ <= 0.0) {
+        const double prop = glyphAdvance(ch);
+        if (prop > 0.0) advance = prop;
+    }
+    // The 630 is the exception: [B] Diablo 90440-00A § 3.9.3 p. 3-18 (text
+    // layer), "During proportional space mode, the HMI affects only tabbing
+    // and word space size (space and backspace)".
+    if ((style_ & kStyleProp) && modelProfile().lineage == IwLineage::Diablo) {
+        const double prop = ch == ' ' ? 0.0 : glyphAdvance(ch);
+        advance = prop > 0.0 ? prop : (hmi_ > 0.0 ? hmi_ : 1.0 / actcpi_);
+    }
+    // A custom character is as wide as its own dot columns (ch. 7).
+    if (custom) advance = custom->width * customDotPitch();
+    advance += extraIntraSpace_;
+
+    if (curX_ > leftMargin_ && curX_ + advance > lineEnd() + 1e-9) advance = wrapFullLine(ch, advance);
+
+    const double lineStart = curX_;
     const uint16_t ownStyle = style_;
     if (italicCode) style_ |= kStyleItalics;
     if (custom) renderCustomGlyph(*custom);
@@ -1078,25 +1104,6 @@ void ImageWriter::printCharInternal(uint8_t ch)
         }
     }
 
-    // A proportional face advances by the glyph's own escapement; a fixed
-    // one by the pitch cell. `hmi_` (ESC 1..6 / the LQ drivers' explicit
-    // motion index) still overrides both — it is the guest saying "move
-    // exactly this far", which outranks the font.
-    double advance = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
-    if (hmi_ <= 0.0) {
-        const double prop = glyphAdvance(ch);
-        if (prop > 0.0) advance = prop;
-    }
-    // The 630 is the exception: [B] Diablo 90440-00A § 3.9.3 p. 3-18 (text
-    // layer), "During proportional space mode, the HMI affects only tabbing
-    // and word space size (space and backspace)".
-    if ((style_ & kStyleProp) && modelProfile().lineage == IwLineage::Diablo) {
-        const double prop = ch == ' ' ? 0.0 : glyphAdvance(ch);
-        advance = prop > 0.0 ? prop : (hmi_ > 0.0 ? hmi_ : 1.0 / actcpi_);
-    }
-    // A custom character is as wide as its own dot columns (ch. 7).
-    if (custom) advance = custom->width * customDotPitch();
-    advance += extraIntraSpace_;
     curX_ += advance;
 
     if (style_ & kStyleUnderline) {
@@ -1110,16 +1117,6 @@ void ImageWriter::printCharInternal(uint8_t ch)
                               modelProfile().lineage == IwLineage::CItoh;
         fillDots(lineStart, curY_ + (halfOnly ? 6.5 : 8.0) / 72.0,
                  curX_ - lineStart, 1.0 / 72.0, 1.0 / 72.0, 1.0 / 72.0);
-    }
-
-    // A full line returns the carriage; it only FEEDS when A-6 is set.
-    // [B] TR pp. 34 / 79 / 83 — see kSwitchALfWhenLineFull. The default is
-    // overprinting: the excess characters land on the same line.
-    if ((curX_ + advance) > rightMargin_) {
-        if (sound_) sound_->carriageReturn(curX_ - leftMargin_);
-        curX_ = leftMargin_;
-        if (switcha_ & kSwitchALfWhenLineFull) lineFeed();
-        beginLine();                     // a full line printed (ImageWriter_LineBuffer.cpp)
     }
 }
 
@@ -1974,6 +1971,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         case 0x1d: vfuBegin();       return true;   // GS
         case 0x1f: fsSeen_  = true;  return true;   // US
         // An unassigned control is ignored, not drawn as CP437 art.
+        // [B] 8510A manual p. 43 (page image): ignored. [A] A blank cell on the NEC's printout.
+        case 0x7f: return model_ == IwModel::Prowriter8510A;
         default:   return ch < 0x20;            // printable from $20 up
         }
     }
@@ -2290,6 +2289,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x28: {                                // ESC ( nnn,  set tabs
         spacesToZeros(3);
         const double stop = tabStop();
+        if (prowriterTabError()) break;
         if (numHorizTabs_ < 32) horiztabs_[numHorizTabs_++] = stop;
         // A FULL RACK DROPS THE STOP, IT DOES NOT ABANDON THE COMMAND. The
         // continuation used to be conditional on there being room, so the

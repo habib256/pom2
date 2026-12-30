@@ -75,10 +75,49 @@ namespace pom2 {
 
 namespace {
 constexpr uint8_t kSwitchASoftSelectOff = 0x10;   // A-5, as in ImageWriter.cpp
+// A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
+// Reference p. 34: "The default is for no line feed to be inserted"; p. 79:
+// "if you send a long string of characters to the printer without any line
+// feeds, each line of text overprints the previous line"; p. 83, on ESC R:
+// "the excess characters print over other characters on the same line unless
+// the 'automatic line feed when line is full' function is enabled". Set and
+// cleared by `ESC D SP NUL` / `ESC Z SP NUL` (Table 5-16). POM2 and the
+// GSport reference always fed; web-a2e does too — three emulators against
+// the manual. `docs/audits/parite-imagewriter-2026-11-01.md`, constat 1.
+constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 /// The band a line can ink below its line start: the NLQ cell (18 rows at
 /// 1/144 in), an underline on wire 9 (8/72 + 1/72), ESC t's shift — 12/72
 /// covers them all.
 constexpr double kLineBandIn = 12.0 / 72.0;
+}
+
+// A full line returns the carriage when the next character does not fit
+// ([C] ImageWriter II ROM $298D, $2A78-$2AAA: the position plus the advance
+// against the right bound, then the same byte again), not after the last one
+// that did: 80 columns and a CR LF are one line. [B] MX-80 Type II manual p. 57
+// (page image): 80 columns "and the following data is valid and printable".
+// [A] The NEC PC-8023A the same: the printout in its manual for Apple users
+// (archive.org pc-8023-a-c-printer-users-manual-for-apple-users, PDF pp. 47-49,
+// page images, program and output): 288 characters at 12 cpi are three full
+// lines, and the CR LF after them feeds once. [F] ImageWriter I, DMP, 8510A.
+// It only FEEDS when A-6 is set: [B] TR pp. 34 / 79 / 83, see
+// kSwitchALfWhenLineFull; the default is overprinting. The Epson heads feed when
+// auto LF is on ([B] the same page 57: "if AUTO FEED XT is at 'LOW' level, the
+// paper is advanced one line"; [F] the FX and RX without it).
+// Returns the advance of `ch` on the new line.
+double ImageWriter::wrapFullLine(uint8_t ch, double advance)
+{
+    if (sound_) sound_->carriageReturn(curX_ - leftMargin_);
+    curX_ = leftMargin_;
+    const bool epson = modelProfile().lineage == IwLineage::EscP;
+    if (epson ? autoFeedActive() : (switcha_ & kSwitchALfWhenLineFull) != 0) lineFeed();
+    beginLine();
+    if (!epsonLineWide_) return advance;
+    // [B] ESC/P Reference, SO (text): one-line expanded "is canceled when the
+    // buffer is full". This character is then as wide as the pitch.
+    endEpsonLineWide();
+    const double prop = glyphAdvance(ch);
+    return (prop > 0.0 ? prop : 1.0 / actcpi_) + extraIntraSpace_;
 }
 
 void ImageWriter::beginLine()

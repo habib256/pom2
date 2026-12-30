@@ -113,7 +113,8 @@ void testIdentity()
     // for the envelope (any R13 write restarts its period, EP 0 = EP 1).
     // 0xebd7754186c60139 until 2026-12-25: a tone match clears the count and
     // toggles once, as on the die, not by MAME's remainder and parity.
-    constexpr uint64_t k8910 = 0x7f19a5a32aeab9b9ull;
+    // 0x7f19a5a32aeab9b9 until 2026-12-30: the tone outputs start high, as on the die.
+    constexpr uint64_t k8910 = 0x9a5cae1d84e357d7ull;
     const uint64_t h8910 = identityScript(Voicing::Ay8910);
     if (h8910 != k8910)
         std::fprintf(stderr, "8910 hash 0x%016llx\n", static_cast<unsigned long long>(h8910));

@@ -215,7 +215,7 @@ void EchoPlusCard::advanceCycles(int cycles)
 
 void EchoPlusCard::updateIrqFromChip()
 {
-    // Called by external test code if needed; production path goes
+    // Called by loadSnapshotState; the running card goes
     // through advanceCycles / slotRomWrite which already manage the
     // IRQ line transitions.
     assertIrq(ssi_.aRequest() && ssi_.irqEnabled());

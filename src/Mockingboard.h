@@ -144,13 +144,13 @@ public:
     ///             synth selected by address bit A6 ($Cs40-$Cs7F and
     ///             $CsC0-$CsFF; the register is the low 3 bits, and the
     ///             write also lands in the VIA the address selects). Its
-    ///             A/!R signal wires (inverted) to the SECOND 6522's CA1
+    ///             A/R pin wires straight to the SECOND 6522's CA1
     ///             — AppleWin: "SSI263's IRQ (A/!R) is routed via the 2nd
     ///             6522's CA1 input (at $Cn80)" — so a phoneme-end edge
     ///             latches IFR.CA1 in VIA2 and (if IER.CA1 is enabled by
     ///             the host) drives the slot IRQ. Stock Sound II software
     ///             configures PCR.0 = 0 (negative-edge active) to match
-    ///             the inverted wiring.
+    ///             the pin, which falls on a request.
     ///   MegaAudio = one Mockingboard as a2heaven's MEGA Audio emulates it:
     ///             an A/C (two 6522s, two AY-3-8913s, no speech) whose
     ///             6522s are the card's FPGA ones — T1 interrupt a cycle
@@ -472,6 +472,17 @@ private:
     struct AudioSrc;
 
     int     slot_;
+    // The Sound/Speech I's speech chip, on the first 6522 (slotRomWrite).
+    // VIA1 PB0-5 = phone, PB6-7 = pitch (I1, I2), CB2 = strobe, A/R -> CB1.
+    // [A] Photos of both sides of the original board (ReactiveMicro
+    // downloads, Mockingboard_Sound-Speech_I/Pics; traces followed by eye):
+    // A/R reaches CB1 through a 4050, not inverted; CB2 goes through a 74LS05
+    // inverter to a pulled-up net, STB by elimination (the last stretch is
+    // under the chips). A falling CB2 is thus a rising STB, and [B] SC-01
+    // data sheet (1980) p. 4 (page image): "Latching occurs on rising edge of
+    // strobe signal". [D] MAME a2mockingboard.cpp:609-617 @ mame0289 agrees.
+    // In handshake mode (4) CB2 stays low until CB1's active edge, here the
+    // phone's end: a store meanwhile makes no edge ([B] W65C22 § 2.4).
     std::unique_ptr<pom2::Sc01a> sc_;
     Variant variant_ = Variant::AC;
     /// The first 6522 with an AY behind it. A Sound/Speech I's `ay_[0]` is an

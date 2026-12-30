@@ -167,7 +167,9 @@ struct ChipSynthState {
     float    tickPhase       = 0.0f;
 
     uint16_t toneCounter[3]  = { 0, 0, 0 };
-    uint8_t  toneOut    [3]  = { 0, 0, 0 };
+    /// High after a reset. [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:970-1010);
+    /// the 8913 [A], as applyEnvShape. [D] MAME starts them low, as POM2 did until 2026-12-30.
+    uint8_t  toneOut    [3]  = { 1, 1, 1 };
 
     uint16_t noiseCounter    = 0;
     uint32_t noiseLfsr       = 1;      // MAME ay8910.cpp:1309 @ mame0289 reset seed
@@ -246,7 +248,7 @@ struct ChipSynthState {
         noiseCounter  = 0;
         for (int ch = 0; ch < 3; ++ch) {
             toneCounter[ch] = 0;
-            toneOut[ch]     = 0;
+            toneOut[ch]     = 1;
         }
         envCounter   = 0;
         envAttack    = 0;
@@ -312,7 +314,6 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
     if (voicing == Voicing::Ay8913) {
         cs.envPending = false;
         if (cs.lastShape < 0) {
-            for (auto& level : cs.toneOut) level = 1;
             cs.noiseLfsr = 0;
             cs.noiseOut = 0;
         }

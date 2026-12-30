@@ -63,6 +63,8 @@ void testImageWriterResidue()
         assert(iw.status().headY == y0 && "an 8-inch line holds its columns");
         const double x0 = iw.status().headX;
         feed(iw, "H");
+        assert(iw.status().headX > x0 && "the last column fits: the carriage waits");
+        feed(iw, "H");
         // [B] TR pp. 34 / 79: a full line returns the CARRIAGE and, by
         // default, does NOT feed — "each line of text overprints the
         // previous line". The feed is soft switch A-6, set by ESC D SP NUL.

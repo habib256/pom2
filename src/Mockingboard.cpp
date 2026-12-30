@@ -1528,15 +1528,15 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         updateIrq();
         return;
     }
-    // [D] MAME a2mockingboard.cpp: VIA1 PB0..5 phone, PB6..7 pitch,
-    // CB2 falling strobe, A/R -> CB1. PCR selects the active CB1 edge.
+    // The speech chip's wiring and its grades: `sc_` in the header.
     const int oldMode = via_[0]->pcr >> 5;
     const uint8_t events = via_[chip]->write(low8 & 0x0F, v);
     if (sc_ && !chip) {
         const int reg = low8 & 15, mode = via_[0]->pcr >> 5;
         if (reg == 0) via_[0]->ifr &= ~0x10;
         if (reg == 0 || reg == 2) sc_->inflection(via_[0]->readPortB());   // no strobe needed
-        if ((reg == 0 && (mode == 4 || mode == 5)) ||
+        const bool waiting = mode == 4 && (via_[0]->pcr & 0x10) && sc_->remaining;
+        if ((reg == 0 && (mode == 4 || mode == 5) && !waiting) ||
             (reg == 12 && mode == 6 && oldMode != 6)) {
             if (!sc_->remaining && !(via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
             sc_->write(via_[0]->readPortB());
@@ -1553,7 +1553,7 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
 //   * The 6522's port A is the ONE data bus both AYs see. A store that moves
 //     it reaches whichever AY holds a function open (LATCH, WRITE or READ) —
 //     the same level-sensitive reading the two-VIA card applies to its own
-//     AY (`Ay3_8910::applyControl`, [F] there).
+//     AY (`Ay3_8910::applyControl`, [B] there).
 //   * A store to ORB or DDRB through half `half` hands the 6522's PB0-PB2
 //     pins to AY `half` and holds the other AY INACTIVE, out of reset. [F]:
 //     the CPLD's steering is undocumented; this is the reading that
@@ -1857,8 +1857,8 @@ void MockingboardCard::advanceCycles(int cycles)
     if (cycles <= 0) return;
     std::lock_guard<std::mutex> lk(mtx);
     // Tick the SSI263 (Sound II only) and surface A/!R end-of-phoneme
-    // to VIA2.CA1 — real card wires SSI263.A/!R inverted into CA1, so
-    // a 0→1 of A/!R = negative edge on CA1, matching PCR.0 == 0 (the
+    // to VIA2.CA1 — the A/R pin is wired straight to CA1 and falls on a request
+    // (D7, our aRequest(), is its inverse), so a 0→1 of aRequest() = negative edge on CA1, matching PCR.0 == 0 (the
     // default config used by stock Sound II drivers).
     //
     // [D] AppleWin SSI263.cpp at 6c579da5bd94:806-838, SetSpeechIRQ(): the

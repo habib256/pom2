@@ -192,6 +192,11 @@ bool ImageWriter::vfuByte(uint8_t ch)
     const auto bof = std::find(vfuTable_.begin(), vfuTable_.end(), kBof);
     vfuSkipIn_ = bof == vfuTable_.end() ? 0.0
                : static_cast<double>(vfuTable_.end() - bof - 1) * ls;
+    // The line of the load is line 1. [A] The NEC's own printout, program and
+    // output (PC-8023A-C User's Manual for Apple Users, archive.org, PDF pp. 45,
+    // 55-56): the tabs fall 5, 7, 7, 7, 7, 2 and 31 lines apart. [B] ImageWriter I
+    // manual p. 90 (page image): the load's A@ "Sets top of form (TOF)". [F] 8510A, DMP.
+    if (!two) setTopOfForm();
     updateSwitch();
     if (trace_) traceEvent("RS   vertical format: %d lines", static_cast<int>(vfuTable_.size()));
     beginLine();
@@ -270,6 +275,22 @@ void ImageWriter::microFeed(int n)
 
 // The letter after ESC on the 8510A and the NEC, before the common table.
 // True = done, no parameter owed.
+// [B] 8510A manual p. 49 (page image): "If any error is made in the tab setting
+// method, all tabs are automatically cleared", an over-long list included: the full
+// rack then holds 0.0, no stop, and the rest of the list is still read.
+bool ImageWriter::prowriterTabError()
+{
+    if (model_ != IwModel::Prowriter8510A) return false;
+    const auto digit = [](uint8_t c) { return c >= '0' && c <= '9'; };
+    if (!digit(params_[0]) || !digit(params_[1]) || !digit(params_[2]) ||
+        (params_[3] != ',' && params_[3] != '.')) {
+        numHorizTabs_ = 0;
+        return true;
+    }
+    if (numHorizTabs_ == 32) std::fill(std::begin(horiztabs_), std::end(horiztabs_), 0.0);
+    return false;
+}
+
 bool ImageWriter::prowriterEsc(uint8_t& ch)
 {
     if (!isProwriter()) return false;

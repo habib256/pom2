@@ -26,6 +26,7 @@
 //   7. snapshot and session, the pair and either card alone.
 
 #include "MountainMusicSystem.h"
+#include "MusicSystemAudio.h"
 
 #include "EmulationController.h"
 #include "M6502.h"
@@ -393,6 +394,32 @@ void testSession()
     expect(!pom2::reconstructSession(*target, bad, e) && !e.empty(), "card 2 carries no state");
 }
 
+// A host pacing of 16 must not silence the card: the replay's lead outgrew its ring
+// (bug hunt 2026-12-30). Stamps near 0 hide it, the first anchor being clamped there.
+void testHighPacing()
+{
+    for (const double pacing : { 1.0, 16.0 }) {
+        pom2::MusicSystemAudio audio;
+        audio.setSampleRate(48000);
+        const double bus = 1020484.0 * pacing;
+        audio.setReplayHz(bus);
+        uint64_t stamp = 1ull << 30;
+        double due = static_cast<double>(stamp), energy = 0.0;
+        int n = 0;
+        for (int frame = 0; frame < 90; ++frame) {
+            for (due += bus / 60.0; static_cast<double>(stamp) + 32.0 <= due; ) {
+                stamp += 32;
+                const float v = 0.5f * static_cast<float>(std::sin(6.283185307 * 300.0 * static_cast<double>(stamp) / 1020484.0));
+                audio.push(stamp, v, v);
+            }
+            float left[800], right[800];
+            audio.fillAudioBufferStereo(left, right, 800);
+            if (frame > 30) for (const float x : left) { energy += double(x) * x; ++n; }
+        }
+        expect(std::sqrt(energy / n) > 0.3, "the card sounds at x1 and x16");
+    }
+}
+
 } // namespace
 
 int main()
@@ -404,6 +431,7 @@ int main()
     testFetchOrderAndZero();
     testRandomNumber();
     testSession();
+    testHighPacing();
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("mountain_musicsystem OK");
     return 0;

@@ -190,6 +190,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         case 'X': style_ &= ~(kStyleUnderline | kStyleBold); diabloShadow_ = false; return true;
 
         // ── Fractional and reverse motion ──────────────────────────────
+        // [F] An odd VMI: the 630 moves "one increment (1/48 inch) less than 1/2
+        // line" ([B] 90440-00A § 3.15 p. 3-23, page image), a wording that gives
+        // no whole step either; here half the VMI, exactly.
         case 'U':                                        // half line feed
             curY_ += lineSpacing_ / 2.0;
             if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
@@ -248,9 +251,9 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         for (double t : diabloTabs_) {
             if (t > curX_ + 1e-9) { curX_ = std::min(t, rightMargin_); return true; }
         }
-        // Past the last stop the carriage just takes one cell, rather than
-        // jumping to the right margin and wrapping every tab.
-        curX_ = std::min(curX_ + cell, rightMargin_);
+        // [B] Diablo 90440-00A § 3.13.3 p. 3-22 (page image): with no stop to
+        // the right "the carriage will not move". [F] The LaserWriter's own
+        // emulation of the 630. Settled by: a tab past the last stop there.
         return true;
     }
     case 0x0D:                                               // CR

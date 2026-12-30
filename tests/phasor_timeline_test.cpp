@@ -154,6 +154,7 @@ void testCompatibilityResetClearsHiddenAudio()
     }
     std::vector<float> actual(245), expected(245);
     double beforeEnergy = 0.0;
+    int apart = 0;
     for (int block = 0; block < 30; ++block) {
         mem.advanceCycles(5682);
         // Keep both producers synced without altering a timer/IRQ latch.
@@ -168,7 +169,13 @@ void testCompatibilityResetClearsHiddenAudio()
         }
         card.audioSource()->fillAudioBuffer(actual.data(), 245);
         reference.audioSource()->fillAudioBuffer(expected.data(), 245);
-        assert(actual == expected && "compatibility reset retained hidden AY audio");
+        // The card's mode switch falls in the sample of the reset and is applied
+        // to that sample as a whole (PhasorCard.cpp), the reference's reset at its
+        // own place inside it: one sample may differ, then the DC blocker's tail.
+        // A tone left running would differ by about 0.1 on every sample.
+        for (size_t i = 0; i < actual.size(); ++i)
+            if (std::fabs(actual[i] - expected[i]) > 1e-3f) ++apart;
+        assert(apart <= 1 && "compatibility reset retained hidden AY audio");
         if (block < 6)
             for (float v : actual) beforeEnergy += v * v;
     }
@@ -244,6 +251,23 @@ bool testEchoStereo()
     for (float v : right) energy += v * v;
     if (left != right || energy < 0.01) {
         std::fprintf(stderr, "Phasor Echo+ must output the second VIA pair to BOTH speakers\n");
+        return false;
+    }
+    // The first VIA's pair is not addressable in Echo+ mode but keeps playing,
+    // on the left only: [A] mb-audit issue #11, AppleWin issue #1197.
+    PhasorCard held(4);
+    held.setSampleRate(kSr);
+    held.setVolume(1.0f);
+    ayWrite(held, 0, 0, 73);
+    ayWrite(held, 0, 7, 0x3E);
+    ayWrite(held, 0, 8, 15);
+    held.deviceSelectWrite(0x0F, 0);
+    held.audioSource()->fillAudioBufferStereo(left.data(), right.data(), 2048);
+    double heldLeft = 0, heldRight = 0;
+    for (float v : left) heldLeft += v * v;
+    for (float v : right) heldRight += v * v;
+    if (heldLeft < 0.01 || heldRight != 0) {
+        std::fprintf(stderr, "Phasor Echo+ must keep the first VIA pair on the left: %g %g\n", heldLeft, heldRight);
         return false;
     }
     // A future compat->Echo change has the SAME clock scale, but changes

@@ -53,9 +53,15 @@
 //    must NEVER READ these two locations". [F] That a read of $C0n0 stops it.
 //  * RESET turns the DMA off. [D] MAME: the interrupts too; the manual is
 //    silent.
-//  * Interrupts: every 8 ms, "derived from the Apple's timing crystal, it is
-//    not exactly 8 ms". [F] The divider: 8192 bus cycles, 256 of the card's
-//    32-cycle scans, 8.01 ms on NTSC. The rate jumper is not modelled.
+//  * Interrupts: [B] p. IX-27 (page image): every 8 ms, "derived from the
+//    Apple's timing crystal, it is not exactly 8 ms", 122 a second. The
+//    count is inferred, no document prints it: 8192 bus cycles, 256 of the
+//    card's 32-cycle scans, is 122.07 a second at the manual's 1 MHz and
+//    8.01 ms on NTSC. A photo of card 1 (Apple II
+//    Documentation Project) shows U15, read as a CD4040BE, beside jumper pads 1-6
+//    and 13. [B] TI SCHS030D: a 12-stage binary counter, pin 13 = Q8, 256 counts.
+//    That the pads carry its pin numbers is inferred. [F] Its input (pin 10) and
+//    the factory jumper; settled by continuity on a card. The jumper is not modelled.
 //  * [C] Nothing acknowledges the interrupt: alphaPlus's handler ($0ED6 of
 //    ALPHA PLUS.006.OBJ0) touches no card address before its RTI, so the line
 //    falls by itself. [F] After how long. It must outlast the longest

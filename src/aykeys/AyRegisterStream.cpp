@@ -459,7 +459,7 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         const uint8_t r13 = fr.reg(f, 13);
         bool writeR13 = r13 != 0xFF;
         if (madMax) {
-            // [B] ST-Sound YmMusic.cpp:404-430 @ a27c2933 (R0-R10 written at
+            // [D] ST-Sound YmMusic.cpp:404-430 @ a27c2933 (R0-R10 written at
             // 395-396 for every frame), YM_V2: R11, R12 and
             // R13 are written ONLY when R13 != $FF — R11 as found, R12 = 0,
             // shape 10 ("MADMAX specific"); in the other frames R12 is a

@@ -70,7 +70,7 @@ double fxGraphicsIps(uint8_t mode)
     return mode == 0 || mode == 2 ? 16.0 : mode == 5 ? 12.0 : 8.0;
 }
 
-/// Codes the two MX heads do not have, among those the parser acts on (the
+/// Codes a head does not have, among those the parser acts on (the
 /// kEscP* flags cover the rest). Their parameters are still consumed.
 /// [B] Type II: MX-80 Type II Operation Manual pp. 56-57 (page images), the
 /// whole list: ESC 0 2 8 9 A B C D E F K L N O Q R SO SI. The 1980 manual
@@ -78,10 +78,16 @@ double fxGraphicsIps(uint8_t mode)
 /// printer had both.
 /// [B] Graftrax-Plus: FX-80 User's Manual (1983) pp. 277-278 Table G-1 (page
 /// images), column "MX GT+".
-bool mxLacks(IwModel m, uint8_t cmd)
+/// [B] The RX-80 and the FX-80: FX Series vol. 2 pp. 291 and 293 and ESC/P
+/// Reference p. T-32 (page images): ESC j "On the FX-80 only", ESC f and e "On
+/// the RX-80 only", ESC B and b "On the FX and RX-100 only"; for ESC D, "For
+/// the RX-80, see ESCape 'e'".
+bool headLacks(IwModel m, uint8_t cmd)
 {
     const char* lacks = m == IwModel::EpsonMX80         ? "@GHW-1J3MPYZjlef?"
-                      : m == IwModel::EpsonMX80Graftrax ? "MPRYZBbjlef?\x0E\x0F" : "";
+                      : m == IwModel::EpsonMX80Graftrax ? "MPRYZBbjlef?\x0E\x0F"
+                      : m == IwModel::EpsonRX80         ? "BDbj"
+                      : m == IwModel::EpsonFX80         ? "ef" : "";
     return cmd != 0 && std::strchr(lacks, cmd) != nullptr;
 }
 
@@ -212,13 +218,13 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         // form length to 11 inches and also sets the TOF to the current line";
         // the paper does not move. The real head also drops the unprinted
         // text of the current line; POM2 has already printed it.
-        case 0x40: if (mxLacks(model_, ch)) break;
+        case 0x40: if (headLacks(model_, ch)) break;
                    resetPrinter(/*keepPaper=*/true);   return true;  // ESC @
         case 0x45: style_ |=  kStyleBold; updateMetrics();  return true;  // ESC E
         case 0x46: style_ &= ~kStyleBold; updateMetrics();  return true;  // ESC F
-        case 0x47: if (mxLacks(model_, ch)) break;
+        case 0x47: if (headLacks(model_, ch)) break;
                    style_ |=  kStyleDoubleStrike;      return true;  // ESC G
-        case 0x48: if (mxLacks(model_, ch)) break;
+        case 0x48: if (headLacks(model_, ch)) break;
                    style_ &= ~kStyleDoubleStrike;                    // ESC H
                    // [B] MX manual p. 6-8, FX vol. 2 p. 292: on the MX it ends the scripts too.
                    if (model_ == IwModel::EpsonMX80Graftrax)
@@ -234,18 +240,18 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
                    style_ &= ~(kStyleSuperscript |
                                kStyleSubscript);       return true;
         case 0x30: lineSpacing_ = 1.0 / 8.0;           return true;  // ESC 0
-        case 0x31: if (mxLacks(model_, ch)) break;
+        case 0x31: if (headLacks(model_, ch)) break;
                    lineSpacing_ = 7.0 / 72.0;          return true;  // ESC 1
         case 0x32: lineSpacing_ = 1.0 / 6.0;           return true;  // ESC 2
         // Compressed stays set under Elite and comes back at ESC P: [B] FX
         // Series User's Manual vol. 1 (1984) p. 55 (page image).
-        case 0x4D: if (mxLacks(model_, ch)) break;                    // ESC M
+        case 0x4D: if (headLacks(model_, ch)) break;                    // ESC M
                    cpi_ = 12.0; printRes_ = 2; definedUnit_ = 96; updateMetrics(); return true;
-        case 0x50: if (mxLacks(model_, ch)) break;                    // ESC P
+        case 0x50: if (headLacks(model_, ch)) break;                    // ESC P
                    cpi_ = 10.0; printRes_ = 1; definedUnit_ = 80; updateMetrics(); return true;
-        case 0x0F: if (mxLacks(model_, ch)) break;
+        case 0x0F: if (headLacks(model_, ch)) break;
                    style_ |=  kStyleCondensed; updateMetrics(); return true; // ESC SI
-        case 0x0E: if (mxLacks(model_, ch)) break;
+        case 0x0E: if (headLacks(model_, ch)) break;
                    epsonLineWide_ = true; style_ |= kStyleDoubleWidth; updateMetrics(); return true; // ESC SO
         case 0x4F: if (!modelHasEscP(kEscPSkipPerf)) break;            // ESC O
                    topMargin_ = 0.0; bottomMargin_ = pageHeightIn_;
@@ -305,14 +311,14 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
             epsonListPrev_    = -1;
             // ESC D NUL cancels every stop (ESC/P C-43) — an empty list is
             // NOT the power-on stops, hence the flag (PRN-3).
-            if (ch == 0x44) { epsonHTabs_.clear(); epsonHTabsSet_ = true; }
-            if (ch == 0x42 && !mxLacks(model_, ch)) { epsonVTabs_.clear(); epsonVTabsSet_ = true; }
+            if (ch == 0x44 && !headLacks(model_, ch)) { epsonHTabs_.clear(); epsonHTabsSet_ = true; }
+            if (ch == 0x42 && !headLacks(model_, ch)) { epsonVTabs_.clear(); epsonVTabsSet_ = true; }
             return true;
         // Fixed-length commands with no effect here, CONSUMED so their bytes
         // never print: ESC / c (VFU channel), ESC % n 0 (RAM characters),
         // ESC $ / ESC \ (later ESC/P), ESC : 0 0 0 (copy ROM to RAM); ESC ? s n
-        // (graphics letter), ESC e m n and ESC f m n (RX-80 tabbing / skip)
-        // are acted on. ESC ^ d n1 n2 prints 2n bytes on the FX.
+        // (graphics letter), ESC e m n and ESC f m n (tabbing / skip, the
+        // RX-80's alone) are acted on. ESC ^ d n1 n2 prints 2n bytes on the FX.
         // ESC & 0 c1 c2 (user characters, 12 bytes each) skips the body.
         case 0x2F:
             epsonNeed_ = 1;
@@ -408,7 +414,8 @@ void ImageWriter::epsonTab()
     if (!epsonHTabsSet_) {
         next = (std::floor(rel / 0.8) + 1.0) * 0.8;
     } else {
-        for (double t : epsonHTabs_) if (t > rel) { next = t; break; }
+        const double unit = model_ == IwModel::EpsonMX80Graftrax ? 1.0 / actcpi_ : 1.0;
+        for (double t : epsonHTabs_) if (t * unit > rel) { next = t * unit; break; }
     }
     if (next < 0.0 || leftMargin_ + next >= rightMargin_) return;
     curX_ = leftMargin_ + next;
@@ -449,14 +456,24 @@ void ImageWriter::epsonListByte(uint8_t ch)
 {
     if (epsonListChannel_) { epsonListChannel_ = false; return; }   // ESC b channel
     const int v = ch;
+    // [B] FX Series vol. 2 p. 291 (page image), the MX III: "The positions of
+    // horizontal tabs change with subsequent changes in pitch, and zero is the
+    // terminator character". Graftrax-Plus manual ch. 9 (text): 128 as well, and
+    // 28 stops. So columns here, in order.
+    if (epsonListCmd_ == 0x44 && model_ == IwModel::EpsonMX80Graftrax) {
+        if (v == 0 || v == 128) { epsonListCmd_ = 0; return; }
+        if (epsonHTabs_.size() < 28)
+            epsonHTabs_.insert(std::upper_bound(epsonHTabs_.begin(), epsonHTabs_.end(), double(v)), v);
+        return;
+    }
     if (v == 0 || v <= epsonListPrev_) {
         epsonListCmd_ = 0;
         return;
     }
     epsonListPrev_ = v;
     if (epsonListCmd_ == 0x44) {
-        if (epsonHTabs_.size() < 32) epsonHTabs_.push_back(v / actcpi_);
-    } else if (epsonListCmd_ == 0x42 && !mxLacks(model_, 0x42)) {
+        if (!headLacks(model_, 0x44) && epsonHTabs_.size() < 32) epsonHTabs_.push_back(v / actcpi_);
+    } else if (epsonListCmd_ == 0x42 && !headLacks(model_, 0x42)) {
         // The Type II keeps the first 8 (its manual p. 61, page image).
         if (epsonVTabs_.size() < (model_ == IwModel::EpsonMX80 ? 8u : 16u))
             epsonVTabs_.push_back(v * lineSpacing_);
@@ -464,9 +481,17 @@ void ImageWriter::epsonListByte(uint8_t ch)
     // ESC b (channels 1-7) has no VT selector here; channel 0 is ESC B.
 }
 
+double ImageWriter::lineEnd() const
+{
+    if (modelProfile().lineage != IwLineage::EscP || epsonRightSet_ ||
+        !(effectiveStyle() & kStyleCondensed)) return rightMargin_;
+    return std::min(rightMargin_, kHomeX + 132.0 / 17.16);
+}
+
 void ImageWriter::execEpsonEscape()
 {
     const uint8_t p0 = epsonParams_[0];
+    const int leastLine = actcpi_ > 17.0 ? 4 : actcpi_ > 11.0 ? 3 : 2;   // ESC l, ESC Q
 
     // A head that lacks the command still had to COLLECT its parameters —
     // they were already consumed by the time we know — so the gate is here,
@@ -481,7 +506,7 @@ void ImageWriter::execEpsonEscape()
         { 0x2A, kEscPGraphicsStar },   // ESC *
         { 0x70, kEscPProportional },   // ESC p — RX-80 and MX-80 have none
     };
-    bool lacks = mxLacks(model_, escCmd_);
+    bool lacks = headLacks(model_, escCmd_);
     for (const auto& g : kEscPGates)
         if (g.cmd == escCmd_ && !modelHasEscP(g.feature)) lacks = true;
     if (lacks) {
@@ -529,7 +554,7 @@ void ImageWriter::execEpsonEscape()
         else           style_ &= ~kStyleUnderline;
         break;
     case 0x33:                                     // ESC 3 n  n/216 in
-        // The Type II MX-80 has none (mxLacks). [F] What it prints for the
+        // The Type II MX-80 has none (headLacks). [F] What it prints for the
         // two bytes is unknown: they are swallowed here.
         lineSpacing_ = static_cast<double>(p0) / 216.0;
         break;
@@ -570,6 +595,9 @@ void ImageWriter::execEpsonEscape()
         // top of form is where the head is "when you change the form length
         // with either format of ESCape C".
         setTopOfForm();
+        // [B] MX-80 Type II manual p. 61 (page image): "The VT setting is
+        // cancelled by input of 'ESC C + n' code". The other heads: not checked.
+        if (model_ == IwModel::EpsonMX80) epsonVTabs_.clear();
         // Clamped to the PHYSICAL sheet, not to kMaxPaperLengthIn: a 14"
         // fanfold driver on a Letter tray once lost ~3" of every page. The
         // C. Itoh head no longer needs the clamp — its forms run across the
@@ -658,7 +686,8 @@ void ImageWriter::execEpsonEscape()
     }
     // [B] FX Series User's Manual vol. 1 (1984) pp. 150-151 (page images):
     // ESC ? s n makes K, L, Y or Z one of the ESC * densities, 0 to 6. The
-    // FX only here (vol. 2 p. 291, text layer: of the RX, the RX-100).
+    // FX only here (vol. 2 p. 291 and ESC/P Reference p. T-32, page images: of
+    // the RX, the RX-100).
     case 0x3F: {
         const int i = epsonGfxLetter(p0);
         if (model_ == IwModel::EpsonFX80 && i >= 0 && epsonParams_[1] <= 6)
@@ -674,15 +703,22 @@ void ImageWriter::execEpsonEscape()
 
     // Margins, in columns of the current pitch from the power-on home (the
     // head's leftmost position, kHomeX) — setting either resets the tab
-    // stops to their defaults (FX-80 p. 121).
+    // stops to their defaults (FX-80 p. 121). "The FX simply ignores impossible
+    // settings" ([B] FX Series vol. 1 p. 117, page image): the least line is 2
+    // columns in Pica, 3 in Elite, 4 in Compressed (p. 118), and a right margin
+    // is at most 80, 96 or 137 (p. 116, text), a left one that less the least
+    // line (vol. 2 p. 293). [F] That the RX-80 ignores rather than clamps.
     case 0x6C:                                     // ESC l n  left margin
-        leftMargin_ = std::min(kHomeX + p0 / actcpi_, rightMargin_ - 1.0 / actcpi_);
+        if (kHomeX + (p0 + leastLine) / actcpi_ > rightMargin_ + 1e-9) break;
+        leftMargin_ = kHomeX + p0 / actcpi_;
         if (curX_ < leftMargin_) curX_ = leftMargin_;
         epsonHTabs_.clear(); epsonHTabsSet_ = false;
         break;
     case 0x51:                                     // ESC Q n  right margin
-        if (p0 > 0) rightMargin_ = std::max(leftMargin_ + 1.0 / actcpi_,
-                                            std::min(pageWidthIn_, kHomeX + p0 / actcpi_));
+        if (p0 > std::lround(8.0 * actcpi_) ||
+            kHomeX + (p0 - leastLine) / actcpi_ < leftMargin_ - 1e-9) break;
+        rightMargin_ = std::min(pageWidthIn_, kHomeX + p0 / actcpi_);
+        epsonRightSet_ = true;
         epsonHTabs_.clear(); epsonHTabsSet_ = false;
         break;
     case 0x66:                                     // ESC f m n  skip (RX-80)

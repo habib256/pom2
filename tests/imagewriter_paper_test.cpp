@@ -400,7 +400,7 @@ double secondsForLine(bool unidirectional)
 void testParameterMotionIsCharged()
 {
     auto iw = fresh();
-    iw->setModel(pom2::IwModel::EpsonFX80);
+    iw->setModel(pom2::IwModel::EpsonRX80);      // ESC f is the RX-80's alone
     iw->setSpeed(ImageWriter::Speed::Draft);
     std::string job = "HELLO\r\n";
     for (int i = 0; i < 3; ++i) job += kEsc + "A\x55" + kEsc + "f\x01\xFF";
@@ -412,7 +412,7 @@ void testParameterMotionIsCharged()
     // The debt of the last unit outlives the empty queue: a byte sent right
     // after waits for the paper (round 2 found it forgiven).
     auto lone = fresh();
-    lone->setModel(pom2::IwModel::EpsonFX80);
+    lone->setModel(pom2::IwModel::EpsonRX80);
     lone->setSpeed(ImageWriter::Speed::Draft);
     const std::string feed = kEsc + "A\x55" + kEsc + "f\x01\xFF";
     lone->queueBytes(reinterpret_cast<const uint8_t*>(feed.data()), feed.size());

@@ -349,8 +349,9 @@ void EchoPlusTMS5220Card::applyPsgControl() {
     // mb-audit TestAYReadHiZ, the rule MockingboardCard and PhasorCard
     // follow. Holding the last READ forever made a later DDRA=0 port-A read
     // return a stale register (bug hunt 2026-11-01). Both selected: the
-    // last one wins, as in MAME (its "fight for the latch" TODO,
-    // a2mockingboard.cpp:462 @ mame0289).
+    // OR of the two, [A] on a Phasor (tomcw, AppleWin issue #1192), [F] on this
+    // card. Settled by: that read on an Echo+. ([D] MAME: the last one wins,
+    // a2mockingboard.cpp:462 @ mame0289, a TODO there.)
     // PB4 selects ay_[0] (left), PB3 ay_[1] (right), ACTIVE LOW. [B] GI 1982
     // Data Catalog p. 5-19 (page image), AY-3-8913 pin 24: "This input signal
     // goes low to enable the PSG", internal pull-down; [A] schematic: PB3 and
@@ -362,15 +363,16 @@ void EchoPlusTMS5220Card::applyPsgControl() {
     // PB3/PB4 is taken as pulled down by the AY, which plays Mockingboard code
     // with DDRB = $07: settled by such a program on a card.
     const uint8_t high = uint8_t(via_.portBOut & via_.ddrB);
-    uint8_t bus = 0xFF;
+    uint8_t bus = 0;
+    bool driven = false;
     for (int i = 0; i < 2; ++i) {
         if ((pb & 4) && (high & (0x10 >> i))) continue;
         const auto result = ay_[i].applyControl(pa, pb);
         if (result == pom2::Ay3_8910::ResetOnly) synth_[i] = {};
         if (result == pom2::Ay3_8910::Wrote && ay_[i].latchedAddr == 13) synth_[i].envRetrigger = true;
-        if (result == pom2::Ay3_8910::Read) bus = ay_[i].busOut;
+        if (result == pom2::Ay3_8910::Read) { bus |= ay_[i].busOut; driven = true; }
     }
-    via_.setPortAInput(bus);
+    via_.setPortAInput(driven ? bus : 0xFF);
 }
 EchoPlusTMS5220Card::Snap EchoPlusTMS5220Card::snapshot() const {
     std::lock_guard<std::mutex> lock(mtx_);

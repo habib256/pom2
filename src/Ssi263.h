@@ -63,7 +63,7 @@
 //   suggested values: amplitude C (0 = silent), duration 0 (the longest),
 //   filter E9, rate A, articulation 5, transitioned inflection 04.
 //
-// Reading any register returns a status byte with bit 7 = A/!R
+// Reading any register returns a status byte with bit 7 = the inverse of the A/R pin
 // (Acknowledge / not Request) — high while the chip is requesting the
 // next phoneme (i.e. the current one is done). The CPU clears A/!R by
 // writing to one of $00..$02 (which also de-asserts the IRQ in the
@@ -147,7 +147,7 @@ public:
     static constexpr uint8_t AMPLITUDE_MASK    = 0x0F;
 
     // FILFREQ = $FF is silence, in every voice.
-    // [A] Measured on a real Phasor (SSI 263P): AppleWin issue #1302, tomcw,
+    // [A] Measured on a real Phasor (chip version not stated there): AppleWin issue #1302, tomcw,
     //     2024-05-11 — "C144:0 ; a low freq purring", "C144:FF ; silence",
     //     "C144:FE ; buzzing noise"; at power-on "phonemes are silent until a
     //     non-0xFF value is written", the A/!R timing still running.
@@ -168,9 +168,8 @@ public:
     void reset(bool powerCycle = true);
 
     /// Read a register. Side effect: returns current status byte with
-    /// bit 7 = A/!R. Mockingboard-faithful: only register $03 (or any
-    /// — AppleWin treats reads uniformly) returns the status; in POM2
-    /// every register read sees the A/!R bit in the high position.
+    /// bit 7 = A/!R. Every register reads the same: [B] SSI 263A data
+    /// sheet p. 3 (page image), "The register address bits are ignored."
     uint8_t read(uint8_t reg) const;
 
     /// Write a register. Side effects:
@@ -248,7 +247,10 @@ public:
     /// (computePhonemeDurationCycles). [B] for a clone: T. Arnold's
     /// MockingBoard clone schematic v1.0 (2010, ReactiveMicro wiki) feeds
     /// XCK (pin 22) net O1-BUF (buffered phase 1, the bus clock's rate;
-    /// the 6522s' PHI2 is the same net) and grounds DIV2 (pin 23) — Sweet
+    /// the 6522s' PHI2 is the same net) and grounds DIV2 (pin 23). [A] An
+    /// original Phasor rev. F does the same: solder-side photo (Apple II
+    /// Documentation Project), pin 22 to the 6522's pin 25, pin 23 to ground,
+    /// both sockets (traces followed by eye, no continuity test). Sweet
     /// Micro's own drawing was not found; [B] SSI 263A data sheet (page
     /// image) p. 3 "Time Base": 800-1000 kHz with DIV2 low, twice that with
     /// DIV2 high; p. 4 pin 22: "≈1 or 2 MHz". [D] AppleWin's log formula.

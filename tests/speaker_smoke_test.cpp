@@ -258,6 +258,29 @@ int main()
         for (float p : iic) assert(p > 0.3f && "the //c output clicks both ways");
     }
 
+    // Case 8: 50-cycle pulses every 2000 cycles sound in either polarity, which no
+    // program can choose. The low half recharges the driver's capacitor (computed
+    // from Apple's drawing; it was 29 dB down one time in two, 2026-12-30).
+    {
+        float level[2] = {};
+        for (int phase = 0; phase < 2; ++phase) {
+            SpeakerDevice s;
+            uint64_t c = 1000;
+            if (phase) s.recordToggle(c);
+            c += 100;
+            double sum = 0.0;
+            for (int block = 0; block < 60; ++block) {
+                for (int k = 0; k < 10; ++k, c += 2000) { s.recordToggle(c); s.recordToggle(c + 50); }
+                float out[863];
+                s.fillAudioBuffer(out, 863);
+                if (block >= 40) for (float v : out) sum += double(v) * v;
+            }
+            level[phase] = static_cast<float>(std::sqrt(sum));
+        }
+        std::printf("Speaker smoke: case 8 — narrow pulses %.3f / %.3f\n", level[0], level[1]);
+        assert(level[1] > level[0] * 0.5f && "one polarity of a narrow pulse must not vanish");
+    }
+
     std::printf("Speaker smoke: OK (silence, square synth, reset, mute, "
                 "pause/resume, short stall)\n");
     return 0;

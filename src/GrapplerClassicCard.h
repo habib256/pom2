@@ -84,6 +84,7 @@ public:
 
     uint8_t expansionRomRead (uint16_t offset) override;
     bool    takesC800() const override { return romLoaded_; }
+    C800Driver c800Driver() const override { return C800Driver::Grappler; }
     /// The enable latch lets go on ALL of $CFF0-$CFFF, and RESET does not
     /// touch it.
     /// [B] Grappler Interface Operator's Manual (Orange Micro), schematic:

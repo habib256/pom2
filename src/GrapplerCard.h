@@ -135,6 +135,7 @@ public:
     /// claiming first-one-wins with nothing to serve starved the card that
     /// does have an expansion ROM (bug hunt #9).
     bool takesC800() const override { return romLoaded_; }
+    C800Driver c800Driver() const override { return C800Driver::GrapplerPlus; }
     /// The enable latch lets go on ALL of $CFF0-$CFFF, and RESET does not
     /// touch it.
     /// [B] Grappler+ Operator's Manual (Orange Micro, 1983), schematic: the

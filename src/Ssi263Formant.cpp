@@ -126,8 +126,10 @@ constexpr double kReleaseTauSec   = 0.004;
 /// [B] the data sheet's "typically … about 20KHz" filter clock: the tract's
 /// formants are the table's at that clock and scale with it.
 constexpr double kNominalFilterHz = 20000.0;
-/// [F] limits Casso puts on the two register-driven quantities.
-constexpr double kMinPitchHz = 30.0, kMaxPitchHz = 400.0;
+/// A numerical limit only: [B] data sheet p. 2 (page image), "seven octaves of pitch",
+/// 31 Hz to about 4 kHz. Casso's 400 Hz cut every higher note (bug hunt 2026-12-30).
+constexpr double kMinPitchHz = 30.0, kMaxPitchHz = 4000.0;
+/// [F] the limits Casso puts on the tract.
 constexpr double kMinTract = 0.5, kMaxTract = 2.0;
 
 float onePole(double breakHz, double fs)
@@ -174,6 +176,25 @@ void Ssi263FormantVoice::setRate(uint32_t sampleRate)
     fricR_ = std::exp(-kPi * kFricBandwidthHz / fs);
 }
 
+// The pitch after `seconds` more. [B] SSI 263A data sheet p. 2 (page image): in the
+// transitioned mode "bits I10-I6 select the target pitch and bits I5-I3 determine the
+// inflection rate of change. Bits I11, I2, I1, and I0 always provide immediate
+// adjustment." [D] The speed is the native voice's (Ssi263NativeVoice::advanceGlide):
+// one count of I10-I3 every 128 x (16 - R) x (8 - I5:I3) XCK.
+double Ssi263FormantVoice::glidePitch(const Params& p, double seconds)
+{
+    uint16_t inflection = p.inflection;
+    if (p.transitioned) {
+        const double target = (p.inflection >> 3) & 0xF8;
+        if (inflGlide_ < 0.0) inflGlide_ = target;
+        const double step = seconds * p.xckHz /
+            (128.0 * (16 - (p.rate & 15)) * (8 - ((p.inflection >> 3) & 7)));
+        inflGlide_ += std::clamp(target - inflGlide_, -step, step);
+        inflection = static_cast<uint16_t>((p.inflection & 0x807) | (static_cast<int>(inflGlide_) << 3));
+    }
+    return std::clamp(inflectionHz(inflection, p.xckHz), kMinPitchHz, kMaxPitchHz);
+}
+
 // One two-pole resonator, unit gain at DC, so a cascade passes what lies
 // below each centre instead of attenuating it.
 float Ssi263FormantVoice::resonate(int stage, float in, double centerHz)
@@ -197,12 +218,14 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
     const bool hasSource = spec.voiced > 0.0f || spec.fric > 0.0f;
     const float envTarget = (p.sounding && hasSource)
         ? static_cast<float>(p.amplitude & 0x0F) / 15.0f : 0.0f;
-    // Nothing sounding and nothing left ringing: free.
-    if (envTarget <= 0.0f && silent()) return;
+    // Nothing sounding and nothing left ringing: free, but the glide runs on.
+    if (envTarget <= 0.0f && silent()) {
+        (void)glidePitch(p, frames / static_cast<double>(sampleRate));
+        return;
+    }
 
     const double fs = static_cast<double>(sampleRate);
     // [B] pitch and tract length straight from the two registers.
-    const double pitch = std::clamp(inflectionHz(p.inflection, p.xckHz), kMinPitchHz, kMaxPitchHz);
     const double tract = std::clamp(filterClockHz(p.filter, p.xckHz) / kNominalFilterHz,
                                     kMinTract, kMaxTract);
     // Articulation 0 is the slowest transition, 7 the fastest: [B] SSI 263A
@@ -213,7 +236,7 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
         ((8.0 - static_cast<double>(p.articulation & 7)) * 0.010 * fs));
     const double target[3] = { static_cast<double>(spec.f1), static_cast<double>(spec.f2),
                                static_cast<double>(spec.f3) };
-    const double phaseStep = pitch / fs;
+    double phaseStep = std::min(glidePitch(p, 0.0), 0.45 * fs) / fs;
     // The render rate is the host's divided by the pacing factor, and the
     // source must not change LEVEL with it (the host-pacing law: tempo and
     // pitch only). A one-sample unit impulse carries energy in 1/fs and
@@ -225,6 +248,7 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
     const float  radScale  = static_cast<float>(fs / 44100.0);
 
     for (int i = 0; i < frames; ++i) {
+        if (p.transitioned) phaseStep = std::min(glidePitch(p, 1.0 / fs), 0.45 * fs) / fs;
         // A pause or a closure has no formants of its own: the tract HOLDS
         // through it, or the next phoneme would sweep up from nothing. A
         // tract starting from silence snaps to its first target.
