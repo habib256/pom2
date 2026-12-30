@@ -768,7 +768,10 @@ void FujiNetCard::handleSmartPortCall()
         const uint32_t addr  = static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 2))) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 3))) << 8) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 4))) << 16);
-        const auto r = link().read(unit, count, addr, rwCount);
+        // Clamped, not refused: a guest that asks 1024 of N: and takes at most
+        // 512 back is served. [C] fujinet-firmware @ a42569f, iwm.h:148 and :250:
+        // the peer reads into a 767-byte buffer, and its modem does not check.
+        const auto r = link().read(unit, std::min<uint16_t>(count, kSpMaxPayload), addr, rwCount);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         const std::size_t n = std::min<std::size_t>(r.data.size(), count);
         if (n && !writeGuestBlock(payload, r.data.data(), n)) { finish(kSpIoError); return; }
@@ -1168,8 +1171,10 @@ void FujiNetCard::handleProDosCall()
         // back as an online volume of 0 blocks. [D] AppleWin fork @ 67a5056,
         // SmartPortOverSlip::handle_prodos_status, answers $27 unless the
         // byte has $70 set and the list holds 3 bytes; POM2 asks for the
-        // online bit alone, so a device that refuses writes still mounts.
-        if (r.data.size() < 3 || (r.data[0] & 0x10) == 0) {
+        // online bit, so a device that refuses writes still mounts, and bit 7,
+        // [C] "block device = 1, char device = 0" (iwm.h:63 @ a42569f): the
+        // printer or the network device is no volume of 0 blocks.
+        if (r.data.size() < 3 || (r.data[0] & 0x90) != 0x90) {
             finish(kSpIoError);
             return;
         }

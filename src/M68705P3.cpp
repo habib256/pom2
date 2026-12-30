@@ -53,7 +53,11 @@
 #include <cstring>
 #include <fstream>
 
-// ─── Cycle count table (MAME `s_hmos_cycles[]`, with XX = 4) ─────────────
+// ─── Cycle count table ───────────────────────────────────────────────────
+// [B] Motorola MC68705P5 sheet (Nov. 1983), Tables 1-5, pp. 21-22 (page images):
+// every documented opcode. The P3's own sheet was not compared.
+// [D] MAME `s_hmos_cycles[]` (m6805.cpp:285 @ mame0289): the same, and the only
+// source for the undocumented opcodes, 4 cycles each.
 const uint8_t M68705P3::kHmosCycles[256] = {
     /* 0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F */
     /*0*/ 10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
@@ -168,11 +172,18 @@ void M68705P3::reset()
     }
     // Reset timer. [D] MAME `m6805_timer::reset()` (`m68705.h:75-81 @ mame0289`) resets
     // only the edge counter, prescaler, TDR and TCR — the divisor and the
-    // source stay as `device_start` configured them from the MOR, so they
-    // are deliberately NOT touched here (see `configureTimerFromMor`).
+    // source stay as `device_start` configured them from the MOR, which is right
+    // with TOPT = 1. [B] MC68705P5 sheet p. 16 (page image): with TOPT = 0 a reset
+    // loads TCR bits 5, 4, 2, 1 and 0, and so both, from the MOR; MAME does not.
     timer.tdr      = 0xFF;
     timer.tcr      = 0x7F;
     timer.prescale = 0x7F;
+    if (romLoaded && !timerMor_) {
+        const uint8_t options = eprom[kMorAddr - 0x80];
+        timer.tcr     = static_cast<uint8_t>(TCR_TIM | (options & (TCR_TIN | TCR_TIE | TCR_PS)));
+        timer.divisor = options & TCR_PS;
+        timerSource_  = static_cast<uint8_t>((options & (TCR_TIN | TCR_TIE)) >> 4);
+    }
 
     // Fetch reset vector from $07FE/$07FF (big-endian).
     if (romLoaded) {
@@ -197,7 +208,7 @@ uint8_t M68705P3::rdmem(uint16_t addr)
         case 0x0004:
         case 0x0005:
         case 0x0006:
-            // DDRs are write-only; reads return $FF (open bus convention).
+            // [B] MC68705P5 sheet (Nov. 1983) p. 5 (page image): "write-only; they read as $FF".
             return 0xFF;
         case 0x0008: return timer.tdr;
         case 0x0009:
@@ -205,7 +216,9 @@ uint8_t M68705P3::rdmem(uint16_t addr)
             //   `(m_options & TIMER_MOR) ? m_tcr | TCR_PSC : m_tcr & ~TCR_PSC`
             // — the prescaler-clear bit reads back as 1 on a MOR-configured
             // part and as 0 on a programmable one ([B] Motorola p. 3-834 too).
-            return timerMor_ ? static_cast<uint8_t>(timer.tcr | TCR_PSC)
+            // [B] MC68705P5 sheet p. 8 (page image): under the MOR the six low
+            // bits "have no effect on a write and read as logic "1s"", MAME's not.
+            return timerMor_ ? static_cast<uint8_t>(timer.tcr | 0x3F)
                              : static_cast<uint8_t>(timer.tcr & ~TCR_PSC);
         default: break;
     }
@@ -429,6 +442,8 @@ void M68705P3::serviceInterrupt()
     pushbyte(reg.CC);
     reg.CC |= IFLAG;
 
+    // [B] MC68705P5 sheet p. 11 (text layer): both pending, "the external interrupt
+    // is serviced first".
     uint16_t vec = kIntVector;
     if (pending_interrupts & (1u << 0)) {
         vec = kIntVector;
@@ -448,7 +463,7 @@ void M68705P3::serviceInterrupt()
     const uint8_t lo = rdmem(vec + 1);
     reg.PC = static_cast<uint16_t>((hi << 8) | lo) & kAddrMask;
 
-    icount -= 11;
+    icount -= 11;   // [B] MC68705P5 sheet (Nov. 1983) p. 10 (text layer): "a total of 11 tcyc periods"
     timerUpdate(11);
 }
 

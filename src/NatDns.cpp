@@ -133,7 +133,7 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
     // [B] RFC 1034 §3.1: a single zero label names the root. Preserve it
     // on the wire, including for A queries: an empty host string is ambiguous.
     if (question.name.empty()) {
-        queryRaw(guestPort, asked, nowMs, emit);
+        queryRaw(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
         return;
     }
     if ((question.type == kTypeA && question.hasLiteralDot) || !plainHostName(question.name)) {
@@ -141,7 +141,7 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
         return;
     }
     if (question.type != kTypeA) {
-        queryRaw(guestPort, asked, nowMs, emit);
+        queryRaw(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
         return;
     }
     if (!resolver_) {
@@ -172,7 +172,8 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
                                       reinterpret_cast<const uint8_t*>(&r.address)));
                 return;
             case W5100Resolver::Status::Failed:
-                emit(guestPort, reply(asked, kNxDomain, nullptr));
+                if (r.blocked) emit(guestPort, reply(asked, kNxDomain, nullptr));
+                else sayNo(guestPort, asked, nowMs, nowMs + kTimeoutMs, emit);
                 return;
             case W5100Resolver::Status::Refused:
                 emit(guestPort, reply(asked, kServFail, nullptr));
@@ -200,7 +201,7 @@ void DnsProxy::pump(uint64_t nowMs, const Emit& emit)
     resolver_->poll();
     if (pending_.empty()) return;
     for (std::size_t i = 0; i < pending_.size();) {
-        const Pending& p = pending_[i];
+        Pending& p = pending_[i];
         // peek, not resolve: an answer that has not arrived must not start
         // another lookup (and spend another rate token) on every pump.
         const W5100Resolver::Result r = resolver_->peek(p.name);
@@ -208,8 +209,14 @@ void DnsProxy::pump(uint64_t nowMs, const Emit& emit)
         if (r.status == W5100Resolver::Status::Resolved)
             emit(p.guestPort, reply(p.query, kNoError,
                                     reinterpret_cast<const uint8_t*>(&r.address)));
-        else if (r.status == W5100Resolver::Status::Failed)
-            emit(p.guestPort, reply(p.query, kNxDomain, nullptr));
+        else if (r.status == W5100Resolver::Status::Failed) {
+            // Out of the table first: it counts against queryRaw's own limit.
+            const Pending asked = std::move(p);
+            pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(i));
+            if (r.blocked) emit(asked.guestPort, reply(asked.query, kNxDomain, nullptr));
+            else sayNo(asked.guestPort, asked.query, nowMs, asked.deadlineMs, emit);
+            continue;
+        }
         else if (nowMs >= p.deadlineMs)
             emit(p.guestPort, reply(p.query, kServFail, nullptr));
         else
@@ -219,7 +226,15 @@ void DnsProxy::pump(uint64_t nowMs, const Emit& emit)
     }
 }
 
-void DnsProxy::queryRaw(uint16_t port, const Bytes& query, uint64_t now, const Emit& emit)
+// [B] RFC 1035 § 4.1.1: RCODE 2 is a server failure, 3 a name that does not
+// exist. A guest that caches the second gives up on a name that is only late.
+void DnsProxy::sayNo(uint16_t port, const Bytes& query, uint64_t now, uint64_t deadline, const Emit& emit)
+{
+    if (lookup_) queryRaw(port, query, now, deadline, emit);
+    else         emit(port, reply(query, kNxDomain, nullptr));
+}
+
+void DnsProxy::queryRaw(uint16_t port, const Bytes& query, uint64_t now, uint64_t deadline, const Emit& emit)
 {
     if (!lookup_) { emit(port, reply(query, kNotImp, nullptr)); return; }
     std::shared_ptr<Job> job;
@@ -258,7 +273,7 @@ void DnsProxy::queryRaw(uint16_t port, const Bytes& query, uint64_t now, const E
             return;
         }
     }
-    raw_.push_back({port, query, now + kTimeoutMs, job});
+    raw_.push_back({port, query, deadline, job});
 }
 
 void DnsProxy::pumpRaw(uint64_t now, const Emit& emit)

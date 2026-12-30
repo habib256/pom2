@@ -76,9 +76,13 @@ struct ChipVariant {
 /// The original SN76489 (SN76489N — N is the plastic package): a 15-bit
 /// noise register, taps bits 0 and 1 fed back into bit 14, inverted output.
 /// [D] MAME sn76496.cpp @ mame0289 :191 `sn76489_device` (0x4000, 0x01,
-/// 0x02, negate). [A] SMS Power "SN76489" (Maxim), from samples of the BBC
-/// Micro and the ColecoVision, both TI parts: "the tapped bits are bits 0
-/// and 1 ($0003), fed back into bit 14". The TI data sheet gives neither
+/// 0x02, negate); its header lists the N among the "verified chips", "15-bit
+/// shift register with taps on bits D and E, output on E". [A] for the A
+/// part: SMS Power "SN76489" (Maxim), from samples of the BBC Micro and the
+/// ColecoVision, "the tapped bits are bits 0 and 1 ($0003), fed back into
+/// bit 14". The A variant below gives the same bit sequence, two shifts
+/// later, so those samples hold for it here too. [F] That an SN76489N was
+/// recorded: settled by its noise. The TI data sheet gives neither
 /// the length nor the taps. [D] only for the polarity (MAME's `negate`; it
 /// is inaudible behind the card's coupling capacitors).
 inline constexpr ChipVariant kSN76489  { 0x4000u,  0x01u, 0x02u, true,  "SN76489"  };

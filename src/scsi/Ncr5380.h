@@ -39,7 +39,9 @@ class ScsiBus;
 //  slot, and block mode DMA has no handshake. The parity line (10) is wired;
 //  POM2's targets never send bad parity, so PARITY ERROR reads 0. Not
 //  modelled: the select-enable interrupt (341-0437-A never writes register 4,
-//  and no other initiator is on the bus) and block mode.
+//  and no other initiator is on the bus), block mode, and, [B] SP-1051
+//  pp. 12-15: the parity bit in register 4 (DBP reads 0), TEST MODE, and
+//  TARGETMODE holding ACK and ATN off.
 //
 
 class Ncr5380

@@ -30,7 +30,10 @@ namespace pom2 {
 
 namespace {
 
-// ─── Register bit definitions — [D] MAME z80scc.cpp:144-365 @ mame0289, same values ─
+// ─── Register bit definitions ───────────────────────────────────────────
+// [B] Zilog 00-2057-03 (1986) Figs. 7-1 to 7-19 and § 7.1.10 (page images). WR9 D5,
+// WR15 D2 and D0 are not used there: [D] MAME z80scc.cpp:144-365 @ mame0289
+// names them, for the CMOS parts.
 
 enum : uint8_t {
     RR0_RX_CHAR_AVAILABLE = 0x01,
@@ -299,22 +302,19 @@ void Scc8530Device::reset()
     ch_[CHAN_B].wr10 = 0x00;
     ch_[CHAN_A].wr11 = 0x08;
     ch_[CHAN_B].wr11 = 0x08;
-    // WR14 after a HARDWARE reset — two primary readings (page images):
-    // [B] Zilog SCC User's Manual (1992) Table 2-7 p. 2-15, and SCC/ESCC
-    //     User Manual UM010902-0609 p. 35: XX110000 — D5 and D4 (Local
-    //     Loopback) SET; a CHANNEL reset gives XX1000XX (D4 clear), so the
-    //     two resets differ by design.
-    // [B] AMD Am8530H/Am85C30 Technical Manual (1992) Table 7-3 p. 7-7 and
-    //     Fig. 2-4 p. 2-13: ..100000 (D4 clear). That table also disagrees
-    //     with its own Fig. 2-4 on RR1 (01000110 vs 00000110).
-    // [D] MAME z80scc.cpp:513-516 @ mame0289 = Zilog; AMD's reading since
-    //     `45b6864291`, not taken: POM2 follows the designer's two revisions.
-    //     RxD is then ignored until a driver writes WR14. [F] Settled by: a
-    //     real Z8530's receiver straight after /RESET.
+    // WR14 after a HARDWARE reset — D4, Local Loopback, clear or set?
+    // [B] Clear: Zilog 1986 § 7.1.15 and 1992 p. 5-19, "This bit is reset by a
+    //     channel or hardware reset"; 1986 Fig. 3-8 p. 3-9; AMD Am8530H/Am85C30
+    //     (1992) Table 7-3 p. 7-7 and Fig. 2-4 p. 2-13 (..100000).
+    // [B] Set: one table, Zilog 1992 Table 2-7 p. 2-15 and its reprint
+    //     UM010902-0609 p. 35 (XX110000), against that manual's own text. POM2
+    //     followed it from 2026-12-22 to 2026-12-30.
+    // [D] MAME: clear since `45b6864291`, set before.
+    // [F] Settled by: a real Z8530's receiver straight after /RESET.
     ch_[CHAN_A].wr14 &= 0xf0;
-    ch_[CHAN_A].wr14 |= 0x30;
+    ch_[CHAN_A].wr14 |= 0x20;
     ch_[CHAN_B].wr14 &= 0xf0;
-    ch_[CHAN_B].wr14 |= 0x30;
+    ch_[CHAN_B].wr14 |= 0x20;
 
     wr0PtrBits_ = 0;
 
@@ -564,7 +564,9 @@ void Scc8530Device::controlWrite(int channel, uint8_t data)
 
 /// [D] MAME `z80scc_channel::scc_register_read` (z80scc.cpp:1656 @ mame0289).
 ///
-/// The variant fold: this is an NMOS part with no Status FIFO, so MAME's
+/// The variant fold: the core is the NMOS part, with no Status FIFO (the
+/// Workstation Card's CMOS Z85C30 has one, WR15 D2, not modelled: [C] its ROM's
+/// reset table at $F0D5 writes WR15 = 0), so MAME's
 /// first branch (`BIT(m_wr15, 2) == 0 || SET_NMOS`) is always taken and
 /// the remap below is unconditional. That makes RR4-RR7, RR9 and RR11
 /// unreachable — they are images of RR0/RR1/RR2/RR3, RR13 and RR15 — which
@@ -573,6 +575,7 @@ uint8_t Scc8530Device::registerRead(int index, uint8_t reg)
 {
     Channel& c = ch_[index];
 
+    // [B] Zilog 00-2057-03 Table 3-3 p. 3-8 (page image): the read aliases.
     if (reg > 3 && reg < 8) reg &= 0x03;
     else if (reg == 9)  reg = 13;
     else if (reg == 11) reg = 15;
@@ -583,11 +586,11 @@ uint8_t Scc8530Device::registerRead(int index, uint8_t reg)
     case REG_RR2_INTERRUPT_VECT: return c.rr2 = doRr2(index);
     case REG_RR3_INTERUPPT_PEND: return doRr3(index);
     case REG_RR8_RECEIVE_DATA:   return dataRead(index);
-    case REG_RR10_MISC_STATUS:   return c.rr10;   // MAME: "feature not implemented"
+    case REG_RR10_MISC_STATUS:   return c.rr10;   // D7/D6, DPLL clocks missing, always 0 (header)
     // [B] Zilog §§7.2.7–9. RR12/13 read the programmed constant. RR15 masks D0/D2.
     case REG_RR12_LO_TIME_CONST: return c.wr12;
     case REG_RR13_HI_TIME_CONST: return c.wr13;
-    case REG_RR14_WR7_OR_R10:    return c.rr10;   // NMOS: image of RR10
+    case REG_RR14_WR7_OR_R10:    return c.rr10;   // [B] Zilog 1992 p. 5-27: NMOS, "an image of RR10"
     case REG_RR15_WR15_EXT_STAT: return static_cast<uint8_t>(c.wr15 & 0xfa);
     default:                     return 0;
     }
@@ -714,7 +717,10 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         for (int k : kSccPriority) {
             uint8_t& elem = intState_[k];
             if (elem & kDaisyIeo) {
-                elem = 0;
+                // The IUS bit alone: an IP still set in RR3 asks again. [B] Zilog
+                // 1986 p. 7-3; 1992 p. 2-29 (page image), the External/Status IP
+                // "remains set as long as" the latches are closed.
+                elem = (ch_[CHAN_A].rr3 & (1 << (k < 3 ? k + 3 : k - 3))) ? kDaisyInt : 0;
                 checkInterrupts();
                 break;
             }
@@ -736,7 +742,7 @@ void Scc8530Device::doWr0(int index, uint8_t data)
                      ((c.wr1 & WR1_PARITY_IS_SPEC_COND) ? RR1_PARITY_ERROR : 0))));
             c.rr1 &= static_cast<uint8_t>(~(RR1_END_OF_FRAME | RR1_RESIDUE_CODE_MASK |
                 RR1_CRC_FRAMING_ERROR | RR1_RX_OVERRUN_ERROR | RR1_PARITY_ERROR));
-            c.rr1 |= 0x06;      // reset residue: [B] 1992 p. 5-23 (image), "set to 011"
+            c.rr1 |= 0x06;      // [B] 1992 p. 5-23: 011 on a channel or hardware reset; [E] here too
             // Only the HELD character is released (it was already read).
             // Stepping whenever the FIFO was non-empty threw away a good,
             // unread character in every mode that does not hold.
@@ -812,10 +818,10 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         if (c.wr5 & WR5_TX_ENABLE)
             c.rr0 &= static_cast<uint8_t>(~RR0_TX_UNDERRUN);
         else if (!c.extIntLatch || (data & WR0_COMMAND_MASK) == WR0_RESET_EXT_STATUS) {
-            if ((c.wr1 & WR1_EXT_INT_ENABLE) && (c.wr15 & WR15_TX_EOM)) {
+            if (c.wr15 & WR15_TX_EOM) {
                 c.extIntLatch = 1;
                 c.extIntStates = static_cast<uint8_t>(c.rr0 & ~RR0_TX_UNDERRUN);
-                triggerInterrupt(index, INT_EXTERNAL);
+                if (c.wr1 & WR1_EXT_INT_ENABLE) triggerInterrupt(index, INT_EXTERNAL);
             }
         }
     }
@@ -883,6 +889,11 @@ void Scc8530Device::doWr3(int index, uint8_t data)
         c.rr0 |= RR0_SYNC_HUNT;
         raiseExtStatus(index, WR15_SYNC);
     }
+
+    // [B] Zilog 1992 pp. 4-24, 4-27 (page images): Enter Hunt, or enabling the
+    // receiver, waits for a flag; so the rest of a frame is lost (inferred). [C] The
+    // Workstation Card's 341-0358-A ($DF49-$DF8B) throws a frame away this way.
+    if ((c.wr3 & WR3_ENTER_HUNT_MODE) || !receiveAllowed(index)) dropRxPending(c);
 
     updateSerial(index);
     // No receive_register_reset() (MAME): a byte-granular receiver has no partial state.
@@ -1051,7 +1062,10 @@ uint8_t Scc8530Device::dataRead(int channel)
             if (c.wr4 & WR4_STOP_BITS_MASK)
                 checkReceiveInterrupt(index);
 
-            if (c.rxFifoWp == c.rxFifoRp) {
+            // Mode 01: the first character's IP goes with that character, the
+            // FIFO empty or not. [B] Zilog 1986 p. 4-5 (page image): "This IP
+            // will be reset when this character is removed from the SCC."
+            if (c.rxFifoWp == c.rxFifoRp || mode == WR1_RX_INT_FIRST) {
                 intState_[INT_RECEIVE_PRIO + (index == CHAN_A ? 0 : 3)] = 0;
                 ch_[CHAN_A].rr3 &= static_cast<uint8_t>(
                     ~(1 << (INT_RECEIVE_PRIO + ((index == CHAN_A) ? 3 : 0))));
@@ -1250,9 +1264,11 @@ void Scc8530Device::dcdW(int channel, bool state)
     if ((c.rr0 & RR0_DCD) != (state ? 0 : RR0_DCD)) {
         // [B] Zilog 1992 p. 4-16 (page image): under Auto Enables, /DCD inactive stops
         // the receiver and "the character being assembled is lost"; [D] z80scc.cpp:
-        // 2770-2776 @ `c80d0854`. POM2 receives whole bytes: none to lose, FIFO kept.
+        // 2770-2776 @ `c80d0854`. POM2 receives whole bytes: the FIFO is kept, the
+        // rest of an SDLC frame is not received.
         if (state) c.rr0 &= static_cast<uint8_t>(~RR0_DCD);
         else       c.rr0 |= RR0_DCD;
+        if (!receiveAllowed(index)) dropRxPending(c);
 
         raiseExtStatus(index, WR15_DCD);
     }
@@ -1471,6 +1487,7 @@ void Scc8530Device::traComplete(int index)
     const bool sdlc = sdlcMode(index);
     const bool txEnabled = (c.wr5 & WR5_TX_ENABLE) != 0;
     const uint8_t sent = c.txShiftData;
+    bool emptied = false;       // a waiting byte left the transmit buffer
 
     // The shifter runs on whatever WR5 says now (doWr5). Under Send Break
     // the line is held at 0, so the character is clocked out unseen: [B]
@@ -1505,6 +1522,7 @@ void Scc8530Device::traComplete(int index)
         if (transmitAllowed(index)) {
             loadShifter(index);
             c.rr0 |= RR0_TX_BUFFER_EMPTY;
+            emptied = true;
         }
     } else {
         c.rr1 |= RR1_ALL_SENT;
@@ -1535,10 +1553,10 @@ void Scc8530Device::traComplete(int index)
     }
     checkDmaRequest(index);
 
-    if (txEnabled && (c.wr1 & WR1_TX_INT_ENABLE) && c.txIntDisarm == 0) {
-        if (c.rr0 & RR0_TX_BUFFER_EMPTY)
-            triggerInterrupt(index, INT_TRANSMIT);
-    }
+    // [B] Zilog 1992 § 2.4.8.1 p. 2-25 (page image): "the transmit buffer must be
+    // full before the TxIP can be set". A buffer that was already empty is no event.
+    if (emptied && txEnabled && (c.wr1 & WR1_TX_INT_ENABLE) && c.txIntDisarm == 0)
+        triggerInterrupt(index, INT_TRANSMIT);
     c.txIntDisarm = 0;
 }
 
@@ -1614,13 +1632,17 @@ void Scc8530Device::raiseTxUnderrun(int index)
     raiseExtStatus(index, WR15_TX_EOM);
 }
 
+/// The latches close on WR15's bit alone; WR1 D0 gates the IP. [B] Zilog 1992
+/// § 2.4.9 and Fig. 2-20 p. 2-29 (page image): with the master enable clear "the
+/// IP is never set, even though the latches may be present in the signal paths
+/// and working as described". RR0 then holds the first change until Reset Ext/Status.
 void Scc8530Device::raiseExtStatus(int index, uint8_t wr15Bit)
 {
     Channel& c = ch_[index];
-    if (c.extIntLatch || !(c.wr1 & WR1_EXT_INT_ENABLE) || !(c.wr15 & wr15Bit)) return;
+    if (c.extIntLatch || !(c.wr15 & wr15Bit)) return;
     c.extIntLatch = 1;
     c.extIntStates = c.rr0;
-    triggerInterrupt(index, INT_EXTERNAL);
+    if (c.wr1 & WR1_EXT_INT_ENABLE) triggerInterrupt(index, INT_EXTERNAL);
 }
 
 void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
@@ -1696,9 +1718,10 @@ void Scc8530Device::pumpRxPending(int index)
                 c.rxError[slot] |= RR1_CRC_FRAMING_ERROR;
             c.rxPendingCrc = false;
             // Every LLAP frame ends in an abort ([B] Inside AppleTalk p. 1-9, image),
-            // which forces Hunt: [B] Zilog 1992 pp. 2-31, 4-27, 5-7 (images). Against:
-            // p. 5-22 (image), "only" Enter Hunt or disabling the receiver sets it, as
-            // AMD p. 6-32. [F] The chip: read RR0 after a frame. RR0 D7's pulse: absent.
+            // which sets Hunt: [B] Zilog 1992 p. 7-128 (image), of LocalTalk itself:
+            // "forces the receiver into Hunt (Hunt bit set)"; pp. 2-31, 4-27, 5-7. Against:
+            // p. 5-22 (image), "only" Enter Hunt or disabling the receiver, as AMD p. 6-32.
+            // A read of RR0 after a frame on a card would close it. RR0 D7's pulse: absent.
             if (!(c.rr0 & RR0_SYNC_HUNT)) {
                 c.rr0 |= RR0_SYNC_HUNT;
                 raiseExtStatus(index, WR15_SYNC);

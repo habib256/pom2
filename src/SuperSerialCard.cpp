@@ -60,6 +60,8 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 // [C] ADTPro @ 3580637b53fa, src/client/prodos/serial/ssc.asm:130 —
 //     `BPSCTRL: .byte $1F,$10 ; 19200, 115200`: the driver programs $10 for
 //     its 115,200 setting, and that is the rate its host side then talks.
+// [B] WDC W65C51N (2024) p. 11: code 0 is "115.2K (1.8432MHz/16)". A later
+//     part than the card's SY6551.
 // [D] AppleWin SerialComms.cpp reads it the same ("undoc'd 115.2K").
 // The manual lists FIFTEEN supported rates and calls the external clock
 // "not supported" (same table, bit 4): 115,200 is what the silicon does,
@@ -96,7 +98,7 @@ constexpr double kSscXtalHz = 1843200.0;
 //     — "RTS high, transmitter disabled" — cannot be distinguished from a
 //     transmitter with nothing to say. A guest that de-asserts RTS still
 //     gets its bytes; the silicon holds them ([B] Synertek SY6551, 1981-1982
-//     Data Catalog p. 3-176, page image: 00 is "Transmitter: Off").
+//     Data Catalog p. 3-175, page image: 00 is "Transmitter: Off").
 //   * BREAK. `cmd[3:2] == 11` holds TxD at SPACE for as long as it is set,
 //     which is a LINE CONDITION, not a byte: there is nothing to put in the
 //     stream that means it, and a telnet peer would have to be sent the
@@ -440,18 +442,36 @@ void SuperSerialCard::deliverTransportBytes(const uint8_t* data, size_t n,
                                             bool textMode)
 {
     if (n == 0) return;
-    deliverRxBytes(data, n);
-    if (!textMode) return;
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    if (textMode && keyboardSink) {
+        // The keyboard's copy waits: the guest may take the byte from the card.
+        const std::size_t room = kBufCap - std::min(rxBuf.size(), kBufCap);
+        for (size_t i = 0; i < n && typed_.size() < kBufCap; ++i)
+            typed_.push_back({i < room ? rxPushed_ + i + 1 : 0, data[i], kTypedDelayCycles});
+        typedArmed_.store(true, std::memory_order_release);
+    }
+    deliverRxBytesLocked(data, n);
+    rxCount += n;
+}
 
-    // Copy the sink under the lock and call it outside: it is host-supplied
-    // (the paste / keyboard path) and must not run with bufferMtx held.
+// CPU thread. The sink takes the keyboard's lock: never under bufferMtx.
+void SuperSerialCard::serviceTypedBytes(int cycles)
+{
+    std::vector<uint8_t> due;
     std::function<void(uint8_t)> sink;
     {
         std::lock_guard<std::mutex> lk(bufferMtx);
         sink = keyboardSink;
+        for (auto& t : typed_) t.wait -= std::min(t.wait, cycles);
+        while (!typed_.empty() && typed_.front().wait == 0) {
+            const TypedByte t = typed_.front();
+            typed_.pop_front();
+            due.push_back(t.byte);
+            if (t.number) typedUpTo_ = t.number;
+        }
+        if (typed_.empty()) typedArmed_.store(false, std::memory_order_relaxed);
     }
-    if (!sink) return;
-    for (size_t i = 0; i < n; ++i) sink(data[i]);
+    if (sink) for (uint8_t b : due) sink(b);
 }
 
 void SuperSerialCard::pushTxLocked(uint8_t b, double stamp)
@@ -582,6 +602,7 @@ void SuperSerialCard::onTransportConnected()
         // dropping them would lose a PR#2 listing that was mid-flight.
         std::lock_guard<std::mutex> lk(bufferMtx);
         rxBuf.clear();
+        typed_.clear();
         statusErrors_ &= static_cast<uint8_t>(~SR_OVERRUN);
         // Transport worker thread: drop the source, let the CPU thread move
         // the line. clearIrqSource() drives assertIrq() directly, which is
@@ -620,8 +641,10 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
             // MAME overwrites RDR. Critical for Kermit-CRC / XMODEM-CRC retries.
             if (rxBuf.size() >= kBufCap)
                 statusErrors_ |= SR_OVERRUN;
-            else
+            else {
                 rxBuf.push_back(data[i]);
+                ++rxPushed_;
+            }
             rxTail.push_back({now, data[i]});
             if (rxTail.size() > kTailCap) rxTail.pop_front();
         }
@@ -784,6 +807,7 @@ void SuperSerialCard::onReset()
     // Clearing it here lost up to 4 KB (13 s at 300 baud) of a listing whose
     // program ended with Ctrl-Reset. onPowerCycle clears it.
     rxBuf.clear();
+    typed_.clear();
     tdrHeld_      = false;
     rdrLatch_     = 0;
     statusErrors_ = 0;
@@ -817,9 +841,23 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // (output_dtr(!(cmd&1))), so dtrAsserted_ here = (cmd & 1) — the
     // "device ready, please interrupt me" state.
     // The connector's DTR: the 6551's own on a card, its RTS* on a //c port
-    // (inputLinesLocked). RTS* is high only for bits 3-2 = 00.
-    const auto connectorDtr = [this](uint8_t c) { return (c & (builtInPort_ ? 0x0C : 0x01)) != 0; };
+    // (inputLinesLocked). RTS* is high only for bits 3-2 = 00, and not in echo
+    // mode, which requires that setting: [B] W65C51N (2024) p. 13, "RTS will be
+    // low" (a later part than the //c's); [D] MAME write_command @ mame0289.
+    const auto connectorDtr = [this](uint8_t c) { return (c & (builtInPort_ ? 0x1C : 0x01)) != 0; };
     if (connectorDtr(cmdReg) && !connectorDtr(v)) ++dtrDrops_;
+    if ((v & 0x01) && !(cmdReg & 0x01)) {
+        // [B] SSC manual 1981 p. 54: the ACIA receives nothing until DTR is on. What
+        // the keyboard already typed is not served again (2026-12-30: `IN#2` ran
+        // every earlier telnet line a second time).
+        const uint64_t first = rxPushed_ - rxBuf.size() + 1;
+        if (!rxBuf.empty() && first <= typedUpTo_) {
+            pom2::noteHostExchange();   // no Step Back replay crosses it (the RDR read, below)
+            if (!pom2::HostReplayMute::active())
+                rxBuf.erase(rxBuf.begin(), rxBuf.begin() + static_cast<std::ptrdiff_t>(
+                    std::min<uint64_t>(typedUpTo_ - first + 1, rxBuf.size())));
+        }
+    }
     cmdReg = v;
     const bool prevDtr = dtrAsserted_;
     dtrAsserted_ = (v & 0x01) != 0;
@@ -827,7 +865,13 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
         dsrHeld_ = false;
         heldLineStatus_ &= ~SR_DSR;  // drop the //c keyboard strobe too
     }
+    const bool prevRxIrq = rxIrqEnable_;
     rxIrqEnable_ = !((v >> 1) & 1) && dtrAsserted_;
+    // Armed with bytes already in the ring: all but the first are still on the
+    // wire of a real card, whose arrival interrupts ([D] MAME mos6551.cpp:645-674
+    // @ mame0289). Without this they never did. [F] Whether the one in RDR does.
+    // Settled by: /IRQ on a scope while RDRF is 1.
+    if (rxIrqEnable_ && !prevRxIrq && !rxBuf.empty()) irqState_ |= uint8_t{IRQ_RDRF};
     const int txCtl = (v >> 2) & 0x3;
     const bool txIrqEnable = kTxIrqEnableByCmd[txCtl] && dtrAsserted_;
     txIrqEnable_ = txIrqEnable;
@@ -920,9 +964,11 @@ void SuperSerialCard::evaluateRxFraming()
 
 void SuperSerialCard::applyControlReg(uint8_t v)
 {
-    // [D] MAME `mos6551.cpp:325-344 @ mame0289`. We don't model rx/tx clock direction
-    // (bit 4) since POM2 has no external clock source; word length and
-    // extra-stop are not enforced on TX (a TX bit-clip would break the
+    // [D] MAME `mos6551.cpp:325-344 @ mame0289`. Bit 4 (receiver
+    // clock) is not modelled: at 0 the receiver runs from RxC. [B] 050-0045-A
+    // (page image) wires nothing to that pin 5; the manual p. 54 says "not
+    // supported". A real card should then receive nothing (inferred, not
+    // measured); POM2 receives. Word length and extra-stop are not enforced on TX (a TX bit-clip would break the
     // 8-bit-clean policy we already documented in the previous bit-7-strip
     // removal); with the baud-rate divider they set the character time
     // (charsPerSecond, 2026-12-17).
@@ -971,8 +1017,8 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // matching status bit and raises IRQ_DCD/IRQ_DSR — but only when DTR
     // is asserted. ProTERM, MODEM.MGR and similar carrier-aware drivers
     // arm DTR before watching for IRQ-driven connect/disconnect notices;
-    // a plain `IN#2 / PR#2` listing run leaves DTR low and won't be
-    // woken by us.
+    // a plain `IN#2 / PR#2` run programs $0B (DTR on, IRD set), so on a slot
+    // card `lineEdgeInterruptsLocked` keeps it asleep.
     // A cable with DCD/DSR strapped shows the guest no edge at all
     // (setModemLinesTied): the peer going away is silence, not NO CARRIER.
     // An explicit cable decides for itself: only a modem's carrier follows
@@ -1063,6 +1109,9 @@ void SuperSerialCard::advanceCycles(int cycles)
     if (machinePeerArmed_.load(std::memory_order_relaxed) && cycles > 0 &&
         !pom2::HostReplayMute::active())
         serviceMachinePeer(cycles);
+    if (typedArmed_.load(std::memory_order_acquire) && cycles > 0 &&
+        !pom2::HostReplayMute::active())
+        serviceTypedBytes(cycles);
     // The printer's answers down the line, on the same clock.
     if (printerReplyArmed_.load(std::memory_order_relaxed) && cycles > 0 &&
         !pom2::HostReplayMute::active())
@@ -1196,7 +1245,9 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
         const uint8_t reg = low4 & 0x03;
         switch (reg) {
             case 0x0: {  // RDR (data register)
-                std::lock_guard<std::mutex> lk(bufferMtx);
+                std::unique_lock<std::mutex> lk(bufferMtx);
+                std::function<void(uint8_t)> takeBack;
+                uint8_t taken = 0;
                 if (!rxBuf.empty() && pom2::HostReplayMute::active()) {
                     // A Step Back replay takes nothing off the host's ring:
                     // counted, the take gives the replay up and the byte
@@ -1208,6 +1259,12 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                     // and never reaches the guest's RDR. (The TRANSMIT side
                     // deliberately stays 8-bit clean — see the TDR write.)
                     rdrLatch_ = static_cast<uint8_t>(rxBuf.front() & receiveDataMask());
+                    // Not typed on the keyboard as well (setKeyboardSink).
+                    const uint64_t number = rxPushed_ - rxBuf.size() + 1;
+                    taken = rxBuf.front();
+                    while (!typed_.empty() && typed_.front().number &&
+                           typed_.front().number <= number) typed_.pop_front();
+                    if (number <= typedUpTo_) takeBack = keyboardTakeBack_;
                     rxBuf.pop_front();
                     pom2::noteHostExchange();     // a received byte is taken (HostIoEpoch.h)
                 }
@@ -1239,6 +1296,8 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // chunk sat unread until the next chunk arrived. Every
                 // re-arm consumes a byte, so this cannot storm.
                 if (!rxBuf.empty() && rxIrqEnable_) raiseIrqSource(IRQ_RDRF);
+                lk.unlock();
+                if (takeBack) takeBack(taken);
                 return b;
             }
             case 0x1: {  // status register
@@ -1595,11 +1654,12 @@ void SuperSerialCard::buildRom()
     //   $Cn0C = $31   (device class: serial-port aka "Communications")
     a.region("prEntry", 0x00, 0x05).jmp("dispatch");
 
-    // IN#n entry at $Cn08. Apple BASIC calls $Cn00 for both PR# and IN# but
-    // distinguishes by zero-page contents; many ROMs publish IN#n at $Cn00+8.
-    a.region("inEntry", 0x08, 0x0B).jmp("inBind");
+    // [B] SSC manual 1981 Tables A-9 p. 55 and A-12 p. 57 (page images): $Cn05 is
+    // the BASIC input entry, $Cn07 the output entry. [C] 341-0065-A tells them
+    // apart by carry: SEC, BCC over the CLC (never taken), CLC, both into $Cn08.
+    a.region("inEntry", 0x08, 0x0B).jmp("entries");
 
-    a.region("pascalSig", 0x05, 0x08).poke(0x05, 0x38).poke(0x07, 0x18);
+    a.region("pascalSig", 0x05, 0x08).poke(0x05, 0x38).poke(0x06, 0x90).poke(0x07, 0x18);
 
     // ── Pascal 1.1 firmware protocol entry block ─────────────────────────
     // Apple II Pascal recognises a Pascal-1.1 card by the ID bytes above,
@@ -1611,7 +1671,8 @@ void SuperSerialCard::buildRom()
     //   PREAD   returns char in A, high bit cleared
     //   PWRITE  char to send in A
     //   PSTATUS A=0 → "ready for output?", A=1 → "input available?";
-    //           carry SET = ready, X = error (0 here).
+    //           carry SET = ready, X = error (0 here). [C] The ROM agrees;
+    //           Table A-11 p. 57 prints the opposite.
     // Without this block POM2's SSC published the ID bytes but no entry
     // table, so a Pascal program detected the card then jumped into NOP fill.
     //
@@ -1628,7 +1689,7 @@ void SuperSerialCard::buildRom()
      .byteOf("pinit").byteOf("pread").byteOf("pwrite").byteOf("pstatus");
 
     // $Cn00 is BOTH hooks: the Monitor's PR#n stores $Cn00 in CSW and its
-    // IN#n stores $Cn00 in KSW, so the $Cn08 entry above is never what IN#n
+    // IN#n stores $Cn00 in KSW, so the $Cn05 entry above is never what IN#n
     // reaches. The decision is the real firmware's ([C] 341-0065-A, $C245-$C25C
     // with the card in slot 2):
     //   CSWH == $Cn and CSW not yet bound → bind CSW, output;
@@ -1676,7 +1737,12 @@ void SuperSerialCard::buildRom()
      .jmp("cout")
      .label("toInput")
      .emit({ 0x68 })                 // PLA
-     .jmp("inBind");
+     .label("goInput")
+     .jmp("inBind")
+     .label("entries")               // from $Cn05 (carry set) or $Cn07 (clear)
+     .branch(0xB0, "goInput")        // BCS goInput
+     .emit({ 0x48 })                 // PHA         (prOut takes it back)
+     .jmp("prOut");
 
     // IN#n bind — same ACIA init, then patch KSWL/KSWH (input vector) and
     // read the key the caller is waiting for.

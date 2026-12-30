@@ -1330,7 +1330,9 @@ void Cs8900aDevice::write(uint8_t ioAddress, uint8_t value)
         return;
     }
 
-    // Merge the byte into the cached word.
+    // Merge the byte into the word last seen through this port ([D] MAME's order).
+    // [F] A lone byte write to a register: DS271F2 § 4.8 p. 72 allows byte
+    // transfers and does not say. Settled by: write RxCTL's low byte, read it back.
     uint16_t wordValue = (ioAddress & 1)
         ? loHiWord(ioRegs_[regBase], value)
         : loHiWord(value, ioRegs_[regBase + 1]);
@@ -1565,7 +1567,7 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
 
     // A snapshot is a FILE, and a corrupt or hand-edited one must not be able
     // to wedge the NIC. The transmit handshake is the state machine that can:
-    // `transmitByte` releases the frame when `txCount_ == txLength_` exactly,
+    // `writeTxBuffer` releases the frame when `txCount_ == txLength_` exactly,
     // so a restored txCount_ ABOVE txLength_ never matches — every further
     // byte the guest pushes increments past it, the frame is never sent, and
     // the card looks alive while transmitting nothing, for the rest of the

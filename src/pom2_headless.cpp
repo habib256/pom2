@@ -66,6 +66,7 @@
 #include "Ssi263Native.h"
 #include "SoftCardZ80.h"
 #include "SuperSerialCard.h"
+#include "SuperSerialKeyboard.h"
 #include "SuperSerialTcpTransport.h"
 #include "SuperSerialTransport.h"
 #include "TestPortCard.h"
@@ -867,17 +868,8 @@ int main(int argc, char** argv)
             bytes.resize(static_cast<std::size_t>(f.gcount()));
             if (ssc->loadFirmware(bytes)) break;
         }
-        // pasteKeyStream, not pasteText — the clipboard filter drops the
-        // control bytes a terminal has to be able to send (see
-        // MainWindow_SlotConfig.cpp's copy of this sink).
         // Under CP/M the SSC is the RDR:/PUN: line, not a second keyboard.
-        if (!z80Slot) {
-            ssc->setKeyboardSink(
-                [&mem = controller.memory()](uint8_t b) {
-                    const char buf[1] = { static_cast<char>(b) };
-                    mem.pasteKeyStream(buf, 1);
-                });
-        }
+        if (!z80Slot) pom2::wireTelnetKeyboard(*ssc, controller.memory());
         // The card cannot build its own transport — see SuperSerialCard.
         ssc->setTransport(pom2::makeSuperSerialTcpTransport(
             *ssc, SuperSerialCard::kDefaultSlot));
@@ -1347,9 +1339,10 @@ int main(int argc, char** argv)
     // Order matters: PR#2 patches the CHARACTER OUTPUT vector (CSWL/CSWH)
     // first, so the BASIC prompt and any echo go straight to the SSC. The
     // following IN#2 patches the INPUT vector (KSWL/KSWH); after that
-    // moment, BASIC's GETLN reads from the SSC instead of the keyboard
-    // latch — and the rest of our paste queue would be ignored, so the
-    // CR after `IN#2` MUST be the last thing in the buffer.
+    // moment, BASIC's GETLN reads the SSC ([B] SSC manual p. 55: Apple's
+    // firmware takes a character "from ACIA or keyboard", the hand-made page
+    // from the ACIA only), so the CR after `IN#2` MUST be the last thing in
+    // the buffer.
     const std::string setup = unescape(setupOverride.empty()
         ? std::string("PR#2\rIN#2\r")
         : setupOverride);

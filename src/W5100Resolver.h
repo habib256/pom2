@@ -45,6 +45,9 @@ public:
     struct Result {
         Status   status  = Status::Failed;
         uint32_t address = 0;   ///< network byte order
+        /// With Failed: the host has the name, as 0.0.0.0, the way a hosts file blocks
+        /// one. Nobody else may be asked for it.
+        bool     blocked = false;
     };
 
     virtual ~W5100Resolver() = default;

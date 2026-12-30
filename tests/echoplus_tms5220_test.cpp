@@ -172,6 +172,16 @@ void checkChipSelect() {
         assert((card.snapshot().ayRegs[1][8] == 15) == c.right);
     }
 }
+// A read with both chips selected gives the OR of the two registers.
+void checkReadOfBoth() {
+    EchoPlusTMS5220Card card;
+    card.slotRomWrite(3, 0xFF); card.slotRomWrite(2, 0x1F);
+    writeAy(card, 0, 11, 0x11); writeAy(card, 1, 11, 0x82);
+    card.slotRomWrite(0, 4); card.slotRomWrite(1, 11);
+    card.slotRomWrite(0, 7); card.slotRomWrite(0, 4);
+    card.slotRomWrite(3, 0); card.slotRomWrite(0, 5);
+    assert(card.slotRomRead(1) == 0x93);
+}
 constexpr std::array<uint8_t, 16> kVoice = {69,9,33,34,34,146,84,165,42,85,169,74,85,170,82,149};
 // The latches around the TMS5220: every $C0nX is its port, reads alternate,
 // /RES re-arms the first one, a byte sent to a full FIFO waits for room, and a
@@ -262,6 +272,7 @@ void checkExternalTermination() {
 int main() {
     checkExternalTermination();
     checkChipSelect();
+    checkReadOfBoth();
     checkSpeechPort();
     checkSpeechFilter();
     checkLoadedEnvelope<EchoPlusTMS5220Card>();

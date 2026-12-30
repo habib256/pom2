@@ -209,7 +209,7 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
             if (irqWindowStack_[i]) owed |= static_cast<uint8_t>(1u << i);
         sect.push_back(irqWindowDepth_);
         sect.push_back(owed);
-        // Optional suffix, only during an SSC / Liron conflict. The older
+        // Optional suffix, only while two measured cards conflict (C800Driver). The older
         // single-owner state stays byte-identical and loads with no peer.
         if (slots.otherExpansionSlot() >= 1)
             sect.push_back(static_cast<uint8_t>(slots.otherExpansionSlot()));

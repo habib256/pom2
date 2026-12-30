@@ -98,11 +98,10 @@ void testCfffClearsIntC8Rom()
     (void)mem.memRead(0xC3FE);
     assert(mem.memRead(0xC800) == 0x42 && "intC8Rom should be armed");
 
-    // $CFFF: the read itself returns the internal-ROM byte (per
-    // MAME c800_int_r, the read happens THEN the flip-flop clears), but
-    // subsequent $C8xx reads must drop back to the slot bus.
+    // $CFFF: the read itself already belongs to the slots (Memory.cpp).
+    const uint8_t peeked = mem.peekCpuView(0xCFFF);
     const uint8_t atRelease = mem.memRead(0xCFFF);
-    assert(atRelease == 0x99 && "CFFF read returns internal ROM on the same access");
+    assert(atRelease != 0x99 && peeked != 0x99 && "$CFFF is not the internal ROM's");
     const uint8_t afterRelease = mem.memRead(0xC9AB);
     assert(afterRelease != 0x77 && "C8xx must drop back to slot bus after CFFF release");
 }

@@ -125,6 +125,7 @@ struct FakeSocket final : HostSocket {
         return IoStatus::Ok;
     }
     void shutdownSend() override { shutdownSent = true; }
+    void abort() override;
     bool sendTo(const Endpoint& r, const uint8_t* data, std::size_t size) override
     {
         datagramsOut.emplace_back(r, Bytes(data, data + size));
@@ -146,10 +147,12 @@ struct FakeSocket final : HostSocket {
 struct World {
     std::map<std::pair<bool, uint16_t>, FakeSocket*> listeners;
     std::vector<FakeSocket*> live;
-    int          opened = 0, closed = 0;
+    int          opened = 0, closed = 0, aborted = 0;
     ConnectState nextConnect = ConnectState::Pending;
     FakeSocket*  last() const { return live.empty() ? nullptr : live.back(); }
 };
+
+void FakeSocket::abort() { ++world.aborted; }
 
 FakeSocket::FakeSocket(World& w, bool isTcp)
     : world(w), tcp(isTcp), connectState(w.nextConnect)
@@ -467,6 +470,30 @@ void testFence()
         Ipv6 mappedAlibaba{}; mappedAlibaba[10] = mappedAlibaba[11] = 0xff;
         mappedAlibaba[12] = mappedAlibaba[13] = mappedAlibaba[14] = 100; mappedAlibaba[15] = 200;
         CHECK(routeDestination6(mappedAlibaba, 80, tcp, open, h) == Route::Refused);
+        // An IPv4 address inside a translation prefix obeys the IPv4 fence.
+        for (const uint32_t v4 : { 0x7F000001u, 0xA9FEA9FEu, 0x646464C8u, 0xA83F8110u, 0x08080808u }) {
+            const uint8_t b[4] = { uint8_t(v4 >> 24), uint8_t(v4 >> 16), uint8_t(v4 >> 8), uint8_t(v4) };
+            Ipv6 wellKnown{0, 0x64, 0xff, 0x9b}, local{0, 0x64, 0xff, 0x9b, 0, 1}, sixToFour{0x20, 0x02}, translated{};
+            std::copy(b, b + 4, wellKnown.begin() + 12);
+            std::copy(b, b + 4, local.begin() + 12);
+            std::copy(b, b + 4, sixToFour.begin() + 2);
+            translated[8] = translated[9] = 0xff;
+            std::copy(b, b + 4, translated.begin() + 12);
+            const Route want = v4 == 0x08080808u ? Route::Host : Route::Refused;
+            for (const Ipv6& a : { wellKnown, local, sixToFour }) {
+                CHECK(routeDestination6(a, 80, tcp, closed, h) == want);
+                CHECK(want != Route::Host || h.ipv6 == a);
+            }
+            CHECK(routeDestination6(translated, 80, tcp, closed, h) == Route::Refused);
+            // The same under a /48, a /56 and a /64 (RFC 6052 § 2.2), a harmless suffix behind.
+            for (const int at : { 6, 7, 9 }) {
+                Ipv6 a{0, 0x64, 0xff, 0x9b, 0, 1};
+                for (int i = 0, to = at; i < 4; ++i, ++to) { if (to == 8) ++to; a[size_t(to)] = b[i]; }
+                CHECK(routeDestination6(a, 80, tcp, closed, h) == want);
+                a[12] = at == 9 ? b[3] : 8; a[13] = a[14] = a[15] = 8;
+                if (want == Route::Refused) CHECK(routeDestination6(a, 80, tcp, closed, h) == want);
+            }
+        }
     }
     CHECK(routeDestination(kDnsIp, kDnsPort, false, closed, h) == Route::Dns);
     // Restricted drops DNS too, as libslirp's restricted mode does: [C]
@@ -969,6 +996,29 @@ void testTcp()
         rig.sendTcp(kPublicIp, 4000, 80, kTcpAck, kGuestIsn + 9, ours + 18);
         seg = rig.segments();
         CHECK(seg.size() == 1 && seg[0].flags == kTcpRst && seg[0].sequence == ours + 18);
+    }
+    {
+        // An ACK of new data restarts the resend timer (RFC 6298 § 5.3), and a
+        // guest's reset aborts the host connection.
+        Rig rig;
+        const uint32_t ours = handshake(rig, 4100, kPublicIp, 80);
+        FakeSocket* s = rig.world.last();
+        if (!s) { CHECK(false); return; }
+        for (int i = 0; i < 2000; ++i) s->toGuest.push_back(uint8_t(i));   // two segments
+        rig.pump(1);
+        const auto first = rig.segments();
+        CHECK(first.size() >= 2);
+        if (first.size() < 2) return;
+        rig.pump(600);
+        rig.sendTcp(kPublicIp, 4100, 80, kTcpAck, kGuestIsn + 1, ours + uint32_t(first[0].payload.size()));
+        rig.segments();
+        rig.pump(900);
+        CHECK(rig.segments().empty());
+        rig.pump(200);
+        CHECK(rig.segments().size() == 1);
+        CHECK(rig.world.aborted == 0);
+        rig.sendTcp(kPublicIp, 4100, 80, kTcpRst, kGuestIsn + 1, 0);
+        CHECK(rig.world.aborted == 1);
     }
     {
         // The guest closes first: the host is half-closed and may still talk.
@@ -1661,49 +1711,8 @@ void testAudit20261111()
 using pom2test::Listener;
 using pom2test::until;
 
-// ── 14. Bug hunt 2026-11-17: IPv4-mapped destinations over IPv6 ─────────
-//
-// A dual-stack host never puts ::ffff:a.b.c.d on the wire, but a raw IPv6
-// stack (the Uthernet I) can. Both answers used to leave as IPv4 frames the
-// guest's IPv6 socket never saw.
-void testMappedOverIpv6()
-{
-    std::printf("[14] IPv4-mapped DNS and forward peers answer over IPv6\n");
-    // 1. The resolver named ::ffff:10.0.2.3 answers from that address.
-    {
-        Rig rig; Guest6 g{rig};
-        uint32_t wire = 0; const uint8_t quad[4] = {93, 184, 216, 34}; std::memcpy(&wire, quad, 4);
-        rig.names.answers["mapped.example"] = {W5100Resolver::Status::Resolved, wire};
-        g.udp(kDnsMapped6, 5301, 53, dnsQuery(0x4242, "mapped.example"));
-        const auto replies = g.datagrams();
-        CHECK(replies.size() == 1 && replies[0].source == kDnsMapped6 &&
-              replies[0].sourcePort == 53 && replies[0].destinationPort == 5301 &&
-              replies[0].payload.size() >= 12 && rd16(replies[0].payload.data()) == 0x4242 &&
-              (replies[0].payload[3] & 0x0F) == 0);
-        CHECK(rig.world.opened == 0);   // answered, not relayed
-    }
-    // 2. A UDP forward's guest port, sending over IPv6 to a mapped peer, goes
-    //    through the relay (answers come back through the alias), not out of
-    //    the forward's IPv4 socket.
-    {
-        std::vector<BuiltinNatOptions::PortForward> rules;
-        CHECK(parseNatForwards("udp:0.0.0.0:6503:6502", rules));
-        Rig rig(false, false, rules); Guest6 g{rig};
-        FakeSocket* forward = rig.world.listeners[{false, 6503}];
-        Ipv6 mapped{}; mapped[10] = mapped[11] = 0xff;
-        mapped[12] = 192; mapped[13] = 168; mapped[14] = 1; mapped[15] = 34;
-        g.udp(mapped, 6502, 7000, text("out"));
-        CHECK(forward && forward->datagramsOut.empty());
-        FakeSocket* relay = rig.world.last();
-        CHECK(relay && relay != forward && relay->datagramsOut.size() == 1);
-        if (!relay || relay == forward || relay->datagramsOut.empty()) return;
-        relay->datagramsIn.push_back({relay->datagramsOut[0].first, text("back")});
-        rig.pump(1);
-        const auto back = g.datagrams();
-        CHECK(back.size() == 1 && back[0].source == mapped && back[0].sourcePort == 7000 &&
-              back[0].destinationPort == 6502 && back[0].payload == text("back"));
-    }
-}
+#include "builtin_nat_mapped_cases.h"
+#include "builtin_nat_dns_cases.h"
 
 void testRealSockets()
 {
@@ -1972,6 +1981,7 @@ int main()
     testRestricted();
     testAudit20261111();
     testMappedOverIpv6();
+    testNoIsCheckedOnTheWire();
     testRealSockets();
     testTwoNatInstances();
     testRealIpv6();

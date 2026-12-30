@@ -25,7 +25,7 @@
 //      level in POM2 degrades SILENTLY to a higher one when its dump is
 //      absent — Disk II drops from the real P6 LSS PROM to the legacy
 //      32-cycle nibble gate, the Mouse Card falls from an executing M68705
-//      mask ROM to a C++ state machine, ClockCard and Grappler+ fall back to
+//      program ROM to a C++ state machine, ClockCard and Grappler+ fall back to
 //      synthetic ROMs. The machine still works, which is correct product
 //      behaviour and exactly why nobody notices. `docs/lle_vs_hle.md`
 //      ("Keeping a level once you have it") names this as a structural hole
@@ -58,7 +58,7 @@ namespace pom2 {
 /// ships both levels — not per level, since each is a two-way choice.
 enum class AbsToggle {
     None,
-    MouseCard,       ///< `mouse` (L0, M68705 mask ROM executes) / `mouseaw` (H1)
+    MouseCard,       ///< `mouse` (L0, M68705 program ROM executes) / `mouseaw` (H1)
     BlockStorage,    ///< `cffa` (L2, real firmware + ATA) / `hdv` (H1, synthetic)
     PrinterIface,    ///< `grappler` (L2, real EPROM) / `printer` (H1, synthetic)
     SerialFirmware,  ///< `ccs7710`: CCS's PROMs (L2) / POM2's page (H1)

@@ -25,6 +25,7 @@
 //
 // ROM-gated: SKIPs cleanly when roms/341-0358-A.bin is absent.
 
+#include "M6502.h"
 #include "Memory.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
@@ -34,6 +35,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -82,8 +84,63 @@ ResetPath traceResetPath(pom2::WorkstationCard& card, uint16_t stopPc)
 
 } // namespace
 
+// An asynchronous call (InstallTimer) ends by an interrupt on the Apple II, whose
+// handler calls $Cn19; without it the card's 65C02 waited at $C533 for ever.
+static bool asyncCallCompletes(const std::string& romPath)
+{
+    Memory host;
+    M6502 cpu(&host);
+    host.setCpu(&cpu);
+    host.clearRam();
+    host.resetSoftSwitches();
+    host.setIIEMode(true);
+    if (!host.loadAppleIIRom("roms/apple2e.rom", false)) { std::printf("  (no //e ROM: async call not run)\n"); return true; }
+    auto plugged = std::make_unique<pom2::WorkstationCard>(4);
+    if (!plugged->loadRom(romPath)) return false;
+    host.slotBus().plug(4, std::move(plugged));
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    for (int i = 0; i < 1200; ++i) host.advanceCycles(4096 * 5);
+    const auto poke = [&](uint16_t a, std::initializer_list<int> b) { for (int v : b) host.writeRamUnchecked(a++, uint8_t(v)); };
+    poke(0x9000, { 0x80, 0x04, 0, 0, 0x20, 0x03, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0 });
+    poke(0x0320, { 0xEE, 0x40, 0x03, 0x60 });                                   // completion: INC $0340
+    poke(0x0340, { 0, 0 });
+    poke(0x0350, { 0xEE, 0x41, 0x03, 0x8A, 0x48, 0x98, 0x48, 0x20, 0x19, 0xC4,  // handler: JSR $C419
+                   0x68, 0xA8, 0x68, 0xAA, 0xA5, 0x45, 0x40 });
+    poke(0x03FE, { 0x50, 0x03 });
+    poke(0x0300, { 0x20, 0x14, 0xC4, 0x42, 0x00, 0x90, 0x58, 0x4C, 0x07, 0x03 });
+    cpu.setProgramCounter(0x0300);
+    cpu.setStackPointer(0xF8);
+    for (long i = 0; i < 6'000'000 && !host.memRead(0x0340); ++i) cpu.step();
+    for (long i = 0; i < 400'000; ++i) cpu.step();
+    const int done = host.memRead(0x0340), interrupts = host.memRead(0x0341);
+    const bool ok = done == 1 && interrupts >= 1 && interrupts < 10 && cpu.getIrqSourceMask() == 0;
+    std::printf("  %s: asynchronous call: %d completion, %d interrupts\n", ok ? "ok" : "FAIL", done, interrupts);
+    return ok;
+}
+
+/// The card's 65C02 is a G65SC02: $07 and $0F, RMB0 and BBR0 on a Rockwell
+/// part, are one-byte NOPs, so the INC after each of them runs.
+static void cardCpuHasNoRockwellOpcodes()
+{
+    std::vector<uint8_t> rom(0x10000, 0xEA);
+    const uint8_t code[] = {0xA9, 0xFF, 0x85, 0x10, 0x85, 0xE6,   // LDA #$FF, STA $10, STA $E6
+                            0x64, 0x11, 0x64, 0x12,               // STZ $11, STZ $12
+                            0x07, 0xE6, 0x11,                     // NOP, INC $11
+                            0x0F, 0xE6, 0x12,                     // NOP, INC $12
+                            0x80, 0xFE};                          // BRA *
+    std::copy(std::begin(code), std::end(code), rom.begin() + 0xC000);
+    rom[0xFFFC] = 0x00; rom[0xFFFD] = 0xC0;
+    pom2::WorkstationCard card(4);
+    assert(card.installRom(rom));
+    card.advanceCycles(400);
+    assert(card.cardRam(0x10) == 0xFF && card.cardRam(0xE6) == 0xFF);
+    assert(card.cardRam(0x11) == 1 && card.cardRam(0x12) == 1);
+}
+
 int main()
 {
+    cardCpuHasNoRockwellOpcodes();
     const std::string romPath = findRom();
     if (romPath.empty()) {
         std::printf("workstation_card_smoke: SKIP "
@@ -697,6 +754,8 @@ int main()
         assert(maxWait.postPassed() && "a 4-cycle SCC wait should still pass the POST");
         std::printf("  ok: with no SCC wait the POST times out; 1 and 4 pass\n");
     }
+
+    if (!asyncCallCompletes(romPath)) return 1;
 
     std::printf("OK workstation_card_smoke\n");
     return 0;

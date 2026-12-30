@@ -61,6 +61,8 @@ public:
     virtual IoStatus     receive(uint8_t* buffer, std::size_t capacity, std::size_t& received) = 0;
     /// Half-close: this side has no more to send; receiving goes on.
     virtual void         shutdownSend() = 0;
+    /// The next close resets the connection instead of ending it in order.
+    virtual void         abort() {}
     virtual std::unique_ptr<HostSocket> accept(Endpoint& /*peer*/) { return nullptr; }
 
     // ── UDP ───────────────────────────────────────────────────────────────

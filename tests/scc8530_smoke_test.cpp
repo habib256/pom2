@@ -97,11 +97,8 @@ uint8_t readReg(Scc8530Device& scc, int ch, uint8_t reg)
     return scc.controlRead(ch);
 }
 
-/// A chip a driver has started. [B] Zilog Table 2-7 p. 2-15 leaves Local
-/// Loopback SET after a hardware reset, so a receiver ignores RxD until WR14
-/// is written; every driver writes it (the 341-0358-A firmware does:
-/// scc8530_workstation_firmware). The synthetic cases below feed the RxD pin,
-/// so they start from WR14 = 0x20: loopback off, DPLL command left as reset.
+/// A chip a driver has started: WR14 = 0x20, loopback off, whatever the
+/// hardware reset leaves there (the manuals disagree: Scc8530Device::reset).
 struct DrivenScc : Scc8530Device {
     DrivenScc()
     {
@@ -137,17 +134,13 @@ void testHardwareResetValues()
     // reset does not produce — z80scc.cpp:509-515.
     assert(scc.peekWr(A, 11) == 0x08);
     assert(scc.peekWr(B, 11) == 0x08);
-    // [B] Zilog SCC User's Manual (1992) Table 2-7 p. 2-15 and UM010902-0609
-    // p. 35 (page images): a HARDWARE reset leaves WR14 = XX110000 — D4,
-    // Local Loopback, SET (a channel reset clears it). [B] AMD's Am8530H
-    // manual Table 7-3 p. 7-7 reads ..100000; POM2 followed AMD until
-    // 2026-12-22 and now follows the designer, as MAME does (`|= 0x30`).
-    assert(scc.peekWr(A, 14) == 0x30 &&
-           "WR14 D5+D4 (Local Loopback) are SET by a hardware reset (Zilog)");
-    assert(scc.peekWr(B, 14) == 0x30);
+    // [B] Zilog 1986 § 7.1.15 and 1992 p. 5-19: Local Loopback (D4) "is reset
+    // by a channel or hardware reset". The readings: Scc8530Device::reset.
+    assert(scc.peekWr(A, 14) == 0x20);
+    assert(scc.peekWr(B, 14) == 0x20);
     assert(scc.peekWr(A, 15) == 0xF8);
     assert(!scc.intAsserted());
-    std::printf("  ok: hardware reset values (Zilog Table 2-7: WR14 = 0x30)\n");
+    std::printf("  ok: hardware reset values (WR14 = 0x20)\n");
 }
 
 void testRegisterPointerProtocol()
@@ -801,6 +794,7 @@ void testSdlcReceive()
     // carries exactly that bit.
     writeReg(scc, A, 3, 0xD1);      // Rx enable, 8 bits, enter hunt
     writeReg(scc, A, 1, 0x10);      // Rx interrupt on all characters
+    writeReg(scc, A, 15, 0x00);     // RR0 live: no external/status latch
     assert((scc.peekRr(A, 0) & 0x10) != 0 && "Enter Hunt sets Sync/Hunt");
 
     const uint8_t frame[] = { 0x21, 0x01, 0x81 };
@@ -899,6 +893,8 @@ void testSdlcReceive()
     writeReg(edge, A, 4, 0x20);
     writeReg(edge, A, 3, 0xD1);             // enter hunt, before WR15 arms it
     writeReg(edge, A, 15, 0x10);
+    edge.controlWrite(A, 0x10);             // twice, as Zilog's own set-ups do:
+    edge.controlWrite(A, 0x10);             // the latch may have closed already
     writeReg(edge, A, 1, 0x01);             // Ext/Status interrupts
     edge.receiveFrame(A, frame, 2);         // the opening flag: hunt 1 -> 0
     assert((edge.peekRr(A, 3) & 0x08) != 0);

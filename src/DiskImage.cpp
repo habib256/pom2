@@ -1962,7 +1962,7 @@ namespace {
 // protections check came back identical every revolution, so the check
 // either always passed or always failed instead of being a coin toss.
 //
-// POM2's flux timeline is LSS cycles (500 ns each, 2 MHz), so 16 µs is 32
+// POM2's flux timeline is LSS cycles (taken as 500 ns, 2 MHz: lssCyclesPerCell), so 16 µs is 32
 // cycles and MAME's 4 µs interval is 8 (fixed — MAME uses wall time here,
 // not the image's optimal_bit_timing). A normal GCR surface never gets
 // here: the widest legal run is a sync $FF's two pad cells, 3 cells =

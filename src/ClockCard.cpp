@@ -88,31 +88,6 @@ int bcdToInt(uint8_t b)
     return ((b >> 4) & 0x0F) * 10 + (b & 0x0F);
 }
 
-// Reentrant broken-down-time conversion. `std::localtime` hands back a
-// pointer to a single process-wide `tm`, and this card runs on the CPU
-// thread (deviceSelectWrite → latchTimeToShiftReg / commitTimeSetFromShiftReg)
-// while the UI thread converts times of its own; the guest would then read
-// back somebody else's `tm` — for a card carrying a TIME_SET offset, a
-// different time than the one it asked for. Same split as
-// `NoSlotClock::defaultTimeFn`.
-std::tm localTimeR(std::time_t t)
-{
-    std::tm out{};
-#if defined(_WIN32)
-    localtime_s(&out, &t);
-#else
-    localtime_r(&t, &out);
-#endif
-    return out;
-}
-
-// The inverse of pom2::hostClockToTime: local time, or — while a recording
-// of host input runs — the recording's clock, which carries no host zone.
-std::tm clockTimeR(std::time_t t)
-{
-    return pom2::hostTimeOverridden() ? pom2::utcTime(t) : localTimeR(t);
-}
-
 std::tm hostLocalTime()
 {
     return pom2::hostLocalTimeNow();   // HostClock.h: or a recording's own clock
@@ -180,7 +155,7 @@ std::tm ClockCard::effectiveTime() const
 {
     // A Time Set holds the counter until the next group-0 command (NEC
     // p. 797, see ClockCard.h): it reads the set instant, not one that ran.
-    if (counterHeld_) return clockTimeR(heldTime_);
+    if (counterHeld_) return zoned_ ? pom2::hostClockFromTime(heldTime_) : pom2::utcTime(heldTime_);
     std::tm host = timeFn();
     if (!userOffsetActive) return host;
     // Compose `host + offset` via std::mktime / localtime_r so the
@@ -188,10 +163,10 @@ std::tm ClockCard::effectiveTime() const
     // set time + elapsed real seconds since the counter was released.
     // (Without the host's zone while a recording of host input runs:
     // pom2::hostClockToTime, HostClock.h.)
-    std::time_t hostT = pom2::hostClockToTime(host);
+    std::time_t hostT = zoned_ ? pom2::hostClockToTime(host) : pom2::hostClockInstant(host);
     if (hostT == static_cast<std::time_t>(-1)) return host;
     hostT += userOffsetSeconds;
-    return clockTimeR(hostT);
+    return zoned_ ? pom2::hostClockFromTime(hostT) : pom2::utcTime(hostT);
 }
 
 void ClockCard::latchTimeToShiftReg()
@@ -281,6 +256,9 @@ namespace {
 // A field the calendar cannot hold in any year (31 April, month 13 —
 // malformed input the firmware never produces) falls back to the host
 // year and mktime's normalisation, as before.
+// The fields are the chip's counters, in no time zone ([B] NEC p. 795): counted
+// as UTC. Through the host's zone, a time set across its daylight-saving change
+// moved by an hour (bug hunt 2026-12-30).
 std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
 {
     const int mon = desired.tm_mon, mday = desired.tm_mday;
@@ -290,7 +268,7 @@ std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
             std::tm t = desired;
             t.tm_year  = hostYear + sign * k;
             t.tm_isdst = -1;
-            const std::time_t r = pom2::hostClockToTime(t);
+            const std::time_t r = pom2::utcToTime(t);
             if (r == static_cast<std::time_t>(-1)) continue;
             if (t.tm_mon != mon || t.tm_mday != mday) continue;   // no such date
             if (dow >= 0 && dow <= 6 && t.tm_wday != dow) continue;
@@ -299,7 +277,7 @@ std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
     }
     desired.tm_year  = hostYear;
     desired.tm_isdst = -1;
-    return pom2::hostClockToTime(desired);
+    return pom2::utcToTime(desired);
 }
 
 }  // namespace
@@ -327,6 +305,7 @@ void ClockCard::commitTimeSetFromShiftReg()
         return;
     }
     heldTime_    = desiredT;
+    zoned_       = false;
     counterHeld_ = true;
 }
 
@@ -334,7 +313,7 @@ void ClockCard::releaseHeldCounter()
 {
     if (!counterHeld_) return;
     std::tm hostTm = timeFn();
-    const std::time_t hostT = pom2::hostClockToTime(hostTm);
+    const std::time_t hostT = zoned_ ? pom2::hostClockToTime(hostTm) : pom2::hostClockInstant(hostTm);
     if (hostT == static_cast<std::time_t>(-1)) return;
     userOffsetSeconds = heldTime_ - hostT;
     userOffsetActive  = true;
@@ -518,9 +497,11 @@ void ClockCard::programTpTimer(uint8_t mode)
     case kModeTest:
         // MAME `:344-359 @ mame0289` `case MODE_TEST`: stop the time counter, stop the
         // data-out pulse, arm the internal 1024 Hz test tick — and never
-        // touch `m_timer_tp`, so TP keeps whatever rate it already had.
-        // POM2 used to read this code as "TP 4096 Hz", giving a rate the
-        // real part cannot produce through its parallel C field at all.
+        // touch `m_timer_tp`. [B] against it: NEC 1983 data book, application
+        // note p. 1112 (page image), "In this mode, TP terminal is the 32 Hz
+        // output." Its p. 1118 (text layer) also says TEST cannot be entered
+        // from Register Hold; not modelled. Nothing shipped latches this code.
+        setTpRate(kChipXtalHz / 1024);   // 32 Hz
         break;
     case kModeShift:
     case kModeTimeSet:
@@ -538,6 +519,12 @@ void ClockCard::programTpTimer(uint8_t mode)
 
 void ClockCard::setTpRate(int hz)
 {
+    // [B] NEC 1983 data book p. 793, block diagram (page image): the rates are
+    // taps of one 15-stage divider behind a multiplexer, so the same command
+    // again changes nothing on the pin. It used to restart the half-period: a
+    // guest repeating "64 Hz" faster than 7.8 ms never saw TP move. [F] A change
+    // of rate starts a fresh half-period here, not at the divider's phase.
+    if (hz == tpRateHz_ && tpHalfPeriodQ8_ != 0) return;
     tpRateHz_   = hz;
     tpAccumQ8_  = 0;
     if (hz <= 0) {
@@ -925,7 +912,9 @@ void ClockCard::appendSnapshotState(std::vector<uint8_t>& out) const
         for (int i = 0; i < 4; ++i)
             out.push_back(static_cast<uint8_t>(static_cast<uint32_t>(v) >> (8 * i)));
     };
-    out.insert(out.end(), kClkSnapMagic, kClkSnapMagic + 4);
+    // 'CLK2' once a guest has set the clock: the times are UTC fields.
+    out.insert(out.end(), kClkSnapMagic, kClkSnapMagic + 3);
+    out.push_back((userOffsetActive || counterHeld_) && !zoned_ ? '2' : '1');
     out.insert(out.end(), shiftReg.begin(), shiftReg.end());
     out.push_back(prevWrite);
     out.push_back(lastMode);
@@ -971,7 +960,7 @@ void ClockCard::appendSnapshotState(std::vector<uint8_t>& out) const
 void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (data == nullptr || len < kClkSnapBytes ||
-        std::memcmp(data, kClkSnapMagic, 4) != 0)
+        std::memcmp(data, kClkSnapMagic, 3) != 0 || (data[3] != '1' && data[3] != '2'))
         return;   // foreign blob — a different card sat in this slot
     // Four formats, by exact length: 36, 45 (+hold tail), 54 (+DATA_OUT
     // phase), 62 (+the timebase carry); a length between 54 and 62, or past
@@ -1004,6 +993,9 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         userOffsetSeconds = 0;
         userOffsetActive  = false;
     }
+    // A 'CLK1' record of a set clock counts in the host's zone, and goes on so
+    // until the next Time Set: the session is written back as it was read.
+    zoned_ = data[3] == '1';
     tpRateHz_       = get32();
     tpHalfPeriodQ8_ = get32();
     tpAccumQ8_      = get32();

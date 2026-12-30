@@ -303,10 +303,12 @@ void testKeyboardSinkOnlyInTextMode()
     card.setRawMode(false);
     fake->connect();
     fake->deliver({ 'a' }, /*textMode=*/true);
+    card.advanceCycles(SuperSerialCard::kTypedDelayCycles);
     assert(typed == "a");
 
     card.setRawMode(true);
     fake->deliver({ 'b' }, /*textMode=*/false);
+    card.advanceCycles(SuperSerialCard::kTypedDelayCycles);
     assert(typed == "a");   // unchanged: raw bytes are not keystrokes
 
     std::printf("  keyboard sink is a text-mode path only: OK\n");

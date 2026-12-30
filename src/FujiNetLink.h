@@ -49,7 +49,7 @@ enum SpCommand : uint8_t {
     kSpWrite      = 0x09,
 };
 
-/// The most bytes a CONTROL list or a character WRITE may carry to the peer.
+/// The most bytes a CONTROL list or a WRITE may carry to the peer, and a READ may ask of it.
 /// FujiNet-PC copies the payload into a 767-byte buffer with no bound of its
 /// own ([C] FujiNet firmware lib/bus/iwm/iwm.h `MAX_DATA_LEN 767` — :148,250
 /// @ v1.5.2 a42569f, :100 @ 3e27b25 and master 8fde0c2c — filled by

@@ -36,6 +36,7 @@
 //      reads from), so an interleaved sequence still delivers the register
 //      in order rather than stalling on one bit and losing the last.
 
+#include "HostClock.h"
 #include "NoSlotClock.h"
 
 #include <cassert>
@@ -493,6 +494,39 @@ uint64_t setAndReadBack(pom2::NoSlotClock& nsc, uint8_t hoursReg, uint8_t dayReg
     return readClockRegister(nsc);
 }
 
+// Register 0: hundredths, 00-99 ([B] SMT manual pp. 28-29), of the source's own
+// second; a written value counts on, through a saved record too.
+int g_centi = 37, g_second = 0;
+void testHundredths()
+{
+    auto source = [] { std::tm t = fixedHostTime(); t.tm_sec = g_second; return t; };
+    pom2::NoSlotClock nsc(source, [] { return true; }, [] { return g_centi; });
+    const auto low = [](pom2::NoSlotClock& c) { walkMagicKey(c); return static_cast<unsigned>(readClockRegister(c) & 0xFFFF); };
+    const auto want = [](const char* what, unsigned got, unsigned expected) {
+        if (got == expected) return;
+        std::fprintf(stderr, "hundredths, %s: %04x, expected %04x\n", what, got, expected);
+        std::abort();
+    };
+    want("host", low(nsc), 0x0037);
+    walkMagicKey(nsc);   // set 05.00 at host 00.37
+    const uint64_t reg = (0x05ull << 8) | (0x04ull << 16) | (0x03ull << 24) | (0x06ull << 32) |
+                         (0x02ull << 40) | (0x01ull << 48) | (0x26ull << 56);
+    for (int i = 0; i < 64; ++i)
+        (void)nsc.interceptRead(static_cast<uint16_t>(0xF800 | ((reg >> i) & 1)), 0xEA);
+    want("just set", low(nsc), 0x0500);
+    g_centi = 62;
+    want("a quarter later", low(nsc), 0x0525);
+    std::vector<uint8_t> blob;
+    nsc.appendSnapshotState(blob);
+    pom2::NoSlotClock back(source, [] { return true; }, [] { return g_centi; });
+    if (!back.loadSnapshotState(blob.data(), blob.size())) std::abort();
+    g_second = 1; g_centi = 36;
+    want("99, restored", low(back), 0x0599);
+    g_centi = 37;
+    want("the second turns", low(back), 0x0600);
+    std::printf("  hundredths count and keep a written value: OK\n");
+}
+
 void testTwelveHourMode()
 {
     struct Case { uint8_t reg; uint8_t want; const char* what; };
@@ -628,6 +662,80 @@ void testRepeatedAutumnHour()
     }
     std::printf("  a set clock counts through the repeated autumn hour: OK\n");
 }
+
+// The chip's counters are in no zone: a time set inside the hour the host skips
+// in spring reads back as it was set (bug hunt 2026-12-30: 02:30 read 03:30).
+void testSetInTheSkippedHour()
+{
+    const char* oldTz = std::getenv("TZ");
+    const std::string saved = oldTz ? oldTz : "";
+    ::setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    ::tzset();
+    g_dstNow = 1792888200;
+    pom2::NoSlotClock nsc(&dstHostTime);
+    walkMagicKey(nsc);
+    auto bcd = [](int v) { return static_cast<uint64_t>(((v / 10) << 4) | (v % 10)); };
+    const uint64_t reg = (bcd(30) << 16) | (bcd(2) << 24) | (bcd(1) << 32) |
+                         (bcd(29) << 40) | (bcd(3) << 48) | (bcd(26) << 56);  // 2026-03-29 02:30
+    for (int i = 0; i < 64; ++i)
+        (void)nsc.interceptRead(static_cast<uint16_t>(0xF800 | ((reg >> i) & 1)), 0xEA);
+    std::vector<uint8_t> blob;
+    nsc.appendSnapshotState(blob);
+    pom2::NoSlotClock other(&dstHostTime);
+    const bool loaded = other.loadSnapshotState(blob.data(), blob.size(), true);
+    walkMagicKey(nsc);
+    const unsigned a = (readClockRegister(nsc) >> 16) & 0xFFFF;
+    walkMagicKey(other);
+    const unsigned b = (readClockRegister(other) >> 16) & 0xFFFF;
+    if (oldTz) ::setenv("TZ", saved.c_str(), 1); else ::unsetenv("TZ");
+    ::tzset();
+    if (!loaded || a != 0x0230 || b != 0x0230) {
+        std::fprintf(stderr, "set to 02:30 in the skipped hour: reads %04X, %04X restored\n", a, b);
+        std::abort();
+    }
+    std::printf("  a time set in the host's skipped hour is kept: OK\n");
+}
+
+// An input recording's clock gives local fields as UTC: starting or stopping one
+// must not move a set clock by the host's zone (bug hunt 2026-12-30: 10:00 read 14:00).
+void testSetAcrossARecording()
+{
+    const char* oldTz = std::getenv("TZ");
+    const std::string saved = oldTz ? oldTz : "";
+    ::setenv("TZ", "<+04>-4", 1);
+    ::tzset();
+    g_dstNow = 1792888200;
+    static int context = 0;
+    const auto recording = [](bool on) {
+        if (on) pom2::setHostTimeOverride([](void*) { return pom2::utcTime(g_dstNow + 14400); }, &context, nullptr, 14400);
+        else    pom2::setHostTimeOverride(nullptr, nullptr);
+    };
+    auto bcd = [](int v) { return static_cast<uint64_t>(((v / 10) << 4) | (v % 10)); };
+    const uint64_t reg = (bcd(10) << 24) | (bcd(4) << 32) | (bcd(30) << 40) | (bcd(12) << 48) | (bcd(26) << 56);
+    unsigned hour[4] = {};
+    for (int first = 0; first < 2; ++first) {          // set before, then during, a recording
+        const auto source = []() { return pom2::hostTimeOverridden() ? pom2::hostLocalTimeNow() : dstHostTime(); };
+        pom2::NoSlotClock nsc(source);
+        recording(first != 0);
+        walkMagicKey(nsc);
+        for (int i = 0; i < 64; ++i)
+            (void)nsc.interceptRead(static_cast<uint16_t>(0xF800 | ((reg >> i) & 1)), 0xEA);
+        for (int k = 0; k < 2; ++k) {
+            if (k) recording(first == 0);
+            walkMagicKey(nsc);
+            hour[first * 2 + k] = (readClockRegister(nsc) >> 24) & 0xFF;
+        }
+        recording(false);
+    }
+    if (oldTz) ::setenv("TZ", saved.c_str(), 1); else ::unsetenv("TZ");
+    ::tzset();
+    for (const unsigned h : hour)
+        if (h != 0x10) {
+            std::fprintf(stderr, "set to 10:00 across a recording: %02X %02X %02X %02X\n", hour[0], hour[1], hour[2], hour[3]);
+            std::abort();
+        }
+    std::printf("  a set clock does not move when a recording starts or stops: OK\n");
+}
 #endif
 
 int main()
@@ -635,8 +743,11 @@ int main()
     std::printf("NoSlotClock smoke test\n");
 #ifndef _WIN32
     testRepeatedAutumnHour();
+    testSetInTheSkippedHour();
+    testSetAcrossARecording();
 #endif
     testSetTime();
+    testHundredths();
     testTwelveHourMode();
     testWrittenDayOfWeekKept();
     testPassThrough();

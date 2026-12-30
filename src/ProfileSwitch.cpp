@@ -213,9 +213,10 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         //    With neither, the built-in font: it kept the glyphs of the
         //    machine before (bug hunt 2026-12-12, round three).
         Memory& mem = st.memory();
-        result.charRomPath = hooks.charRomOverride ? hooks.charRomOverride() : std::string();
-        if (result.charRomPath.empty() ||
-            !mem.loadCharRom(result.charRomPath.c_str(), hooks.charRomBank)) {
+        const ProfileCharRom chosen = hooks.charRomOverride ? hooks.charRomOverride() : ProfileCharRom{};
+        result.charRomPath = chosen.path;
+        if (chosen.bytes.empty() ||
+            !mem.loadCharRom(chosen.bytes, chosen.path.c_str(), hooks.charRomBank)) {
             const ProfileCharRom set = loadProfileCharRom(p);
             result.charRomPath = set.path;
             if (set.bytes.empty() || !mem.loadCharRom(set.bytes, set.path.c_str(), 0)) {

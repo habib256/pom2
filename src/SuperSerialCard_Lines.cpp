@@ -143,6 +143,15 @@ SuperSerialCard::Cable SuperSerialCard::cable() const
     return cable_;
 }
 
+void SuperSerialCard::forceModemCarrier(bool high)
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    if (forcedCarrier_ == high) return;
+    const InputLines before = inputLinesLocked();
+    forcedCarrier_ = high;
+    applyInputLineChangeLocked(before, inputLinesLocked());
+}
+
 void SuperSerialCard::setCable(Cable c)
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
@@ -163,8 +172,9 @@ void SuperSerialCard::onPlug()
 // pp. 254-255 and App. E pp. 339-340 (page images): no auto-repeat IRQ.
 // The trailing edge interrupts too. The ACIA status read exposes it.
 // [C] The type-ahead of the 16K, 32K and //c Plus ROMs lives on it.
-// [F] The pulse's width, and what the status shows of a pulse with DTR off (here:
-// nothing). Settled by: a scope on pin 17 of the port 2 6551, a poll of $C0A9.
+// The pulse lasts one clock of the encoder: [B] Sather, UtA IIe pp. 7-12, 7-15 (page
+// images), about 20 us on a //e. [F] The //c's own clock (C46, R6), and what the status
+// shows of a pulse with DTR off (here: nothing). Settled by: a scope on pin 17 of the port 2 6551, a poll of $C0A9.
 void SuperSerialCard::keyStrobe()
 {
     std::lock_guard<std::mutex> lk(bufferMtx);

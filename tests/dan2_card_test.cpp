@@ -125,6 +125,13 @@ void testProtocol()
     c.deviceSelectWrite(3, 0xFA);              // a mode set clears them
     CHECK(c.deviceSelectRead(2) == 0x80);
 
+    // An opcode the firmware does not have is refused at once.
+    for (const uint8_t opcode : {0x0C, 0x11}) {
+        send(c, {0xAC, opcode});
+        CHECK((c.deviceSelectRead(2) & 0x20) && c.deviceSelectRead(0) == 0x27);
+        CHECK(c.deviceSelectRead(2) == 0x80);
+    }
+
     // VERSION takes no ProDOS parameters. Check every byte up to IBF falling.
     send(c, {0xAC, 0x0B});
     for (uint8_t value : {0, 3, 4, 2, 3, 0xC0}) {

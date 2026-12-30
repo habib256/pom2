@@ -47,7 +47,7 @@ void Keyboard::appendSdkState(std::vector<uint8_t>& out) const
         byteio::putU8(out, keys);
     }
     byteio::putU16(out, static_cast<uint16_t>(pasteQueue_.size()));
-    out.insert(out.end(), pasteQueue_.begin(), pasteQueue_.end());
+    for (uint8_t b : pasteQueue_) out.push_back(b & 0x7F);
 }
 
 bool Keyboard::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
@@ -150,6 +150,24 @@ void Keyboard::clearStrobe()
     publish();
 }
 
+void Keyboard::takeBackStreamKey(uint8_t b)
+{
+    const auto same = [b](uint8_t key) {   // the ][ typed its capital
+        const uint8_t c = b & 0x7F;
+        return key == c || (c >= 'a' && c <= 'z' && key == c - 'a' + 'A');
+    };
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (keyReady_ && pasteLatched_) {
+        if (!cardLatched_ || !same(lastKey_)) return;
+        keyReady_ = false;
+        pasteLatched_ = false;
+        pasteHeld_.store(false, std::memory_order_relaxed);
+    } else if (!pasteQueue_.empty() && (pasteQueue_.front() & kFromCard) && same(pasteQueue_.front() & 0x7F)) {
+        pasteQueue_.pop_front();
+    }
+    publish();
+}
+
 void Keyboard::stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdges)
 {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -210,6 +228,7 @@ uint8_t Keyboard::readLatch()
         lastKey_  = pasteQueue_.front() & 0x7F;
         keyReady_ = true;
         pasteLatched_ = true;
+        cardLatched_ = (pasteQueue_.front() & kFromCard) != 0;
         injectedKey_ = false;
         pasteQueue_.pop_front();
         pom2::noteHostIo();         // a pasted character taken: same as a key
@@ -231,12 +250,13 @@ void Keyboard::pushOne(uint8_t b)
         lastKey_  = b;
         keyReady_ = true;
         pasteLatched_ = true;
+        cardLatched_ = pushingCard_;
         injectedKey_ = false;
         publish();
         strobes_.fetch_add(1, std::memory_order_release);
         pom2::noteHostIo();         // straight into the latch: an input like any key
     } else {
-        pasteQueue_.push_back(b);
+        pasteQueue_.push_back(pushingCard_ ? b | kFromCard : b);
         if (pasteLatched_ && lastKey_ == 0x0D)
             pasteHeld_.store(true, std::memory_order_relaxed);
     }
@@ -401,14 +421,17 @@ std::size_t Keyboard::pasteText(const char* data, std::size_t length, bool foldT
 }
 
 std::size_t Keyboard::pasteKeyStream(const char* data, std::size_t length,
-                                     bool foldToUpper)
+                                     bool foldToUpper, bool fromCard)
 {
     if (!data || length == 0) return 0;
     std::lock_guard<std::mutex> lk(mtx_);
+    pushingCard_ = fromCard;
     // The CR state is a MEMBER here: the caller is a byte-at-a-time terminal
     // sink, so CR LF straddles two calls.
-    return pushChars(data, length, foldToUpper, /*dropControls=*/false,
-                     streamPrevCR_);
+    const std::size_t queued = pushChars(data, length, foldToUpper, /*dropControls=*/false,
+                                         streamPrevCR_);
+    pushingCard_ = false;
+    return queued;
 }
 
 std::size_t Keyboard::pasteRawKeys(const char* data, std::size_t length)

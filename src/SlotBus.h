@@ -28,7 +28,8 @@
 //                 (SlotPeripheral::releasesC800At): the Super Serial Card
 //                 does on all of $CFxx, as its manual says.
 //
-// **POM2 keeps the first claimant except for the SSC / Liron pair.**
+// **Two of the five cards measured together are both kept; other pairs keep the
+// first claimant.**
 // [D] MAME `apple2e.cpp:2921-2938` @ mame0289 (`read_slot_rom`) / `:2940-2975`
 // (`write_slot_rom`) claim only under `m_slotdevice[slotnum] != nullptr &&
 // m_cnxx_slot == CNXX_UNCLAIMED && take_c800()`, and `c800_r` (`:3088-3106`)
@@ -41,7 +42,10 @@
 // [A] By report, @retro-mike's II+ (MAME PR #15619, INTC8ROM_2p photo,
 // mem-15619-7.jpg): SSC in slot 1 and Liron in slot 5 read 20 9B and
 // 20 EE separately, 20 8A together in either order. The latter matches
-// a bitwise AND for this pair. Other pairs on that screen differ.
+// a bitwise AND for this pair. The nine other pairs show one card's bytes,
+// the same in either order: SSC or Liron over Grappler+ over Grappler over
+// Videoterm (two bytes, one II+). While the winner lets go, the other answers
+// ([F]: separate latches, not on the photo).
 // [F] The AND over the rest of the overlapping ROM is an inference.
 // Dump both ROMs singly and together on the same board to check it.
 //
@@ -436,11 +440,13 @@ private:
     /// owner's wider decode, releasesC800At), by a power cycle or a RESET the
     /// owner's latch obeys (reset()), and by plug()/unplug()/clear() of the
     /// holder. MAME `apple2e.cpp:214` @ mame0289 (`CNXX_UNCLAIMED`) +
-    /// `:2928-2932`. The SSC / Liron exception keeps both enables until
+    /// `:2928-2932`. Two different measured cards (C800Driver) keep both enables until
     /// each card's own release decode fires.
     int activeExpansionSlot = -1;
     int otherExpansionSlot_ = -1;
     void claimExpansion(int slot);
+    /// The byte two selected cards leave on the bus.
+    uint8_t contend(int slotA, uint8_t a, int slotB, uint8_t b, uint16_t offset) const;
     void releaseExpansionSlot(int slot);
     /// IRQ routing sink (see `IrqRouter`). Optional — left empty in
     /// tests that don't care, or before Memory wires the CPU.

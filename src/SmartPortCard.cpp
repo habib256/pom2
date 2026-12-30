@@ -1749,7 +1749,8 @@ uint8_t SmartPortCard::spExecute()
             // UI thread, which ejects through the three-phase path (the
             // write-back cannot run here, under the machine lock).
             // Unit 0 is the controller: codes 0 and 1 (enable / disable its
-            // interrupts, which on a //c are the ACIA's) answer $1F — this
+            // interrupts; on a //c TSB / TRB $C09A, port 1's ACIA: [B] Apple's Protocol
+            // Converter listing, 04-JUN-85, PAGE 40, page image) answer $1F — this
             // card, like the Liron, has none — and any other code $21, as
             // the Liron firmware answers ([C] $CCB8-$CCCD). A number past the
             // chain is no device ($28, $CCCF). Every other code is $21 — no DCB, newline or

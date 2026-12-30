@@ -108,7 +108,7 @@ public:
         // ColorAppleWin; MainWindow then presents it as a normal framebuffer
         // (the shared CrtEffectStack still applies while the CRT effects
         // are on). The demod honours the same knobs as the GPU shader
-        // (hue, chroma-bandwidth sharpness, PAL line-phase alternation,
+        // (hue, chroma-bandwidth sharpness, PAL delay line,
         // textSharp) via setOeDemodParams — pinned pixel-identical by
         // oe_demod_gpu_cpu_parity.
         ColorCompositeOECpu,
@@ -559,7 +559,9 @@ public:
     /// every other hi-res mode.
     bool signalProduced() const { return signalProducedFlag; }
     /// NTSC subcarrier phase offset (0 = HGR/text, 1 = DHGR) applied by
-    /// OE CPU/GPU demod and ColorAppleWin — [D] matches MAME's `x + is_80_column`
+    /// OE CPU/GPU demod and ColorAppleWin. Inferred from [B] Sather, Understanding the
+    /// Apple IIe, p. 8-26 (page image): double-res starts 1/2 us, 7 periods of 14M,
+    /// earlier, and -7 = +1 mod 4; Table 8.11 p. 8-31 agrees. [D] MAME's `x + is_80_column`
     /// (apple2video.cpp:517, :561 @ mame0289).
     int signalPhaseOffset() const { return signalPhaseOffset_; }
     int signalPhaseAt(int y) const { return (y >= 0 && y < 192) ? signalPhaseRow_[static_cast<std::size_t>(y)] : signalPhaseOffset_; }
@@ -1079,7 +1081,8 @@ private:
     void decayPhosphor(uint64_t emuFrame, uint64_t cycle);
     bool phosphorAlive_ = false;   // persistenceL80 may hold a non-zero byte
     // Half-period of the inverse-flashing animation. 16 frames @ 60 Hz →
-    // 32-frame cycle ≈ 1.875 Hz, matching [D] MAME apple2video.cpp:1170
+    // 32-frame cycle ≈ 1.875 Hz, [B] Sather UtA IIe Table 3.3 p. 3-19 (page
+    // image, "Vertical freq./32"); [D] MAME apple2video.cpp:1170
     // @ mame0289 (`frame_number() & 0x10`, toggles every 16 frames) and
     // AppleWin NTSC.cpp:444 @ d3c98bae (`(++g_nTextFlashCounter & 0xF) == 0`).
     // (Was 15 — ~6.7% too fast and inconsistent with the cited & 0x10 model.)

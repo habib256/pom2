@@ -81,7 +81,9 @@ Mockingboard T1 IRQ phase, the 6522 T1 read-back bias tuned on TRIBU.
 **A known case, a taken branch:** [A] blargg, *cpu_interrupts_v2*, expected
 results from a real NES (2A03, an NMOS 6502 core): "A taken non-page-crossing
 branch ignores IRQ during its last clock, so that next instruction executes
-before the IRQ"; the same for NMI, he says, untested. On `WAIT LDA FLAG / BEQ
+before the IRQ". [A] The same for NMI (HiassofT, 6502.org t=1634, 2010, Atari
+800XL). NMOS only: [A] hoglet, same thread, 2018-09-10, finds no delay on an
+R65C02P2, so the Enhanced //e and //c are not concerned. On `WAIT LDA FLAG / BEQ
 WAIT` with a 6522 T1 interrupt in the BEQ's last cycle, the silicon runs the
 LDA first; POM2 enters at once, a few cycles early. It is not patched in
 `branch()`: an IRQ that comes earlier in the branch must NOT be delayed, and

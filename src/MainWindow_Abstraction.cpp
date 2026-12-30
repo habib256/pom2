@@ -341,12 +341,12 @@ void MainWindow::renderAbstractionPanel()
         t.id           = pom2::AbsToggle::MouseCard;
         t.title        = "Mouse Card";
         t.needsRestart = true;
-        t.low.label    = "MAME — the M68705 MCU executes its mask ROM";
+        t.low.label    = "MAME — the M68705 MCU executes its program ROM";
         t.low.level    = pom2::AbsLevel::L0;
         t.low.available = have("roms/mouse_341-0270-c.bin") &&
                           have("roms/mouse_341-0269.bin");
         t.low.blockedBy = "both roms/mouse_341-0270-c.bin (slot EPROM) and "
-                          "roms/mouse_341-0269.bin (MCU mask ROM) are needed";
+                          "roms/mouse_341-0269.bin (MCU program ROM) are needed";
         t.low.why      = "Decodes real quadrature edges: at most one edge per\n"
                          "axis per MCU PortB read, so fast host motion is\n"
                          "rate-limited exactly as the hardware limits it.";

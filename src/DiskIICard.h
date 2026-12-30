@@ -786,7 +786,9 @@ private:
     //              [D] MAME `iwm.cpp:296-309 mode_w` @ mame0289 agrees.
     //   * whd    — write-handshake register. Returned by reads of
     //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
-    //              MAME `iwm.cpp:130 @ mame0289`). Bit 7 = "ready" (1 = idle/OK),
+    //              MAME `iwm.cpp:130 @ mame0289`). [B] IWM spec rev 19 pp. 7, 9
+    //              (page images): bits 0-5 read as ones, bit 6 = write state,
+    //              cleared by an underrun, bit 7 = buffer ready. Bit 7 = "ready" (1 = idle/OK),
     //              bit 6 = "in write mode" (set on Q7 rising edge,
     //              cleared on idle — `iwm.cpp:216 / 232 / 95 @ mame0289`). Cold
     //              value 0xBF (`iwm.cpp:69 @ mame0289`); we mirror that so the
@@ -798,6 +800,7 @@ private:
     // returning whd there is a no-op for them.
     uint8_t iwmMode = 0;
     bool    iwmHost_ = true;   // see setIwmHost()
+    // Read as | $3F. In an asynchronous burst bits 3-0 count the bits left.
     uint8_t iwmWhd  = 0xBF;
     // Writable by default (2026-09-08): a peripheral writes unless the user
     // protects it, and the protection is visible and editable in every media
@@ -894,6 +897,20 @@ private:
     bool    seqWriteBit_ = false;           // bit decided, emitted next cell
     bool    seqLoaded_  = false;            // the CPU wrote since Q6 rose: the register loads
     void    ownSequencerStep(DiskImage& img, int qt, int64_t revStart);
+    /// The IWM writing in its asynchronous mode (DiskIICard_Sequencer.cpp).
+    void    iwmAsyncWriteStep(DiskImage& img, int qt, int64_t revStart);
+    bool    iwmAsyncWriteMode() const { return iwmHost_ && (iwmMode & 0x02) != 0; }
+    bool    iwmAsyncWrite() const { return writeMode && iwmAsyncWriteMode(); }
+    /// $C0nC in write mode. With nothing turning (this card is also the shadow of the
+    /// //c's 3.5" and SmartPort traffic) no byte is ever taken: always "ready", and never
+    /// "in a write". [C] The ROMs wait for both ($C8A6 on the //c Plus, $C9B2 on the //c).
+    uint8_t iwmHandshake() const {
+        const bool turns = images[activeDrive].isLoaded() && motorOn && (useBitLss || motorOffDelay <= 0);
+        return turns ? static_cast<uint8_t>(iwmWhd | 0x3F) : uint8_t{0xBF};
+    }
+    /// The write current is on: Q7, less an asynchronous write that ran out of bytes.
+    bool    writeCurrentOn() const { return writeMode && (!iwmAsyncWriteMode() || (iwmWhd & 0x40) != 0); }
+    void    recordWriteLine(DiskImage& img, int qt, int64_t revStart, bool level);
     // 13-sector (341-0010) LSS PROM + the "this card is currently a
     // 13-sector controller" latch. serving13_ is recomputed on every insert
     // and eject (refreshMediaDerivedState) from whether DRIVE 1 holds a
@@ -1142,6 +1159,8 @@ private:
     ///     settling); the shortest pulse of a seek from 0 to 9 is 8.5 ms.
     /// [B] Apple Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image):
     ///     track to track 25 ms, across all tracks 600 ms.
+    /// [B] Sather, Understanding the Apple II p. 9-13 (page image): "approximately
+    ///     20 milliseconds for motor response after turning a phase on".
     /// [F] The 256, far under those: no source gives the shortest pulse that
     ///     moves a rotor. Settled by: VALIDATION-001.
     static constexpr uint64_t kStepperResponseCycles = 256;   // 0.25 ms

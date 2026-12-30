@@ -134,8 +134,10 @@ StorageCoordinator::captureRebuildSnapshot(const SlotBus& bus) const
     for (const auto* block : cards.blockCards) {
         const auto* card = dynamic_cast<const CffaCard*>(block);
         if (!card) continue;
-        SlotMediumSnapshot medium;
+        CffaSnapshot medium;
         medium.slot = card->getSlot();
+        medium.configKey  = card->configAreaKey();
+        medium.configArea = card->configArea();
         medium.loaded = card->isImageLoaded();
         if (medium.loaded) medium.path = card->getImagePath();
         medium.writeBackEnabled = card->isWriteBackEnabled();
@@ -245,6 +247,9 @@ void StorageCoordinator::persistRebuildSettings(
         settings.setString(key + "_path",
                            medium.loaded ? medium.path : std::string());
         settings.setBool(key + "_writeback", pom2::persistedWriteBack(medium.writeBackEnabled));
+        if (medium.configKey.empty()) continue;
+        if (medium.configArea.empty()) settings.erase(medium.configKey);
+        else settings.setString(medium.configKey, medium.configArea);
     }
 
     persistDivertedBayPaths(settings, snapshot);

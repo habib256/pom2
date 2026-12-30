@@ -74,8 +74,10 @@
 //     Underrun/EOM latch that closes a frame, Sync/Hunt, address search,
 //     abort, End Of Frame with its residue code, and the CRC, on transmit, as a
 //     *guarantee* (receiveFrame puts both FCS bytes in the FIFO). What is not modelled is
-//     what only exists between the bytes — bit stuffing, the flag patterns,
-//     and the FM0/DPLL line coding — none of which any register can see.
+//     what only exists between the bytes: bit stuffing, the flag patterns and
+//     the FM0/DPLL line coding. One register does see the last: RR10 D7/D6, One
+//     and Two Clocks Missing ([B] Zilog 1992 p. 5-26, page image), always 0 here.
+//     [C] 341-0358-A $DD45-$DD51 reads D7 as carrier sense before it transmits.
 //
 // Time model: `tick()` counts the SCC's own PCLK, exactly like MAME's
 // `owner()->clock()`, because every rate in the chip (BRG, Zero Count,
@@ -401,6 +403,7 @@ private:
     /// SDLC (datasheet, not MAME): move as much of `rxPending` into the
     /// receive FIFO as there is room for. Runs whenever a slot frees.
     void pumpRxPending(int index);
+    static void dropRxPending(Channel& c) { c.rxPending.clear(); c.rxPendingCrc = false; }
     void txFifoRpStep(int index);                     ///< z80scc.cpp:2439 @ mame0289
     void checkDmaRequest(int index);                  ///< z80scc.cpp:3008 @ mame0289
     void checkReceiveInterrupt(int index);            ///< z80scc.cpp:3031 @ mame0289

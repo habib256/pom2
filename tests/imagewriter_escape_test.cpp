@@ -292,6 +292,47 @@ void testCItohFormatUnitAndEdits()
     assert(near(line(i1, form + std::string(10, '\n')), 12) && "a line feed skips from the BOF");
     assert(near(line(i1, form + "\x1B" "c\x1F" "E"), 8) && "ESC c keeps the tabs");
     assert(near(line(i1, form + "\n\x1D" "0\x0B"), 7) && "GS 0: default, TOF here");
+    // [A] The NEC's test program and its printout (PC-8023A-C User's Manual for Apple
+    // Users, PDF pp. 45, 55-56): a load away from the top of a form starts it there.
+    {
+        std::string job = "\n\n\n\x1D" "A@";
+        for (int l = 2; l <= 66; ++l)
+            job += std::vector<const char*>{ "B@", "D@", "H@", "P@", "`@", "@@" }[static_cast<size_t>(l % 6)];
+        job += "A@\x1E";
+        double last = 3.0;   // on the sheet: the form starts at its line 3
+        assert(near(line(M::NecPc8023A, job), last));
+        job += "VERTICAL TABULATION\r\n";
+        const auto step = [&](const std::string& tab, double lines) {
+            job += tab;
+            const double now = line(M::NecPc8023A, job);
+            assert(near(now - last, lines));
+            last = now;
+            job += "X\r\n";
+        };
+        step("\x1F\x02", 5);
+        for (char c = 3; c <= 6; ++c) step(std::string("\x1F") + c, 7);
+        step("\x0B", 2);
+        job += "\x1F\x01";
+        assert(near(line(M::NecPc8023A, job), 3) && near(66 + 3.0 - last, 31));   // the next sheet
+    }
+    // [B] The 8510A and the NEC know no ImageWriter pitch, script or colour letter.
+    for (M m : { M::Prowriter8510A, M::NecPc8023A }) {
+        const double one = run(m, "X")->status().headX, two = run(m, "2X")->status().headX;
+        for (const char* esc : { "q", "n", "e", "p", "w", "x", "g", "Z" })
+            assert(near(run(m, "\x1B" + std::string(esc) + "X")->status().headX, one));
+        assert(near(run(m, "\x1BK2X")->status().headX, two));
+        // DEL: nothing on the 8510A (p. 43), a blank cell on the NEC ([A] its printout).
+        assert(near(run(m, "\x7FX")->status().headX, m == M::Prowriter8510A ? one : two));
+    }
+    {   // [B] 8510A p. 49: a faulty or over-long list clears every tab.
+        const M p = M::Prowriter8510A;
+        const double left = run(p, "")->status().headX;
+        assert(run(p, "\x1B(020.\t")->status().headX > left + 1.0);
+        assert(near(run(p, "\x1B(010,02A,\t")->status().headX, run(p, "")->status().headX));
+        std::string many = "\x1B(";
+        for (int i = 1; i <= 34; ++i) many += "0" + std::string(i < 10 ? "0" : "") + std::to_string(i) + (i < 34 ? "," : ".");
+        assert(near(run(p, many + "\t")->status().headX, left));
+    }
     // A load that does not start or end with a TOF is refused, text prints on.
     assert(near(line(M::Prowriter8510A, "\x1D" "B@\x0B"), 6));
     assert(!run(M::Prowriter8510A, "\x1D" "A@@@A@X")->currentPageBlank());
@@ -647,6 +688,59 @@ void testEpsonAgainstTheManuals()
     assert(near(run(M::EpsonMX80Graftrax, { E, 'B', 4, 0, VT })->status().headY, 1.0 / 6.0));
     assert(near(run(M::EpsonMX80, { E, 'A', 134 })->status().lineSpacing, 6.0 / 72.0));
     assert(run(M::EpsonMX80, { E, 'G', E, 'W', 1 })->status().styleText == "normal");
+
+    // A full line: the 81st character starts the next one, not the 80th; the
+    // paper moves with auto LF on (MX-80 Type II p. 57).
+    auto filled = [&](M m, Bytes b, int n, bool feed) {
+        ImageWriter iw(72, ImageWriter::PaperSize::Letter);
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        iw.setAutoFeed(feed);
+        b.insert(b.end(), static_cast<size_t>(n), 'X');
+        iw.printBytes(b.data(), b.size());
+        return iw.status();
+    };
+    assert(near(filled(M::EpsonFX80, {}, 80, true).headY, 0.0));
+    assert(near(filled(M::EpsonFX80, {}, 81, true).headY, 1.0 / 6.0));
+    assert(near(filled(M::EpsonFX80, {}, 81, true).headX, home + 0.1));
+    assert(near(filled(M::EpsonFX80, {}, 81, false).headY, 0.0));
+    // Exactly 80 columns, CR LF: one line, on a head that feeds when full.
+    for (M m : { M::ImageWriterI, M::EpsonFX80 }) {
+        Bytes line(80, 'X');
+        line.insert(line.end(), { 0x0D, LF });
+        ImageWriter iw(72, ImageWriter::PaperSize::Letter);
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        iw.setAutoFeed(false);
+        if (m == M::ImageWriterI) { const Bytes pica = { E, 'N' }; iw.printBytes(pica.data(), pica.size()); }
+        iw.printBytes(line.data(), line.size());
+        assert(near(iw.status().headY, 1.0 / 6.0) && "a full line and its CR LF fed twice");
+    }
+    // One-line expanded ends with the full line (ESC/P Reference, SO).
+    assert(near(filled(M::EpsonFX80, { 0x0E }, 40, true).cpi, 5.0));
+    assert(near(filled(M::EpsonFX80, { 0x0E }, 41, true).cpi, 10.0));
+    // Compressed: 132 columns until ESC Q (FX vol. 2 p. 290).
+    assert(near(filled(M::EpsonFX80, { SI }, 132, true).headY, 0.0));
+    assert(near(filled(M::EpsonFX80, { SI }, 133, true).headY, 1.0 / 6.0));
+    assert(near(filled(M::EpsonFX80, { SI, E, 'Q', 137 }, 137, true).headY, 0.0));
+    // Impossible margins are ignored (FX vol. 1 pp. 117-118).
+    assert(near(filled(M::EpsonFX80, { E, 'l', 10, E, 'Q', 5 }, 70, true).headY, 0.0));
+    assert(near(filled(M::EpsonFX80, { E, 'l', 90 }, 1, true).headX, home + 0.1));
+    // What the RX-80 and the FX-80 each lack (FX vol. 2 pp. 291, 293).
+    const auto rx = M::EpsonRX80, fx = M::EpsonFX80, mxg = M::EpsonMX80Graftrax;
+    assert(near(run(rx, { LF, LF, E, 'j', 36 })->status().headY, 2.0 / 6.0));
+    assert(near(run(rx, { E, 'D', 20, 0, 0x09 })->status().headX, home + 0.8));
+    assert(near(run(rx, { E, 'f', 1, 3 })->status().headY, 3.0 / 6.0));
+    assert(near(run(fx, { E, 'f', 1, 3 })->status().headY, 0.0));
+    assert(near(run(fx, { E, 'e', 0, 20, 0x09 })->status().headX, home + 0.8));
+    // The Graftrax tabs are columns of the pitch in force, in any order.
+    assert(near(run(mxg, { E, 'D', 10, 0, SI, 0x09 })->status().headX, home + 10 / 17.16));
+    assert(near(run(mxg, { E, 'D', 20, 10, 0, 0x09 })->status().headX, home + 1.0));
+    // ESC C cancels the Type II's vertical tabs (its manual p. 61).
+    assert(near(run(M::EpsonMX80, { E, 'B', 5, 0, E, 'C', 66, VT })->status().headY, 1.0 / 6.0));
+    // The 630's HT with no stop to the right does not move (p. 3-22).
+    assert(near(run(M::LaserWriterDiablo, { 'A', 'B' })->status().headX,
+                run(M::LaserWriterDiablo, { 'A', 'B', 0x09 })->status().headX));
 
     // The FX graphics carriage, inches a second (vol. 1 Table 11-1), and the
     // half speed of Emphasized text.

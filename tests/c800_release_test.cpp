@@ -159,12 +159,54 @@ void testSerialLironConflict()
            "unplugging the first card leaves the second selected");
 }
 
+// The same photo's other pairs: one card's two bytes, in either order.
+void testMeasuredRank()
+{
+    const auto make = [](int which) -> std::unique_ptr<SlotPeripheral> {
+        if (which == 0) {
+            auto c = std::make_unique<SuperSerialCard>(1);
+            if (c->loadFirmware(readRom("roms/ssc_341-0065-a.bin"))) return c;
+        } else if (which == 1) {
+            auto c = std::make_unique<pom2::LironCard>(2);
+            if (c->romLoaded()) return c;
+        } else if (which == 2) {
+            auto c = std::make_unique<GrapplerCard>(3);
+            if (c->loadRom("roms/grappler_plus.bin")) return c;
+        } else if (which == 3) {
+            auto c = std::make_unique<GrapplerClassicCard>(4);
+            if (c->loadRom(readRom("roms/grappler_eps-1.bin"))) return c;
+        } else {
+            auto c = std::make_unique<VidexVideotermCard>(5);
+            if (c->loadFirmware(readRom("roms/videx_videoterm_v24_60hz.bin"))) return c;
+        }
+        return nullptr;
+    };
+    const uint8_t bytes[4][2] = { {0x20, 0x9B}, {0x20, 0xEE}, {0x18, 0xB0}, {0x8E, 0xF8} };
+    for (int win = 0; win < 4; ++win)
+        for (int lose = win == 0 ? 2 : win + 1; lose < 5; ++lose) {
+            auto a = make(win), b = make(lose);
+            if (!a || !b) { std::printf("  [SKIP] $C800 pair %d / %d requires both ROMs\n", win, lose); continue; }
+            Memory mem;
+            mem.slotBus().plug(win + 1, std::move(a));
+            mem.slotBus().plug(lose + 1, std::move(b));
+            for (const bool winFirst : {true, false}) {
+                mem.memRead(0xCFFF);
+                mem.memRead(static_cast<uint16_t>(0xC100 + 0x100 * (winFirst ? win : lose)));
+                mem.memRead(static_cast<uint16_t>(0xC100 + 0x100 * (winFirst ? lose : win)));
+                expect(mem.peekCpuView(0xC801) == bytes[win][1] && mem.memRead(0xC800) == bytes[win][0] &&
+                       mem.memRead(0xC801) == bytes[win][1],
+                       "$C800 pair " + std::to_string(win) + " / " + std::to_string(lose) + ": the measured card answers");
+            }
+        }
+}
+
 }  // namespace
 
 int main()
 {
     std::printf("== $C800 release decode, card by card ==\n");
     testSerialLironConflict();
+    testMeasuredRank();
 
     PlainRomCard        plain;
     SuperSerialCard     ssc(2);

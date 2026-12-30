@@ -33,7 +33,8 @@
 //                              Apple card, :129), after a reset too.
 //   $C0n3  data port           read or write RAM[ptr & $FFFFF], then ptr++,
 //                              and $C0n0-$C0n2 follow the incremented pointer
-//   $C0n4-$C0nF               plain read/write latches (MAME `m_regs`)
+//   $C0n4-$C0nF               plain read/write latches: [D] MAME `m_regs` @
+//                             mame0289. [F] on Apple's card: write $C0n4, read it
 //
 // The address mask is $FFFFF (MAME `m_addrmask = 0xfffff`, :130): 1 MB, which
 // is the only size MAME models. The 20-bit wrap and the $F nibble:

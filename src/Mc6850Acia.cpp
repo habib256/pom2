@@ -148,7 +148,7 @@ void Mc6850Acia::acceptData(uint8_t v, uint8_t errors)
         if (overrun_ == Overrun::None) overrun_ = Overrun::Pending;
         return;
     }
-    // [B] Motorola 1983 8-Bit data book p. 3-500 (text layer), Table 1: received
+    // [B] Motorola MC6850 p. 7 (page image), Table 1: received
     // "data bit will be zero in 7-bit plus parity modes".
     if (!(control_ & 0x10)) v &= 0x7F;
     rxErrors_ = errors;

@@ -58,7 +58,7 @@ uint8_t Hd6845Crtc::registerRead() const
     // display start and cursor are readable 14-bit addresses. The light-pen
     // address is read-only.
     // [A] Logon System, Amstrad CPC CRTC Compendium V1.11 (08.2026, text
-    // layer) § 21.2.1 p. 250, CRTC 0 (HD6845S or UM6845, which its tests
+    // layer) § 21.2.1 p. 246, CRTC 0 (HD6845S or UM6845, which its tests
     // cannot tell apart): R12-R17 read back, any other register "returns the
     // value 0", and only 5 bits of the register number count.
     switch (latch_) {
@@ -96,7 +96,7 @@ double Hd6845Crtc::fieldRateHz(double charClockHz) const
     //     The UltraTerm's 80x48 table (R0=122, R4=57, R5=1, R9=7, R8=3) gives
     //     262.5 lines, 59.98 Hz — the NTSC field rate a monitor locks to —
     //     where frameRateHz() gives MAME's 30.1 Hz two-field frame.
-    // [A] The Compendium, CRTC 0: § 19.4.1 p. 203, R5 counts whole lines in
+    // [A] The Compendium, CRTC 0: § 19.4.1 p. 204, R5 counts whole lines in
     //     every mode; § 19.5.2 pp. 206-207, with RN odd the rows alternate
     //     even and odd rasters, RN/2 a row on average; § 19.6.1, one extra
     //     line every second field, the 1/2 above.
@@ -142,10 +142,14 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
     // [B] Videx UltraTerm manual App. C § C.2 p. C.2 (page image): "the cursor
     //     will blink at 1/16th of the field rate", 1/32nd: a frequency, so
     //     again the full period.
-    // [F] Hitachi's own Fig. 15 note (p. 461), "changed into display or
-    //     non-display mode when field period is 16 or 32-time period", can be
-    //     read either way, and no HD6845S has been measured. The phase at
-    //     field 0 (dark first, as MAME starts) is unknown and unobservable.
+    // [A] Measured on films of real BBC Micros (archive.org 10-basic-tape-1 at 296 s and
+    //     1252 s, bbc-micro-for-primary-education at 526 s and 1011 s; 25 frames/s):
+    //     8 frames lit, 8 dark, 0.64 s = 32 fields for light + dark, not 32 each. [C] MOS
+    //     1.20 programs R10 bits 6-5 = 11 in every mode, R8 = 1, or 3 in MODE 7 (the 1011 s
+    //     clip, by its font): fields are counted under both interlaces. The chip's
+    //     maker is not shown; MODE 7's R4 / R9 follow the HD6845S rule (inferred).
+    // [F] The 16-field setting was not filmed. The phase at field 0 (dark first,
+    //     as MAME starts) is unknown and unobservable.
     switch (cursorMode()) {
         case 0:  return true;                              // steady
         case 1:  return false;                             // off
@@ -166,6 +170,9 @@ bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
     const int start = cursorStart();
     const int maxRas = rasterCount() - 1;   // mc6845.cpp:581 @ dc524e15, adjust included
     if (start > maxRas || start > cursorEnd()) return false;
+    // [F] start > end: none here ([D] MAME). T. Seddon's 6845-tests README @ cb62b14d82 reads
+    //     a real chip (type not named) as a flip-flop that would show a cursor. Settled
+    //     by: R10 > R11 on a marked HD6845S.
     // [B] Hitachi HLN062 p. 188 (page image), HD6845S against HD6845R: in interlace sync &
     // video "Cursor is displayed in both EVEN field and ODD field", every raster start..end.
     if (ra < start || ra > cursorEnd()) return false;

@@ -1089,6 +1089,7 @@ set(POM2_FRONTEND_HEADERS
     src/diskcommander/CommanderMediaGuard.h
     src/diskcommander/CommanderFilter.h
     src/diskcommander/CommanderFormats.h
+    src/diskcommander/CopyRules.h
     src/diskcommander/LineEndings.h
     src/diskcommander/AnimationPlayback.h
     src/diskcommander/ExtendedPreview.h
@@ -1718,6 +1719,7 @@ set(POM2_RUNTIME_HEADERS
     src/NatHost.h
     src/NatUdp.h
     src/NatTcp.h
+    src/SuperSerialKeyboard.h
 )
 
 set(POM2_RUNTIME_SOURCES
@@ -2102,6 +2104,7 @@ set(HEADERS
     src/SpeakerDevice.h
     src/StatusLed.h
     src/SuperSerialCard.h
+    src/SuperSerialKeyboard.h
     src/ThreadGuard.h
     src/ThreadPriority.h
     src/MacBinary.h

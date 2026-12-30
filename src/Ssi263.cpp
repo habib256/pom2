@@ -712,6 +712,8 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
         p.inflection   = static_cast<uint16_t>(((rateInf & 0x08) ? 0x800 : 0) |
                                                (static_cast<uint16_t>(inflect) << 3) |
                                                (rateInf & 0x07));
+        p.rate         = static_cast<uint8_t>(rateInf >> 4);
+        p.transitioned = mode == MODE_PHONEME_TRANSITIONED_INFLECTION;
         p.filter       = filFreq;
         p.xckHz        = static_cast<double>(xckHz_);
         // Power-down and FILFREQ = $FF are silence, as for the recordings —

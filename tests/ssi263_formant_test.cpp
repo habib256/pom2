@@ -53,7 +53,7 @@ void program(Ssi263& chip, uint8_t phoneme, double pitchHz, uint8_t amp = 0x0C,
     chip.write(Ssi263::REG_INFLECT, static_cast<uint8_t>((infl >> 3) & 0xFF));
     chip.write(Ssi263::REG_RATEINF, static_cast<uint8_t>(0xA0 | ((infl >> 8) & 0x08) | (infl & 0x07)));
     chip.write(Ssi263::REG_CTTRAMP, static_cast<uint8_t>(0x80 | 0x50 | amp));   // CTL high
-    chip.write(Ssi263::REG_DURPHON, static_cast<uint8_t>(0xC0 | phoneme));
+    chip.write(Ssi263::REG_DURPHON, static_cast<uint8_t>(0x80 | phoneme));   // immediate inflection
     chip.write(Ssi263::REG_CTTRAMP, static_cast<uint8_t>(0x50 | amp));          // CTL low: speak
 }
 
@@ -73,10 +73,10 @@ double rms(const std::vector<float>& v, size_t from = 0)
 }
 
 /// Fundamental by autocorrelation over the steady part, searched 60-450 Hz.
-double pitchOf(const std::vector<float>& v, uint32_t rate)
+double pitchOf(const std::vector<float>& v, uint32_t rate, double top = 450.0)
 {
     const size_t from = v.size() / 2;
-    const int lo = static_cast<int>(rate / 450), hi = static_cast<int>(rate / 60);
+    const int lo = static_cast<int>(rate / top), hi = static_cast<int>(rate / 60);
     double best = -1e30;
     int bestLag = lo;
     for (int lag = lo; lag <= hi; ++lag) {
@@ -180,6 +180,38 @@ int main()
         chip.write(Ssi263::REG_RATEINF, static_cast<uint8_t>(0xA0 | ((infl >> 8) & 0x08) | (infl & 0x07)));
         const auto v = render(chip, 22050, 44100);
         CHECK(std::fabs(pitchOf(v, 44100) - 165.0) <= 5.0);
+    }
+
+    // Above 400 Hz too: the register reaches about 4 kHz.
+    {
+        Ssi263 chip;
+        program(chip, kAH, 784.0);
+        const double got = pitchOf(render(chip, 88200, 88200), 88200, 900.0);
+        if (std::fabs(got - 784.0) > 16.0) std::printf("  784 Hz sounds at %.1f\n", got);
+        CHECK(std::fabs(got - 784.0) <= 16.0);
+    }
+
+    // Function 11, transitioned inflection: I10-I6 are a target reached by a glide,
+    // I5-I3 only its speed (data sheet p. 2).
+    {
+        Ssi263 chip;
+        const auto speak = [&](uint8_t inflect) { chip.write(Ssi263::REG_INFLECT, inflect); };
+        chip.write(Ssi263::REG_FILFREQ, 0xE6);
+        speak(0x20);
+        chip.write(Ssi263::REG_RATEINF, 0xA8);
+        chip.write(Ssi263::REG_CTTRAMP, 0xDC);
+        chip.write(Ssi263::REG_DURPHON, 0xC0 | kAH);
+        chip.write(Ssi263::REG_CTTRAMP, 0x5C);
+        const double from = pitchOf(render(chip, 22050, 44100), 44100);
+        speak(0xA0);
+        const double early = pitchOf(render(chip, 5120, 44100), 44100);
+        (void)render(chip, 66150, 44100);
+        const double settled = pitchOf(render(chip, 22050, 44100), 44100);
+        speak(0xA7);
+        const double slope = pitchOf(render(chip, 22050, 44100), 44100);
+        std::printf("  glide: %.1f, %.1f, %.1f, slope 7 %.1f Hz\n", from, early, settled, slope);
+        CHECK(std::fabs(from - 71.0) < 3.0 && early < 100.0);
+        CHECK(std::fabs(settled - 166.5) < 4.0 && std::fabs(slope - settled) < 2.0);
     }
 
     // ── A vowel and a sibilant are different kinds of sound ────────────

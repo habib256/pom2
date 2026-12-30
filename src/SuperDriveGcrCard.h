@@ -36,6 +36,7 @@ private:
     uint8_t accessIo(uint16_t address, bool writing, uint8_t data);
     uint8_t accessIsm(uint8_t reg, bool writing, uint8_t data);
     size_t window(uint16_t offset) const;
+    void connectDrive();
 
     Memory memory_;
     M6502 cpu_{&memory_};
@@ -48,7 +49,8 @@ private:
     uint64_t lastCardCycle_ = 0, swimTicks_ = 0;
     double swimFraction_ = 0, cardCpuHz_ = 2.0 * POM2_CPU_CLOCK_HZ;
     int cycleDebt_ = 0;
-    uint8_t bank_ = 0, modeHistory_ = 0, ismMode_ = 0, parameterIndex_ = 0, phase_ = 0;
+    uint8_t bank_ = 0, modeHistory_ = 0, ismMode_ = 0, parameterIndex_ = 0, phase_ = 0,
+            setup_ = 0, selected_ = 0;
     std::array<uint8_t, 16> parameters_{};
 };
 

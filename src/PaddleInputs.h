@@ -159,10 +159,10 @@ public:
         // Fitted: 0 at rest, 1 pressed (setThirdButton). A //c has no PB2.
         if ((iieMod || iiPlus) && connected() && thirdButton()) return button_[2];
         // PB2 is a TTL input with NOTHING pulling it down in an Apple or a
-        // Kraft plug: [B] Sather p. 7-4 ("the three pushbutton inputs ... are
-        // actually TTL inputs") and pp. 7-9/7-10 ("the two pull-down
-        // resistors in a paddle set are installed in the plug" — two, for
-        // PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
+        // Kraft plug: [B] Sather, UtA IIe p. 7-7 ("The three pushbutton inputs ... are
+        // actually TTL inputs") and Understanding the Apple II (1983) p. 7-9
+        // (page image: "The two pull-down resistors in a paddle set are
+        // installed in the plug" — two, for PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
         // 1 1 1 1 on $C061-$C063, a //e enhanced 1 0 0 1, a Kraft joystick
         // leaves SW2 high; the SWITCHES photos (input_io_smoke_test.cpp) too. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
         // here — the mame0287 rule, since corrected upstream — so a program
@@ -181,7 +181,7 @@ public:
 
     // ── The 558 timer, from Sather's formula ──────────────────────────────
     //
-    // [B] `Understanding the Apple II` (1983) p. 7-11 (OCR): the paddle knobs are on
+    // [B] `Understanding the Apple II` (1983) p. 7-11 (page image): the paddle knobs are on
     // 150 kOhm pots, each part of an R/C network feeding one output of a
     // quad timer, "designed so that the pulse width in microseconds will be
     // equal to (RP + 100) X .022 where RP is the resistance of a paddle.
@@ -194,9 +194,9 @@ public:
     // [C] PREAD at $FB25 in the II, II Plus and both IIe ROMs executes
     // LDA $C064,X / BPL / INY / BNE. Each continuing iteration costs
     // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3; [B] Apple IIe Technical Note #6
-    // calls it "a 11 usec. loop" (the firmware listing's 12 is wrong). At the
-    // machine's real
-    // composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
+    // calls it "a 11 usec. loop" (the firmware listing's 12 is wrong);
+    // Sather, *Understanding the Apple II* p. 7-24 (page image), says the same. At
+    // the machine's real composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
     // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
     //
@@ -266,12 +266,12 @@ public:
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //
     // Sather says the same in his own words, which is a stronger claim than
-    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (OCR), on exactly
+    // MAME parity — [B] `Understanding the Apple II` (1983), p. 7-24 (page image), on exactly
     // this Applesoft symptom: "the timer pulse may still be high from the
     // previous PREAD routine which read Timer 0, and the timers are not
     // retriggered by C07X if they have not yet reset from the previous
-    // trigger." He also notes the 558's RESET input "is not utilized in the
-    // Apple" and that all four triggers are tied to the one $C07X line, which
+    // trigger." He also notes (p. 7-11) that the 558's RESET input "is not utilized
+    // in the Apple" and that all four triggers are tied to the one $C07X line, which
     // is why POM2 re-arms all four axes here rather than the addressed one.
 
     // `stockSince(axis)`: stock cycles since that axis was triggered.

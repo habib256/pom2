@@ -24,7 +24,7 @@
 // Documentation Project, Interface Cards/Z80 Cards/Microsoft SoftCard; a
 // scan without a text layer, page images read) and the SoftCard rev E
 // schematic (same place, a 1443 x 922 PNG: CPU U10 "Z80-A", toggle flip-flop
-// U6 clocked by /IOSEL OR R/W through U3). Hardware model:
+// U5 clocked by /IOSEL OR R/W through U3). Hardware model:
 //
 //  - The card is a **DMA bus master**: only one CPU owns the bus at a
 //    time. Any WRITE to the card's $CnXX slot-ROM window toggles
@@ -38,8 +38,9 @@
 //  - While the Z80 owns the bus the 6502 is halted (MAME
 //    `raise_slot_dma`); toggling back asserts the Z80's WAIT line, so
 //    the Z80 *freezes in place* and resumes exactly there next time —
-//    except the very first grant after reset, which resets the Z80 to
-//    PC=$0000 (MAME `m_FirstZ80Boot`).
+//    the first grant after a reset finds it at PC=$0000, where the bus RESET
+//    left it ([B] rev E schematic, page image: only /RES reaches the Z80's
+//    /RESET). POM2 resets it again there, as MAME's `m_FirstZ80Boot`: same result.
 //  - Z80 memory map = the 6502 space re-arranged so CP/M gets RAM at
 //    $0000 and its BIOS windows on the Language Card (MAME dma_r/dma_w,
 //    a2softcard.cpp:109-176 @ mame0289; [B] the translator table of manual
@@ -68,8 +69,9 @@
 //    (HL)) always does: a soft switch there is reached twice. R/W is flip-flop
 //    U6, cleared by /WR and set again by the next rising clock edge: a store
 //    is `write` or `read, write`, an OUT `write, write` or `read, write`.
-//    Derived from the drawing and Zilog's figures 5-7 (UM008011-0816 pp. 9-11,
-//    page images), not measured: a logic analyser on a card settles it.
+//    [F] The double access is DERIVED from the drawing and Zilog's figures 5-7
+//    (UM008011-0816 pp. 9-11, page images); neither states it. Settled by: a
+//    logic analyser on a card.
 //    Only $C000-$CFFF is replayed; elsewhere the second access has no effect.
 //  - The grant ends in phase 2 of the cycle after the store (U5's second half,
 //    clocked by /phase 1), so the Z80 always restarts on an odd T-state.
@@ -132,8 +134,10 @@ public:
     void slotRomWrite(uint8_t low8, uint8_t v) override;
 
     /// Apple II RESET: Z80 reset + card disarmed + first-boot latch
-    /// re-set ([D] MAME reset_from_bus, a2softcard.cpp:80-84 @ mame0289).
+    /// re-set. [B] Rev E schematic: /RES through U6 to the Z80's pin 26 and U5's
+    /// clear; the latch is [D] MAME reset_from_bus, a2softcard.cpp:80-84 @ mame0289.
     void onReset() override;
+    void onPowerCycle() override { z80_.powerOn(); onReset(); }
 
     // ── DMA bus mastery (consumed by EmulationController) ────────────
     bool dmaActive() const override { return enabled_; }
@@ -196,7 +200,7 @@ private:
     double cpuHz_      = 0.0;     // 0 = never given: 1 bus cycle = 1 CPU cycle
     double stockHz_    = 0.0;
     double busCarry_   = 0.0;     // fractional accelerated cycles owed
-    double busRatio_   = 1.0;     // dmaRun's CPU cycles per bus cycle, for stampAccess
+    double busRatio_   = 1.0;     // dmaRun's CPU cycles per bus cycle, for stampAt
     void   stampAt(int t);        // put T-state t of the slice in the 6502's in-flight count
     int    busT() const { return z80_.busT() + tCarry_; }   // the access's first T; odd = holds a phase 2
     /// The Z80 keeps the address up until its next bus access: from T-state

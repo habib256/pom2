@@ -54,6 +54,8 @@ if(TARGET pom2_libretro)
         --disk-persistence "${CMAKE_SOURCE_DIR}/roms" "${CMAKE_SOURCE_DIR}/disks_5.4/dsk/dos33_master.dsk")
     set_tests_properties(pom2_libretro_abi pom2_libretro_media pom2_libretro_disk_persistence PROPERTIES
         TIMEOUT 30 SKIP_RETURN_CODE 77)
+    # 16 s alone, 30 s with the rest of the suite beside it.
+    set_tests_properties(pom2_libretro_disk_persistence PROPERTIES TIMEOUT 120)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     foreach(scenario IN ITEMS keyboard dix desktop formats utf8)
         set(media)
@@ -6296,6 +6298,44 @@ if(WIN32)
 endif()
 add_test(NAME woz_writeflux_smoke COMMAND test_woz_writeflux)
 set_tests_properties(woz_writeflux_smoke PROPERTIES TIMEOUT 10)
+
+# ─── A sector written to a WOZ reads back at every cell width ─────────────
+# Bug hunt 2026-12-30: cells counted on the write's clock, and the cell a
+# flush cuts in two. See woz_write_cells_test.cpp.
+add_executable(test_woz_write_cells
+    woz_write_cells_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Sequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
+    ${CMAKE_SOURCE_DIR}/src/IWMDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/SmartPortHub.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive_Session.cpp
+    ${POM2_TEST_CORE_SOURCES}
+)
+target_include_directories(test_woz_write_cells PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_woz_write_cells PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_woz_write_cells PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_woz_write_cells PRIVATE winmm)
+endif()
+add_test(NAME woz_write_cells COMMAND test_woz_write_cells)
+set_tests_properties(woz_write_cells PROPERTIES TIMEOUT 120)
 
 # ─── STORAGE-012: a WOZ write to a track TMAP leaves out ─────────────────
 # writeFlux adds a TRKS slot instead of dropping the write; WOZ2 + WOZ1,
@@ -14138,6 +14178,14 @@ add_test(NAME iic_mig_hub_sync
          COMMAND test_iic_mig_hub_sync
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(iic_mig_hub_sync PROPERTIES TIMEOUT 30)
+
+# The //c Plus ROM's own 5.25" block driver, write then read back.
+add_executable(test_iicplus_rom_blockwrite iicplus_rom_blockwrite_test.cpp)
+target_link_libraries(test_iicplus_rom_blockwrite PRIVATE pom2_core_test)
+add_test(NAME iicplus_rom_blockwrite
+         COMMAND test_iicplus_rom_blockwrite
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(iicplus_rom_blockwrite PROPERTIES TIMEOUT 120)
 
 # ─── HGR paint fill at the canvas edge columns (bug hunt #17) ─────────────
 # fillRegion floods by PERCEIVED colour, and the NTSC sliding window has no

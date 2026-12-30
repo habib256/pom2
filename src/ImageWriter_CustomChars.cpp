@@ -65,14 +65,17 @@ void ImageWriter::abandonPendingInput()
 void ImageWriter::clearCustomGlyphs()
 {
     for (CustomGlyph& g : customGlyphs_) g = CustomGlyph{};
-    customWide_ = false;
+    customWide_ = model_ == IwModel::ImageWriterI;   // [C] its ROM, $02F3: 16 dots at power-on
 }
 
-// The ESC commands of ch. 7. The ImageWriter I, the DMP and the 8510A share
-// the parser but not that chapter, so on them these stay no-ops.
+// The ESC commands of ch. 7. The ImageWriter I has them too: [B] its manual,
+// Part I ch. 5 pp. 65-68 (text); [C] its ROM (8510B-APL.bin, SHA-1 1602786a), table
+// $06BF. The 8510A's manual lists none. [F] The DMP: its manual was not checked for them.
+static bool hasCustomChars(IwModel m) { return m == IwModel::ImageWriterII || m == IwModel::ImageWriterI; }
+
 void ImageWriter::execCustomCharEscape(uint8_t cmd)
 {
-    if (model_ != IwModel::ImageWriterII) return;
+    if (!hasCustomChars(model_)) return;
     switch (cmd) {
     case 0x2d: case 0x2b:                 // ESC - / ESC +  max 8 / 16 dots
         // "When you send the ESC - or ESC + control codes … any previously-
@@ -127,6 +130,11 @@ void ImageWriter::feedCustomLoad(uint8_t raw)
             customLoad_ = CustomLoad::Off;
             return;
         }
+        // [C] ImageWriter I ROM $079F-$07A3: a width over the maximum ends it too.
+        if (model_ == IwModel::ImageWriterI && !customWide_ && (raw & 0x1F) > 8) {
+            customLoad_ = CustomLoad::Off;
+            return;
+        }
         customWidth_ = static_cast<uint8_t>(raw - (upper ? 'A' : 'a') + 1);
         customPos_   = 0;
         CustomGlyph& g = customGlyphs_[customKey_];
@@ -154,7 +162,7 @@ void ImageWriter::feedCustomLoad(uint8_t raw)
 
 const ImageWriter::CustomGlyph* ImageWriter::customGlyphFor(uint8_t ch) const
 {
-    if (customFont_ == 0 || model_ != IwModel::ImageWriterII) return nullptr;
+    if (customFont_ == 0 || !hasCustomChars(model_)) return nullptr;
     // ESC * fetches the high-ASCII set with plain characters: "subtract 128
     // … and send the resulting standard ASCII character" (32-111 → 160-239).
     uint8_t code = ch;

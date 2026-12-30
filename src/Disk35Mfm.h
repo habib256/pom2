@@ -35,6 +35,8 @@ void decodeMfmTrack(const std::vector<uint8_t>& cells, int track, int head,
 {
     if (cells.size() < 16 * 530) return;
     // [B] Western Digital WD1770/1772 data sheet, track format note 3: three A1 sync bytes in MFM.
+    // [B] SWIM Chip User's Reference (Apple, Jan. 1988) p. 8 (page image): 3 x A1 + FE,
+    // track, side, sector, size ("$02 for both 720K and 1440K disks"), CRC; 3 x A1 + FB, 512, CRC.
     // A1 with a deliberately missing MFM clock is 0x4489. Three such
     // words precede both ID and data marks; scanning bit by bit tolerates
     // arbitrary index positions in captured MOOF tracks.

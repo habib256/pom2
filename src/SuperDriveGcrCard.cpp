@@ -3,8 +3,14 @@
 
 namespace pom2 {
 
-// [D] MAME mame0288 a2superdrive.cpp, C16M and hdsel_w: 15.6672 MHz / 2
-// in GCR mode. The card CPU instead runs at twice the motherboard rate.
+// [C] 341-0438-A: for GCR ($D80B) it clears HDSEL and the IWM
+// configuration, then sets IWM mode $1F; for MFM ($D7E8) it sets HDSEL
+// and configuration bit 6. [B] SWIM User's Reference p. 12 bit 4: FCLK / 8
+// gives 1 us; p. 20 bit 6: 16M/8M, the timer runs twice as long. So GCR
+// runs on an 8 MHz-class FCLK, MFM on twice that.
+// [D] MAME mame0288 a2superdrive.cpp, C16M and hdsel_w: 15.6672 MHz and
+// its half. The crystal is not confirmed on an Apple card.
+// The card CPU instead runs at twice the motherboard rate.
 static constexpr double kGcrTickHz = 15667200.0 / (2 * POM2_IWM_TICKS_PER_CPU_CYCLE);
 
 SuperDriveGcrCard::~SuperDriveGcrCard() { SuperDriveGcrCard::rescueUnsavedMedia(); }
@@ -29,7 +35,8 @@ SuperDriveGcrCard::SuperDriveGcrCard(const std::array<uint8_t, 32768>& firmware)
         if (auto* drive = iwm_.getSony35()) drive->seekPhaseW(phases, iwm_.emuCycles());
     });
     iwm_.setDevselCallback([this](uint8_t selected) {
-        iwm_.setSony35(selected == 1 || selected == 2 ? &drives_[selected - 1] : nullptr);
+        selected_ = selected;
+        connectDrive();
     });
     onReset();
 }
@@ -43,7 +50,7 @@ bool SuperDriveGcrCard::mount(unsigned drive, const std::string& path)
 
 void SuperDriveGcrCard::onReset()
 {
-    bank_ = modeHistory_ = ismMode_ = parameterIndex_ = 0;
+    bank_ = modeHistory_ = ismMode_ = parameterIndex_ = setup_ = 0;
     cycleDebt_ = 0;
     iwm_.reset();
     cpu_.hardReset();
@@ -110,12 +117,16 @@ uint8_t SuperDriveGcrCard::accessIo(uint16_t address, bool writing, uint8_t data
     if (!writing) return iwm_.read(reg);
     // [C] 341-0438-A $96E9..$9708 switches personalities by writing
     // mode bit 6 high, low, high, high, then checks the phase register.
-    if (reg == 15 && (iwm_.control() & 0x50) == 0x40) {
+    // [B] SWIM Chip User's Reference (Jan. 1988) p. 12 (page image): the same sequence,
+    // on the IWM mode register, which cannot be reached while the timer holds the drive;
+    // the 1987 chip specification p. 2: "MOTOREN must be low to switch modes".
+    const uint8_t line = uint8_t(1u << (reg >> 1));
+    if ((reg & 1) && iwm_.isIdle() && ((iwm_.control() | line) & 0xD0) == 0xC0) {
         modeHistory_ = uint8_t(((modeHistory_ << 1) | ((data >> 6) & 1)) & 15);
         if (modeHistory_ == 11) {
             modeHistory_ = parameterIndex_ = 0;
             ismMode_ = 0x40;
-            phase_ = 0xf0;
+            phase_ = uint8_t(0xf0 | iwm_.phases());   // p. 21 NOTE: "carried over"
         }
     }
     iwm_.write(reg, data);
@@ -125,17 +136,40 @@ uint8_t SuperDriveGcrCard::accessIo(uint16_t address, bool writing, uint8_t data
 uint8_t SuperDriveGcrCard::accessIsm(uint8_t reg, bool writing, uint8_t data)
 {
     // [C] 341-0438-A $9703..$9748: phase, mode, sixteen parameter
-    // bytes and clear-mode exit. GCR disk transfers use IWM mode.
+    // bytes and clear-mode exit. GCR disk transfers use IWM mode. The ROM
+    // also uses Setup ($D7BF: /3.5SEL; $D7FD: MFM) and the IWM configuration ($D804).
     if (writing && reg == 3) parameters_[parameterIndex_++ & 15] = data;
     if (!writing && reg == 11) return parameters_[parameterIndex_++ & 15];
-    if (writing && reg == 4) phase_ = data;
+    if (writing && reg == 4) {
+        // [B] 1987 chip specification p. 3: "Writing to either registers will change the
+        // phase outputs".
+        phase_ = data;
+        if (auto* drive = iwm_.getSony35()) drive->seekPhaseW(data & 15, iwm_.emuCycles());
+    }
+    // [B] SWIM User's Reference p. 22: Setup reads back.
+    if (writing && reg == 5) { setup_ = data; connectDrive(); }
+    if (!writing && reg == 13) return setup_;
+    // [B] p. 25: bit 4 is MotorOn, the mode register's bit 7. The FIFO, CRC and sense
+    // bits belong to MFM transfers, not served.
+    if (!writing && reg == 15) return uint8_t((ismMode_ >> 3) & 0x10);
     if (!writing && reg == 12) return phase_;
     if (!writing && reg == 14) return ismMode_;
-    if (writing && (reg == 6 || reg == 7)) {
+    if (writing && (reg == 6 || reg == 7))
         ismMode_ = reg == 6 ? uint8_t(ismMode_ & ~data) : uint8_t(ismMode_ | data);
-        parameterIndex_ = 0;
-    }
+    // [B] SWIM Chip User's Reference (Jan. 1988) p. 21 (page image): "The counter is set to zero
+    // after any access is made to the Mode 0 register (register 6)", not 7.
+    if (reg == 6) parameterIndex_ = 0;
     return 0;
+}
+
+// [C] 341-0438-A clears Setup bit 1 before the SmartPort-bus packets ($D7CC, from
+// $D25B, $D2BD and $F8CD) and sets it for the Sony drives ($D7B0); [B] Apple
+// 343S0061-A sheet 50 (OCR): "3.5 selected". That a drive so deselected ignores the
+// lines is an inference: the card's schematic was not found.
+void SuperDriveGcrCard::connectDrive()
+{
+    const bool sony = (setup_ & 2) && (selected_ == 1 || selected_ == 2);
+    iwm_.setSony35(sony ? &drives_[selected_ - 1] : nullptr);
 }
 
 } // namespace pom2

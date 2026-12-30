@@ -753,7 +753,7 @@ pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
 // the new track (WOZ) or framed the first nibble at the OLD start's angle.
 void DiskIICard::commitInFlightWrite(bool evenEmpty)
 {
-    if (active == MODE_IDLE || !writeMode || !writeBackEnabled) return;
+    if (active == MODE_IDLE || !writeCurrentOn() || !writeBackEnabled) return;
     DiskImage& img = images[activeDrive];
     if (writePosition <= 0 && !img.isWoz() && !evenEmpty) return;
     // MAME's write gate — see `writingInhibited()`.
@@ -781,7 +781,7 @@ void DiskIICard::commitInFlightWrite(bool evenEmpty)
 
 // ── The IWM's asynchronous mode, on a //c+'s 5.25" disks ────────────────
 // [B] IWM Device Specification rev 19 (Apple, 1982-09-24), mode register, bit
-// 1 set; [D] MAME iwm.cpp @ mame0289 (`is_sync`, `m_async_update`), as POM2's
+// 1 set, and p. 3 for the 2 us; [D] MAME iwm.cpp @ mame0289 (`is_sync`, `m_async_update`), as POM2's
 // own port IWMDevice has it: a whole byte stays in the data register until
 // the CPU has read it, 2 us more, then the register is 0 until the next one.
 // The Disk II's sequencer lets go of it some eight cycles after it is whole.
@@ -836,8 +836,8 @@ uint8_t DiskIICard::legacyShiftRegister() const
 // revolution anchor as the read path (write_flux → find_position, floppy.cpp
 // :1209-1243, :1067-1089).
 //
-// Then the head is where the burst ended. A WOZ needs nothing for that: its
-// cells do not move. A nibble image does: its angles come from the width of
+// Then the head is where the burst ended. A WOZ played at 32 needs nothing for
+// that: its cells do not move (another cell width: burstEndAngle). A nibble image does: its angles come from the width of
 // every nibble (DiskImage::computeCellWidths, 10 cells for a $FF of a run),
 // so a burst that changes the widths BEFORE the head moves the head. DOS 3.2's
 // INIT fills its 13 data fields with $FF written at 8 cells each, the track
@@ -974,7 +974,7 @@ void DiskIICard::stopSpindle()
         // to eliminate.
         DiskImage& img = images[activeDrive];
         // A WOZ takes an empty window too: an erase (commitInFlightWrite).
-        if (writeMode && writeBackEnabled && img.isLoaded()
+        if (writeCurrentOn() && writeBackEnabled && img.isLoaded()
             && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
             img.writeFlux(headQuarterTrack[activeDrive],
                           writeStartTime,

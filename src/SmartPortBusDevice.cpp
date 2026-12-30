@@ -43,6 +43,9 @@ constexpr uint8_t kCmdWriteCh = 0x09;
 /// In pendingCmd_: the count was wrong (see the header).
 constexpr uint8_t kBadCountFlag = 0x80;
 
+// [B] Apple's Protocol Converter listing for the //c (04-JUN-85, PAGE 45, page
+// image): bit 7 of parmctab, "data send", is set for Write, Control and
+// CharWrite only. [C] Liron ROM $CDE3 holds the same table.
 bool dataFollows(uint8_t cmd)
 {
     return cmd == kCmdWrite || cmd == kCmdControl || cmd == kCmdWriteCh;
@@ -596,8 +599,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         if (media) gen |= 0x10;
         if (media && !u->writeProtected()) gen |= 0x40;
         if (media && u->writeProtected())  gen |= 0x04;
-        // [C] UniDisk ROM $EDA3-$EDBB: $E8 offline, $F8 online, $FC
-        // protected — bit 6 stays set on the real drive.
+        // [A] A real UniDisk behind a real Liron (robertrico/a2m2053_controller
+        // @ 9eb1d0f7, research_notes.md): $E8 no disk, $F8 writable, $FC
+        // protected; [C] its ROM $EDA3-$EDBB. Bit 6 stays set on the real drive.
         if (u->isUnidisk35()) gen |= 0x40;
         uint8_t st[25] = {};
         st[0] = gen;
@@ -620,7 +624,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             std::memcpy(st + 5, floppy ? kFloppy : kHard, 16);
             st[21] = floppy ? 0x01 : 0x02;
             st[22] = floppy ? 0x00 : 0x20;
-            // [C] UniDisk ROM $ED94: version bytes $00 $10.
+            // [A] The same captures: 01 00 00 10 after the name; [C] ROM $ED94.
             st[23] = 0x00; st[24] = floppy ? 0x10 : 0x01;
             buildReply(0x00, st, 25, false);
         } else if (code == 0x00) {
@@ -639,8 +643,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             u->driveStatus(unidisk); // real drive RAM supersedes the idle reply
             buildReply(0x00, unidisk, 8, false);
         } else {
-            // [B] Apple IIc Technical Reference (1987) pp. 129-130 (OCR): $21 for
-            // the UniDisk 3.5's DCB ($01) and for a block device's newline ($02).
+            // $21 for the UniDisk 3.5's DCB ($01): [A] the same captures. For a
+            // block device's newline ($02) too: [B] Apple IIc Technical
+            // Reference (1987) pp. 129-130 (OCR).
             buildReply(kErrBadCtl, nullptr, 0, false);
         }
         break;
@@ -653,6 +658,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         uint8_t packet[kUniDiskLongBlock] = {};      // tags 0: LironCommand.h
         uint8_t* const sector = packet + kUniDiskTagBytes;
         if (!u)                          { buildReply(kErrBadUnit, nullptr, 0, false); break; }
+        // [A] The same captures: block 1600 is $2D with a disk, $2F without.
         if (!u->hasMedia())              { buildReply(kErrOffline, nullptr, 0, false); break; }
         if (block >= u->blockCount())    { buildReply(kErrBadBlock, nullptr, 0, false); break; }
         if (!u->readBlock(block, sector)){ buildReply(kErrIo, nullptr, 0, false); break; }

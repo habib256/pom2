@@ -13,6 +13,8 @@ namespace pom2 {
 
 // [C] Apple Liron ROM $CDE3: low seven bits of each standard command's
 // table entry. The controller checks this count only for calls to unit 0.
+// [B] Apple's listing of the //c's version (Protocol Converter Code for A//c,
+// 04-JUN-85, PAGE 45, p. 223, page image), parmctab $CF86: the same ten bytes.
 inline constexpr std::array<uint8_t, 10> kLironParameterCounts{3, 3, 3, 1, 3, 1, 1, 1, 3, 3};
 
 // The UniDisk 3.5's own table, not the Liron's: INIT takes 2 (the host's scan

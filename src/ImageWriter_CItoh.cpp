@@ -130,6 +130,9 @@ void ImageWriter::vfuCancel()
     vfuDefault();
     pageHeightIn_ = vfuDefaultIn_;
     updateSwitch();
+    // [C] ImageWriter I ROM $0CCB-$0CD8: GS itself sets the top of form, so it
+    // stays there after a refused load, GS 0 included.
+    if (model_ == IwModel::ImageWriterI) setTopOfForm();
 }
 
 void ImageWriter::vfuBegin()
@@ -145,8 +148,7 @@ bool ImageWriter::vfuByte(uint8_t ch)
     const bool two = model_ == IwModel::ImageWriterII;
     if (vfuPhase_ == 1) {
         if (vfuLoad_.empty() && model_ == IwModel::ImageWriterI && (ch & 0x7F) == '0') {
-            vfuCancel();                               // GS 0: the default,
-            setTopOfForm();                            // and the TOF is here
+            vfuCancel();                               // GS 0: the default
             return true;
         }
         vfuKey_   = static_cast<uint8_t>(ch & 0x7F);
@@ -192,6 +194,11 @@ bool ImageWriter::vfuByte(uint8_t ch)
     const auto bof = std::find(vfuTable_.begin(), vfuTable_.end(), kBof);
     vfuSkipIn_ = bof == vfuTable_.end() ? 0.0
                : static_cast<double>(vfuTable_.end() - bof - 1) * ls;
+    // The line of the load is line 1. [A] The NEC's own printout, program and
+    // output (PC-8023A-C User's Manual for Apple Users, archive.org, PDF pp. 45,
+    // 55-56): the tabs fall 5, 7, 7, 7, 7, 2 and 31 lines apart. [B] ImageWriter I
+    // manual p. 90 (page image): the load's A@ "Sets top of form (TOF)". [F] 8510A, DMP.
+    if (!two) setTopOfForm();
     updateSwitch();
     if (trace_) traceEvent("RS   vertical format: %d lines", static_cast<int>(vfuTable_.size()));
     beginLine();
@@ -266,6 +273,58 @@ void ImageWriter::microFeed(int n)
     curY_ += move;
     normaliseForm();
     syncPaper(false);
+}
+
+/// ESC L nnn, the left margin.
+void ImageWriter::setLeftMarginColumn(int column, double cpi)
+{
+    const bool empty = curX_ == leftMargin_ && !lineInked_;
+    // Margin columns are ZERO-based, and nnn IS the column count: "When
+    // you turn the power on, your Apple ImageWriter II is set to start
+    // each line of print as far left as the print head can travel. This
+    // is called position 0 … The default value is 000", Table 5-2 gives
+    // the ranges as 000-071 … 000-135, and the worked example is blunt —
+    // "sets the left margin to the 36th character position (note that,
+    // since the first character position is in column 0, the 36th
+    // position is in column 35): PRINT CHR$(27);"L035"". POM2 subtracted
+    // one, so every margin sat a whole character too far left and
+    // `ESC L 000` produced a NEGATIVE one that clipped the first glyph.
+    //
+    // A margin off the paper goes back to column 000 (the ROM, below):
+    // `ESC L 999` once put it 83" out and every page came out blank.
+    // Columns count from position 0, the power-on home (kHomeX, Tech.
+    // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
+    // drivers send back, moved every line 1/4" left of where it printed.
+    // [C] IW II ROM $30B6-$30E0: nnn >= 140, or at/past the right bound, RESETS it to column 000.
+    leftMargin_ = kHomeX + column / cpi;
+    if (column >= 140 || leftMargin_ >= rightMargin_) leftMargin_ = kHomeX;
+    // [C] ImageWriter I ROM $08D3-$08EC: on an empty line the head goes to the new
+    // margin, either way; with something on the line it stays until the return.
+    if (model_ == IwModel::ImageWriterI ? empty : curX_ < leftMargin_) curX_ = leftMargin_;
+}
+
+// A stop of ESC ( or ESC ) that ends the list; `stop` is its place in inches.
+// [B] 8510A manual p. 49 (page image): "If any error is made in the tab setting
+// method, all tabs are automatically cleared", an over-long list included: the full
+// rack then holds 0.0, no stop, and the rest of the list is still read.
+// [C] ImageWriter I ROM $0958-$09E6: "clear every tab" is the return address, so a
+// bad digit or terminator, stop 000, one past the edge, one before the last or a
+// 33rd ends the command with no tab left, and what follows prints. ESC ) the same;
+// against it, [B] its manual: "the whole command [is] ignored".
+bool ImageWriter::tabListError(double stop, bool set)
+{
+    const bool iw1 = model_ == IwModel::ImageWriterI;
+    if (!iw1 && (model_ != IwModel::Prowriter8510A || !set)) return false;
+    const auto digit = [](uint8_t c) { return c >= '0' && c <= '9'; };
+    bool bad = !digit(params_[0]) || !digit(params_[1]) || !digit(params_[2]) ||
+               (params_[3] != ',' && params_[3] != '.');
+    if (iw1)
+        bad = bad || std::equal(params_, params_ + 3, "000") || stop >= rightMargin_ - 1e-9 ||
+              (set && ((numHorizTabs_ && stop < horiztabs_[numHorizTabs_ - 1] - 1e-9) ||
+                       (numHorizTabs_ == 31 && params_[3] == ',')));
+    if (bad) { numHorizTabs_ = 0; return true; }
+    if (!iw1 && numHorizTabs_ == 32) std::fill(std::begin(horiztabs_), std::end(horiztabs_), 0.0);
+    return false;
 }
 
 // The letter after ESC on the 8510A and the NEC, before the common table.

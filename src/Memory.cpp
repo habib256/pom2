@@ -66,7 +66,8 @@ Memory::Memory()
 
     // Unclaimed slot reads put the floating bus on the data lines, not a
     // hard $FF: [B] Sather UtA IIe p. 5-40 (page image), $C090-$C7FF "(use if
-    // slot is empty)" and $CFFF; $C800-$CFFE [D] MAME apple2e.cpp:3105 @ mame0289.
+    // slot is empty)" and $CFFF; $C800-$CFFE [A] (by report) a real enhanced //e,
+    // photo in MAME PR #16814: $C800-$C803 and $CFFC-$CFFF show the hi-res fill.
     // SlotBus has no video timing, so Memory hands it the source and the
     // cycle counter that stamps its access log. SLOW path only: reached from
     // `memReadSlow`'s $Cxxx dispatch, never the fast bus (PERFORMANCE §§ 8.2/8.5).
@@ -406,7 +407,7 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
     // banks, and the machine's charset switch picks one. The US apple2ee fills
     // both banks with the same 4K dump (342-0265-a.chr at offset 0 AND 0x1000);
     // the French apple2eefr ships one 8K part, 342-0274-a.e9, whose low bank is
-    // the FR-CA set and whose high bank is the US set — verified by CRC against
+    // the French set and whose high bank is the US set — verified by CRC against
     // POM2's own 4K apple2e_char_frca.rom / apple2e_char.rom. So an 8K dump is
     // handled by selecting `bank` and running the ordinary 4K path on it, which
     // keeps one normalization routine rather than two. Anything else is
@@ -424,8 +425,8 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
         // this way: [B] Apple schematic 050-0054-A (A2E EURO, 1982, page
         // image), sheets 2-3: ALTCHR comes from J19 "LANGUAGE SWITCH" to the
         // keyboard ROM's A10 and the video ROM's pin 2 (A12), pulled down by
-        // R3 1k; AN2 goes only to the game socket. Sather, UTAIIe pp. 7-14 and 8-19, says the same
-        // (page images); [D] MAME apple2e.cpp
+        // R3 1k; AN2 goes only to the game socket there (US: DEV.md). Sather, UTAIIe pp. 7-14 and
+        // 8-19, says the same (page images); [D] MAME apple2e.cpp
         // @ 048fffe1 reads a `kbd_lang_select` configuration switch. AN2 on
         // A12 ($C05C/$C05D) is POM2's model for a custom 8 KB part, and it
         // is what lets a demo switch its whole font mid-run (French Touch
@@ -834,8 +835,8 @@ void Memory::clearRam()
     // [A] (by report) Real machines disagree: Nick Westgate's readings,
     //     AppleWin #206; "Hot Rod", comp.emulators.apple2, 2012-08-31, a //e from
     //     cold: 00 FF 00 FF..., even pages starting FF FF ($5500 = 00, $5600 = FF).
-    // [E] It "depends more on the DRAMs than on anything else": M. Mahon, in
-    //     the second thread, an opinion.
+    // [A] (by report) It follows the DRAM chips: one //e showed large 00 / FF blocks
+    //     with Micron 4264s, scattered values with Sharp 2164s (vcfed 78978, 2020).
     // [F] Any one machine's pattern. Settled by: a RAM dump taken before the
     //     cold start runs.
     // The Language Card is RAM too, so a power-cycle clears it even though
@@ -928,9 +929,13 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     // The installed banks are numbered as Table 6-1 numbers them
     // (ramWorksSlotForBank): $00..count-1 for 256K / 512K / 1 MB, and for
     // the 3 MB card — the 1 MB board with a 2 Meg expander — $00-$17,
-    // $30-$37, $50-$57, $70-$77, the "48 valid banks" of ch. 7. POM2 had
-    // them at $00-$2F until 2026-11-18. The 8 MB tier is not an Applied
-    // Engineering configuration: all 128 numbers, as MAME has them [D].
+    // $30-$37, $50-$57, $70-$77, the "48 valid banks" of ch. 7; [B] the same in
+    // AE's RamWorks 2 MEG Plus guide V1.1 pp. 3-4 (page image of p. 4). POM2 had
+    // them at $00-$2F until 2026-11-18.
+    // $0400-$07FF is the selected bank's own. [B] US 4,601,018 col. 4 (page image,
+    // an earlier design); [B] RamWorks III manual p. 21, inferred; [C] Bredon's RAM.DRV.
+    // [E] AppleWin #1534: always bank 0. Settled by: STA $0400 under bank 1, read under 0.
+    // The 8 MB tier is not Applied Engineering's: all 128 numbers, as MAME has them [D].
     // `ramWorksBank_` stays the BACKING index, 0..count-1 (snapshots, the
     // debugger's aux<n>).
     const int  slot = ramWorksSlotForBank(newBank);
@@ -1164,10 +1169,10 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
 
     // Annunciators AN0 ($C058/9), AN1 ($C05A/B), AN2 ($C05C/D). Each
     // pair toggles a dedicated output line on the game I/O connector
-    // (MAME `apple2e.cpp:1965-1993 @ mame0289`). POM2 doesn't wire those lines
-    // anywhere yet, but software still expects the soft switch to
-    // *swallow* the access (return zero / floating bus, no side
-    // effects on display). The IIe-specific note: MAME treats $C05A/B
+    // (MAME `apple2e.cpp:1965-1993 @ mame0289`). POM2's users: AN0 and AN1
+    // select the Sirius Joyport's jack and axis (MemoryGamePort.cpp), AN0 a
+    // card's claim on the monitor (Apple2Display::cardOwnsMonitor), AN2 the half
+    // of a two-set character ROM. The IIe-specific note: MAME treats $C05A/B
     // as plain AN1 toggles on IIe — VBL IRQ masking lives on IIc/IIc+
     // only (`apple2e.cpp:1811-1830 @ mame0289` `lower_irq` is `m_isiic ||
     // m_isace500`); [B] Sather, UtA IIe Table 7.1: AN1. POM2 also keeps the
@@ -1245,8 +1250,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         return isWrite ? 0 : floatingBus();
     }
 
-    // $C040 utility strobe — [D] MAME `apple2e.cpp:1916-1922 @ mame0289` pulses the
-    // game I/O connector's STRB pin (high → low → high) on every access, the //c excepted.
+    // $C040 utility strobe — [B] Sather, Understanding the Apple IIe p. 2-12
+    // (page image): C040 STROBE' "goes low for one half of a microsecond when
+    // $C04X is on the address bus". [D] The //c has none (MAME apple2e.cpp:1916-1922 @ mame0289).
     // No POM2 peripheral consumes the strobe, but the address is UNDRIVEN,
     // so a read returns the floating bus like every other undriven $C0xx —
     // matching real hardware (a vapor-lock loop polling $C040 must see the
@@ -1425,9 +1431,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         //     2nd ed. Fig. 11-52: input I0 of the 74LS251 driving D7.
         // [B] 2nd ed.: "The Apple IIc Plus has no 80/40-column switch", and
         //     $C060 is "reserved" there — so bit 7 reads 0 on a //c Plus
-        //     whatever the setting says ([D] MAME @ mame0289, same; [F] the
-        //     level of that input with nothing on it. Settled by: PEEK(49248)
-        //     on a real //c Plus).
+        //     whatever the setting says ([B] Fig. 11-58 sheet 3 p. 414, page
+        //     image: UF4 pin 4, input I0, is grounded; [D] MAME @ mame0289).
         // It must never reach the deck: a read used to start an armed PLAY.
         const bool forty = iic40ColSwitch_ && iicProfile_ && !iicProfile_->isIIcPlus();
         const uint8_t bit7 = iicProfile_ ? (forty ? uint8_t{0x80} : uint8_t{0})
@@ -1476,7 +1481,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             if (snoop->busSnoop(addr, isWrite, isWrite ? writeVal : 0))
                 return isWrite ? 0 : floatingBus();
         }
-        paddles_.rearm(cycleCounter, videoNow(), [this](int axis) { return stockSincePaddleStrobe(axis); });
+        paddles_.rearm(paddleNow(), videoAccessCycle(), [this](int axis) { return stockSincePaddleStrobe(axis); });
         // //c-class: ANY $C070-$C07F access acknowledges the VBL
         // interrupt: [B] IIc Technical Reference 2nd ed. p. 257 (page image),
         // "Read or write to $C07n also resets the VBL interrupt". Pairs
@@ -1493,9 +1498,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         }
         // [B] US patent 4,601,018 (15 Jul 1986), FIG. 5A (page image) and text:
         // the bank register loads on a $C07X write with A0 = 1 and A3 = 0,
-        // $C071/3/5/7. An earlier design than the RamWorks III (AE's, by
-        // report), whose manual p. 45 names $C073 only. [D] MAME
-        // a2eramworks3.cpp:108-115 @ mame0289, the same four.
+        // $C071/3/5/7, an earlier design. [B] RamWorks III manual: $C073 (p. 45), and p. 47
+        // needs $C076 ignored. [E] $C071/5/7 on that card too (AppleWin #1534). Settled by: write a bank there, read a marker.
+        // [D] MAME a2eramworks3.cpp:108-115 @ mame0289, the same four.
         if (isWrite && iieMode && ramWorksBanks_ > 1
             && (low & 0x09) == 0x01) {
             ramWorksSwapToBank(static_cast<uint8_t>(writeVal & 0x7F));
@@ -1562,7 +1567,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
 void Memory::iieHandleSoftSwitch(uint16_t addr)
 {
     // $C000-$C00F: 80STORE / RAMRD / RAMWRT / INTCXROM / ALTZP / SLOTC3ROM
-    // / 80COL / ALTCHAR. Even byte = OFF (clear bit), odd byte = ON.
+    // / 80COL / ALTCHAR, even = off, odd = on. [B] Sather UtA IIe Table 2.1 p. 2-13.
     const uint8_t low = static_cast<uint8_t>(addr & 0x0F);
     const bool   on  = (low & 1) != 0;
     uint16_t flag = 0;
@@ -1758,7 +1763,9 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     // Uses iieMemMode, as iieMemRead does, so II/II+ (no 80STORE bit) are unaffected.
     const int Page2 = (ds.page2 && !(iieMemMode & MF_80STORE)) ? 1 : 0;
 
-    // [D] MAME `apple2video.cpp:136 @ mame0289`: two 0-states ([0, 0..63]).
+    // Two 0-states ([0, 0..63]). [B] Sather, Understanding the Apple IIe p. 3-13
+    // (page image): "The 65 states of the horizontal counter are 0000000 and
+    // 1000000 through 1111111".
     const int h_state = h_clock - (h_clock > 0);
     const int h_0 = (h_state >> 0) & 1;
     const int h_1 = (h_state >> 1) & 1;
@@ -2086,7 +2093,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // at $C300-$C3FF and the expansion ROM page at $C800-$C8FF, where the
             // ProDOS NSC drivers (SMT's NS.CLOCK.SYSTEM, a2stuff's rework) walk the
             // magic key, not $F800; ProDOS 8 has none of its own. [D] AppleWin Memory.cpp
-            // :903-909 @ d3c98bae IsPotentialNoSlotClockAccess (its "UAIIe:5-28" unchecked).
+            // :903-909 @ d3c98bae IsPotentialNoSlotClockAccess (its "UAIIe:5-28", page image, says nothing of a clock).
             if (noSlotClock_ &&
                 ((addr >= 0xC300 && addr <= 0xC3FF) ||
                  (addr >= 0xC800 && addr <= 0xC8FF))) {
@@ -2124,20 +2131,20 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             return romVal;
         }
         // $C800-$CFFF with `intC8Rom` set: shared expansion window
-        // mapped to internal ROM. Reading $CFFF additionally clears
-        // `intC8Rom` and releases the card ([A], see memWrite's $CFFF).
-        // [F] the byte $CFFF itself reads here: the flip-flop clears inside the
-        // cycle. Settled by: a //e, BIT $C300, LDA $CFFF, known floating byte.
+        // mapped to internal ROM. Reading $CFFF also clears it and releases the
+        // card ([A], see memWrite). Its own byte is the slots': inferred from [B] Synertek
+        // 3134 "ADAM REDO" and [B] Apple SK3519-00 sheet 2 (page images): $CFFF clears the latch in
+        // phase 0, inside the read. [D] MAME c800_int_r: the ROM's. Settled by: a //e, BIT $C300, LDA $CFFF.
         if (intC8Rom && addr >= 0xC800 && addr <= 0xCFFF) {
+            if (addr == 0xCFFF) {
+                intC8Rom = false;
+                return slots.expansionRomRead(addr);   // the owner's byte, then its release
+            }
             uint8_t v = internalIORom[addr - 0xC000];
             // NSC hook at $C800-$C8FF (AppleWin parity: only page 8 is
             // watched, the rest of $C800-$CFFF is left alone).
             if (noSlotClock_ && addr >= 0xC800 && addr <= 0xC8FF) {
                 v = noSlotClock_->interceptRead(addr, v);
-            }
-            if (addr == 0xCFFF) {
-                intC8Rom = false;
-                slots.deactivateExpansion();
             }
             return v;
         }
@@ -2335,7 +2342,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         // except the //c+ MIG windows ($CC00/$CE00 in bank 1) which the
         // profile dispatches (drive enable/disable, IWM reset, MIG RAM —
         // [D] MAME `apple2e.cpp:3238-3241 @ mame0289`).
-        if (iicProfile_ && iicProfile_->internalRomWrite(addr, value) && (addr & 0xFFE0) == 0xCC40)
+        if (iicProfile_ && iicProfile_->internalRomWrite(addr, value) && (addr & 0xFEE0) == 0xCC40)
             slots.iwmReset(); // MIG reset reached the chip, clear the 5.25" copy too
         return;
     }

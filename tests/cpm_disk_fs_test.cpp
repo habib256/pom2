@@ -464,7 +464,18 @@ void testCpm3LabelAndStamps()
     CHECK(d.removeFile(0, "BIG.DAT", err));
     const uint8_t* after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
     CHECK(std::memcmp(after, before.data(), 32) == 0);           // label kept
-    CHECK(std::memcmp(after + 96, before.data() + 96, 32) == 0); // SFCB kept
+    // Entry 1 was the file's: its ten SFCB bytes are cleared, its neighbours' kept.
+    for (int i = 0; i < 32; ++i)
+        CHECK(after[96 + i] == (i >= 11 && i <= 20 ? 0 : before[96 + size_t(i)]));
+
+    // The password entry follows its file: renamed with it, deleted with it.
+    CHECK(d.writeFile(0, "TYPE.COM", data, err));
+    CHECK(d.renameFile(0, "TYPE.COM", 3, "SHOW.COM", err));
+    after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
+    CHECK(after[64] == 0x13 && std::memcmp(after + 65, "SHOW    COM", 11) == 0);
+    CHECK(d.removeFile(3, "SHOW.COM", err));
+    after = d.image().data() + (3 * 16 + kSkew[0]) * 256;
+    CHECK(after[64] == 0xE5);
 }
 
 // The same disk in ProDOS order reads the same files.
@@ -552,6 +563,24 @@ void testOrderAmbiguity()
     back.clear();
     CHECK(misnamed.readFile(0, "HELLO.TXT", back, err));
     CHECK(back.size() == 128 && std::memcmp(back.data(), rec, 128) == 0);
+
+    // A file that begins with zeros does not rule out the order the name gives
+    // (bug hunt 2026-12-30): one 1 KB file, 512 zeros, 256 bytes of data, 256
+    // zeros, in a DOS-order .dsk. Read in CP/M order its first record is data;
+    // that order was taken without a word, and a write destroyed the file.
+    std::vector<uint8_t> zero(kImageBytes, 0xE5);
+    entry[15] = 8;                    // eight records
+    std::memcpy(at(zero, 3, 0), entry, 32);
+    for (const int n : { 8, 9, 11 }) std::memset(at(zero, 3, n), 0, 256);
+    std::memset(at(zero, 3, 10), 'Z', 256);
+    entry[15] = 1;
+    CpmDisk zeros;
+    CHECK(zeros.open(zero, SectorOrder::Dos, err));
+    CHECK(zeros.order() == SectorOrder::Dos);
+    back.clear();
+    CHECK(zeros.readFile(0, "HELLO.TXT", back, err));
+    CHECK(back.size() == 1024 && back[0] == 0 && back[512] == 'Z' && back[768] == 0);
+    if (zeros.orderAmbiguous()) CHECK(!zeros.writeFile(0, "NEW.COM", pattern(100, 3), err));
 
     // Truly ambiguous: every track-3 sector that neither the DOS nor the
     // ProDOS reading takes as directory holds data, so HELLO.TXT's first

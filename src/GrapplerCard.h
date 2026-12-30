@@ -40,7 +40,7 @@
 //   buffer is full, which `setPrinterBusy` reports back (the firmware
 //   spins on the ACK bit, so that is what throttles a printing guest to
 //   the mechanism's real speed). Bytes the
-//   Grappler firmware emits for its graphic-dump commands (^I G / ^I H)
+//   Grappler firmware emits for its graphic-dump command (^I G)
 //   are captured verbatim into the spool exactly as a real Epson-class
 //   printer would have seen them. (An earlier revision spooled offset 1
 //   only — on real hardware that's the BANK SELECT, so the genuine
@@ -135,6 +135,7 @@ public:
     /// claiming first-one-wins with nothing to serve starved the card that
     /// does have an expansion ROM (bug hunt #9).
     bool takesC800() const override { return romLoaded_; }
+    C800Driver c800Driver() const override { return C800Driver::GrapplerPlus; }
     /// The enable latch lets go on ALL of $CFF0-$CFFF, and RESET does not
     /// touch it.
     /// [B] Grappler+ Operator's Manual (Orange Micro, 1983), schematic: the

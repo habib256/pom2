@@ -54,9 +54,9 @@
 // 32 KB //c) and switches to it for synchronous-mode writes; POM2 does
 // not model Q3 (q3Clock_ stays 0) and keeps FCLK timing there — 28 FCLK
 // ticks and 8 Q3 ticks are the same 3.9 us cell.
-// [B] IWM Specification rev 19 (1982-09-24) p. 4 (OCR): data written to
+// [B] IWM Specification rev 19 (1982-09-24) p. 4 (page image): data written to
 // the IWM is clocked on "the logical OR of Q3 and /DEV … [in] asynchronous
-// mode the Q3 input may be tied low"; p. 11 note 7: the Q3 timings "apply
+// mode the Q3 input may be tied low"; p. 11 note 7 (OCR): the Q3 timings "apply
 // to the synchronous mode only". So Q3 matters only to synchronous-mode
 // writes, the one place POM2 substitutes FCLK.
 
@@ -291,8 +291,8 @@ public:
     /// test can diff all four rows against upstream: a slip in a row Apple
     /// firmware never selects (0x18 carried 18 instead of 16 until the
     /// 2026-09-07 audit) is invisible from every other angle.
-    uint64_t windowSize()     const;                        // [D] MAME iwm.cpp:349 @ mame0289
-    uint64_t halfWindowSize() const;                        // [D] MAME iwm.cpp:335 @ mame0289
+    uint64_t windowSize()     const;                        // [B] IWM spec rev 19 p. 4; Q3 [D] MAME iwm.cpp:349 @ mame0289
+    uint64_t halfWindowSize() const;                        // [B] the same page; Q3 [D] MAME iwm.cpp:335 @ mame0289
 
 private:
     // [D] MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes

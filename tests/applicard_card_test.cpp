@@ -155,6 +155,27 @@ void testLatches()
     CHECK(n.z80().getState().pc >= 0x0066 && n.z80().getState().pc < 0x0070);
 }
 
+// The boot ROM's four wait states: a NOP is 8 T with it on, 4 T with it off.
+void testRomWaitStates()
+{
+    for (const bool romOn : {true, false}) {
+        ApplicardCard c;
+        auto rom = std::vector<uint8_t>(ApplicardCard::kRomBytes, 0x00);
+        if (!romOn) rom[0] = 0xD3, rom[1] = 0x60;   // OUT ($60),A, A even: the ROM off
+        CHECK(c.loadRom(rom));
+        c.setCpuClock(1e6);
+        c.onPowerCycle();
+        if (!romOn) {
+            c.z80().setState([&] { auto s = c.z80().getState(); s.a = 0; return s; }());
+            c.z80().step();
+            CHECK(!c.romOn() && c.z80().getState().pc == 2);
+        }
+        c.advanceCycles(400);                       // 2400 T at 6 MHz
+        CHECK(c.z80().peek(0) == 0);                // a look costs no time
+        CHECK(c.z80().getState().pc == (romOn ? 300 : 602));
+    }
+}
+
 void testSnapshot()
 {
     ApplicardCard a;
@@ -317,7 +338,7 @@ int testBoot()
 
 } // namespace
 
-// Equal machine-cycle budgets retire equal NOPs across menu changes. The
+// Equal machine-cycle budgets retire equal NOPs (8 T, the ROM is on) across menu changes. The
 // standalone reference keeps the hardware CPU clock, including acceleration.
 void testMachineClock()
 {
@@ -334,7 +355,7 @@ void testMachineClock()
                 actual.advanceCycles(256);
                 reference.advanceCycles(256);
                 const int retired = uint16_t(actual.z80().getState().pc - before);
-                const double expected = 256 * ApplicardCard::kZ80Hz / (4 * stock * accelerator);
+                const double expected = 256 * ApplicardCard::kZ80Hz / (8 * stock * accelerator);
                 CHECK(retired >= int(expected) - 1 && retired <= int(expected) + 2);
                 CHECK(actual.z80().getState().pc == reference.z80().getState().pc);
             }
@@ -364,7 +385,7 @@ void testRefusesImpossibleClock()
     actual.advanceCycles(256);
     reference.advanceCycles(256);
     const int retired = uint16_t(actual.z80().getState().pc - before);
-    const double expected = 256 * ApplicardCard::kZ80Hz / (4 * hz);
+    const double expected = 256 * ApplicardCard::kZ80Hz / (8 * hz);
     CHECK(retired >= int(expected) - 1 && retired <= int(expected) + 2);
     CHECK(actual.z80().getState().pc == reference.z80().getState().pc);
     // A real machine's slowest clock is taken: a FASTChip at 0.2 MHz.
@@ -372,7 +393,7 @@ void testRefusesImpossibleClock()
     const uint16_t slowFrom = actual.z80().getState().pc;
     actual.advanceCycles(64);
     const int slowRetired = uint16_t(actual.z80().getState().pc - slowFrom);
-    const double slowExpected = 64 * ApplicardCard::kZ80Hz / (4 * 2.0e5);
+    const double slowExpected = 64 * ApplicardCard::kZ80Hz / (8 * 2.0e5);
     CHECK(slowRetired >= int(slowExpected) - 1 && slowRetired <= int(slowExpected) + 2);
 }
 
@@ -381,6 +402,7 @@ int main()
     testMachineClock();
     testRefusesImpossibleClock();
     testLatches();
+    testRomWaitStates();
     testSnapshot();
     const int boot = testBoot();
     std::error_code ec;

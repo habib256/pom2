@@ -59,6 +59,16 @@ public:
 
     /// Load the 4 KB CFFA firmware EEPROM dump. Must be exactly 4096 bytes.
     bool loadRom(const std::string& path);
+
+    /// The settings the firmware's S)AVE menu writes: EEPROM $800-$81F, the only
+    /// bytes a program can change ([B] CFFA Manual 2.11, Table 7 p. 34, Listing 1).
+    /// The dump under roms/ is never written; the owner keeps them in the settings,
+    /// one area per firmware build. 64 hex digits; empty while they are the dump's.
+    std::string configArea() const;
+    /// False, nothing changed: malformed, or of another version than the dump's.
+    bool setConfigArea(const std::string& hex);
+    /// "cffa_slotN_eeprom_6502" or "..._65c02"; empty with no firmware loaded.
+    std::string configAreaKey() const;
     void appendSessionIdentity(std::vector<uint8_t>& out) const;
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
     bool appendSessionState(std::vector<uint8_t>& out, std::string& error) const;
@@ -167,6 +177,8 @@ private:
     int slot_;
     std::array<uint8_t, kRomBytes> rom_{};
     bool romLoaded_ = false;
+    bool rom65C02_  = false;                             // which of the two dumps
+    std::array<uint8_t, 32> dumpConfig_{};               // the dump's own $800-$81F
     std::string lastError_;
 
     AtaBlockDevice ata_;

@@ -173,6 +173,8 @@ void Tms5220::process(int16_t *buffer, unsigned int size)
 				parse_frame();
 				// [B] §2.2.4: starvation ends TS immediately. Finish the field
 				// read first so remaining bits cannot come from the absent VSM.
+				// [F] A STOP that ends on the last bit takes this path too and loses its
+				// ramp: a model choice (sources-research-2026-12-28/decisions.md).
 				if (s_.m_DDIS && s_.m_buffer_empty)
 				{
 					s_.m_TALKD = false;

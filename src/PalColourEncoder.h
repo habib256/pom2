@@ -152,8 +152,8 @@ const ChromaMatrix& chromaMatrix();
 ///     video that is compatible with the standard used there, which is
 ///     called PAL ... This manual describes only the NTSC version".
 /// [B] AppleColor Composite Monitor Owner's Guide 030-2053-C (1986), App.
-///     p. 11 (OCR): colour reference "NTSC/60 Hz 3.579545 MHz, NTSC/50 Hz
-///     3.562456 MHz, PAL/50 Hz 4.433678 MHz" — the monitor in the photo
+///     p. 11 (page image): colour reference "NTSC/60 Hz 3.579545 MHz, NTSC/50 Hz
+///     3.562456 MHz, PAL/50 Hz 4.433618 MHz" — the monitor in the photo
 ///     decodes a 50 Hz NTSC-style signal.
 /// [E] Owners' reports (lukazi, "IIc PAL colour", 2015; hackaday.io project
 ///     183445; applefritter node 33920; the photo's caption): monochrome on

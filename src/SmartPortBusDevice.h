@@ -28,7 +28,11 @@
 // the UniDisk's own CPU and ROM through the unit interface.
 //
 // [C] Everything here was read out of `roms/liron.rom` with POM2's own
-// disassembler — the addresses in the comments are that dump's:
+// disassembler — the addresses in the comments are that dump's.
+// [B] The host's half is confirmed by Apple's own commented listing of the
+// //c's version (Protocol Converter Code for A//c, 04-JUN-85, page images):
+// constants PAGES 7-8, REQ and /BSY steps PAGES 14 and 21, nine polls and
+// sync table PAGE 19, INIT scan PAGE 46. The drive's half stays [C]:
 //
 //   $C800  send      PH1+PH3 up, mode $07, SEL, motor; poll SENSE HIGH 50x
 //                    (timeout: carry set, no code — $C81B SEC / JMP $C949);

@@ -1013,7 +1013,12 @@ bool Block512Backing::readBlock(uint32_t blk, uint8_t* dst512) const
 
 bool Block512Backing::writeBlock(uint32_t blk, const uint8_t* src512)
 {
-    if (isWriteProtected()) return false;
+    return !isWriteProtected() && writeBlockLatched(blk, src512);
+}
+
+bool Block512Backing::writeBlockLatched(uint32_t blk, const uint8_t* src512)
+{
+    if (!loaded_ || wpHeader_) return false;
     if (blk >= blockCount()) return false;   // before 32-bit offset multiplication
     const size_t base = static_cast<size_t>(blk) * kBlockBytes;
     bumpActivity();
@@ -1038,19 +1043,6 @@ uint8_t Block512Backing::readByte(size_t absolute) const
     bumpActivity();
     if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), false);
     return (absolute < image_.size()) ? image_[absolute] : 0xFF;
-}
-
-void Block512Backing::writeByteLatched(size_t absolute, uint8_t v)
-{
-    if (!loaded_ || wpHeader_) return;
-    bumpActivity();
-    if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
-    if (absolute < image_.size() && image_[absolute] != v) {
-        if (replayWithholdsMediaWrite()) return;        // see writeBlock
-        image_[absolute] = v;
-        markDirty(static_cast<uint32_t>(absolute / kBlockBytes));
-        noteMediaWrite();                       // see writeBlock
-    }
 }
 
 void Block512Backing::writeByte(size_t absolute, uint8_t v)

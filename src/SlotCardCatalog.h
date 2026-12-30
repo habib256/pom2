@@ -61,7 +61,7 @@ inline constexpr CardType kCardTypes[] = {
     // emulated ATA chip (vs the synthetic "hdv"). Needs roms/cffa20ee02.bin
     // (6502) or cffa20eec02.bin (65C02); listed greyed under "Not available on this machine" when absent.
     { "cffa",         "CFFA 2.0 (IDE)"    },
-    // The CFFA3000 uses an AVR and RAM-backed firmware, not the CFFA 2.0
+    // The CFFA3000 uses RAM-backed firmware, not the CFFA 2.0
     // ATA registers. Its SmartPort side is provided at block level.
     { "cffa3",        "CFFA3000 (SmartPort)" },
     // SmartPort 3.5" — Apple's UniDisk 3.5 interface card (the "Liron"),
@@ -89,7 +89,7 @@ inline constexpr CardType kCardTypes[] = {
     // //c-class printer ports use built-in SSCs. No PROM dump needed.
     { "printer",      "Printer (Parallel)" },
     // Grappler+ (Orange Micro) — parallel printer card with a 4 KB ROM
-    // providing graphics dump commands (^I G / ^I H). Requires a ROM
+    // providing graphics dump commands (^I G). Requires a ROM
     // dump in roms/grappler_plus.bin; falls back to a stub when missing.
     // See markadev/AppleII-RevEng/Orange-Micro-Grappler+.
     { "grappler",     "Grappler+ (Orange Micro)" },
@@ -97,7 +97,7 @@ inline constexpr CardType kCardTypes[] = {
     // — only slot 1's carries the Pascal signature ([C] the EPROM, roms/grappler_eps-1.bin,
     // which it needs). [D] MAME `a2bus_grappler_device`, grappler.cpp:321-324 @ mame0289.
     { "grappler1",    "Grappler (Orange Micro, 1981)" },
-    // Apple II Parallel Interface Card (1979): 512-byte PROM 341-0057, no Pascal signature
+    // Apple II Parallel Interface Card (1982): 512-byte PROM 341-0057, no Pascal signature
     // at all ([C] roms/341-0057.bin, which it needs). [D] MAME a2pic.cpp @ mame0289.
     { "pic",          "Apple Parallel Interface" },
     // Videx Videoterm (1980) — the ][ / ][+ 80-column card: its own HD6845S,
@@ -160,12 +160,12 @@ inline constexpr CardType kCardTypes[] = {
     // of VRAM and its own monitor (Display ▸ Card Monitor). No ROM. [D] MAME
     // ezcgi.cpp:121-122, :234-258 @ mame0289; the VDP is POM1's TMS9918.
     { "ezcolor",      "E-Z Color (TMS9918A)" },
-    // Videx UltraTerm — 80 to 160 columns, its own video switch; ROM-gated
-    // (roms/videx_ultraterm_*). [D] MAME a2ultraterm.cpp @ mame0289 port.
     // DAN ][ Controller (ThorstenBr) — an 8255 talking to an ATmega that
     // serves two SD cards as ProDOS volumes. POM2's own page unless the
     // card's EPROM (zlib licence) is roms/dan2_eprom.bin. izapple2 cardDan2Controller.go.
     { "dan2",         "DAN ][ Controller (2 SD)" },
+    // Videx UltraTerm — 80 to 160 columns, its own video switch; ROM-gated
+    // (roms/videx_ultraterm_*). [D] MAME a2ultraterm.cpp @ mame0289 port.
     { "ultraterm",    "Videx UltraTerm (80-160 col)" },
     { "chatmauve",    "Le Chat Mauve",     CardScope::Core },
     { "mouse",        "Mouse Interface"   },
@@ -175,9 +175,8 @@ inline constexpr CardType kCardTypes[] = {
     { "mockingboard", "Mockingboard A/C",  CardScope::Core },
     { "mockingboard_i", "Mockingboard Sound/Speech I (Votrax SC-01A)" },
     // Mockingboard "C" Sound II — A/C base + SSI263A speech synth at
-    // $C(s)40-$C(s)44. Drives speech in Ultima IV/V, Wasteland, Bard's
-    // Tale, Crime Wave, Hudson Hawk, etc. (any title that targets the
-    // Sound II variant). A/!R wired to VIA2.CA1 → IRQ-driven phoneme
+    // $C(s)40-$C(s)44. [E] A collector's list marks speech for Crime Wave and
+    // Crypt of Medea only; not run here. A/!R wired to VIA2.CA1 → IRQ-driven phoneme
     // dequeue. Phoneme PCM ported from AppleWin (GPL3 compat).
     { "mockingboard_c", "Mockingboard C (Sound II)" },
     // MEGA Audio (a2heaven) — one of the two Mockingboards the card emulates

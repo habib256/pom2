@@ -25,6 +25,7 @@
 #include "Utf8Path.h"
 #include "Woz35Fixture.h"
 #include "diskcommander/CommanderFormats.h"
+#include "diskcommander/CopyRules.h"
 #include "SevenZipFixtures.h"
 #include "diskcommander/DiskCatalog.h"
 
@@ -533,6 +534,27 @@ Bytes gzip(const Bytes& data)
     return out;
 }
 
+// CommanderTransfer.cpp's rules, held without a panel.
+void copyRules()
+{
+    using namespace pom2::copyrules;
+    expect(denseBlocks(0) == 1 && denseBlocks(512) == 1 && denseBlocks(513) == 3 &&
+           denseBlocks(131072) == 257 && denseBlocks(131073) == 260, "a dense file's blocks");
+    pom2::DiskCatalog::File row;
+    row.size = 0xFFFFFF; row.storage = 3; row.blocks = 5;
+    expect(isSparse(row), "five blocks for 16 MB is a sparse file");
+    row.size = 513; row.storage = 2; row.blocks = 3;
+    expect(!isSparse(row), "a dense sapling is not");
+    row.storage = 0; row.blocks = 1;
+    expect(!isSparse(row), "nor a file of another system");
+    // DOS 3.3 gives a relocatable file back by sectors, and a text without its last $00s.
+    Bytes rel(300, 7), stored = rel, text{'A', 'B', 0, 0};
+    stored.resize(512, 0);
+    expect(sameOnDos33(stored, rel) && sameOnDos33({'A', 'B'}, text), "only zeros are added or lost");
+    stored[400] = 1;
+    expect(!sameOnDos33(stored, rel) && !sameOnDos33({'A'}, text), "anything else is a failed copy");
+}
+
 void hostArchives()
 {
     const auto disk = volume(143360);
@@ -551,6 +573,8 @@ void hostArchives()
         const auto* pic = find(c, "PIC");
         expect(b && c.canOpen(*b) && text && text->type == 4 && pic && pic->type == 6 && pic->aux == 0x2000 &&
                reads(c, "PIC", smallFile()), "with its type, by its tag or its extension");
+        expect(text->access == 0xE3 && pic->access == 0xE3 && text->hostFile,
+               "a zip's files are unlocked, and their text is the host's");
         expectPartition(c, "A.po", "zip");
     }
     {
@@ -593,6 +617,7 @@ int main()
     trackDumps();
     hardDisks();
     unusualDisks();
+    copyRules();
     hostArchives();
     if (failures) {
         std::printf("disk_catalog_media: %d failure(s)\n", failures);

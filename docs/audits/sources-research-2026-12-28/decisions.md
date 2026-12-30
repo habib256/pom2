@@ -399,7 +399,7 @@ run in `scc8530_smoke`.
 | 5. Stop length | `checkSampledFrames` tests one, one and a half and two stops at ×16. Only the first sample counts. |
 | 6. Simultaneous errors | `$001` sets RR1 D6 and D4. Only parity stays latched after the character leaves the FIFO. |
 | 7. Interrupt modes | With parity special, all four WR1 modes distinguish interrupt requests from FIFO locking. |
-| 8. Error behind good data | The special-only interrupt appears at the head, survives restore and clears on Error Reset with another good byte waiting. |
+| 8. Error behind good data | The special-only interrupt appears once the character is read (corrected 2026-12-30: Zilog 1986 p. 4-5), and clears on Error Reset with another good byte waiting. |
 | 9. Disabled transmitter | `checkDisabledEom` tests WR1, WR9 and WR15 masks on both channels. The EOM latch stays set while the interrupt copy shows D6 clear. |
 | 10. Pending status | A pending CTS report survives `$C0`. Combined `$D0` releases it and presents the disabled-transmitter report. |
 

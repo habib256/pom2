@@ -54,7 +54,8 @@
 //     writes (write masks the byte to 0x3F).
 //   * IRQ output line is the OR of the two CR bits when the matching
 //     enable bit is set: `(IRQ1 && CR0) || (IRQ2 && CR3)` for both A
-//     and B sides.
+//     and B sides. With CR5 = 1 (C2 an output) IRQ2 is 0: [B] Motorola
+//     MC6821 p. 10, Figure 18 (page image).
 
 #ifndef POM2_MC6821_H
 #define POM2_MC6821_H

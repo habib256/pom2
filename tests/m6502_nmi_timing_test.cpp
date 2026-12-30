@@ -238,6 +238,30 @@ int main()
             std::printf("FAIL %s, %s: pushed PC %04X, expected %04X\n", c.what, nmi ? "NMI" : "IRQ", pushed, c.pushed);
         }
 
+    // An edge in WAI's last idle cycle: its handler follows, not the next instruction.
+    {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.setNcr65C02(false);
+        cpu.setCpuMode(Mode::CMOS);
+        cpu.hardReset();
+        mem.setTestMode(true);
+        mem.memWrite(0x0300, 0xCB); mem.memWrite(0x0301, 0xE8);   // WAI / INX
+        mem.memWrite(0xFFFA, 0x00); mem.memWrite(0xFFFB, 0x04);
+        mem.memWrite(0x0400, 0xEA);
+        cpu.setProgramCounter(0x0300);
+        cpu.setXRegister(0);
+        cpu.step();
+        cpu.step();
+        cpu.setNMI(0);
+        cpu.step();
+        if (cpu.getXRegister() != 0 || (cpu.getProgramCounter() >> 8) != 0x04) {
+            ++failures;
+            std::printf("FAIL WAI, edge in its last cycle: X %02X PC %04X\n", cpu.getXRegister(), cpu.getProgramCounter());
+        }
+    }
+
     std::printf("m6502_nmi_timing: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

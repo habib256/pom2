@@ -164,14 +164,19 @@ void AtaBlockDevice::fillIdentify()
     wordBuf_[56] = static_cast<uint16_t>(curSpt);
     // Current capacity in sectors (words 57-58, 32-bit low-word-first). The
     // CFFA firmware reads THIS field — not 60-61 — to size its partitions
-    // (a2cffa firmware $CD35-$CD52); leaving it zero ⇒ 0 partitions ⇒ Err $28.
+    // ([B] firmware listing, manual 2.11 pp. 69-70, $CD1F-$CD52); leaving it zero ⇒ 0 partitions ⇒ Err $28.
     // POM2's policy, AGAINST the standard: this is the image's whole size.
     // [B] ATA-2 rev 4c § 7.15.25 (text layer): the current capacity "shall be
     // the product of words 54, 55 and 56" (Annex D.2.9 too). With 16 heads of
     // 63 sectors that product drops the last partial cylinder, so the CFFA
     // would see 1008 blocks of an 800K image's 1600, or 65520 of 65535.
-    wordBuf_[57] = static_cast<uint16_t>(total & 0xFFFF);
-    wordBuf_[58] = static_cast<uint16_t>((total >> 16) & 0xFFFF);
+    // One less when the last 32 MB partition would be exactly full: STATUS
+    // returns that partition's size on 16 bits (same manual p. 63, page image),
+    // so a 65536-block image was announced to ProDOS as 0 blocks. No real card
+    // has that size; blocks 0-65535 still read and write.
+    const uint32_t announced = (total != 0 && (total & 0xFFFF) == 0) ? total - 1 : total;
+    wordBuf_[57] = static_cast<uint16_t>(announced & 0xFFFF);
+    wordBuf_[58] = static_cast<uint16_t>((announced >> 16) & 0xFFFF);
     wordBuf_[59] = 0x0100 | (multiple_ ? 1 : 0); // valid, current block count
     wordBuf_[60] = static_cast<uint16_t>(total & 0xFFFF);        // LBA28 total,
     wordBuf_[61] = static_cast<uint16_t>((total >> 16) & 0xFFFF);// low word first
@@ -549,9 +554,11 @@ void AtaBlockDevice::cs0_w(uint8_t reg, uint16_t val)
     if (status_ & kStBSY) return;
     switch (reg & 0x07) {
         case 0: { // data port (PIO out)
-            // Like cs0_r and command dispatch, data writes belong only to
-            // the selected device. Selecting the absent slave mid-transfer
-            // must not feed its words into the master's pending sector.
+            // Shut while the absent slave is selected, POM2's choice as in
+            // cs0_r: its words must not enter the master's pending sector.
+            // [B] ATA-2 rev 4c § 8.7 b (text layer) reads otherwise: a write
+            // to any command block register but Command "shall complete as if
+            // device 0 was selected".
             if (!selected() || phase_ != Phase::PioOut) return;
             const size_t i = pioIdx_++;
             if (!byteMode_) wordBuf_[i] = val;

@@ -288,6 +288,11 @@ void putBe32(Bytes& v, std::size_t at, uint32_t x)
     v[at] = uint8_t(x >> 24); v[at + 1] = uint8_t(x >> 16); v[at + 2] = uint8_t(x >> 8); v[at + 3] = uint8_t(x);
 }
 
+uint32_t be32At(const Bytes& b, size_t at)
+{
+    return uint32_t(b[at]) << 24 | uint32_t(b[at + 1]) << 16 | uint32_t(b[at + 2]) << 8 | b[at + 3];
+}
+
 void testDiskCopy()
 {
     // [B] Worked by hand: $1234 -> ror -> $0000091A; + $5678 = $00005F92 -> ror -> $00002FC9.
@@ -336,6 +341,13 @@ void testDiskCopy()
         const std::string comment(img.begin() + 64 + 819200, img.end() - 6);
         CHECK(comment.find("format byte $24") != std::string::npos);
     }
+    // [B] Apple FTN $E0/$0005: some programs summed the first twelve tag bytes too.
+    Bytes whole = file;
+    putBe32(whole, 76, pom2::diskcopy42::checksum(tags.data(), tags.size()));
+    CHECK(be32At(whole, 76) != be32At(file, 76));
+    CHECK(pom2::exchange::convert("Whole.dc42", whole, images, note, error));
+    whole[79] ^= 1;    // and a sum that is neither is still damage
+    CHECK(!pom2::exchange::convert("Whole.dc42", whole, images, note, error));
     // $22 says nothing the volume does not: a plain .po, as before.
     Bytes mac = file;
     mac[81] = 0x22;

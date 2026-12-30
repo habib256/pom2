@@ -10,6 +10,125 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-30 — Sixth round: a modem that dials, 3.5" writes that stop, the ImageWriter I's own ROM
+
+[The round](docs/audits/bug-hunt-2026-12-30-round6.md): sources, what stays open, what is unknown.
+
+- **A name blocked in the host's hosts file is blocked for the guest again**: the fifth round asked
+  the DNS server behind its back.
+- **`PR#2` works with the Hayes modem and Apple's ROM**: carrier is on from the start (`&C0`, the
+  factory profile), so a number can be dialled. `AT&C1` still makes it follow the call.
+- A 3.5" write stops at its underrun instead of erasing until the next access, and the read
+  windows are the IWM specification's to the clock.
+- The Sound/Speech I's S, F and SH are filtered as on the chip: less low hiss. Pitfall: MAME's
+  coefficients had two terms swapped, and a factor of 10,000 hid the lost level.
+- **The ImageWriter I follows its own ROM**: custom characters, long graphics lines, margins, tabs,
+  five proportional widths.
+- A stopped SCSI disk is not ready; the ROM's RESERVE, RELEASE and diagnostic calls are answered.
+- The Applicard's boot ROM runs at its real pace, with four wait states a memory cycle.
+- Without the Super Serial Card's ROM, `$Cn07` prints and `$Cn05` reads, as the manual says.
+
+## 2026-12-30 — Fifth round: AppleTalk calls that end, speech pitch, CP/M passwords
+
+[The round](docs/audits/bug-hunt-2026-12-30-round5.md): sources, what stays open, what is unknown.
+
+- **The Workstation Card interrupts the Apple II**: an asynchronous AppleTalk call now ends.
+- The formant voice sings above 400 Hz and glides in the transitioned mode.
+- The loopback fence of the built-in network sees the IPv4 address inside NAT64 and 6to4 ones.
+- CP/M Plus: a file's password is renamed and deleted with it, and a new file starts without dates.
+- `ATZ` answers before it resets, so `ATQ1` keeps it silent, as the manual says.
+- A paddle's pulse starts at the access, a UDP SEND is cut at 1472 bytes, an even slot shows
+  the Videoterm's other page.
+- Pitfall: a Sony drive hears the SuperDrive card only while Setup bit 1 is set.
+- Network down is no longer "no such name" to the guest: when the host finds no address, the
+  DNS server is asked and its own answer passed on.
+- The Enhanced German character set is Apple's own, rebuilt from two dumps to the checksum of
+  342-0275-A. The Videoterm draws 8-dot cells when a program asks for them.
+
+## 2026-12-30 — Fourth round: CFFA settings, card conflicts, a real NEC printout
+
+[The round](docs/audits/bug-hunt-2026-12-30-round4.md): sources, what stays open, what is unknown.
+
+- **What the CFFA's own menu saves is kept**, in the settings (`cffa_slot<N>_eeprom_...`); `roms/`
+  is never written. It was lost at every slot change.
+- Two cards selected on `$C800`: five cards follow the rank measured on a real II+.
+- The No-Slot Clock counts hundredths. Pitfall: the second and its hundredths come from two
+  calls, so a pair that straddles a second is read again.
+- A `BRA` and the 65C02's extra decimal cycle make their dropped reads.
+- A tone of narrow speaker pulses is as loud in either polarity.
+- FujiNet `N:` checks Content-Length: a cut page is an error, a page on an open line comes at once.
+- The 8510A and the NEC obey their own manuals; the NEC follows the printout in its manual.
+- The Hayes modem accepts ordinary initialisation strings, and `A/` repeats a command.
+- The MusicSystem sounds at x12 to x16.
+
+## 2026-12-30 — Third round: //c Plus self-test, disks without the P6, grades
+
+[The round](docs/audits/bug-hunt-2026-12-30-round3.md): sources, what stays open, what is unknown.
+
+- **The //c Plus fails its own ROM test no more**: `$CC00-$CDFF` reads its ROM. MAME answers
+  the floating bus there, and POM2 had copied it.
+- Without Apple's P6, `$C08D` restarts POM2's own sequencer, as copy protections expect.
+- **Two fixes of the second round were wrong** and are redone: a session saved inside a block
+  write could be refused whole, and a telnet key could eat a letter of a paste.
+- `IN#2` no longer runs again what telnet typed before it.
+- An AY-3-8910 or 8912 with no register selected reads `$00`; a Z80 push writes its high byte first.
+- Disk Commander: DOS 3.3 catalogs end on track 0, both DiskCopy tag sums are taken, and a
+  resource fork left out is mentioned.
+- The //c Plus ROM's own 5.25" block write works: the IWM now times nibbles in its asynchronous
+  mode. Pitfall: this card also shadows the 3.5" traffic, so with nothing turning it must
+  answer "ready" and "not in a write", or a //c Plus hangs at `$C8A6` and a //c at `$C9B2`.
+- A clock set by a program ignores the host's daylight-saving change (new `CLK2` and No-Slot
+  Clock v4 records, written only for a set clock).
+- The 8910's tones start high, a Z80 RESET keeps its registers, a renamed ProDOS file loses the
+  old lower-case bits, and directories above a change are dated.
+- Some twenty grades corrected from primary documents, films and captures; two went down.
+
+## 2026-12-30 — Second round: disks, copies, serial, printers
+
+[The round](docs/audits/bug-hunt-2026-12-30-round2.md): sources, what stays open, what is unknown.
+
+- **A reset inside a ProDOS hard disk write left half a block on the user's disk.**
+  The card now hands the medium whole blocks. A session saved inside a block write has
+  a new record, `HDV3`.
+- **Disk Commander** keeps the holes of a sparse file, gives files from a Zip, 7z or
+  gzip normal access and Apple line ends, and no longer rejects sound DOS 3.3 copies.
+- CFFA: a 32 MB image is no longer announced as 0 blocks.
+- FujiNet, Uthernet II: bounded reads, a clean close, small raw rings served.
+- Super Serial: a telnet key is typed once after `IN#2`. Pitfall: the card gives a
+  program 4096 cycles to take the byte before the keyboard gets it.
+- Printers: the carriage returns on the character that does not fit, not on the
+  last that does; each Epson obeys its own codes.
+- Phasor in Echo+ mode has its left speaker whole. ThunderClock's TEST gives 32 Hz.
+- **The 65C02's dropped reads were mostly untested**, against what the first round
+  said. Each has a test, and `BBR`/`BBS` make theirs.
+- AppleColor: colour bandwidth from Apple's 3.0 MHz, so a sharper picture. A track
+  added to a WOZ is visible from its quarter-track neighbours.
+
+## 2026-12-30 — Ten passes against the documents
+
+[The hunt](docs/audits/bug-hunt-2026-12-30.md): sources, what was declined, what was not read.
+
+- **A sector saved to a WOZ could be unreadable** when the track's bit cell is not
+  32: transitions were placed on the track's grid, where the controller counts
+  cells on its own clock. A flush in the middle of a write also left an old bit
+  behind, at any width. Both are in 1.3.4. Pitfall: a test that writes one
+  transition sees neither.
+- **A CP/M disk could be opened, and written, in the wrong sector order** when its
+  first file began with 128 zeros. The disk is now ambiguous and refused, and
+  Disk Commander refuses an edit that would make it so. 1.3.4's `pom2_cpm` has the
+  defect.
+- Krunch leaves Pascal `.BAD` files on their blocks.
+- **The 65C02 makes its discarded reads on the bus**, like the NMOS part: the RTS
+  trick into `$C100` touches `$C0FF` on an enhanced //e too.
+- **Z8530**: six corrections to interrupts, latches and the reset value of WR14,
+  from Zilog's 1986 and 1992 manuals. One undoes a change of the day before.
+  Pitfall: the external/status latch closes with interrupts off, so a driver
+  sends Reset Ext/Status twice before enabling them, as Zilog's examples do.
+- ProFile: CMD ends a transfer, not a byte count. SuperDrive card: only Mode 0
+  rewinds the parameters. UltraTerm: no video RAM above `$CDFF` on reads.
+- Some thirty grades raised, two lowered, and the comments and line references
+  that went with them.
+
 **v1.3.5 marker** — 2026-12-29. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
 ## 2026-12-29 — Unstable tests, three bugs behind them, dead code

@@ -138,7 +138,7 @@ int main()
 
         // Ctrl-Reset does NOT re-arm the latch (2026-11-28): the patent gives
         // it a power-on circuit only, and a real //c adapter keeps it across
-        // a reboot ([A] nicolho, AppleWin #633). AN3 high here, 80COL on.
+        // a reboot ([A] nicolho, AppleWin #631). AN3 high here, 80COL on.
         (void)mem.memRead(0xC00D);
         raw->onReset();
         assert(raw->fifoBits() == 0b11 && "Ctrl-Reset keeps the latch");

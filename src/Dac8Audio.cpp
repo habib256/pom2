@@ -174,7 +174,8 @@ void Dac8Audio::fillTogether(Dac8Audio* const* dacs, float* const* outputs, int 
     const uint32_t sr = dacs[0]->sampleRate_.load(std::memory_order_relaxed);
     const double   hz = dacs[0]->cpuClockHz_.load(std::memory_order_relaxed);
     const double   cps = hz / static_cast<double>(sr);   // CPU cycles per sample
-    const uint64_t lead = static_cast<uint64_t>(kLeadSecs * hz);
+    const uint64_t lead = static_cast<uint64_t>(
+        std::min(kLeadSecs * hz, kMaxEvents * 23 * 0.5));   // or the queue overflows above x12
 
     // Over every queue: the oldest pending write and the newest stamp.
     bool pending = false;

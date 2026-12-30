@@ -17,6 +17,7 @@
 #include "CpmDiskFs.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <map>
@@ -238,17 +239,19 @@ uint8_t orderBit(SectorOrder o) { return uint8_t(1u << int(o)); }
 // $E5 from CP/M's format, or of $00 from a tool that formatted only the
 // directory) means this order is not the one the files were written in.
 // [F] A heuristic: a file whose first record really is 128 $E5 or $00 bytes
-// sets the right order aside too; the disk then falls back to every order
-// that shows files, and is ambiguous if there are several — refused, not
-// misread.
-bool CpmDisk::firstRecordNeverWritten() const
+// sets the right order aside too. Zeros are common in a real file (a picture,
+// a table), so `open` does not let them alone rule out an order: `zeros` false
+// asks about $E5 only. A file that really begins with 128 $E5 bytes, on a
+// nearly empty disk, can still be read and written in the wrong order; so can one
+// that begins with zeros, on a disk whose name gives another order.
+bool CpmDisk::firstRecordNeverWritten(bool zeros) const
 {
     uint8_t blk[kBlockBytes];
     for (const auto& e : dir_) {
         if (!holdsFile(e) || extentNumber(e) != 0 || !e[15] || !e[16]) continue;
         readBlock(e[16], blk);
         if (std::all_of(blk, blk + 128, [](uint8_t b) { return b == kDeleted; }) ||
-            std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; })) return true;
+            (zeros && std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; }))) return true;
     }
     return false;
 }
@@ -260,7 +263,7 @@ std::string CpmDisk::ambiguityNote() const
     for (const SectorOrder o : { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm })
         if (ambiguousOrders_ & orderBit(o)) orders += std::string(orders.empty() ? "" : ", ") + orderName(o);
     return "the CP/M directory reads the same in " + orders + " order, and a write in the "
-           "wrong one lands on another file's sectors, so writes are refused: rename the "
+           "wrong one lands on another file's sectors, so writes are refused, and what is read may be wrong: rename the "
            "image .dsk (DOS order), .po (ProDOS) or .cpm (CP/M order) and name the order "
            "(pom2_cpm --order dos|prodos|cpm)";
 }
@@ -268,7 +271,7 @@ std::string CpmDisk::ambiguityNote() const
 bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error,
                    bool orderKnown)
 {
-    order_ = order;
+    order_ = namedOrder_ = order;
     orderOverridden_ = false;
     ambiguousOrders_ = 0;
     if (image.size() != kImageBytes) {
@@ -315,18 +318,23 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         image_.clear();
         return false;
     }
-    uint8_t withFiles = 0, written = 0;
+    uint8_t withFiles = 0, written = 0, zeroed = 0;
     auto tryOrder = [&](SectorOrder o) {
         if (directoryIn(o) <= 0) return;
         withFiles |= orderBit(o);
-        if (!firstRecordNeverWritten()) written |= orderBit(o);
+        if (!firstRecordNeverWritten(true)) written |= orderBit(o);
+        else if (!firstRecordNeverWritten(false)) zeroed |= orderBit(o);
     };
     for (const SectorOrder o : all) tryOrder(o);
     if (!written && named < 0) {
         slots = kDirEntries;
         for (const SectorOrder o : all) tryOrder(o);
     }
-    const uint8_t fits = written ? written : withFiles;
+    uint8_t fits = written ? written : withFiles;
+    // The order the name gives is out: for $E5 the disk is misnamed; for zeros
+    // alone, the file may begin with them. The other order was then taken
+    // without a word, and a write in it destroyed the file (bug hunt 2026-12-30).
+    if (written && !(written & orderBit(order))) fits |= zeroed;
     if (fits) {
         SectorOrder pick = order;
         if (!(fits & orderBit(order)))
@@ -555,6 +563,29 @@ std::string readOnlyError(const std::string& name)
     return name + ": read-only (the CP/M R/O attribute; clear it in CP/M with "
                   "STAT " + name + " $R/W)";
 }
+
+// CP/M Plus keeps a file's password in an XFCB (user $10+n, same name) and its
+// date stamps and password mode in the SFCB, ten bytes for each of the three
+// entries before it. [B] DRI, CP/M 3 Programmer's Guide (text): function 19,
+// "Directory XFCBs that were owned by the deleted files are also removed from
+// the directory"; table 2-6, the SFCB. [B] DRI BDOS30.ASM (cpm3_src.zip):
+// `rename` renames the XFCB, `make0` clears the ten bytes, `delete13` the mode.
+std::vector<int> passwordEntries(const uint8_t (*dir)[32], int user, const uint8_t* entry)
+{
+    std::vector<int> found;
+    for (int i = 0; i < kDirEntries; ++i) {
+        const uint8_t* e = dir[i];
+        bool same = e[0] == (0x10 | user) && e[15] == 0;
+        for (int k = 1; k <= 11 && same; ++k) same = !((e[k] ^ entry[k]) & 0x7F);
+        if (same) found.push_back(i);
+    }
+    return found;
+}
+uint8_t* stampsOf(uint8_t (*dir)[32], int idx)
+{
+    uint8_t* sfcb = dir[idx | 3];
+    return (idx & 3) != 3 && sfcb[0] == 0x21 ? sfcb + 1 + 10 * (idx & 3) : nullptr;
+}
 }  // namespace
 
 bool CpmDisk::removeFile(int user, const std::string& name, std::string& error, bool unseen)
@@ -564,7 +595,14 @@ bool CpmDisk::removeFile(int user, const std::string& name, std::string& error, 
     const auto entries = locate(user, name, unseen, error);
     if (entries.empty()) return false;
     if (!unseen && anyReadOnly(entries, dir_)) { error = readOnlyError(name); return false; }
-    for (int idx : entries) dir_[idx][0] = kDeleted;
+    if (!unseen) {
+        const uint8_t* n = dir_[entries.front()];
+        for (int i : passwordEntries(dir_, user, n)) dir_[i][0] = kDeleted;
+    }
+    for (int idx : entries) {
+        dir_[idx][0] = kDeleted;
+        if (uint8_t* s = stampsOf(dir_, idx)) s[8] = 0;   // its password mode
+    }
     storeDirectory();
     return true;
 }
@@ -586,8 +624,16 @@ bool CpmDisk::renameFile(int user, const std::string& name, int newUser, const s
             error = newName + ": already exists in user " + std::to_string(newUser);
             return false;
         }
-    for (int idx : entries) {
-        dir_[idx][0] = uint8_t(newUser);
+    // The password follows its file, over any left under the new name.
+    auto renamed = entries;
+    std::array<uint8_t, 12> wanted{};
+    std::copy(n11.begin(), n11.end(), wanted.begin() + 1);
+    const auto passwords = passwordEntries(dir_, user, dir_[entries.front()]);
+    for (int i : passwordEntries(dir_, newUser, wanted.data()))
+        if (std::find(passwords.begin(), passwords.end(), i) == passwords.end()) dir_[i][0] = kDeleted;
+    renamed.insert(renamed.end(), passwords.begin(), passwords.end());
+    for (int idx : renamed) {
+        dir_[idx][0] = uint8_t(newUser | (dir_[idx][0] & 0x10));
         for (int k = 0; k < 11; ++k)   // the high bits are the attributes
             dir_[idx][1 + k] = uint8_t((dir_[idx][1 + k] & 0x80) | uint8_t(n11[size_t(k)]));
     }
@@ -661,6 +707,7 @@ bool CpmDisk::writeFile(int user, const std::string& name,
     for (size_t x = 0; x < extents; ++x) {
         uint8_t* e = dir[slots[x]];
         std::memset(e, 0, 32);
+        if (uint8_t* s = stampsOf(dir, slots[x])) std::memset(s, 0, 10);
         e[0] = uint8_t(user);
         std::memcpy(e + 1, n11.data(), 11);
         e[10] |= systemBit;

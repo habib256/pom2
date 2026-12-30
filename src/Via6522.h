@@ -33,12 +33,16 @@
 //     the shift clock does affect the timer and IFR5.
 //   * CA2 / CB1 / CB2: no input pins, no output/handshake/pulse modes,
 //     no IFR.CB1 (0x10) / IFR.CB2 (0x08) / IFR.SR (0x04) sources. Only
-//     CA1 exists, and only as an edge injector.
+//     CA1 exists here, and only as an edge injector (the Sound/Speech I
+//     raises and clears IFR.CB1 itself, Mockingboard.cpp).
 //   * **Port-B input latching (ACR.1)**, because it latches on a CB1
 //     active edge and this model has no CB1. Port-A latching (ACR.0) IS
 //     modelled — CA1 exists. MAME `6522via.cpp:645-653 @ mame0289` / `:1179-1184 @ mame0289`.
 //   * PB6 pulse counting for T2 (ACR.5 is honoured as "stop counting
-//     phase-2", but no POM2 card wires PB6, so it never ticks).
+//     phase-2"): no card drives PB6 from outside. [F] A program that pulses
+//     it as an output: the die's detector is on the pad (6502.org t=7241,
+//     posts 93985, 94002), so it should count. Settled by ten lines on any card.
+//   * CA1's rising edge (PCR.0 = 1) at the SSI263's acknowledge.
 //   * Port-B external inputs: `readPortB()` pulls DDR=0 pins high. No
 //     POM2 card drives port B from outside (the AY read strobe is on
 //     port A, which does have `setPortAInput`).
@@ -771,8 +775,9 @@ struct Via6522
     /// Strobe an external CA1 input edge — used by Mockingboard "Sound II"
     /// when the on-board SSI263's A/!R signal toggles. PCR bit 0 selects
     /// the active edge: 0 = negative-going, 1 = positive-going. We model
-    /// the canonical Mockingboard wiring (SSI263 A/!R inverted into CA1
-    /// → 0→1 of A/!R = negative edge on CA1), so `setCa1NegativeEdge()`
+    /// the canonical Mockingboard wiring (the SSI263's A/R pin (4) goes
+    /// straight to CA1, [B] Arnold's clone schematic v1.0, page image, and FALLS on a
+    /// request, [B] data sheet p. 4; D7, POM2's aRequest(), is its inverse), so `setCa1NegativeEdge()`
     /// sets IFR.CA1 only when PCR.0 == 0. If the host CPU has IER.CA1
     /// (= IFR_CA1 bit) enabled, `irqOut()` will then go high.
     /// AppleWin parity: `if ((GetPCR(m_device) & 1) == 0) UpdateIFR(0, IxR_SSI263)`.

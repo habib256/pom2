@@ -61,9 +61,10 @@ static bool identify(unsigned blocks)
     // the next handshake offers $01, "get a command", again.
     // [C] The drive's firmware (341-0080-B, SendState) offers its four status
     // bytes at that moment, the NAK bit in the first.
-    const std::vector<uint8_t> nak{0x80, 0, 0, 0};
+    // Its first status after a reset says so, bit 7 of byte 3 ([B] p. 4).
+    const std::vector<uint8_t> nak{0x80, 0, 0, 0}, nakReset{0x80, 0, 0x80, 0};
     EXPECT(handshake(1, 0xaa));
-    EXPECT(receive(4) == nak);
+    EXPECT(receive(4) == nakReset);
     // CMD follows its own output of the latch, whatever the other lines did.
     card.deviceSelectWrite(3, 0);
     card.slotRomRead(1); card.slotRomRead(3); card.slotRomRead(4);
@@ -81,7 +82,7 @@ static bool identify(unsigned blocks)
     EXPECT(card.deviceSelectRead(1) == 0x80);
     EXPECT(handshake(1, 0x55));
     send({0, 255, 255, 255, 0, 0});
-    EXPECT(handshake(2, 0x55));
+    EXPECT(handshake(2, 0x55));     // the NAK's status, unread, told of the reset
     auto reply = receive(536);
     const unsigned reported = (unsigned(reply[22]) << 16) | (unsigned(reply[23]) << 8) | reply[24];
     std::printf("ProFile ID reports %u blocks after two rejected handshakes\n", reported);
@@ -127,6 +128,34 @@ static bool identify(unsigned blocks)
     EXPECT(handshake(2, 0x55));
     reply = receive(536);
     EXPECT(std::all_of(reply.begin(), reply.end(), [](auto b) { return b == 0; }));
+
+    // [B] pp. 1, 2, 5 (page images read): CMD ends a transfer, whatever the
+    // count. A write command has four bytes, its data may be short.
+    for (unsigned op : {1u, 2u}) {
+        EXPECT(handshake(1, 0x55));
+        send({op, 0, 0, 10 + op});
+        EXPECT(handshake(op + 2, 0x55));
+        for (unsigned i = 0; i < 100; ++i) card.deviceSelectWrite(0, 0x5a);
+        EXPECT(handshake(6, 0x55));
+        EXPECT(receive(4) == std::vector<uint8_t>(4, 0));
+        EXPECT(handshake(1, 0x55));
+        send({0, 0, 0, 10 + op, 0, 0});
+        EXPECT(handshake(2, 0x55));
+        reply = receive(536);
+        EXPECT(reply[4] == 0x5a && reply[103] == 0x5a && reply[104] == 0);
+    }
+    // [B] p. 4: more than 532 bytes abort the write, status byte 1 bits 6 and 0.
+    EXPECT(handshake(1, 0x55));
+    send({1, 0, 0, 11});
+    EXPECT(handshake(3, 0x55));
+    for (unsigned i = 0; i < 600; ++i) card.deviceSelectWrite(0, 0xee);
+    EXPECT(handshake(6, 0x55));
+    reply = receive(4);
+    EXPECT(reply[0] == 0x41);
+    EXPECT(handshake(1, 0x55));
+    send({0, 0, 0, 11, 0, 0});
+    EXPECT(handshake(2, 0x55));
+    EXPECT(receive(536)[4] == 0x5a);
 
     // [C] 341-0080-B: a command above 3 is dropped, back to $01.
     for (unsigned op : {4u, 0x80u, 0xffu}) {

@@ -267,6 +267,11 @@ def main():
 // add MouseText, $C0-$DF, as `...Mouse`. A glyph the bank does not carry has
 // width 0, and the renderer falls back to POM2's bundled CP437 font for it.
 //
+// Corrected here: five widths of the ImageWriter I's proportional bank (G 14, H 15,
+// M 17, W 17, _ 17), [C] from a dump of its ROM (8510B-APL.bin, SHA-1 1602786a,
+// compared 2026-12-30). About twenty of its glyphs also differ by a dot or a
+// column and are left as published: docs/audits/bug-hunt-2026-12-30-round6.md.
+//
 // Last regenerated from web-a2e @ 345455a29207372381fc4006f6c4ce5e26eaa282.
 
 #ifndef POM2_IMAGEWRITER_ROM_H
@@ -321,6 +326,11 @@ inline const IwGlyph* findOverride(const IwOverride* table, size_t count,
             continue
         text = open(path, encoding="utf-8", errors="replace").read()
         base = read_object(text, symbol)
+        if symbol == "IW1_STANDARD_PROP":        # the header's "Corrected here"
+            for code, dup in ((0x47, 7), (0x48, 7)):
+                del base[code][dup]
+            for code, col in ((0x4D, 0), (0x57, 0), (0x5F, 0x100)):
+                base[code].append(col)
         if not base:
             sys.stderr.write("no data for %s in %s\n" % (symbol, filename))
             continue

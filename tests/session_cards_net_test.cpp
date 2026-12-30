@@ -726,6 +726,16 @@ void superSerial()
     assert(status & 0x80);                                    // the edge's interrupt
     assert((status & 0x60) == 0x60);                          // no carrier, no DSR: the cable is out
     assert(status & 0x08);                                    // RDRF: B waits
+    {
+        // B is received data, not a key typed before: turning DTR on keeps it.
+        SuperSerialCard fresh(2);
+        fresh.setCable(SuperSerialCard::Cable::NullModem);
+        assert(fresh.loadSessionState(rec.state.data(), rec.state.size()));
+        int takenBack = 0;
+        fresh.setKeyboardSink([](uint8_t) {}, [&](uint8_t) { ++takenBack; });
+        fresh.deviceSelectWrite(0xA, 0x0B);
+        assert((fresh.deviceSelectRead(9) & 0x08) && fresh.deviceSelectRead(8) == 'B' && !takenBack);
+    }
     assert(t.memRead(0xC0A8) == 'B');
     assert(!(t.memRead(0xC0A9) & 0x08));                      // C was on the wire
     assert(restored->txQueueDepth() == 0);                    // X went out on the pulled cable

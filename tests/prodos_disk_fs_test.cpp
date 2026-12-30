@@ -246,6 +246,31 @@ void testFormat()
 
 // -------------------------------------------------------- 2. write and read
 
+// A copier keeps the holes of a sparse file ([B] ProDOS 8 Technical Note #30).
+void testSparseWrite()
+{
+    ProDOSDisk d;
+    if (!openOk(d, fresh(1600))) return;
+    std::string err;
+    std::vector<uint8_t> big(0xFFFFFF, 0), back;
+    big.back() = 0x5A;
+    CHECK(!d.writeFile("DENSE", 6, 0, big, err));
+    const uint32_t before = d.freeBlocks();
+    Entry e;
+    CHECK_MSG(d.writeFile("SPARSE", 6, 0x0300, big, err, true), err);
+    CHECK(d.freeBlocks() == before - 5);
+    CHECK_MSG(d.readFile("SPARSE", back, &e, err) && back == big, err);
+    CHECK(e.blocksUsed == 5 && e.storageType == 3);
+    CHECK_MSG(d.removeFile("SPARSE", err) && d.freeBlocks() == before, err);
+    std::vector<uint8_t> sapling(4096, 0);
+    sapling[600] = 1;
+    CHECK(d.writeFile("SAP", 6, 0, sapling, err, true) && d.freeBlocks() == before - 3);
+    CHECK(d.readFile("SAP", back, &e, err) && back == sapling && e.blocksUsed == 3);
+    // The loader of blocks 0-1 reads no hole.
+    CHECK(d.writeFile("PRODOS", 0xFF, 0, sapling, err, true));
+    CHECK(d.readFile("PRODOS", back, &e, err) && e.blocksUsed == 9);
+}
+
 void testWriteRead()
 {
     ProDOSDisk d;
@@ -1175,6 +1200,64 @@ void testSectorOrder()
 
 } // namespace
 
+// A change dates every directory above it, and a new name drops the old one's
+// lower-case bits (GS/OS TN #8).
+static void testAncestorsAndCaseWord()
+{
+    ProDOSDisk d;
+    if (!openOk(d, fresh(1600))) return;
+    std::string err;
+    const uint16_t day1 = packDate(2026, 11, 5), day2 = packDate(2026, 12, 30);
+    d.setTimestamp(day1, 0);
+    CHECK_MSG(d.makeDirectory("A", err), err);
+    CHECK_MSG(d.makeDirectory("A/B", err), err);
+    d.setTimestamp(day2, 0);
+    const long a = rawEntry(d.image(), 2, "A");
+    ProDOSDisk m;
+    if (!openOk(m, d.image())) return;
+    m.setTimestamp(day2, 0);
+    CHECK_MSG(m.makeDirectory("A/C", err), err);
+    CHECK(a > 0 && rd16(m.image(), a + 0x21) == day2);
+    // The user's own edit and a move date them too; a copy putting dates back does not.
+    ProDOSDisk u;
+    if (!openOk(u, d.image())) return;
+    u.setTimestamp(day2, 0);
+    std::vector<Entry> in;
+    CHECK_MSG(u.list("A", in, err) && in.size() == 1, err);
+    if (in.size() != 1) return;
+    CHECK_MSG(u.editEntry("A/B", in[0], err), err);
+    CHECK(rd16(u.image(), a + 0x21) == day1);
+    CHECK_MSG(u.editEntry("A/B", in[0], err, true), err);
+    CHECK(rd16(u.image(), a + 0x21) == day2);
+    if (!openOk(u, d.image())) return;
+    u.setTimestamp(day2, 0);
+    CHECK_MSG(u.relocate("A/B", "", err), err);
+    CHECK(rd16(u.image(), a + 0x21) == day2);
+    CHECK_MSG(d.writeFile("A/B/F", 0x04, 0, pattern(10, 1), err), err);
+    CHECK(a > 0 && rd16(d.image(), a + 0x21) == day2 && rd16(d.image(), a + 0x18) == day1);
+
+    std::vector<uint8_t> image = d.image();
+    image[a + 0x1C] = 0x00; image[a + 0x1D] = 0xC0;      // "a"
+    ProDOSDisk e;
+    if (!openOk(e, image)) return;
+    std::vector<Entry> list;
+    CHECK_MSG(e.list("", list, err) && list.size() == 1, err);
+    if (list.size() != 1) return;
+    list[0].name = "Z";
+    CHECK_MSG(e.editEntry("A", list[0], err), err);
+    CHECK(e.image()[a + 1] == 'Z' && rd16(e.image(), a + 0x1C) == 0);
+
+    // A replaced file keeps its name, and so its case word.
+    CHECK_MSG(e.writeFile("F", 0x04, 0, pattern(10, 1), err), err);
+    image = e.image();
+    const long f = rawEntry(image, 2, "F");
+    if (f <= 0) { CHECK(false); return; }
+    image[f + 0x1C] = 0x00; image[f + 0x1D] = 0xC0;
+    if (!openOk(e, image)) return;
+    CHECK_MSG(e.writeFile("F", 0x04, 0, pattern(20, 2), err), err);
+    CHECK(rd16(e.image(), f + 0x1C) == 0xC000);
+}
+
 int main()
 {
     std::random_device rd;
@@ -1187,9 +1270,11 @@ int main()
         std::printf("prodos_disk_fs: cannot create %s\n", g_tmp.string().c_str());
         return 2;
     }
+    testAncestorsAndCaseWord();
 
     testFormat();
     testWriteRead();
+    testSparseWrite();
     testDirectories();
     testRefusals();
     testNonStandardStorage();

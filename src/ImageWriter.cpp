@@ -51,18 +51,8 @@ static_assert(sizeof(kPapers) / sizeof(kPapers[0]) ==
                   static_cast<size_t>(ImageWriter::PaperSize::Count),
               "kPapers must cover every PaperSize");
 
-// [D] imagewriter.cpp:87-98 @ d0d70958 — soft switch A.
+// Soft switch A. [B] ImageWriter II Technical Reference Table A-5 p. 139, A-8 = bit 7.
 constexpr uint8_t kSwitchALfAfterCr      = 0x80;
-// A-6, "automatic line feed when line is full". [B] ImageWriter II Technical
-// Reference p. 34: "The default is for no line feed to be inserted"; p. 79:
-// "if you send a long string of characters to the printer without any line
-// feeds, each line of text overprints the previous line"; p. 83, on ESC R:
-// "the excess characters print over other characters on the same line unless
-// the 'automatic line feed when line is full' function is enabled". Set and
-// cleared by `ESC D SP NUL` / `ESC Z SP NUL` (Table 5-16). POM2 and the
-// GSport reference always fed; web-a2e does too — three emulators against
-// the manual. `docs/audits/parite-imagewriter-2026-11-01.md`, constat 1.
-constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 // Bit 4 of switch A is A-5, "Soft select response" (manual, software-switch
 // table: "A-5 | Soft select response | Enabled | Disabled | Disabled"), NOT
 // the perforation skip — the reference read the skip off this bit and so did
@@ -89,15 +79,14 @@ constexpr uint8_t kSwitchBEighthDataBit  = 0x20;
 constexpr double  kPerforationSkipIn     = 0.5;
 
 // Ten ASCII positions the international charset switches (A-1..A-3) remap
-// ([D] imagewriter.cpp:450-460 @ d0d70958): # @ [ \ ] ` { | } ~.
+// ([B] Technical Reference Fig. 2-2 p. 24, page image): # @ [ \ ] ` { | } ~.
 constexpr uint8_t kIntlSlots[10] = {
     0x23, 0x40, 0x5b, 0x5c, 0x5d, 0x60, 0x7b, 0x7c, 0x7d, 0x7e
 };
 
-// [D] iw_charmaps.h:50-60 @ d0d70958, transcribed from Unicode to the CP437 code points
-// the bundled 8x8 font is indexed by. Where CP437 has no glyph (O-slash,
-// diaeresis) the closest ASCII stand-in is used — the alternative would be
-// a blank cell.
+// [B] The same figure, order of Table 4-3 p. 43, in the CP437 code points the bundled
+// 8x8 font is indexed by. Where CP437 has no glyph (O-slash, diaeresis) the
+// closest ASCII stand-in is used — the alternative would be a blank cell.
 constexpr uint8_t kIntlCharSets[8][10] = {
     { 0x23, 0x40, 0x5b, 0x5c, 0x5d, 0x60, 0x7b, 0x7c, 0x7d, 0x7e }, // USA
     { 0x9c, 0x15, 0xf8, 0x87, 0x82, 0x97, 0x85, 0x95, 0x8a, 0x8d }, // Italian
@@ -158,10 +147,13 @@ const IwRomBank kBankEpson    { iwrom::kEpsonFx,      nullptr, 0, 9, 1.0 / 72.0,
 // a 2 on these heads. POM2 swallowed the parameters until 2026-12-25.
 //
 //   w W   half-height              x y z  super/subscript
-//   m M   alternate character map (MouseText)      & MouseText enable
+//   m M   font select (= ESC a 0 / ESC a 2)        & MouseText enable
 //   a     font (quality) select    K      colour select
 constexpr uint8_t kIw1Ignored[] = {
     0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x26, 0x61, 0x4B,
+    // [C] Its ROM (8510B-APL.bin, SHA-1 1602786a), table $06BF-$075D: nor these,
+    // and the default ($069B) is a bare RET; its manual lists none either ([B]).
+    0x48, 0x68, 0x43, 0x55, 0x74, 0x3D, 0x40, 0x3F, 0x6B, 0x2E,
 };
 // The DMP drops all of the above plus its own absences (Appendix B):
 //   e  13.4 cpi semicondensed is not one of its seven pitches
@@ -172,6 +164,18 @@ constexpr uint8_t kIw1Ignored[] = {
 constexpr uint8_t kDmpIgnored[] = {
     0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x26, 0x61, 0x4B,
     0x65, 0x73, 0x63, 0x67, 0x75,
+};
+
+// [B] 8510A manual (Nov 1982) § 13 pp. 46-53 (page images) and NEC PC-8023A-C
+// Apple supplement § 5 pp. 40-43 (text): their whole command lists, without any of
+// these ImageWriter letters (& selects letters POM2 has not; G stays an alias of S).
+// [F] What the two do with an unknown one: the DMP's rule. [C] Three relatives by
+// the same maker do that: the ImageWriter I, 8510S ($175A), 8510SR ($1225). Settled by: either ROM.
+constexpr uint8_t kProwriterIgnored[] = {
+    0x6E, 0x65, 0x71, 0x70, 0x77, 0x57, 0x78, 0x79, 0x7A, 0x6D, 0x4D, 0x61,
+    0x4B, 0x63, 0x67, 0x75, 0x73, 0x6C, 0x44, 0x5A, 0x48, 0x76, 0x43, 0x55,
+    0x68, 0x74, 0x6B, 0x3D, 0x3F, 0x40, 0x4F, 0x6F, 0x2D, 0x2B, 0x49, 0x27,
+    0x2A, 0x2E, 0x26,
 };
 
 // ── The heads ───────────────────────────────────────────────────────────
@@ -214,13 +218,15 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // for graphics. Keep ESC G as a compatibility alias.
     { "C. Itoh Prowriter 8510A", false, false,
       &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
+      10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0,
+      kProwriterIgnored, sizeof(kProwriterIgnored), kLf10 },
     // [B] NEC PC-8023A-C User's Manual §§1, 13: 100 cps, four pitches.
     { "NEC PC-8023A", false, false,
       &kBankProFixed, &kBankProProp, nullptr, nullptr, nullptr,
-      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0, kLf10 },
+      10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0,
+      kProwriterIgnored, sizeof(kProwriterIgnored), kLf10 },
     // Epson MX-80 Type II, without Graftrax ([B] its Operation Manual pp.
-    // 56-57, page images): ESC K / L graphics; what it lacks is in mxLacks
+    // 56-57, page images): ESC K / L graphics; what it lacks is in headLacks
     // (ImageWriter_EscP.cpp). 80 cps, Pica.
     { "Epson MX-80 Type II", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
@@ -331,8 +337,9 @@ constexpr double kMaxMotionSeconds = 3600.0;
 constexpr double kMaxUnitSeconds = 60.0;
 
 /// Bit-image horizontal density (dots per inch) per pitch index.
-/// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical),
-/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi).
+/// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical; [B] Table 8-2 p. 106),
+/// 8-15 = ImageWriter LQ (24 pins/column over three bytes, 216 dpi; [B] LQ User's
+/// Guide 030-3068-B Table C-1 p. 185, page image: 144-272 and 320; 288 is [D] @ d0d70958).
 /// SIXTEEN entries: `printRes_` reaches 8-15 on the LQ pitches, and the
 /// status line used to index a truncated 8-entry copy with `printRes_ & 7`,
 /// reporting 72 dpi for a 144 dpi pass.
@@ -475,7 +482,7 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // the ImageWriter's 1/4 inch left margin ([D] imagewriter.cpp:281 @ d0d70958).
     leftMargin_   = kHomeX;
     epsonHTabs_.clear(); epsonHTabsSet_ = false; epsonHighBit_ = EpsonHighBit::AsSent;
-    epsonVTabs_.clear(); epsonVTabsSet_ = false;
+    epsonVTabs_.clear(); epsonVTabsSet_ = false; epsonRightSet_ = false;
     pageWidthIn_  = defaultPageWidth_;
     // The ImageWriter and the FX-80 strike an 8-inch line (80 Pica columns)
     // from column one, whatever the paper; the Diablo 630 is a wide carriage.
@@ -694,6 +701,7 @@ void ImageWriter::setModel(IwModel m)
     // it did. Power-cycle rather than pretend continuity.
     const IwModelProfile& p = modelProfile();
     if (!p.colourRibbon) ribbon_ = Ribbon::Black;
+    clearCustomGlyphs();
     resetPrinter();
 }
 
@@ -1046,38 +1054,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
 
     if (ch == 0x01) ch = 0x20;
 
-    const double lineStart = curX_;
     const CustomGlyph* custom = customGlyphFor(ch);
-    const uint16_t ownStyle = style_;
-    if (italicCode) style_ |= kStyleItalics;
-    if (custom) renderCustomGlyph(*custom);
-    else renderGlyph(ch);
-    style_ = ownStyle;
-    if (diabloShadow_) { curX_ += 1.0 / 120.0; renderGlyph(ch); curX_ = lineStart; }   // ESC W
-    if (glyphTap_) {
-        // The sheet it lands on (counted from power-on) and Y on that sheet:
-        // the one above when a reverse feed took the head back onto it.
-        const double ys = formTopAbs_ + curY_ - sheetTopAbs_;
-        const bool above = havePrev_ && ys < 0.0;
-        glyphTap_->push_back({ sheetsEjected_ + (havePrev_ && !above ? 1 : 0),
-                               above ? ys + defaultPageHeight_ : ys, lineStart, ch });
-    }
-
-    // Slashed zero when soft switch B-1 is closed ([D] imagewriter.cpp:1324-1325 @ d0d70958).
-    // Overstrike, not substitution: the real switch prints a slash THROUGH
-    // the zero, and with a ROM face both glyphs come from the same bank, so
-    // simply rendering '/' on top at the same origin is what the head does.
-    if (!custom && (switchb_ & kSwitchBSlashZero) && ch == '0') {
-        if (romGlyph('0')) {
-            renderGlyph('/');
-        } else {
-            const uint8_t saved = curMap_['0'];
-            curMap_['0'] = curMap_['/'];
-            renderGlyph('0');
-            curMap_['0'] = saved;
-        }
-    }
-
     // A proportional face advances by the glyph's own escapement; a fixed
     // one by the pitch cell. `hmi_` (ESC 1..6 / the LQ drivers' explicit
     // motion index) still overrides both — it is the guest saying "move
@@ -1097,6 +1074,41 @@ void ImageWriter::printCharInternal(uint8_t ch)
     // A custom character is as wide as its own dot columns (ch. 7).
     if (custom) advance = custom->width * customDotPitch();
     advance += extraIntraSpace_;
+
+    if (curX_ > leftMargin_ && curX_ + advance > lineEnd() + 1e-9) advance = wrapFullLine(ch, advance);
+
+    const double lineStart = curX_;
+    const uint16_t ownStyle = style_;
+    if (italicCode) style_ |= kStyleItalics;
+    if (custom) renderCustomGlyph(*custom);
+    else renderGlyph(ch);
+    style_ = ownStyle;
+    if (diabloShadow_) { curX_ += 1.0 / 120.0; renderGlyph(ch); curX_ = lineStart; }   // ESC W
+    if (glyphTap_) {
+        // The sheet it lands on (counted from power-on) and Y on that sheet:
+        // the one above when a reverse feed took the head back onto it.
+        const double ys = formTopAbs_ + curY_ - sheetTopAbs_;
+        const bool above = havePrev_ && ys < 0.0;
+        glyphTap_->push_back({ sheetsEjected_ + (havePrev_ && !above ? 1 : 0),
+                               above ? ys + defaultPageHeight_ : ys, lineStart, ch });
+    }
+
+    // Slashed zero when soft switch B-1 is closed ([B] Table A-5 p. 139; [D] the overstrike:
+    // imagewriter.cpp:1324-1325 @ d0d70958).
+    // Overstrike, not substitution: the real switch prints a slash THROUGH
+    // the zero, and with a ROM face both glyphs come from the same bank, so
+    // simply rendering '/' on top at the same origin is what the head does.
+    if (!custom && (switchb_ & kSwitchBSlashZero) && ch == '0') {
+        if (romGlyph('0')) {
+            renderGlyph('/');
+        } else {
+            const uint8_t saved = curMap_['0'];
+            curMap_['0'] = curMap_['/'];
+            renderGlyph('0');
+            curMap_['0'] = saved;
+        }
+    }
+
     curX_ += advance;
 
     if (style_ & kStyleUnderline) {
@@ -1110,16 +1122,6 @@ void ImageWriter::printCharInternal(uint8_t ch)
                               modelProfile().lineage == IwLineage::CItoh;
         fillDots(lineStart, curY_ + (halfOnly ? 6.5 : 8.0) / 72.0,
                  curX_ - lineStart, 1.0 / 72.0, 1.0 / 72.0, 1.0 / 72.0);
-    }
-
-    // A full line returns the carriage; it only FEEDS when A-6 is set.
-    // [B] TR pp. 34 / 79 / 83 — see kSwitchALfWhenLineFull. The default is
-    // overprinting: the excess characters land on the same line.
-    if ((curX_ + advance) > rightMargin_) {
-        if (sound_) sound_->carriageReturn(curX_ - leftMargin_);
-        curX_ = leftMargin_;
-        if (switcha_ & kSwitchALfWhenLineFull) lineFeed();
-        beginLine();                     // a full line printed (ImageWriter_LineBuffer.cpp)
     }
 }
 
@@ -1422,7 +1424,7 @@ double ImageWriter::byteCost(uint8_t ch) const
         // column is discarded (printBitGraph), so it costs no head travel.
         // Charging for it is what made an over-long `ESC V`/`ESC U` run hold
         // the guest's BUSY line for tens of emulated seconds printing nothing.
-        if (curX_ >= rightMargin_) return 0.0;
+        if (curX_ >= rightMargin_ && model_ != IwModel::ImageWriterI) return 0.0;
         // Graphics owe nothing to the font: the draft carriage, halved in
         // bold, times the host's multiplier.
         const double gfxIps = mp.draftCps * half * speedMultiplier() / kQuotedCpi;
@@ -1671,6 +1673,9 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // then $343C-$3446 reads and drops each remaining byte of the count. The
     // automatic carriage return of TR p. 63 does not make the rest overprint.
     // Not seen on a real printer: an `ESC G 1300` at 160 dpi would show it.
+    // [C] The ImageWriter I's ROM ($0BFB-$0C0F) prints the line and goes on with
+    // the rest on the next one, the paper fed if A-6 is closed ($03FA-$0402).
+    if (model_ == IwModel::ImageWriterI && curX_ >= rightMargin_ - 1e-9) wrapFullLine(0, 0.0);
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1974,6 +1979,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         case 0x1d: vfuBegin();       return true;   // GS
         case 0x1f: fsSeen_  = true;  return true;   // US
         // An unassigned control is ignored, not drawn as CP437 art.
+        // [B] 8510A manual p. 43 (page image): ignored. [A] A blank cell on the NEC's printout.
+        // [C] ImageWriter I ROM $04A9-$04AC drops it too.
+        case 0x7f: return model_ == IwModel::Prowriter8510A || model_ == IwModel::ImageWriterI;
         default:   return ch < 0x20;            // printable from $20 up
         }
     }
@@ -2126,7 +2134,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         break;
 
     // Pitch selection — each also fixes the graphics density and the unit
-    // used by ESC F / ESC h ([D] imagewriter.cpp:765-836 @ d0d70958).
+    // used by ESC F / ESC h ([B] Technical Reference Table 4-5 p. 47, page image).
     case 0x6e: cpi_ =  9.0; printRes_ = 0; definedUnit_ =  72;
                style_ &= ~kStyleProp; extraIntraSpace_ = 0; updateMetrics(); break;
     case 0x4e: cpi_ = 10.0; printRes_ = 1; definedUnit_ =  80;
@@ -2239,26 +2247,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     case 0x4c:                                  // ESC L nnn  left margin
         spacesToZeros(3);
-        // Margin columns are ZERO-based, and nnn IS the column count: "When
-        // you turn the power on, your Apple ImageWriter II is set to start
-        // each line of print as far left as the print head can travel. This
-        // is called position 0 … The default value is 000", Table 5-2 gives
-        // the ranges as 000-071 … 000-135, and the worked example is blunt —
-        // "sets the left margin to the 36th character position (note that,
-        // since the first character position is in column 0, the 36th
-        // position is in column 35): PRINT CHR$(27);"L035"". POM2 subtracted
-        // one, so every margin sat a whole character too far left and
-        // `ESC L 000` produced a NEGATIVE one that clipped the first glyph.
-        //
-        // A margin off the paper goes back to column 000 (the ROM, below):
-        // `ESC L 999` once put it 83" out and every page came out blank.
-        // Columns count from position 0, the power-on home (kHomeX, Tech.
-        // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
-        // drivers send back, moved every line 1/4" left of where it printed.
-        // [C] IW II ROM $30B6-$30E0: nnn >= 140, or at/past the right bound, RESETS it to column 000.
-        leftMargin_ = kHomeX + param3() / columnCpi();
-        if (param3() >= 140 || leftMargin_ >= rightMargin_) leftMargin_ = kHomeX;
-        if (curX_ < leftMargin_) curX_ = leftMargin_;
+        setLeftMarginColumn(param3(), columnCpi());   // ImageWriter_CItoh.cpp
         break;
 
     case 0x76:                                  // ESC v  set TOF here
@@ -2281,6 +2270,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // one input byte can ask for 999 page ejects. The drain spends the
         // run one copy at a time against the mechanism budget — see
         // repeatPat_ in the header for the measurements.
+        // [C] ImageWriter I ROM $0AD7: the glyph routine, so a control code does nothing.
+        if (model_ == IwModel::ImageWriterI && (params_[3] & 0x7F) < 0x20) break;
         armRepeat(&params_[3], 1, static_cast<uint32_t>(param3()), false);
         break;
     }
@@ -2290,6 +2281,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x28: {                                // ESC ( nnn,  set tabs
         spacesToZeros(3);
         const double stop = tabStop();
+        if (tabListError(stop, true)) break;
         if (numHorizTabs_ < 32) horiztabs_[numHorizTabs_++] = stop;
         // A FULL RACK DROPS THE STOP, IT DOES NOT ABANDON THE COMMAND. The
         // continuation used to be conditional on there being room, so the
@@ -2307,6 +2299,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x29: {                                // ESC ) nnn,  delete tabs
         spacesToZeros(3);
         const double stop = tabStop();
+        if (tabListError(stop, false)) break;
         for (uint8_t i = 0; i < numHorizTabs_; ++i)
             if (horiztabs_[i] == stop) horiztabs_[i] = 0.0;
         if (params_[3] == ',') {

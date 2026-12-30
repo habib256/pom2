@@ -62,6 +62,9 @@ key matrix × Shift/Ctrl/Caps → ASCII. POM2 maps host characters to ASCII by
 hand (`Keyboard.cpp`, `KeyChord.h`). Both ROMs are in RetroBIOS's
 `apple2ee.zip` / `apple2e.zip`, at the pinned commit. POM2 already holds the
 French one (`342-0326-a.f12`), but only its first half was read off that part.
+Decoded 2026-12-30 against Sather IIe Table 7.2: all rows agree but three, Ctrl+`-`,
+Ctrl+Shift+`\` and (342-0132-C only) Ctrl+`2` (`KeyRouting.h`). The test needs those
+as recorded exceptions.
 
 **What the French file is worth** (2026-12-25).
 

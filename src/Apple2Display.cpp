@@ -235,7 +235,7 @@ void Apple2Display::renderInternalBandImpl(Memory& mem, const Memory::DisplaySta
     // Every single-HGR state under the card comes here: AN3 on (ordinary
     // HGR), and AN3 off with 80COL off — where the Féline goes monochrome
     // ([B] Féline manual p. 38, `POKE -16290,0`), the Video-7 shows its
-    // foreground/background mode ([D] MAME `hgr_update` @ e1479b7a:
+    // foreground/background mode ([B] at LeChatMauveCard::hgrMode; [D] MAME `hgr_update` @ e1479b7a:
     // rgb_monitor && m_dhires && !m_80col) and the Eve keeps decoding but for HR 110 and 111 ([F]
     // settled by: an Eve owner). AN3 off WITH 80COL on is DHGR: it takes
     // the IIe path below and renderDhgr asks the card again
@@ -269,7 +269,7 @@ void Apple2Display::renderInternalBandImpl(Memory& mem, const Memory::DisplaySta
     }
 
     // ── Le Chat Mauve / Video-7 RGB card — colour TEXT ───────────────────
-    // Video-7 F/B (AN3 OFF, 80COL off, hi nibble = fg — [D] MAME
+    // Video-7 F/B (AN3 OFF, 80COL off, hi nibble = fg — [B] at LeChatMauveCard::textMode; [D] MAME
     // `text_update` @ e1479b7a, m_dhires) and the Eve's TXT16 ([B] Eve
     // manual IV-2.2: $C0B9, 80COL off, hi nibble = bg). Plain and Green
     // fall through to the motherboard's text painters (Green is tinted
@@ -1151,6 +1151,9 @@ namespace {
 //     0.1 % in 32 ms (peak 530 nm) — a factor of about 0.03 per 60 Hz frame.
 //     POM2's 0.85 per frame takes 42.5 frames (~0.7 s at 60 Hz) to reach
 //     0.1 %: some twenty times P31's afterglow, a look and not the tube.
+// [B] Apple Service, Monitor III (Oct. 1988) p. 1.3 (page image): its phosphor
+//     differs from the Monitor II's, which flickers in the Apple III's
+//     interlace mode. [F] Its type and decay: not named.
 // [E] The amber tint and its 0.96 decay are a chosen LOOK too: no document
 //     names the phosphor of an Apple amber tube. [B] US 4,405,880 (Google text):
 //     a display orange, x 0.550 y 0.440, falls to 10 % in "at least 35" ms; 0.96 takes 0.94 s.
@@ -1198,7 +1201,7 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     col1 = std::min(40, col1);
     if (col0 >= col1) return;
     // IIe scanner routing for text/lo-res page 1 ($0400-$07FF):
-    // [D] MAME apple2video.cpp:772-783 @ mame0289 (text_update: m_ram_ptr alone in 40-col) —
+    // [B] Sather IIe p. 8-26 (page image): the aux data "is not used unless 80COL is set" —
     // 40-column text always displays MAIN page 1; the //e video scanner only
     // multiplexes aux RAM in 80-column mode (renderText80) — NOT here. The
     // page-1/page-2 base is already chosen by videoTextPage2() = page2 &&
@@ -1418,15 +1421,16 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // fillCompositeSignal's paintLoResDouble; the pattern generator is locked
     // to the subcarrier, not restarted per 7-dot half-cell).
     //
-    // [D] The phases are MAME `lores_update<Double>`'s word builder, verbatim
-    // (apple2video.cpp:719-720 @ mame0289):
+    // [C] The phases are the //e video ROM's own (342-0265-A, every byte and column compared
+    // 2026-12-30). [B] Sather IIe pp. 8-12, 8-26 (page images): rotated two bits when H0 = 1.
+    // [D] MAME `lores_update<Double>` (apple2video.cpp:719-720 @ mame0289), the same:
     //     aux  = (NIBBLE(vaux) * 0x111) & 0x007f    → dot absX = aNib[absX & 3]
     //     main = (NIBBLE(vram) * 0x0880) & 0x3f80   → dot absX = mNib[(absX+1) & 3]
     // (the odd-column `>>2` / `0x2220` variants are the same two rules
     // re-aligned to the absolute 4-sample grid, since 14 ≡ 2 mod 4).
     // The `rotl4` that the COLOUR path applies to the aux nibble is the
     // colour that stream demodulates to — MAME's own square filter turns
-    // aNib[absX&3] into rotl4(aNib,1) — so applying it to the BIT STREAM as
+    // aNib[absX&3] into rotl4(aNib,1) ([C] AppleColor demo $A89F: aux stored ror 1) — so applying it to the BIT STREAM as
     // well rotated every DLGR hue by a further 90° and shifted the mono
     // picture one 560-dot column right.
     const bool monochrome = (hiResMode == HiResMode::MonoWhite ||
@@ -1906,8 +1910,8 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
             return;
         }
         if (dm == DhgrMode::Blank) {
-            // [B] Table IX-1 (Eve manual p. 118) "écran noir": HR1+HR2
-            // without HR3. CPREG keeps working underneath (Memory's aux
+            // [B] Table IX-1 (Eve manual p. 118) «écran bloqué au noir»: HR1+HR2
+            // without HR3; 001 and 101 come here too. CPREG keeps working underneath (Memory's aux
             // shadow), the picture is black.
             for (int y = firstScanline; y < lastScanline; ++y)
                 std::fill_n(frame80.data() + static_cast<size_t>(y) * kWidth80,
@@ -2039,7 +2043,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // [B] Aux byte first, codes not rotated: Video-7 64K RGB
                 //     Interface Manual § 7.6.3 p. 39.
                 // [A] Low nibble first: D. C. Johnson, owner, AAL 1986-08;
-                //     [C] Video-7's own plot driver.
+                //     [C] Video-7's own plot driver and the AppleColor demo's ($A182-$A202).
                 // [F] The 4 + 3 split (no half dot). [D] AppleWin `UpdateDHiRes160Cell`
                 //     (RGBMonitor.cpp:963-989 @ 7fd7fd7c): the same, two
                 //     dots further right. Settled by: a Video-7 capture.
@@ -2066,8 +2070,8 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // line's fixed grid is one colour, the nibble (bit 0 =
                 // leftmost dot) rotated LEFT by one into lo-res numbering
                 // ([B] Apple IIe Technical Note #3, Table 2 (text), all 16
-                // rows: the composite numbering, not a card's; [B] the Eve's
-                // own PLA, T30-T33; [D] AppleWin `UpdateDHiResCellRGB` @
+                // rows: the composite numbering, not a card's; [B] Video-7 manual § 7.6.2 p. 38 (page image),
+                // "rotated right one bit"; [B] the Eve's own PLA, T30-T33; [D] AppleWin `UpdateDHiResCellRGB` @
                 // 7fd7fd7c, MAME @ e1479b7a :975). No fringing.
                 for (int cell = 0; cell < kWidth80 / 4; ++cell) {
                     const int d = cell * 4;
@@ -2104,7 +2108,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                 // partial cell painted from the mixed nibble) is the
                 // approximation this replaces. Dragon Wars encodes bit 7
                 // the other way round — and [A] on real //c adapters its
-                // title shows in B&W (nicolho, AppleWin #633; fenarinarsa,
+                // title shows in B&W (nicolho, AppleWin #631; fenarinarsa,
                 // #764): `invertBit7` is [D] AppleWin's compatibility
                 // switch (`-rgb-card-invert-bit7` @ 7fd7fd7c), not the
                 // hardware's behaviour.

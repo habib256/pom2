@@ -139,7 +139,7 @@ void AlsCpmCard::driveInt()
 // cycle starts on the next edge and lasts one bus cycle, against the 3
 // T-states the access would have taken on the card. The 6502's in-flight
 // count is set to that edge, so devices stamp the access where it lands
-// (SoftCardZ80::stampAccess, at this card's clock).
+// (SoftCardZ80::stampAt, at this card's clock).
 double AlsCpmCard::appleAccess()
 {
     const double pos = busPos_ + z80_.busT() * busPerT_ + syncExtra_;

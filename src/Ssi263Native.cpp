@@ -132,8 +132,10 @@ int Ssi263NativeVoice::liveInflection() const
 
 int Ssi263NativeVoice::activeInflection() const
 {
-    // I11 and I2..I0 always act at once; transitioned inflection replaces
-    // I10..I3 with the glide counter.
+    // [B] SSI 263A data sheet p. 2 (page image): in transitioned mode "bits
+    // I10-I6 select the target pitch and bits I5-I3 determine the inflection
+    // rate of change. Bits I11, I2, I1, and I0 always provide immediate
+    // adjustment." The glide counter's step times are [D] (advanceGlide).
     const int live = liveInflection();
     return function_ == 3 ? (live & 0x807) | (glide_ << 3) : live;
 }

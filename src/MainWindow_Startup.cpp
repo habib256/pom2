@@ -134,6 +134,7 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     // and the user briefly sees the wrong glyphs.
     charRomLocale = pom2::charRomLocaleFromKey(
         settings->getString("char_rom_locale", "default"));
+    pom2::ProfileCharRom chosen;
     // …when it is a set for this machine (the switch hook's rule).
     if (charRomLocale != pom2::CharRomLocale::ProfileDefault &&
         pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale),
@@ -142,10 +143,9 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
         // same prefix sweep as the legacy IIe probe, so the override
         // works whether POM2 is launched from the repo root or from
         // build/.
-        const std::string overridePath =
-            pom2::resolveCharRomPath(charRomLocale);
-        if (!overridePath.empty()) {
-            charRomPath = overridePath;
+        chosen = pom2::loadCatalogCharRom(pom2::charRomEntry(charRomLocale));
+        if (!chosen.bytes.empty()) {
+            charRomPath = chosen.path;
         } else {
             // File missing — fall through to the legacy probe so we
             // don't end up with a blank screen, and reset the saved
@@ -191,8 +191,10 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
         // instead of leaving them staring at a bare "NO ROM" screen.
         show(pom2::PanelId::Welcome) = true;
     }
-    controller->memory().loadCharRom(charRomPath.c_str(),
-                                     pom2::charRomBank(charRomLocale));
+    if (chosen.bytes.empty())
+        controller->memory().loadCharRom(charRomPath.c_str(), pom2::charRomBank(charRomLocale));
+    else
+        controller->memory().loadCharRom(chosen.bytes, charRomPath.c_str(), pom2::charRomBank(charRomLocale));
     return probed;
 }
 

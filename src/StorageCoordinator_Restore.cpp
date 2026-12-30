@@ -142,6 +142,12 @@ StorageCoordinator::restoreMediaFromSettings(
             key + "_writeback"));
         if (card->isImageLoaded())
             card->setHostWriteProtected(pom2::mediaFileIsReadOnly(card->getImagePath()));
+        // What its S)AVE menu wrote: on the card it is non-volatile ([B] CFFA
+        // Manual 2.11 p. 14), and a rebuilt card reads the dump again.
+        const std::string area = settings.getString(card->configAreaKey(), "");
+        if (!area.empty() && !card->setConfigArea(area))
+            result.warnings.push_back("CFFA slot " + std::to_string(card->getSlot()) +
+                                      ": saved menu settings refused, the ROM's own are used");
     }
 
     for (auto* card : cards.smartPortCards) {

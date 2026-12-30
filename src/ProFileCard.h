@@ -41,6 +41,7 @@ private:
     void resetDrive();
     void command();
     void acknowledge();
+    void takeResetBit();
     std::array<uint8_t, 2048> rom_;
     Block512Backing disk_;
     std::array<uint8_t, 536> buffer_{}; // four status bytes, data, tags
@@ -52,5 +53,7 @@ private:
     Phase phase_ = Idle;
     State state_ = Command;
     bool presenting_ = false, verifyWrite_ = false;
+    bool overrun_ = false;       // more than 532 data bytes were sent
+    bool wasReset_ = false;      // not told in a status yet
 };
 }

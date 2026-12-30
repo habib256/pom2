@@ -10,7 +10,8 @@
 // were recorded is baked in, and writing those registers changes nothing but
 // the A/R cadence. A driver that sets a pitch per syllable — that SINGS —
 // plays a monotone. This voice computes the sound from the registers, so the
-// 12-bit inflection value is the pitch, the filter register moves the whole
+// inflection registers are the pitch (at once, or as a glide in the transitioned
+// mode), the filter register moves the whole
 // vocal tract, and one phoneme glides into the next.
 //
 // What it is, and how far to trust it — graded, because it is a mix:
@@ -65,6 +66,8 @@ public:
         uint8_t  amplitude    = 0;      ///< A3-A0
         uint8_t  articulation = 0;      ///< T2-T0
         uint16_t inflection   = 0;      ///< I11-I0
+        uint8_t  rate         = 0;      ///< R3-R0: with I5-I3, the glide's speed
+        bool     transitioned = false;  ///< function 11: I10-I6 are a target
         uint8_t  filter       = 0xE6;   ///< FF7-FF0
         bool     sounding     = false;  ///< false: release to silence
         double   xckHz        = 1022727.0;
@@ -82,6 +85,7 @@ public:
 
 private:
     void   setRate(uint32_t sampleRate);
+    double glidePitch(const Params& p, double seconds);
     float  resonate(int stage, float in, double centerHz);
 
     uint32_t rate_ = 0;
@@ -94,6 +98,7 @@ private:
     double fCur_[3] = {0, 0, 0};        ///< glided formant centres, Hz
     float  vaCur_ = 0, faCur_ = 0;      ///< glided source levels
     double phase_ = 0;                  ///< glottal oscillator, 0..1
+    double inflGlide_ = -1.0;           ///< I10-I3 on their way to the target; -1: not started
     float  excLp1_ = 0, excLp2_ = 0;
     uint32_t lfsr_ = 0xACE1u;
     float  noiseLp_ = 0;

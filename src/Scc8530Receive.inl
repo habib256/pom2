@@ -106,14 +106,11 @@ void Scc8530Device::checkReceiveInterrupt(int index)
     if (!(c.rr0 & RR0_RX_CHAR_AVAILABLE))
         return;
 
-    if ((c.wr4 & WR4_STOP_BITS_MASK) && (c.wr1 & WR1_RX_INT_MODE_MASK) &&
-        (c.rxError[c.rxFifoRp] & (RR1_CRC_FRAMING_ERROR |
-            ((c.wr1 & WR1_PARITY_IS_SPEC_COND) ? RR1_PARITY_ERROR : 0)))) {
-        if ((c.wr1 & WR1_RX_INT_MODE_MASK) == WR1_RX_INT_FIRST)
-            c.rxFirst = 0;
-        triggerInterrupt(index, INT_SPECIAL);
-        return;
-    }
+    // A bad character still in the FIFO is no special interrupt yet: [B] Zilog
+    // 1992 p. 2-24 (page image), "generated after the character is read from the
+    // FIFO, not when the special condition is first detected"; 1986 p. 4-5 (page
+    // image) for modes 01 and 11. `dataRead` raises it. In mode 10 the ordinary
+    // interrupt carries the special vector (pendingSource).
     switch (c.wr1 & WR1_RX_INT_MODE_MASK) {
     case WR1_RX_INT_FIRST:
         if (c.rxFirst) {

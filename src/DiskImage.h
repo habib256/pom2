@@ -73,8 +73,9 @@ public:
     /// Sather, Understanding the Apple II, ch. 9: 300 rpm, so 200 ms, and a
     /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells. [B] Apple
     /// Disk ][ data sheet (Nov. 1981, A2F0043) p. 2 (page image): "Average
-    /// rotational delay: 100 msec", half that turn. [F] How
-    /// far a Disk II drive is from 300 rpm: no figure with its unit found;
+    /// rotational delay: 100 msec", half that turn. [B] Shugart ES 30172-0
+    /// (Aug. 1981) § 4.1.1 (page image) specifies the SA400's head at 300 ± 9 RPM,
+    /// 194 to 206 ms a turn. [F] How far a given Disk II is from 300:
     /// settled by index-to-index timings on drives. POM2 lays 51 194, like
     /// most WOZ captures (51 200):
     /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector
@@ -343,7 +344,7 @@ public:
     /// The slot the LSS write burst on `track` laid its last nibble in, when
     /// that burst was framed at or after LSS cycle `since`; -1 otherwise.
     int lastFramedSlot(int track, int64_t since) const {
-        if (track < 0 || track >= kTracks) return -1;
+        if (wozFormat || track < 0 || track >= kTracks) return -1;
         const auto& fr = writeFraming[static_cast<std::size_t>(track)];
         if (fr.nibbleIdx < 0 || fr.nextCycle < since) return -1;
         const int n = trackNibbles(track);
@@ -529,7 +530,7 @@ public:
     void writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
                    int count, const int64_t* transitions,
                    int64_t revolutionStart = -1);
-    /// The angle the head is at when that burst ends (-1: a WOZ, no burst).
+    /// The angle the head is at when that burst ends (-1: a WOZ at 32, no burst).
     int64_t burstEndAngle(int qt, int64_t endLssCycle) const;
 
     /// MAME `floppy_image_device::set_write_splice(when)` — informational
@@ -793,7 +794,7 @@ private:
     std::vector<TrackBuffer> tracks;
     std::array<bool, kTracks>        dirty{};
 
-    // ── Non-WOZ write framing (see writeFlux) ───────────────────────────
+    // ── Write framing (see writeFlux; a WOZ's use of it: writeWozBits) ──
     // A nibble store has no notion of angular length, so the flux the head
     // lays down has to be FRAMED back into nibbles the way the read LSS
     // frames it: skip 0-cells until a 1, then that 1 plus the next seven
@@ -907,8 +908,8 @@ private:
                                        std::vector<uint8_t>& trailer, std::size_t payload);
     void writeWozFlux(int qt, int64_t start, int64_t end, int count,
                       const int64_t* transitions, int64_t revolutionStart);
-    /// writeFlux on a WOZ bit-cell track (DiskImageWozFlux.cpp): the last
-    /// revolution of a longer window, at most one split at the index.
+    /// writeFlux on a WOZ bit-cell track (DiskImageWozFlux.cpp): one cell per
+    /// 4 us of the write's clock, the last revolution of a longer window.
     void writeWozBits(int qt, int64_t start, int64_t end, int count,
                       const int64_t* transitions, int64_t revolutionStart);
     bool applyWozFluxWriteBack();

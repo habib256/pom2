@@ -138,7 +138,7 @@ into `pom2/archives`; the original file is never written:
 | `.a2r` (Applesauce flux capture, A2R 2 or 3) | a WOZ 2.1 with one revolution of flux a quarter track: Applesauce's own solved loop when the file has one, otherwise the point where the flux repeats |
 | `.app` (Trackstar disk image) | a write-protected WOZ containing the recorded whole tracks and any half tracks |
 
-Uncompressed, LZW/1 and LZW/2 ShrinkIt archives are read; a GS/OS
+Uncompressed, Huffman-squeezed, LZW/1 and LZW/2 ShrinkIt archives are read; a GS/OS
 resource fork is left out, and the notification says so.
 
 A program loads without a disk, at the BASIC prompt:

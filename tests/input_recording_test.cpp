@@ -979,9 +979,31 @@ void testInjectedKeyArmsNoRepeat(const std::string& rom)
     std::printf("[ OK ] an injected character arms no repeat, live and replayed\n");
 }
 
+// A character a serial card typed keeps its mark through the recording: the
+// card may still take it back when the program reads the port itself.
+void testCardCharacterKeepsItsMark()
+{
+    struct Tap : pom2::InputTap {
+        std::vector<InputEvent> events;
+        bool takeInput(const InputEvent& e) override { events.push_back(e); return true; }
+    };
+    for (const bool fromCard : {true, false}) {
+        Tap tap;
+        Memory mem;
+        mem.setInputTap(&tap);
+        mem.pasteKeyStream("A", 1, fromCard);
+        mem.setInputTap(nullptr);
+        assert(tap.events.size() == 1);
+        mem.applyInput(tap.events[0]);
+        mem.takeBackStreamKey('A');
+        assert(((mem.memRead(0xC000) & 0x80) == 0) == fromCard);
+    }
+}
+
 int main()
 {
     testCodec();
+    testCardCharacterKeepsItsMark();
     testZoneFreeClock();
     testReleaseHostLevelsCounts();
     const std::string rom = findResource("roms/apple2e.rom");

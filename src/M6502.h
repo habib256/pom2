@@ -504,9 +504,8 @@ private :
     uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and
-    /// the modified-value write. [D] MAME @ mame0289: on NMOS (`om6502.lst:178-181`, asl_aba)
-    /// it's a write of the *original* value; on CMOS (`ow65c02.lst:144-147`, asl_c_aba)
-    /// it's a dummy read. Both dispatch through `softSwitchAccess`
+    /// the modified-value write: on NMOS a write of the *original* value, on
+    /// CMOS a dummy read ([A], [B]: M6502::ASL). Both dispatch through `softSwitchAccess`
     /// when the address is in $C000-$C07F, which is what makes
     /// `INC $C030` actually toggle the speaker twice on writes (vs
     /// once before this fix). The reset-arm of $C070 paddle latch
@@ -515,7 +514,7 @@ private :
     /// NMOS indexed-access dummy READ at the un-fixed address (low byte
     /// indexed, high byte not yet corrected). See the definition.
     void nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always);
-    void cmosIndexedWriteDummyRead(uint16_t base, uint16_t indexed);
+    void cmosIndexDummyRead(uint16_t base, uint16_t indexed, bool readsTarget);
 
     struct OpcodeEntry {
         void (M6502::*addrMode)();
@@ -545,11 +544,11 @@ private :
     /// another maker's part. [D] MAME transwarp.cpp:172 @ mame0289 seats a
     /// W65C02, no bit ops.
     /// The machine's own NCR part has neither the bit ops nor WAI/STP (all
-    /// 1-byte NOPs), and a socket Zip Chip takes the same subset. [B] The manual says only
-    /// "65C02 Processor Chip (rated to 4.0 megahertz)" (1987, Table 1 p. 18,
-    /// page image). [F] Whether its core has the Rockwell bit instructions or
-    /// WAI/STP is not known; settled by running RMB0 ($07) and STP ($DB) on a
-    /// real Zip Chip.
+    /// 1-byte NOPs), and a socket Zip Chip takes the same subset. [A] Die photo of
+    /// an opened Zip Chip (stynx, applefritter node/28719, 2016): "W65C02", "(C)1984
+    /// PATENT NO. 4652992", WDC's part. [B] WDC W65C02S data sheet, March 6, 2000,
+    /// p. 1 (page image): RMB, SMB and the bit branches are "not available on
+    /// W65C02". [F] WAI/STP on that part: settled by STP ($DB) on a real Zip Chip.
     bool        ncrDispatch() const { return ncr_ || substituted(); }
     void        applyDispatch(CpuMode mode);
 

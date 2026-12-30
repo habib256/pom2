@@ -498,10 +498,10 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
             return fail("Invalid SDK No-Slot Clock state");
         // A state with no offset of its own (1.3.2): this host's, at ITS date.
         if (clockStart >= 0) clockOffset = utcOffsetSeconds(static_cast<std::time_t>(clockStart));
-        std::vector<uint8_t> chip;
-        state.noSlotClock->appendSnapshotState(chip);      // its size
-        if (clock.size() == 8 + chip.size() + 8) {
-            byteio::Reader tail(clock.data() + 8 + chip.size(), 8);
+        // The offset follows the chip's record, whose size is its version's.
+        const size_t chip = pom2::NoSlotClock::snapshotSize(clock.data() + 8, clock.size() - 8);
+        if (clock.size() == 8 + chip + 8) {
+            byteio::Reader tail(clock.data() + 8 + chip, 8);
             clockOffset = static_cast<int64_t>(tail.u64());
             if (clockOffset < -86400 || clockOffset > 86400)
                 return fail("Invalid SDK No-Slot Clock state");

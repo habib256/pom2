@@ -74,11 +74,22 @@ void testSscAtSlot(int slot)
     assert(mem.memRead(base + 0x01) == 0x11);          // low byte of $Cn11
     assert(mem.memRead(base + 0x02) == slotHi);        // $Cn
 
-    // IN#n entry at $Cn08 → JMP $Cn50 (the IN# bind; moved from $Cn40 when
-    // the dispatcher grew the real firmware's KSW test, CARDS-012).
+    // [B] SSC manual 1981 Table A-9 p. 55: $Cn05 is the BASIC input entry (SEC,
+    // then a BCC never taken), $Cn07 the output entry (CLC). Both fall into $Cn08,
+    // which jumps to BCS goInput / PHA / JMP; goInput is JMP $Cn50, the IN# bind.
+    assert(mem.memRead(base + 0x06) == 0x90);
     assert(mem.memRead(base + 0x08) == 0x4C);
-    assert(mem.memRead(base + 0x09) == 0x50);
     assert(mem.memRead(base + 0x0A) == slotHi);
+    const uint16_t entries = static_cast<uint16_t>(base + mem.memRead(base + 0x09));
+    assert(mem.memRead(entries) == 0xB0);              // BCS
+    const uint16_t goInput = static_cast<uint16_t>(
+        entries + 2 + static_cast<int8_t>(mem.memRead(entries + 1)));
+    assert(mem.memRead(goInput) == 0x4C);
+    assert(mem.memRead(goInput + 1) == 0x50);
+    assert(mem.memRead(goInput + 2) == slotHi);
+    assert(mem.memRead(entries + 2) == 0x48);          // PHA
+    assert(mem.memRead(entries + 3) == 0x4C);          // JMP into the output path
+    assert(mem.memRead(entries + 5) == slotHi);
 
     // PR#n bind at $Cn28: LDA #<output_routine ($CnB0) into CSWL/CSWH, then
     // falls into the output path at $Cn30 — ACIA init (cmd=$0B: the real SSC

@@ -19,7 +19,8 @@ $C000-$C00F  IIe paging (80STORE/RAMRD/RAMWRT/INTCXROM/ALTZP/SLOTC3ROM/
              80COL/ALTCHAR — ignored on II+)
 $C010        Clear keyboard strobe
 $C011/$C012  IIe language-card status (bank 2 on / RAM read on)
-$C013-$C018  IIe paging status reads (bit 7 = on)
+$C013-$C018  IIe paging status reads (bit 7 = on); //c: $C015/$C017 are
+             the mouse X0/Y0 interrupt flags
 $C019        IIe vertical blanking (bit 7 = 0 in VBL); //c: VBL interrupt flag
 $C01A-$C01D  IIe RDTEXT / RDMIXED / RDPAGE2 / RDHIRES
 $C01E/$C01F  IIe RDALTCHAR / RD80COL
@@ -27,6 +28,8 @@ $C028        //c ROMBANK toggle (decoded across $C020-$C02F on any
              //c-class ROM; alt-firmware reads further require
              `IIcClassProfile::hasAltBank_`). Cassette on II/II+/IIe.
 $C030-$C03F  Speaker toggle (any access)
+$C040-$C04F  Utility strobe (II/II+/IIe); //c: $C040-$C043 read RDXYMSK / RDVBLMSK /
+             RDX0EDGE / RDY0EDGE
 $C050-$C057  Display mode pairs (text/gfx, mixed, page 1/2, lo/hi-res)
 $C058/$C059  AN0 off/on (`DisplayState::an0`) — with TEXT on, a Videx
              Videoterm's 80 columns replace the Apple's picture
@@ -36,8 +39,10 @@ $C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead;
 $C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
 $C061-$C063  Push-buttons (negative when pressed; $C063 floats high with
              no third button fitted)
-$C064-$C067  Paddle inputs (negative while the timer runs)
-$C070        Paddle reset latch (mirrored $C070-$C07F)
+$C064-$C067  Paddle inputs (negative while the timer runs); //c: $C066/$C067
+             are the mouse X1/Y1 direction bits
+$C070        Paddle reset latch (mirrored $C070-$C07F); //c: any access
+             also acknowledges the VBL interrupt
 $C071/3/5/7  RamWorks III aux-bank select (write `data & 0x7F`)
 $C078-$C07D  //c mirrors of $C07E/F, //c-class only: a write SETs IOUDIS
              (even) or CLRs it (odd); a read gives RDIOUDIS (even) or
@@ -76,13 +81,15 @@ $C700-$C7FF  Slot 7 ROM — `chatmauve` is the fresh-install default on
              `iic_rgb_adapter`); the CLI still
              prefers slot 7 for FujiNet / the HDV auto-plug when the
              user has freed it
+$C800-$CFFF  Expansion ROM window: the owning card's, or the IIe internal ROM
+             (INTCXROM, or INTC8ROM after a $C3XX access); $CFFF releases it
 $D000-$F7FF  Applesoft BASIC ROM
 $F800-$FFFF  Monitor ROM + 6502 vectors ($FFFA-$FFFF)
 ```
 
 **An unclaimed slot read returns the floating bus, not `$FF`** — `$C080-$C0FF`,
 `$C100-$C7FF` and `$C800-$CFFF` ([B] Sather UtA IIe p. 5-40, page image, for
-`$C08X`, `$C090-$C7FF` and `$CFFF`; [D] MAME's `read_floatingbus()` for the rest).
+`$C08X`, `$C090-$C7FF` and `$CFFF`; [A] by report for `$C800-$CFFE`: a real enhanced //e, photo in MAME PR #16814).
 `Memory` installs the source (`SlotBus::setFloatingBusSource`); a **standalone**
 `SlotBus` with no source keeps `$FF`, which is what several harnesses rely on.
 `$C800` is **first**-one-wins, and only a card that **takes** it claims it —
@@ -107,7 +114,7 @@ and RESET keeps the claim — the latch Apple recommends has no RESET input
 off each schematic (`SlotPeripheral::releasesC800At` / `releasesC800OnReset`):
 the Super Serial Card lets go on any `$CFxx` and on RESET, the two Grapplers
 on `$CFF0-$CFFF`, the Liron on `$CFFE-$CFFF` and on RESET, the CFFA 2.0 on
-`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`, the ThunderClock
+`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`, the UltraTerm on `$CFE0-$CFFF`, the ThunderClock
 Plus on `$CC00-$CFFF` and on RESET. A card nobody read keeps the default. Pinned
 `c800_release`; table in DEV § Super Serial Card.
 

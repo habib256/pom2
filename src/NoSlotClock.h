@@ -98,7 +98,8 @@ public:
     /// `zoneless`: true while `fn` hands out a time already in the machine's
     /// own zone, whose fields must not go through the host's (the SDK's clock:
     /// one state, two hosts in two time zones, one date).
-    explicit NoSlotClock(TimeFn fn, std::function<bool()> zoneless = {});
+    /// `centi`: the hundredths of `fn`'s second; without it register 0 stays 00.
+    explicit NoSlotClock(TimeFn fn, std::function<bool()> zoneless = {}, std::function<int()> centi = {});
 
     void setEnabled(bool on)        { enabled_ = on; }
 
@@ -175,16 +176,19 @@ public:
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     /// commit=false only validates; live shifters/cursors remain unchanged.
     bool loadSnapshotState(const uint8_t* data, std::size_t len, bool commit = true);
+    /// The length of the record at `data`, by its own version (0: not one).
+    static std::size_t snapshotSize(const uint8_t* data, std::size_t len);
 
 private:
     void    loadClockSnapshot();
     static std::tm defaultTimeFn();
-    std::time_t toTime(std::tm& tm) const;
-    std::tm     fromTime(std::time_t t) const;
+    std::time_t toTime(std::tm& tm, bool zoned) const;
+    std::tm     sampleTime(int& centi) const;   // one instant, both sources
     std::tm     addSeconds(std::tm tm, int64_t seconds) const;
 
     TimeFn   timeFn_       = nullptr;
     std::function<bool()> zoneless_;
+    std::function<int()>  centi_;
     bool     enabled_      = true;
     int  slot_    = -1;
     bool     writeEnabled_ = true;     // false after a mismatched key bit
@@ -198,7 +202,10 @@ private:
     // commits it. Bits not written keep the time the transfer started from.
     uint64_t writeShift_   = 0;
     bool     written_      = false;
-    int64_t  offsetSec_    = 0;        // guest-set time minus host time
+    int64_t  offsetSec_    = 0;        // guest-set fields, as UTC, minus host time
+    uint8_t  offsetCenti_  = 0;        // 0..99, on top of offsetSec_
+    bool     set_          = false;    // a guest has set the clock
+    bool     zoned_        = false;    // by a record before v4: fields in the host's zone
     // [B] DS1216E p. 5-24, Figure 2 (page image): hours bit 7 is a stored
     // 12/24-hour MODE, and DAY (register 4) is a counter of its own, not
     // derived from the date. Both are kept as the guest last wrote them.

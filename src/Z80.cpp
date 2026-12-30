@@ -65,16 +65,17 @@ Z80::Z80(Z80Bus& b) : bus(b)
 
 void Z80::reset()
 {
-    State fresh;
     // [B] Zilog UM008011-0816 p. 6, RESET pin (text layer): resets the
     // interrupt enable flip-flop, clears PC, I and R, sets interrupt mode 0.
-    // [B] Young, "The Undocumented Z80 Documented" v0.91 § 2.4 p. 9 (page
-    // image), reporting a tester he calls Matt: "AF and SP are always set to
-    // FFFFh after a reset, and all other registers are undefined".
-    // [F] Those others take State's defaults here, POM2's choice.
-    fresh.irqLine = st.irqLine;   // the INT line level survives a reset pulse
-    fresh.irqData = st.irqData;
-    st = fresh;
+    // [A by report] The other registers keep their values through a clean RESET, on
+    // Zilog and NEC parts (M. A. Rodriguez Jodar, worldofspectrum.org discussion
+    // 34574, 2011). Young v0.91 § 2.4 p. 9 (page image), "Power on defaults": AF = SP =
+    // $FFFF, the rest undefined; a new Z80 has State's.
+    st.pc = 0;
+    st.i = st.r = st.im = 0;
+    st.iff1 = st.iff2 = st.halted = st.nmiPending = st.afterEi = st.afterLdAIr = false;
+    st.pendingPrefix = 0;
+    st.lastOp = State::kWroteF;
 }
 
 void Z80::setIrqLine(bool asserted, uint8_t dataBusValue)
@@ -353,7 +354,7 @@ void Z80::serviceNmi()
     st.halted = false;
     st.lastOp = State::kWroteNoF;
     bumpR();
-    st.iff1 = false;           // IFF2 keeps the pre-NMI IFF1 for RETN
+    st.iff1 = false;           // IFF2 is left alone, not loaded from IFF1: [B] Young § 5.3, a nested NMI
     busT_ += 4;                // the opcode fetch it throws away (push16 adds the fifth T)
     push16(st.pc);
     st.pc = 0x0066;

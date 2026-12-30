@@ -85,7 +85,7 @@ public:
     int getSlot() const override { return slot; }
 
     /// True when the hand-assembled slot ROM did not fit its declared layout.
-    /// Always false in a healthy build — `hdv_rom_layout` asserts it.
+    /// Always false in a healthy build — `hdv_status_driver` asserts it.
     bool romLayoutError() const { return romLayoutError_; }
 
     // ── The single-image API (ProDOSBlockCard) is DRIVE 1 ─────────────────
@@ -223,11 +223,13 @@ public:
 
     /// Snapshot/rewind: 'HDV2'-tagged blob carrying the selected block,
     /// the byte cursor within it and the selected drive ('HDV1', without
-    /// the drive, still loads as drive 1). A rewind mid-transfer used to
+    /// the drive, still loads as drive 1); 'HDV3' in the middle of a block
+    /// write, with the bytes gathered so far. A rewind mid-transfer used to
     /// leave the live cursor under the restored firmware's loop — the rest
     /// of the 512-byte stream came out of the wrong offset.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    static constexpr std::size_t kSnapshotMaxBytes = 9 + kBlockBytes;
     void    onReset() override;
 
 private:
@@ -248,6 +250,10 @@ private:
     /// a notch flipped mid-loop protects the NEXT block and never tears this
     /// one. Cleared by any block/drive select, a media change and the wrap.
     bool     blockWriteLatched_ = false;
+    /// The block being written, given to the medium whole at the wrap
+    /// (commitWrittenBlock); forgotten by whatever cuts the transfer.
+    std::array<uint8_t, kBlockBytes> writeBuf_{};
+    bool     writePrimed_ = false;
     /// The block in flight was begun on a medium swapped out since
     /// (failInterruptedTransfer): its remaining bytes read $FF and writes
     /// are dropped until it wraps; the status keeps bit 5 ("this block is
@@ -267,6 +273,7 @@ private:
     void buildRom();
     uint8_t readDataByte();
     void    writeDataByte(uint8_t v);
+    void    commitWrittenBlock();
 };
 
 #endif // POM2_PRODOS_HARD_DISK_CARD_H

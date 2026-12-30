@@ -302,7 +302,8 @@ private:
 /// The control code a Ctrl+punctuation key makes on the //e keyboard
 /// encoder, or -1. [B] Apple IIe Technical Reference (1985), Table 2-3 pp. 14-15
 /// (page image; see KeyRouting.h): Ctrl with `2 @` → $00, `6 ^` → $1E, `- _` → $1F, `[` → $1B,
-/// `\` → $1C, `]` → $1D — with or without Shift; every other key is
+/// `\` → $1C, `]` → $1D — with or without Shift (the US ROM dumps give $7F for
+/// Ctrl+Shift+`\`: KeyRouting.h); every other key is
 /// unchanged by Ctrl. Only Ctrl-A..Z used to reach the guest. `name` /
 /// `key` as for letterFromKeyName (the layout's cap, else the US position).
 inline int ctrlPunctCode(const char* name, int key)

@@ -22,13 +22,15 @@
 //     one, as CiderPress II's notes say). All words little-endian (getw16).
 //     usq.c compares the checksum with `&&` where `&` was meant, so USQ never
 //     checked it: a mismatch is reported here, not refused.
-// [D] CiderPress II DiskArc/Comp/Squeeze-notes.md @ 3134148d: inside a NuFX
-//     archive the magic, checksum and name are omitted; the tree comes first.
+// [B] Apple II File Type Note $E0/$8002, thread_format $0001: "the same Huffman
+//     used by ARC v5.x, SQ and USQ ... The first word of the thread data is the
+//     number of nodes followed by the Huffman tree and the actual data": no
+//     magic, checksum or name. [D] CiderPress II Squeeze-notes.md @ 3134148d agrees.
 // Checked 2026-12-18 on a real BLU archive, CiderPress II TestData/bny/
 // SAMPLE.BQY @ 3134148d (not committed: third-party): its two squeezed
 // members expand to the bytes of the unsqueezed copies it also holds. The
-// headerless NuFX form is checked only on the test's own streams [F]: no
-// ShrinkIt archive with a squeezed thread has been found.
+// same two without their file header, which is the NuFX form, expand alike
+// (2026-12-30). [F] No ShrinkIt archive with a squeezed thread has been found.
 
 #ifndef POM2_SQUEEZE_H
 #define POM2_SQUEEZE_H

@@ -37,6 +37,7 @@ inline Set setFor(CharRomLocale l, SystemProfile p)
         case CharRomLocale::AppleIIeFrenchCanadian:
         case CharRomLocale::AppleIIeFrenchCanadianUnenhanced: return Set::Canadian;
         case CharRomLocale::AppleIIeGerman:
+        case CharRomLocale::AppleIIeGermanEnhanced:
         case CharRomLocale::AppleIIeGermanImproved:           return Set::German;
         case CharRomLocale::AppleIIeUK_Enhanced:
         case CharRomLocale::AppleIIeUK_Unenhanced:            return Set::British;

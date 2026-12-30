@@ -92,13 +92,13 @@ void ApplicardCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 uint8_t ApplicardCard::z80MemRead(uint16_t addr)
 {
-    if (romOn_ && addr < 0x8000)
-        return rom_[addr % kRomBytes];
-    return ram_[addr];
+    if (romOn_) waitT_ += kRomWaitT;
+    return z80Peek(addr);
 }
 
 void ApplicardCard::z80MemWrite(uint16_t addr, uint8_t v)
 {
+    if (romOn_) waitT_ += kRomWaitT;
     if (romOn_ && addr < 0x8000)
         return;
     ram_[addr] = v;
@@ -109,6 +109,8 @@ uint8_t ApplicardCard::z80IoRead(uint16_t port)
     switch (port & 0xE0) {
     case 0x00: fromZ80_ = 0xFF; fromZ80Full_ = true; return 0xFF;   // [F] the byte (header)
     case 0x20: toZ80Full_ = false; return toZ80_;
+    // [B] OEM manual pp. 15-16 (page images), port 40H: bit 7 = a byte from the
+    // 6502 waits, bit 0 = the 6502 has not taken the last one.
     // [C] Appli-Card v9 +$27C: IN A,($40) / RLA / JR C to IN A,($20).
     // Its receive loop expects bit 7 set when a host byte is ready.
     case 0x40: return uint8_t((toZ80Full_ ? 0x80 : 0) | (fromZ80Full_ ? 0x01 : 0));
@@ -121,6 +123,7 @@ void ApplicardCard::z80IoWrite(uint16_t port, uint8_t v)
     switch (port & 0xE0) {
     case 0x00: fromZ80_ = v; fromZ80Full_ = true; break;
     case 0x20: toZ80Full_ = false; break;      // /RD does not gate the decoder
+    // [B] OEM manual p. 16 (page image), port 60H bit 0: 0 = ROM off, 1 = ROM on.
     // [C] Appli-Card v9 at +$11E and +$261: LD A,0 / OUT ($60),A in
     // relocated code and LD A,1 / OUT ($60),A before JP $026C in ROM.
     case 0x60: romOn_ = (v & 1) != 0; break;
@@ -132,8 +135,11 @@ void ApplicardCard::advanceCycles(int cycles)
 {
     if (cycles <= 0) return;
     tOwed_ += cycles * (kZ80Hz / cpuHz_);
-    while (tOwed_ > 0.0)
-        tOwed_ -= z80_.step();
+    while (tOwed_ > 0.0) {
+        waitT_ = 0;
+        const int t = z80_.step();
+        tOwed_ -= t + waitT_;
+    }
 }
 
 void ApplicardCard::appendSnapshotState(std::vector<uint8_t>& out) const

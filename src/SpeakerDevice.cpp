@@ -290,8 +290,14 @@ uint64_t SpeakerDevice::staleDropCount() const
 void SpeakerDevice::flipLevel()
 {
     currentLevel = !currentLevel;
-    if (currentLevel) driveAge_ *= std::exp(-lowTime_ / kRecoverCycles);
-    else              lowTime_ = 0.0;
+    // The base current is exp(-age / RC); a low half recharges the capacitor through
+    // the same RC. Scaling the age itself (until 2026-12-30) gave a short low half next
+    // to nothing back, and a narrow-pulse tone was 30 dB down in one polarity of two.
+    if (currentLevel)
+        driveAge_ = -kRecoverCycles * std::log1p(-(1.0 - std::exp(-driveAge_ / kRecoverCycles))
+                                                 * std::exp(-lowTime_ / kRecoverCycles));
+    else
+        lowTime_ = 0.0;
 }
 
 // Integral of the output over the next `cycles` of the current half. While the

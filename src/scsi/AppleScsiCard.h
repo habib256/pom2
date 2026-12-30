@@ -77,6 +77,10 @@ private:
         Block512Backing& disk;
         const int id;
         uint8_t sense = 0, asc = 0;
+        /// The first invalid block of an ASC $21, for REQUEST SENSE. Not in a
+        /// session: after one the sense data only lacks its Valid bit.
+        uint32_t invalidBlock = 0;
+        bool     invalidBlockKnown = false;
         /// A pending UNIT ATTENTION, as its additional sense code: kPowerOnReset
         /// or kMediumChanged; 0 = none. A target is powered on with it.
         static constexpr uint8_t kPowerOnReset = 0x29, kMediumChanged = 0x28;
@@ -89,6 +93,9 @@ private:
             const uint64_t now = disk.mountId();
             return !attention && now && now != seenMedia ? kMediumChanged : attention;
         }
+        /// The mount a START/STOP UNIT stopped, 0 = none: another disk spins.
+        uint64_t stoppedMedia = 0;
+        bool stopped() const { return stoppedMedia && stoppedMedia == disk.mountId(); }
         uint32_t writeBlock = 0, writeCount = 0;
         uint64_t writeMedia = 0;
         int GetScsiId() const override { return id; }

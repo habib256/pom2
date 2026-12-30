@@ -56,6 +56,38 @@ static bool newFlatDisks(const fs::path& temp)
                       pending.commit(false, error), "First CP/M files")) return false;
         }
     }
+    {   // A first file that begins with zeros, or an empty one, would leave the order unknown.
+        for (const std::size_t size : {std::size_t(0), std::size_t(8192)}) {
+            cpmfs::CpmDisk disk;
+            if (!test(disk.open(FlatVolume::blankCpm(), cpmfs::SectorOrder::Dos, error), "Blank CP/M disk")) return false;
+            FlatVolume volume(disk);
+            if (!test(volume.write("0/BLANK.BIN", 0, Bytes(size, 0), error) && !volume.reopens() &&
+                      volume.write("0/REAL.COM", 0, Bytes(100, 1), error), "Blank first file")) return false;
+        }
+        cpmfs::CpmDisk disk;
+        if (!test(disk.open(FlatVolume::blankCpm(), cpmfs::SectorOrder::Dos, error), "Blank CP/M disk")) return false;
+        FlatVolume volume(disk);
+        if (!test(volume.write("0/REAL.COM", 0, Bytes(100, 1), error) && volume.reopens(),
+                  "First file with data")) return false;
+    }
+    {   // Krunch leaves a .BAD file on its blocks.
+        LegacyCatalog disk;
+        if (!test(disk.pascalVolume(LegacyCatalog::blankPascal(280, "WORK", 0, error)) &&
+                  disk.appendPascal("A", Bytes(1024, 1), error) && disk.appendPascal("B.BAD", Bytes(1024, 2), error) &&
+                  disk.appendPascal("C", Bytes(1024, 3), error), "Pascal files")) return false;
+        // Two blocks each from block 6; the second entry becomes kind 1.
+        auto image = disk.data;
+        image[1024 + 2 * 26 + 4] = uint8_t((image[1024 + 2 * 26 + 4] & 0xF0) | 1);
+        const auto where = [&](const char* name) {
+            for (const auto& e : disk.entries) if (e.name == name) return e.offset / 512;
+            return uint32_t(0);
+        };
+        if (!test(disk.pascalVolume(image) && disk.appendPascal("D", Bytes(1024, 4), error) &&
+                  disk.removePascal("A", error) && disk.removePascal("C", error) &&
+                  where("B.BAD") == 8 && where("D") == 12, "Holes around a .BAD file")) return false;
+        if (!test(disk.krunchPascal(error) && where("B.BAD") == 8 && where("D") == 10, "Krunch and .BAD")) return false;
+        if (!test(!disk.krunchPascal(error), "Nothing left to krunch")) return false;
+    }
     if (!test(FlatVolume::blankPascal(280, "TOOLONGNAME", error).empty() && !error.empty(), "Pascal volume name")) return false;
     for (const unsigned blocks : {280u, 1600u}) {
         LegacyCatalog disk;

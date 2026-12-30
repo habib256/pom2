@@ -265,7 +265,7 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     // bit-mapped (mono), 1 colour pixels; this checkbox XORs bit 7 at decode
     // time, restoring the intended rendering. [D] AppleWin's `-rgb-card-invert-bit7` @ 7fd7fd7c — a convenience, not
     // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
-    // (nicolho, AppleWin #633; fenarinarsa, #764).
+    // (nicolho, AppleWin #631; fenarinarsa, #764).
     {
         bool inv = snap.invertBit7;
         if (ImGui::Checkbox("Invert bit 7 (Dragon Wars compat)", &inv)) {

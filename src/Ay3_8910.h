@@ -161,11 +161,12 @@ struct Ay3_8910
         // m_active. No data-bus access is accepted until an address latch.
         // [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:332): /RESET
         // sets the deselect flip-flop — the same.
-        // [A] A bench reading says otherwise and is not followed: right after
-        // a reset, with no address latched, an AY-3-8910 read $00 where an
-        // 8913 reads $FF (tomcw, mb-audit issue #38, 2025-08-10), "perhaps
-        // for the 8910 reg-0 is selected after reset?". Settled by: writing
-        // on an 8910 after /RESET without a latch, then reading R0 back.
+        // [A] A READ with no address latched since the reset returns $00 on
+        // an AY-3-8910 and a Microchip AY38912A, $FF on an 8913 (tomcw,
+        // mb-audit issue #38, 2025-08-10 and 2026-07-26). R0 is not selected:
+        // mb-audit's TestAYLatchAddress, which runs before that read, writes
+        // without a latch and finds R0-R13 still 0 (inferred from its order).
+        // The netlist above releases the bus there (`_da_out_en`, :350).
         latchedAddr = kDeselected;
         prevCommand = 0;
     }
@@ -313,7 +314,8 @@ struct Ay3_8910
                 };
                 const uint8_t r = latchedAddr & 0x0F;
                 if (latchedAddr & kDeselected)
-                    busOut = 0xFF;                      // deselected: bus floats high
+                    // [A] see reset(). [F] the same after a latch of $1x, on any chip but the 8913.
+                    busOut = (chip == Chip::Ay8910 || chip == Chip::Ay8912) ? 0x00 : 0xFF;
                 else if (chip == Chip::HeldCoarse && coarseTone(r))
                     busOut = regs[r];
                 else if (chip == Chip::Ay8913 && r == 7)

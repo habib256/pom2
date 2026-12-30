@@ -185,6 +185,7 @@ void MC6821::write(uint8_t offset, uint8_t data)
         bool ca2_was_output = c2_output(ctl_a);
         ctl_a = data;
         if (c2_output(ctl_a)) {
+            irq_a2 = false;    // [B] MC6821 p. 10, Figure 18: "IRQA(B)2=0"; not back later: inferred
             if (c2_set_mode(ctl_a)) {
                 bool set = c2_set(ctl_a);
                 if (!ca2_was_output || out_ca2 != set) setOutCa2(set);
@@ -222,6 +223,7 @@ void MC6821::write(uint8_t offset, uint8_t data)
         const bool wasOutput = c2_output(ctl_b);
         ctl_b = data;
         if (c2_output(ctl_b)) {
+            irq_b2 = false;    // as CA2
             const bool level = !c2_set_mode(ctl_b) || c2_set(ctl_b);
             if (!wasOutput) {
                 out_cb2 = level;

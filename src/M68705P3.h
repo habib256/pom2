@@ -49,11 +49,14 @@
 //   $07FC/$07FD  SWI vector
 //   $07FE/$07FF  Reset vector
 //
-// Stack: 8-bit SP register, but only bits 0-6 are effective; SP wraps in
-// [$60, $7F] (matches MAME's `m_sp_floor=0x60, m_sp_mask=0x7F`).
+// Stack: [B] Motorola, Single-Chip Microcontroller Data (1984), p. 3-832
+// (page image): SP is 11 bits, the top six fixed at 000011, set to $07F by
+// reset and RSP; so it stays in [$60, $7F]. The book allows nesting down to
+// $061 only; the wrap below that follows from the fixed bits. The vectors
+// above: the same book, p. 3-831.
 //
-// CPU clock: the 68705P3 runs internally at the crystal frequency divided
-// by 4 (every machine cycle = 4 oscillator cycles). The MAME tables count
+// CPU clock: [B] the same book, p. 3-835: "The oscillator frequency is
+// internally divided by four". The MAME tables [D] count
 // machine cycles per instruction, NOT clock ticks. Higher-level code is
 // responsible for calling `run(cycles)` with machine-cycle budgets.
 //
@@ -66,7 +69,7 @@
 //   * IRQ vector at $07FA/$07FB; timer at $07F8/$07F9; SWI at $07FC/$07FD.
 //   * SP wraps strictly inside $60-$7F (push past $60 wraps to $7F; pull
 //     past $7F wraps to $60).
-//   * Cycle counts match MAME `s_hmos_cycles[]` exactly (e.g. RTI=9,
+//   * Cycle counts: [B] MC68705P5 sheet pp. 21-22, and MAME `s_hmos_cycles[]` (e.g. RTI=9,
 //     RTS=6, BSR=8, BRSET=10, JSR-EX=8).
 
 #ifndef POM2_M68705P3_H

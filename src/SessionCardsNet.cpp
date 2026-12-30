@@ -43,6 +43,7 @@
 #include "Memory.h"
 #include "NetworkBackend.h"
 #include "SuperSerialCard.h"
+#include "SuperSerialKeyboard.h"
 #include "SuperSerialTcpTransport.h"
 #include "SuperSerialTransport.h"   // the complete type: a unique_ptr of it is destroyed here
 #include "UthernetCard.h"
@@ -421,7 +422,7 @@ bool SuperSerialCard::loadSessionState(const uint8_t* data, std::size_t len)
     {
         std::lock_guard<std::mutex> lk(bufferMtx);
         rxBuf.clear();
-        if (len == 19) rxBuf.push_back(data[18]);
+        if (len == 19) { rxBuf.push_back(data[18]); ++rxPushed_; }   // received, not yet typed
         clearTxLocked();
         txPendingCr_ = false;
     }
@@ -537,14 +538,10 @@ void wireNetSessionCard(EmulationController& c, SlotPeripheral* card)
         fn->setCpu(&c.cpu());
     }
     if (auto* ssc = dynamic_cast<SuperSerialCard*>(card)) {
-        // The telnet-to-keyboard bridge (pasteKeyStream, not pasteText: a
-        // terminal's control bytes must arrive) and a transport that opens
-        // nothing until started — a restored card used to come back with
-        // neither, and its "Start listener" could never work.
-        ssc->setKeyboardSink([&mem = c.memory()](uint8_t b) {
-            const char buf[1] = { static_cast<char>(b) };
-            mem.pasteKeyStream(buf, 1);
-        });
+        // The telnet keyboard, and a transport that opens nothing until started:
+        // a restored card used to come back with neither, and its "Start
+        // listener" could never work.
+        wireTelnetKeyboard(*ssc, c.memory());
         ssc->setTransport(makeSuperSerialTcpTransport(*ssc, ssc->getSlot()));
     }
 }

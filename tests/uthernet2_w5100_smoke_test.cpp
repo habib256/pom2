@@ -764,6 +764,26 @@ void testIpRawAnswersArpForSipr()
 // [B] W5100 data sheet v1.2.8 p. 5: no IP fragmentation. A fragment, first,
 // middle or last, is not handed over as a whole datagram (dropping it is
 // inferred); Don't Fragment alone is an ordinary datagram.
+// A 1 KB ring cannot hold the largest Ethernet frame, and poll() asked for that
+// room: the chip's own RECV never rose on such a socket (bug hunt 2026-12-30).
+void testRawSocketWithASmallRingRaisesRecv()
+{
+    UthernetIICard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    writeAt(card, pom2::kW5100Rmsr, 0x00);                    // 1 KB each
+    const uint16_t base = socketBase(0);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMr), pom2::kW5100SnMrMacRaw);
+    writeAt(card, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+    uint8_t frame[60];
+    std::memset(frame, 0xFF, sizeof frame);
+    raw->transmit(frame, sizeof frame);
+    card.advanceCycles(20000);
+    assert(readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnIr)) & pom2::kW5100SnIrRecv);
+    std::printf("  MACRAW with a 1 KB ring raises RECV by itself\n");
+}
+
 void testIpRawTakesNoFragment()
 {
     UthernetIICard card(3);
@@ -1757,6 +1777,7 @@ int main()
     testIpRawUsesBroadcastMacForSubnetBroadcast();
     testIpRawAnswersArpForSipr();
     testIpRawTakesNoFragment();
+    testRawSocketWithASmallRingRaisesRecv();
     testSnapshotRoundTrip();
     testHalfCloseWait();
     testSendAfterPeerResetSurvives();

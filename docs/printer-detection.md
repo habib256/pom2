@@ -225,14 +225,16 @@ as `ssc_cable_slotN`: `auto` (POM2's historical model — lines active while a
 telnet peer is connected, or while the printer tap is armed and the ImageWriter holds its DTR up (it drops it when its buffer fills or it is off line, with the handshake on), CTS always active),
 `none`, `printer`, `printer-offline`, `modem` (carrier = the telnet
 connection), `null-modem`. A line change raises the DCD/DSR interrupt only when DTR is
-asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 10,
-Rockwell R6551 and R65C51. Command `$0B`, which the Apple 341-0065-A
+asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 10
+and Rockwell R65C51, both CMOS. Command `$0B`, which the Apple 341-0065-A
 firmware and the //c ROM both write, sets IRD: in POM2 a slot card then takes no
 line interrupt at all. A real one may: [B] the Synertek SY6551 sheet
 (1981-1982 Data Catalog p. 3-174; the SSC's part) and the //c Technical
 Reference Manual App. E ask for DTR alone, the rule POM2's //c ports follow.
 The slot card's choice is explained in DEV
-([DEV](../DEV.md#super-serial-card-slot-2--telnet-bridge), "Tied modem lines"). On a //c port only DCD comes from the cable (§6). Pinned by
+([DEV](../DEV.md#super-serial-card-slot-2--telnet-bridge), "Tied modem lines").
+With DCD inactive the SY6551 receives nothing ([B] Synertek p. 3-174); DSR acts on
+neither direction. POM2 keeps receiving, on purpose (`SuperSerialCard.h`). On a //c port only DCD comes from the cable (§6). Pinned by
 `ssc_firmware` (per-cable status bits; a printer going off line mid-job and
 back, through the real firmware) and `iic_printer_port`.
 

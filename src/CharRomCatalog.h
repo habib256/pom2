@@ -73,11 +73,14 @@ enum class CharRomLocale : uint8_t {
     AppleIIeUK_Unenhanced,
     AppleIIeGerman,
     AppleIIeGermanImproved,
+    /// Apple's own Enhanced German set, 342-0275-A: the unenhanced one with the
+    /// 32 MouseText glyphs of the Enhanced US set (`CharRomEntry::addMouseText`).
+    AppleIIeGermanEnhanced,
 
     // 8 KB INTERNATIONAL //e video ROM (342-0274-A), which carries TWO 4 KB
     // sets in one part — the real French //e switches between them. POM2
     // offers each bank as its own entry rather than modelling the switch:
-    // bank 0 is the FR-CA set, bank 1 the US set (verified by CRC against
+    // bank 0 is the French set, bank 1 the US set (verified by CRC against
     // POM2's standalone 4 KB dumps; pinned by `char_rom_8k_bank`).
     AppleIIeFrench8k_FR,
     AppleIIeFrench8k_US,
@@ -116,6 +119,8 @@ struct CharRomEntry {
     /// the ROM Status panel paints a correct file red as "wrong size — a
     /// different file, not a variant" (bug hunt 2026-09-16). 0 = default.
     std::size_t   size = 0;
+    /// Put the Enhanced US set's MouseText at $40-$5F once `path` is read.
+    bool          addMouseText = false;
 };
 
 /// All entries the dropdown could ever display, in stable order.
@@ -151,6 +156,9 @@ CharRomLocale charRomLocaleFromKey(const std::string& key);
 std::string resolveCharRomPath(CharRomLocale l);
 std::string resolveCharRomPath(const std::string& catalogPath);
 
+/// The files this entry needs are all there.
+bool charRomPresent(const CharRomEntry& e);
+
 /// The character generator a profile starts with, ready for
 /// `Memory::loadCharRom`. `bytes` empty: no usable dump, and the machine must
 /// draw POM2's built-in font (`Memory::clearCharRom`), never the glyphs of the
@@ -160,6 +168,10 @@ struct ProfileCharRom {
     std::string          path;             ///< the file they came from
     bool                 rebuilt = false;  ///< …the 1985 set's, less MouseText
 };
+
+/// One entry of the catalogue, read and completed, for `Memory::loadCharRom`
+/// with the entry's bank. `bytes` empty: a file is missing or of a wrong size.
+ProfileCharRom loadCatalogCharRom(const CharRomEntry& e);
 
 /// The profile's probe order, a file of a wrong size passed over. A 1983 //e
 /// with neither of its dumps takes the Enhanced //e's set and puts back the 32
@@ -175,6 +187,11 @@ ProfileCharRom loadCharRomSet(const std::vector<std::string>& order,
 /// 32 glyphs only, and this gives back the first byte for byte
 /// (`char_rom_catalog`). False when `rom` is not 4 KB.
 bool removeMouseText(std::vector<uint8_t>& rom);
+/// The reverse: `rom`'s codes $40-$5F taken from `enhanced`. False when either
+/// is not 4 KB. [C] 341-0161-A's German set with the US one's MouseText, then
+/// the US Enhanced set, has the CRC32 (dac59882) and SHA-1 (882ee692) of Apple's 342-0275-A, as [D]
+/// MAME apple2e.cpp @ 4033598f lists it (`char_rom_catalog`).
+bool addMouseText(std::vector<uint8_t>& rom, const std::vector<uint8_t>& enhanced);
 
 }  // namespace pom2
 

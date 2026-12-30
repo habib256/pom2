@@ -31,6 +31,7 @@ public:
         uint16_t blocks = 0, created = 0, creationTime = 0, modified = 0, modificationTime = 0;
         uint8_t storage = 0;
         bool boot = false;
+        bool hostFile = false;  // ArchiveCatalog::Member's
     };
     enum class Change { Added, Removed, Modified };
     struct Difference { Change kind; std::string path; std::string reason; };

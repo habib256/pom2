@@ -685,14 +685,14 @@ int main()
                    "a TransWarp holds the CPU from its reset");
             expect(m.cpuSpeedMultiplier() == pom2::TranswarpCard::kFullSpeed,
                    "TransWarp + Zip, both fast: the card's 3.5x");
-            uint64_t latch = m.getCycleCounter();
+            uint64_t latch = m.paddleNow();
             m.advanceCycles(3500);
             expect(m.stockSinceCycle(latch) == 1000,
                    "both fast: stock time was divided by the Zip AND the TransWarp");
             m.memWrite(0xC074, 1);                  // the card asks for 1 MHz
             expect(card->holdsHostCpu() && m.cpuSpeedMultiplier() == 1.0,
                    "a slow TransWarp handed the machine to the Zip's 3.9x");
-            latch = m.getCycleCounter();
+            latch = m.paddleNow();      // the bus access's cycle, as $C070 stores it
             m.advanceCycles(1000);
             expect(m.stockSinceCycle(latch) == 1000,
                    "a slow TransWarp: a cycle is a stock cycle, not the Zip's");

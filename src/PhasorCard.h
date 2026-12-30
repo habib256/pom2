@@ -67,16 +67,17 @@
 //      1  secondary AY    (PB3 low: VIA1 → AY2; VIA2 → AY4)
 //      2  primary AY      (PB4 low: VIA1 → AY1; VIA2 → AY3)
 //      3  BOTH AYs        (reads OR the driven bytes)
-// Native GAL: secondary LATCH addresses/selects both AYs; primary LATCH
+// Native GAL ([A] tomcw's sequences on a real Phasor, AppleWin issue #1192): secondary LATCH addresses/selects both AYs; primary LATCH
 // deselects secondary. Primary READ/WRITE also reaches a selected secondary.
 // Echo+ retains independent latches. GAL deselection uses reserved bit 6
 // of the AY latch byte, preserving snapshot offsets and v1/v2 compatibility.
 //
 // In Mockingboard-compat mode, PB3..7 are ignored: VIA1 always drives
-// AY1, VIA2 always drives AY3 (AY2 / AY4 stay silent — they're the
-// "extra" Phasor chips). This matches the real card's compat default.
+// AY1, VIA2 always drives AY3 (AY2 / AY4, the "extra" Phasor chips,
+// cannot be written and keep playing whatever they were left with). This matches the real card's compat default.
 //
-// Mode soft-switch (AppleWin `Mockingboard.cpp` rules, distilled):
+// Mode soft-switch. [A] A real Phasor, as AppleWin 3f2fe6612d Mockingboard.cpp:856-870
+// reports ("empirical observations"):
 //
 //   On any read OR write to $C0(8+s)X with offset bits = [b3, b2, b1, b0]:
 //     if b3 == 1:                clear mode bits 2:0
@@ -106,7 +107,9 @@
 // @ 6c579da5bd94 and MAME a2mockingboard.cpp:551-563 @ mame0289 double it
 // too. [B] against: AE's User's Manual v1.1 p. 26 (text layer),
 // "Frequency = 1,020,484 / (Pitch period x 16)", an octave from what that
-// player needs. [F] Not scoped. Settled by: AY pin 20 in native mode.
+// player needs. [A] A real Phasor (tomcw, AppleWin issue #1197): a
+// tone started in native mode plays "at half frequency" once switched to Echo+ or
+// Mockingboard mode. Heard, not scoped.
 //
 // [C] AE's own software (same disks) also uses the decode above: native
 // mode by $C0nD, Mockingboard mode by $C0n8; VIA1 at $Cs10, VIA2 at $Cs80,

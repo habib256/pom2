@@ -369,6 +369,11 @@ void testArchiveCatalogs()
     single.fileType = 0x04;
     CHECK(catalog.openNested(pom2::applesingle::encode(single), "greeting.as", error));
     CHECK(catalog.files().size() == 1 && catalog.files()[0].path == "GREETING" && catalog.files()[0].type == 0x04);
+    CHECK(catalog.files()[0].note.empty());
+    single.resource = {1, 2, 3};
+    CHECK(catalog.openNested(pom2::applesingle::encode(single), "greeting.as", error));
+    CHECK(catalog.files()[0].note.find("resource fork") != std::string::npos);
+    single.resource.clear();
     // A Mac name: Mac OS Roman shown as UTF-8 ([B] Unicode ROMAN.TXT: $8E e
     // acute, $AA trade mark), a slash kept inside the one name.
     single.realName = "Caf\x8E/Menu\xAA";

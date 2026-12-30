@@ -220,6 +220,14 @@ void resetSelection()
         assert(ay.regs[0] == 0x55);
         ay.applyControl(0, 0); // assert /RESET
     }
+    // [A] mb-audit issue #38: an 8910 and an 8912 answer $00 there, and still
+    // take no write.
+    for (auto chip : { pom2::Ay3_8910::Chip::Ay8910, pom2::Ay3_8910::Chip::Ay8912 }) {
+        pom2::Ay3_8910 old;
+        old.chip = chip;
+        assert(old.applyControl(0x55, 6) == pom2::Ay3_8910::NoChange && old.regs[0] == 0);
+        assert(old.applyControl(0, 5) == pom2::Ay3_8910::Read && old.busOut == 0x00);
+    }
 }
 
 // [A] mb-audit issue #22 (Tom Charlesworth), measured on real chips with the

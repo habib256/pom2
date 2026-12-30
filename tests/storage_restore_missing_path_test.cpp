@@ -42,12 +42,14 @@
 #include "SmartPortCard.h"
 #include "SmartPortUnit.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -138,6 +140,52 @@ int main()
     for (const auto& w : restored2.warnings) {
         if (w.find("persisted path not found:") != std::string::npos) {
             std::printf("FAIL: spurious not-found warning: %s\n", w.c_str());
+            fs::remove_all(home);
+            return 1;
+        }
+    }
+
+    // The CFFA's S)AVE menu writes its EEPROM, $C800-$C81F, non-volatile on the card.
+    // It must survive a rebuilt card (bug hunt 2026-12-30), and a damaged key must not
+    // reach it. A made-up firmware: only the area and the signature after it matter.
+    {
+        const fs::path rom = home / "cffa_eec02.bin";
+        std::vector<unsigned char> dump(4096, 0xEA);
+        const unsigned char area[] = { 4, 0, 0, 1 };
+        std::fill(dump.begin() + 0x800, dump.begin() + 0x820, 0);
+        std::copy(std::begin(area), std::end(area), dump.begin() + 0x800);
+        dump[0x81F] = 1; dump[0x820] = 0xCF; dump[0x821] = 0xFA;
+        if (std::FILE* f = std::fopen(rom.string().c_str(), "wb")) {
+            std::fwrite(dump.data(), 1, dump.size(), f);
+            std::fclose(f);
+        }
+        pom2::Settings store;
+        const std::string key = "cffa_slot3_eeprom_65c02";
+        const auto rebuilt = [&](int partition, bool warned) {
+            SlotBus b;
+            auto card = std::make_unique<pom2::CffaCard>(3);
+            pom2::CffaCard* c = card.get();
+            bool fine = c->loadRom(rom.string());
+            b.plug(3, std::move(card));
+            const auto r = coordinator.restoreMediaFromSettings(b, store);
+            fine = fine && r.warnings.empty() != warned && c->expansionRomRead(3) == partition;
+            c->deviceSelectWrite(3, 0);          // the write enable
+            c->expansionRomWrite(3, 2);
+            c->deviceSelectWrite(4, 0);
+            coordinator.persistRebuildSettings(store, coordinator.captureRebuildSnapshot(b));
+            fine = fine && store.getString(key, "").size() == 64;
+            c->deviceSelectWrite(3, 0);
+            if (partition == 2) c->expansionRomWrite(3, 1);
+            c->deviceSelectWrite(4, 0);
+            return std::pair{ fine, coordinator.captureRebuildSnapshot(b) };
+        };
+        const auto first = rebuilt(1, false), second = rebuilt(2, false);
+        coordinator.persistRebuildSettings(store, second.second);   // the dump's own again
+        const bool dropped = !store.has(key);
+        store.setString(key, std::string(63, '0') + "g");
+        const auto damaged = rebuilt(1, true);
+        if (!first.first || !second.first || !dropped || !damaged.first) {
+            std::printf("FAIL: CFFA menu settings: %d %d %d %d\n", first.first, second.first, dropped, damaged.first);
             fs::remove_all(home);
             return 1;
         }

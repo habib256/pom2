@@ -397,6 +397,7 @@ void testMigDecodesBlocks()
 {
     std::vector<uint8_t> rom(0x4000, 0x00), alt(0x4000, 0x00);
     rom[0x3bbf] = 0x05;                       // //c+ signature
+    alt[0x0C40] = 0x5A; alt[0x0DC0] = 0xA5;
     pom2::IWMDevice iwm;
     IIcClassProfile profile(rom.data(), rom.size(), alt.data(), &iwm, nullptr, false);
     profile.romBankToggle();                  // bank 1: the MIG windows
@@ -412,6 +413,18 @@ void testMigDecodesBlocks()
     profile.internalRomRead(0xCEBF, 0, v);    // last byte of the page-reset block
     profile.internalRomRead(0xCE00, 0, v);
     assert(v == 0xAA && "$CEBF did not reset the MIG page cursor");
+    // No A8 on the chip: $CFxx is $CExx, $CDxx writes are $CCxx's.
+    profile.internalRomRead(0xCF00, 0, v);
+    assert(v == 0xAA);
+    iwm.write(0xD, 0);
+    iwm.write(0xF, 0x1F);
+    profile.internalRomWrite(0xCD40, 0);
+    assert(iwm.mode() == 0x00 && "$CD40 did not reset the IWM");
+    // $CCxx and $CDxx read the ROM, and move nothing.
+    iwm.write(0xD, 0);
+    iwm.write(0xF, 0x1F);
+    assert(profile.internalRomRead(0xCC40, 0, v) && v == 0x5A && iwm.mode() == 0x1F);
+    assert(profile.internalRomRead(0xCDC0, 0, v) && v == 0xA5);
     std::printf("  ok: MIG controls decode 32-byte blocks ($CC5F, $CEBF)\n");
 }
 

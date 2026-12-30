@@ -35,8 +35,12 @@
 // (341-0028-A) run as a black box in POM2's own LSS (lss_window_probe,
 // lss_write_probe), not on a drive.
 //
-// One cell clock, 8 LSS cycles (4 us), runs in every mode, so writing picks
-// up the phase reading left off, as the hardware's does.
+// One cell clock, 8 LSS cycles (4 us). Sensing (Q6 high, Q7 low) resets it,
+// as it holds the P6 in state 0 ([C] all 64 such entries of 341-0028-A are
+// $0A; [B] WOZ 2.1 reference: "reading $C08D,X will reset the sequencer"):
+// reading then restarts with a 1 two LSS cycles after Q6 falls. A write entered
+// from there starts at 4 (DiskIICard.cpp, $C0nF): of the eight counts, 4 and 5
+// lay down the P6's flux at every phase (diskii_own_sequencer).
 //
 // Reading (Q7 low, Q6 low):
 //   [A] By report, lukazi's 24 MHz capture (Applefritter, 2023-06-28,
@@ -63,7 +67,7 @@
 // seven shift cells, and a self-sync $FF written every 40 is eight 1s and
 // two 0s. The load counts from the CPU's write, not from Q6 alone: `STA
 // $C0nD,X` reads the switch one cycle before it writes (M6502.cpp,
-// nmosIndexDummyRead / cmosIndexedWriteDummyRead), so Q6 is high for five
+// nmosIndexDummyRead / cmosIndexDummyRead), so Q6 is high for five
 // CPU cycles, longer than a cell. Loading for all of them lost each byte's
 // last bit in one write phase of four, and the sector with it (bug hunt
 // 2026-12-12). With it, the bit cells are Apple's sequencer's at every phase
@@ -82,34 +86,20 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
         if (load) lssData = writeLatch;          // the CPU's byte, every cycle
         if (seqCount_ > 0) --seqCount_;
         if (seqCount_ == 0) seqCount_ = 8;
-        const bool prev = writeLineActive;
-        bool curr = prev;
-        if (seqCount_ == 3 && seqWriteBit_) curr = !prev;   // a 1 goes out
+        bool curr = writeLineActive;
+        if (seqCount_ == 3 && seqWriteBit_) curr = !curr;   // a 1 goes out
         if (seqCount_ == 8) {                    // 5 LSS cycles before: the
             if (!load)                           // next bit is decided
                 lssData = static_cast<uint8_t>(lssData << 1);
             seqWriteBit_ = (lssData & 0x80) != 0;
         }
-        // The write line, recorded as the table path records it.
-        if (prev != curr) {
-            writeLineActive = curr;
-            if (writePosition < kWriteBufferSize)
-                writeBuffer[writePosition++] = static_cast<int64_t>(lssCycle);
-        } else if (writePosition >= 30) {
-            const int64_t now = static_cast<int64_t>(lssCycle);
-            if (writeBackEnabled && !writingInhibited()) {
-                img.writeFlux(qt, writeStartTime, now, writePosition,
-                              writeBuffer, revStart);
-                ++writeFlushCount;
-            }
-            writeStartTime = now;
-            writePosition  = 0;
-        }
+        recordWriteLine(img, qt, revStart, curr);
         return;
     }
     if (q6) {                                    // sense write-protect
         lssData = static_cast<uint8_t>((lssData >> 1)
                 | (senseWriteProtect() ? 0x80 : 0x00));
+        seqCount_ = 2; seqSeen_ = true; seqPending_ = false;
         return;
     }
     if ((address & 0x10) == 0) {                 // PULSE (active low)
@@ -128,6 +118,61 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
     } else if (bit) {
         seqPending_ = true;
     }
+}
+
+// The write line at one LSS cycle, recorded as the table path records it.
+void DiskIICard::recordWriteLine(DiskImage& img, int qt, int64_t revStart, bool level)
+{
+    if (writeLineActive != level) {
+        writeLineActive = level;
+        if (writePosition < kWriteBufferSize)
+            writeBuffer[writePosition++] = static_cast<int64_t>(lssCycle);
+    } else if (writePosition >= 30) {
+        const int64_t now = static_cast<int64_t>(lssCycle);
+        if (writeBackEnabled && !writingInhibited()) {
+            img.writeFlux(qt, writeStartTime, now, writePosition, writeBuffer, revStart);
+            ++writeFlushCount;
+        }
+        writeStartTime = now;
+        writePosition  = 0;
+    }
+}
+
+// ── The IWM's asynchronous write, mode bit 1 ─────────────────────────────
+// [B] IWM Device Specification rev 19 (Apple, 1982-09-24), pp. 2, 3, 6, 7, 9 (page
+//     images): the byte
+//     goes to a buffer, the shift register takes it when it has sent the last
+//     one, and the handshake register's bit 7 says the buffer is empty; bit 6
+//     falls on an underrun, which also ends /WRREQ: nothing more is written or
+//     erased, whatever the CPU gives, until Q7 falls. P. 2: the first load is
+//     seven CLK (2 us) after the write begins. P. 6: a transition for each one
+//     bit; [E] that it falls at the start of the cell.
+// [C] apple2cp.rom bank 1: its 5.25" WriteBlock ($CBE5-$CC7E, entry $C64E) and
+//     Format ($F5D6) pace every nibble by bit 7 alone. Until 2026-12-30 POM2
+//     always answered "empty" and the track did not decode.
+// One bit cell is 8 LSS cycles, 4 us, as on the 5.25" side of that ROM. [F]
+// What is left of a cell when Q7 falls: it moves no bit.
+void DiskIICard::iwmAsyncWriteStep(DiskImage& img, int qt, int64_t revStart)
+{
+    if (!(iwmWhd & 0x40)) return;                // underrun: nothing goes out
+    bool level = writeLineActive;
+    if (seqCount_ == 0) {
+        if ((iwmWhd & 0x0F) == 0) {              // the register is sent
+            if (iwmWhd & 0x80) {                 // and nothing follows
+                endWriteBurst();
+                iwmWhd &= ~uint8_t{0x40};
+                return;
+            }
+            lssData = writeLatch;
+            iwmWhd  = 0xC0 | 8;
+        }
+        if (lssData & 0x80) level = !level;
+        lssData = static_cast<uint8_t>(lssData << 1);
+        --iwmWhd;
+        seqCount_ = 8;
+    }
+    --seqCount_;
+    recordWriteLine(img, qt, revStart, level);
 }
 
 // ── DRIVES OFF: what the MOTOR ON line does to the sequencer ─────────────
@@ -161,7 +206,8 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
 // [A] Measured: AppleWin issue #926, comments of 2024-09-22 and 2024-09-28
 //     (logic analyser on a real card's drive connector): $C0E8 does not
 //     change PH0 (pin 2) nor /DRVEN (pin 14); the phases follow the CPU
-//     with the drives off.
+//     with the drives off. (A first probe, 2024-06-23, had seen PH0 cleared;
+//     its author could not reproduce it.)
 //
 // So, while MOTOR ON is low (the 556 timed out, or RESET cleared it): state
 // 0, no pulse, WR DATA low, and the data register keeps its byte: MOTOR ON

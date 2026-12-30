@@ -138,8 +138,8 @@ inline constexpr float kVolumeTable[16] = {
 ///            `while (tone->count >= period)`; :1120 for the envelope).
 ///            Lowering a period below the running count fires at once.
 ///            Every emulator does this; it is POM2's default.
-///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001. [B] Phasor
-///   Owner's Manual (ReactiveMicro v1.4, 2024) p. 26, on the card's 8913s:
+///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001. [B] Applied
+///   Engineering, Phasor manual v1.1 p. 26 (text), on the card's 8913s:
 ///   tone period 0 "doesn't make sense unless you think of it as 4096",
 ///   envelope period 0 is 65536 — the full count the equality model gives.
 ///   https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED
@@ -167,7 +167,9 @@ struct ChipSynthState {
     float    tickPhase       = 0.0f;
 
     uint16_t toneCounter[3]  = { 0, 0, 0 };
-    uint8_t  toneOut    [3]  = { 0, 0, 0 };
+    /// High after a reset. [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:970-1010);
+    /// the 8913 [A], as applyEnvShape. [D] MAME starts them low, as POM2 did until 2026-12-30.
+    uint8_t  toneOut    [3]  = { 1, 1, 1 };
 
     uint16_t noiseCounter    = 0;
     uint32_t noiseLfsr       = 1;      // MAME ay8910.cpp:1309 @ mame0289 reset seed
@@ -246,7 +248,7 @@ struct ChipSynthState {
         noiseCounter  = 0;
         for (int ch = 0; ch < 3; ++ch) {
             toneCounter[ch] = 0;
-            toneOut[ch]     = 0;
+            toneOut[ch]     = 1;
         }
         envCounter   = 0;
         envAttack    = 0;
@@ -312,7 +314,6 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
     if (voicing == Voicing::Ay8913) {
         cs.envPending = false;
         if (cs.lastShape < 0) {
-            for (auto& level : cs.toneOut) level = 1;
             cs.noiseLfsr = 0;
             cs.noiseOut = 0;
         }
@@ -393,6 +394,9 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     // same >= comparator (NP 0 = NP 1), the shift clock every second carry,
     // a 17-bit register fed (r[16] ^ r[13]) | all-zero — x^17 + x^14 + 1
     // (POM2 shifts right: the mirror image).
+    // Period 0 is 32 on the 8913, the slowest: [B] frozen-signal reference @
+    // 189282fd, "R6 = 0 gives 512 input clocks per shift"; [B] AE Phasor manual
+    // v1.1 p. 26 (text), "0 and 31 are highest".
     const unsigned noisePer = r[6] & 31;
     if constexpr (kEqualityCompare) {
         cs.noiseCounter = (cs.noiseCounter + 1) & 31;

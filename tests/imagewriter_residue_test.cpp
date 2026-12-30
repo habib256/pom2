@@ -7,6 +7,7 @@
 // file: imagewriter_smoke_test.cpp sits at the 2000-line ceiling.
 
 #include "ImageWriter.h"
+#include "ImageWriterRom.h"
 
 #include <cassert>
 #include <cmath>
@@ -63,6 +64,8 @@ void testImageWriterResidue()
         assert(iw.status().headY == y0 && "an 8-inch line holds its columns");
         const double x0 = iw.status().headX;
         feed(iw, "H");
+        assert(iw.status().headX > x0 && "the last column fits: the carriage waits");
+        feed(iw, "H");
         // [B] TR pp. 34 / 79: a full line returns the CARRIAGE and, by
         // default, does NOT feed — "each line of text overprints the
         // previous line". The feed is soft switch A-6, set by ESC D SP NUL.
@@ -98,10 +101,91 @@ void testImageWriterResidue()
     std::printf("  ImageWriter residue: controls, double strike, carriage, paper: OK\n");
 }
 
+// The ImageWriter I where it is not a small ImageWriter II: [C] its own ROM
+// (8510B-APL.bin, SHA-1 1602786a), hunt of 2026-12-30, sixth round.
+void testImageWriterOne()
+{
+    const std::string E = "\x1b";
+    struct Head {
+        ImageWriter iw{144, ImageWriter::PaperSize::Letter};
+        double x0 = 0;
+        explicit Head(pom2::IwModel m = pom2::IwModel::ImageWriterI) { iw.setModel(m); x0 = x(); }
+        void print(const std::string& s) { iw.printBytes(reinterpret_cast<const uint8_t*>(s.data()), s.size()); }
+        double x() const { return iw.status().headX; }
+        double y() const { return iw.status().headY; }
+        bool cells(double n) const { return std::fabs(x() - x0 - n / 12.0) < 1e-6; }   // Elite
+    };
+    {   // Custom characters ([B] manual Part I pp. 65-68).
+        Head h;
+        h.print(E + "-" + E + "IAG" + std::string(7, '\x7F') + "\x04");
+        assert(h.cells(0) && inkPixels(h.iw.currentPage()) == 0 && "a load prints nothing");
+        h.print(E + "'A");
+        assert(inkPixels(h.iw.currentPage()) > 0 && h.cells(7.0 / 8.0));
+    }
+    {   // A command it does not have goes with its ESC: the rest prints. DEL is dropped.
+        Head h;
+        h.print(E + "H0144");
+        assert(h.cells(4));
+        h.print("\x7F");
+        assert(h.cells(4) && "DEL printed");
+    }
+    {   // Graphics past the edge go on on the next line; the II drops them.
+        Head h, two(pom2::IwModel::ImageWriterII);
+        const std::string run = E + "N" + E + "G0700" + std::string(700, '\x7F');
+        const double y0 = h.y(), y2 = two.y();
+        h.print(run);
+        two.print(run);
+        assert(std::fabs(h.x() - h.x0 - 60.0 / 80.0) < 1e-6 && h.y() > y0);
+        assert(std::fabs(two.x() - two.x0 - 8.0) < 1e-6 && two.y() == y2);
+    }
+    {   // ESC L moves the head on an empty line, both ways, and only then.
+        Head h;
+        h.print(E + "L020\r" + E + "L000");
+        assert(h.cells(0));
+        h.print("X" + E + "L020");
+        assert(h.cells(1));
+    }
+    {   // A faulty tab list clears every tab, and what follows it prints.
+        Head h;
+        h.print(E + "(010.\t");
+        assert(h.cells(9));
+        h.print("\r" + E + "(040,020.\t");
+        assert(h.cells(0));
+        std::string list;
+        for (int i = 1; i <= 33; ++i) {
+            char t[8];
+            std::snprintf(t, sizeof t, "%03d%c", i, i == 33 ? '.' : ',');
+            list += t;
+        }
+        h.print(E + "(" + list + "\t");
+        assert(h.cells(4) && "the 33rd stop prints");
+        h.print("\r" + E + "(010,020." + E + ")000.\t");
+        assert(h.cells(0));
+    }
+    {   // ESC R with a control code does nothing.
+        Head h;
+        h.print("\n\n\n");
+        const double y = h.y();
+        h.print(E + "R003\f");
+        assert(h.y() == y);
+    }
+    {   // GS sets the top of form, even when the load is refused.
+        Head plain, set, refused;       // where a form feed goes tells the top of form
+        plain.print("\n\n\n\f");
+        set.print("\n\n\n" + E + "v\f");
+        refused.print("\n\n\n\x1D" "zz\f");
+        assert(plain.y() != set.y() && refused.y() == set.y());
+    }
+    const int widths[][2] = { {'G', 14}, {'H', 15}, {'M', 17}, {'W', 17}, {'_', 17} };
+    for (const auto& w : widths) assert(pom2::iwrom::kIw1Prop[w[0] - 0x20].width == w[1]);
+    std::printf("  ImageWriter I: custom characters, graphics, margin, tabs, widths: OK\n");
+}
+
 }  // namespace
 
 int main()
 {
     testImageWriterResidue();
+    testImageWriterOne();
     return 0;
 }

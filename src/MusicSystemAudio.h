@@ -23,7 +23,9 @@
 //    overall volume controls. Appendix F gives "the practical limitation of
 //    the board" as 13 kHz.
 //  * [F] The filter's order and shape: the two schematics are off line (dead
-//    links at applefritter.com, 2026-12-28). Taken as a second-order
+//    links at applefritter.com, 2026-12-30). A photo of card 1 (Apple II
+//    Documentation Project) shows four TL072 dual op-amps at the output edge,
+//    room for a steeper filter than this one. Taken as a second-order
 //    Butterworth at 13 kHz. Settled by: either schematic, or a sweep of a
 //    sine table recorded from a card.
 //  * [F] The absolute level. Eight oscillators at full amplitude and volume

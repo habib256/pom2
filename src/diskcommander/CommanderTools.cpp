@@ -382,7 +382,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     info.createDate=e.created;info.createTime=e.creationTime;
                     info.modDate=rename?e.modified:prodosfs::packDate(d.year,d.month,d.day);
                     info.modTime=rename?e.modificationTime:prodosfs::packTime(d.hour,d.minute);
-                    if (!volume->editEntry(e.path,info,error)) return false;
+                    if (!volume->editEntry(e.path,info,error,true)) return false;
                 }
             }
             return true;
@@ -400,7 +400,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     std::vector<uint8_t> data;
                     if (!volume->readFile(f.path,data,&info,error)) return false;
                     info.fileType=uint8_t(d.type);info.auxType=uint16_t(d.aux);
-                    return volume->editEntry(f.path,info,error);
+                    return volume->editEntry(f.path,info,error,true);
                 }));
             }
         }
@@ -576,7 +576,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     prodosfs::Entry info;
                     info.name=name;info.access=uint8_t(d.access);info.fileType=uint8_t(d.type);info.auxType=uint16_t(d.aux);
                     info.createDate=f.created;info.createTime=f.creationTime;info.modDate=uint16_t(d.date);info.modTime=uint16_t(d.time);
-                    return volume->editEntry(f.path,info,error);
+                    return volume->editEntry(f.path,info,error,true);
                 }
                 if (d.type!=f.type || d.aux!=f.aux) {
                     if ((d.type!=0 && d.type!=1 && d.type!=2 && d.type!=4) || (d.aux!=f.aux && d.type!=4)) {

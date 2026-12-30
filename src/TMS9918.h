@@ -106,8 +106,8 @@ public:
 
     // Silicon-accuracy checks used by real-hardware presets. When enabled,
     // R1 bit 7 selects the 4K/16K DRAM mapping (all 16 KB stay reachable,
-    // rearranged — remapVramForR1Bit7) and CPU accesses to $CC00/$CC01
-    // must leave enough 6502 cycles for the VDP's internal access window.
+    // rearranged — remapVramForR1Bit7) and data-port accesses and
+    // read-address prefetches (other control writes are never gated) must leave enough 6502 cycles for the VDP's internal access window.
     void setSiliconStrictMode(bool enabled);
     bool isSiliconStrictMode() const { return siliconStrictMode; }
 
@@ -140,8 +140,8 @@ public:
     void setFrameFlagHostile(bool enabled) { frameFlagHostile = enabled; }
     bool isFrameFlagHostile() const { return frameFlagHostile; }
 
-    // Cumulative count of VDP writes (data + control port) dropped because
-    // siliconStrictMode was on and `canAcceptAccess()` rejected the byte.
+    // Cumulative count of data-port writes, reads and prefetches that came
+    // before the last access was served (siliconStrictMode).
     // Exposed in the status bar next to the STRICT/FANTASY tag so users can
     // see at a glance how often a program violates the access window.
     uint64_t droppedWriteCount() const { return droppedWrites; }
@@ -194,7 +194,7 @@ public:
         ActiveMulti,   // display on, visible, Multicolor
     };
     // Precise zone the chip is in at the current frameCycleCounter + regs.
-    TransmissionZone transmissionZone() const;
+    TransmissionZone transmissionZone(int inFlight = 0) const;
     static bool zoneIsFree(TransmissionZone z) {
         return z == TransmissionZone::Blanked || z == TransmissionZone::VBlank;
     }
@@ -431,7 +431,7 @@ public:
     // the cycle→line division that pom2::tms::rawLineAt now owns.
     static constexpr int kTotalScanlines = 262;
     // Active display covers 192 of the 262 NTSC scanlines; the remaining 70
-    // are VBlank. Sized in CPU cycles so requiredAccessCycles() can decide
+    // are VBlank. Sized in CPU cycles so transmissionZone() can decide
     // whether the beam is currently scanning visible pixels (window = strict)
     // or in VBlank (window = relaxed). Driven by frameCycleCounter, NOT by
     // statusReg bit 7 — that flag is sticky-until-readControl, so software
@@ -613,7 +613,7 @@ private:
     void fireDueAccess(int inFlight);
     // Run the deferred access when its slot fires (openMSX `executeCpuVramAccess`).
     void executeCpuVramAccess();
-    SlotSpan selectSlotTable() const;
+    SlotSpan selectSlotTable(int inFlight = 0) const;
     SlotTableId activeSlotTableId() const;
     // Record a dropped (== too-fast, openMSX `tooFastCallback`) access into
     // dropStats and emit a stderr trace line. `port` is 'D' for $CC00 data
@@ -705,7 +705,7 @@ private:
     uint64_t droppedWrites  = 0;      // cumulative count of VDP writes dropped by siliconStrictMode
     int      droppedWriteTraceCount = 0; // first N drops trace to stderr (debug)
     DropDiagnostics dropStats{};      // per-PC / per-port / per-table histograms
-    uint16_t lastAccessPc   = 0;      // CPU PC at the most recent VDP-port access (set by Memory)
+    uint16_t lastAccessPc   = 0;      // CPU PC at the most recent VDP-port access (set by EzColorCard, writes only)
     bool snapshotDirty = true;        // skip the 16 KB VRAM + regs copy when nothing changed since last publish
     ChipType chipType = ChipType::TMS9918A;  // see setChipType — affects sprite cloning
 

@@ -95,7 +95,7 @@ public:
     /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
     /// of a freshly plugged card (all zero, the array's initialiser) stands
     /// in for it; POM2 does not model the decay.
-    void onPowerCycle() override { ram_.fill(0); onReset(); }
+    void onPowerCycle() override { ram_.fill(0); z80_.powerOn(); onReset(); }
     void advanceCycles(int cycles) override;
     /// Refused outside [1e5, 1e9] Hz, the last clock kept: the Z80 owes
     /// kZ80Hz / hz T-states per 6502 cycle (ApplicardCard::setCpuClock).

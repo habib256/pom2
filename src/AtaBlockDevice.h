@@ -63,7 +63,7 @@ public:
     static constexpr uint8_t kStERR  = 0x01; // error
 
     // ATA Error-register bit: aborted command (used for a write to a
-    // write-protected device). [B] ATA-1 X3T9.2 791D rev 4c § 7.2.9 (text
+    // write-protected device). [B] ATA-1 X3T10 791D rev 4c § 7.2.9 (text
     // layer): "the requested command has been aborted due to a drive status
     // error … or because the command code is invalid".
     static constexpr uint8_t kErrABRT = 0x04;
@@ -137,9 +137,9 @@ public:
     /// `ata_hle_device_base::device_selected()` ([D] machine/atahle.h:79 @
     /// mame0289) compares that bit against the device's own cable position
     /// and `command_r` reads status 0 when they differ; POM2 read the bit nowhere, so the CFFA firmware's
-    /// slave scan ([C] roms/cffa20ee02.bin file offsets $CC7-$CCE: LDA $05F8,Y
-    /// / EOR #$10 / STA $C08E,X — the scan MAME enables by patching
-    /// m_rom[0x800/0x801] to 13, [D] a2cffa.cpp:160-164 @ mame0289) found a SECOND copy of the same
+    /// scan of device 1 ([B] manual 2.11 p. 67, LDA #$F0 / JSR CheckOneDevice, run
+    /// only when Max32MBPartitionsDev1 is not 0: 0 as shipped, 13 as [D] MAME
+    /// a2cffa.cpp:160-164 @ mame0289 patches it) found a SECOND copy of the same
     /// medium, and a write addressed to it landed on the master's image.
     bool selected() const { return (devHead_ & 0x10) == 0; }
 

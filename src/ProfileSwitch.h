@@ -30,6 +30,7 @@
 #ifndef POM2_PROFILE_SWITCH_H
 #define POM2_PROFILE_SWITCH_H
 
+#include "CharRomCatalog.h"
 #include "M6502.h"
 #include "SystemProfile.h"
 
@@ -87,8 +88,8 @@ struct ProfileSwitchHooks {
     std::function<void()> afterFlush;
     /// First thing under the lock that rebuilds the machine.
     std::function<void(StateAccess&)> beginLocked;
-    /// A character ROM chosen by the user, or empty for the profile's own.
-    std::function<std::string()> charRomOverride;
+    /// The character ROM chosen by the user; no bytes: the profile's own.
+    std::function<ProfileCharRom()> charRomOverride;
     int charRomBank = 0;
     /// Under the lock, after the ROMs: the window points its display at the
     /// aux memory (or not) and plugs the slot cards.

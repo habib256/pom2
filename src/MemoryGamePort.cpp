@@ -69,8 +69,8 @@ uint64_t Memory::stockSincePaddleStrobe(int idx) const
     // opens), and dividing the span by the speed of the moment made an
     // axis that had timed out charge again.
     const uint64_t strobed = paddles_.strobeVideo(idx);
-    if (strobed != pom2::PaddleInputs::kNoStrobe && slots.acceleratorHoldsCpu() && strobed <= videoNow())
-        return videoNow() - strobed;
+    if (strobed != pom2::PaddleInputs::kNoStrobe && slots.acceleratorHoldsCpu() && strobed <= videoAccessCycle())
+        return videoAccessCycle() - strobed;
     return stockSinceCycle(paddles_.latchCycle(idx));
 }
 

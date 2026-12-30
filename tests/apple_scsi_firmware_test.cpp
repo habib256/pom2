@@ -54,6 +54,10 @@ static bool senseIsolation(Memory& mem, pom2::scsi::AppleScsiCard& card)
     if (!command(5,sense,bytes,0) || bytes.size()!=18 || bytes[2] || bytes[12]) return false;
     if (!command(6,sense,bytes,0) || bytes.size()!=18) return false;
     if (bytes[2]!=5 || bytes[12]!=0x21) return false;
+    // The first invalid block, with Valid: X3.131-1986 pp. 65, 96.
+    if (bytes[0]!=0xf0 || bytes[3] || bytes[4]!=0x1f || bytes[5]!=0xff || bytes[6]!=0xff) return false;
+    // The link bit: refused, key 5 (p. 58).
+    if (!command(6,{0,0,0,0,0,1},bytes,2) || !command(6,sense,bytes,0) || bytes[0]!=0x70 || bytes[2]!=5) return false;
     return command(6,sense,bytes,0) && bytes.size()==18 && !bytes[2] && !bytes[12];
 }
 
@@ -322,6 +326,40 @@ static bool busAndRecords()
     if (command(illegal, data) != 2 || command(ready, data) != 0 || command(sense, data) != 0 ||
         data.size() != 18 || data[2] != 0 || data[12] != 0) {
         std::puts("sense data outlived the next command");
+        return false;
+    }
+    // A stopped disk is not ready, through a record too, until it is started.
+    const std::array<uint8_t, 6> stop{0x1b, 0, 0, 0, 0, 0}, spinUp{0x1b, 0, 0, 0, 1, 0},
+        block2{0x08, 0, 0, 2, 0, 0};
+    record.clear();
+    if (command(stop, data) != 0) return false;
+    card->appendSnapshotState(record);
+    if (record[0] < 5 || !card->restoreRuntime(record.data(), record.size()) ||
+        command(ready, data) != 2 || !senseIs(2, 4) || command(block2, data) != 2 || !data.empty() ||
+        command(spinUp, data) != 0 || command(ready, data) != 0) {
+        std::puts("a stopped disk stayed ready");
+        return false;
+    }
+    auto forged = record;
+    forged[0] = uint8_t(forged[0] - 4);
+    if (accepts(forged)) { std::puts("a stopped record of the wrong length was accepted"); return false; }
+    // The commands the ROM's SmartPort Control calls send.
+    if (command({0x16, 0, 0, 0, 1, 0}, data) != 0 || command({0x17, 0, 0, 0, 0x1c, 0}, data) != 0 ||
+        command({0x16, 1, 0, 0, 1, 0}, data) != 2 || command({0x1d, 4, 0, 0, 0, 0}, data) != 0) {
+        std::puts("RESERVE, RELEASE or SEND DIAGNOSTIC was refused");
+        return false;
+    }
+    data.clear();
+    write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
+    for (const uint8_t b : {0x37, 0, 0x1d, 0, 0, 0, 0, 0, 0xfc, 0}) send(uint8_t(b));
+    write(1, 0);
+    while ((read(4) & 0x3c) == 0x24 && data.size() < 64) {
+        data.push_back(read(0)); write(1, 0x10); write(1, 0);
+    }
+    const int defects = (read(4) & 0x3c) == 0x2c ? read(0) : -1;
+    write(1, 0x10); write(1, 0); write(1, 0x10); write(1, 0);
+    if (defects != 0 || data != std::vector<uint8_t>{0, 0x1d, 0, 0}) {
+        std::puts("READ DEFECT DATA gave no empty list");
         return false;
     }
     return true;

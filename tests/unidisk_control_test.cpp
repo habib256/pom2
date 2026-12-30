@@ -82,15 +82,24 @@ int main()
     restored.status(idle);
     for (int i = 0; i < 8; ++i)
         if (idle[i] != (i == 7 ? 0xff : 0)) { std::puts("the call status was not cleared"); return 1; }
+    // [B] GTE 1987 data book p. 1-11: on the drive's G65SC02 $DB, $CB and $07 are
+    // one-byte NOPs. X = 5 at the call, 6 after `op / INX / RTS`.
+    for (uint8_t op : {0xdb, 0xcb, 0x07, 0x0f}) {
+        uint8_t after[8]{};
+        if (send(restored, 6, {0x00, 6}) || send(restored, 7, {op, 0xe8, 0x60}) ||
+            send(restored, 5, {0, 5, 0, 0x20, 0, 6})) { std::printf("opcode $%02X stopped the drive\n", op); return 1; }
+        restored.status(after);
+        if (after[4] != 6) { std::printf("opcode $%02X is no NOP\n", op); return 1; }
+    }
     // Reject a packet crossing the end of physical RAM. It must leave the
     // earlier routine intact and callable.
     if (send(restored, 6, {0xff, 7}) || send(restored, 7, {1, 2}) != 0x21 ||
         !execute(restored, 13)) return 1;
     // A bus reset restarts the 65C02 and keeps the RAM ([C] $E761-$E799); FORMAT's
     // interleave and sides go back to $04/$80 ([B] UniDisk TN #4). A routine
-    // that stops the processor (STP) holds it only until then.
+    // that never returns holds the processor only until then.
     if (send(restored, 6, {0x62, 0}) || send(restored, 7, {2, 0}) ||
-        send(restored, 6, {0x00, 6}) || send(restored, 7, {0xdb}) ||
+        send(restored, 6, {0x00, 6}) || send(restored, 7, {0x80, 0xfe}) ||
         send(restored, 5, {0, 0, 0, 0x20, 0, 6}) != 0x27) return 1;
     if (!restored.busReset()) return 1;
     std::vector<uint8_t> warm;

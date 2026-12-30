@@ -158,6 +158,8 @@ bool looksLikeGzip(const std::vector<uint8_t>& b)
 // extension, else binary.
 void hostType(ArchiveCatalog::Member& m)
 {
+    m.access = 0xE3;   // unlocked, as a file of a host folder: 0 forbids even reading it
+    m.hostFile = true;
     m.type = 0x06;
     if (stripHostFileTag(m.path, m.type, m.aux) || m.path.size() < 4) return;
     auto ext = m.path.substr(m.path.size() - 4);
@@ -193,6 +195,9 @@ bool zipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::M
     }
     return true;
 }
+
+// Said, never dropped in silence (as HostFileImport.cpp and ExchangeMedia.cpp do).
+constexpr const char* kForkLeftOut = "Its resource fork is left out: only the data fork is read.";
 
 // A solid block is decoded whole, once for the members read one after the other.
 bool sevenZipMembers(const std::vector<uint8_t>& bytes, std::vector<ArchiveCatalog::Member>& members,
@@ -257,6 +262,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
             m.access = static_cast<uint8_t>(r.access);
             m.directory = r.isDirectory;
             m.disk = r.isDisk;
+            if (r.hasResourceFork) m.note = kForkLeftOut;
             m.data = std::move(r.data);
             result.members.push_back(std::move(m));
         }
@@ -308,6 +314,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         m.type = static_cast<uint8_t>(file.fileType);
         m.aux = static_cast<uint16_t>(file.auxType);
         m.access = static_cast<uint8_t>(file.access);
+        if (!file.resource.empty()) m.note = kForkLeftOut;
         m.data = std::move(file.data);
         result.members.push_back(std::move(m));
     } else if (text && binscii::looksLikeBinSCII(bytes)) {

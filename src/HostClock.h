@@ -10,15 +10,19 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <ctime>
 
 namespace pom2 {
 
 using HostTimeFn = std::tm (*)(void* context);
+using HostCentiFn = int (*)(void* context);   ///< the same instant's hundredths, 0-99
 
 struct HostTimeOverride {
     std::atomic<HostTimeFn> fn{nullptr};
+    std::atomic<HostCentiFn> centi{nullptr};
     std::atomic<void*>      context{nullptr};
+    std::atomic<long>       zone{0};      ///< seconds its fields are ahead of UTC
 };
 
 inline HostTimeOverride& hostTimeOverride()
@@ -28,9 +32,12 @@ inline HostTimeOverride& hostTimeOverride()
 }
 
 /// Set (context first, then the function) or clear (function first).
-inline void setHostTimeOverride(HostTimeFn fn, void* context)
+inline void setHostTimeOverride(HostTimeFn fn, void* context, HostCentiFn centi = nullptr,
+                                long zone = 0)
 {
     HostTimeOverride& o = hostTimeOverride();
+    if (fn) o.zone.store(zone, std::memory_order_release);
+    if (fn) o.centi.store(centi, std::memory_order_release);
     if (fn) { o.context.store(context, std::memory_order_release); o.fn.store(fn, std::memory_order_release); }
     else    { o.fn.store(nullptr, std::memory_order_release); o.context.store(nullptr, std::memory_order_release); }
 }
@@ -75,7 +82,22 @@ inline std::tm hostLocalTimeNow()
     // the function a null context. No context, no override.
     if (const HostTimeFn fn = o.fn.load(std::memory_order_acquire))
         if (void* context = o.context.load(std::memory_order_acquire)) return fn(context);
-    return localTimeOf(std::time(nullptr));
+    return localTimeOf(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
+}
+
+/// The hundredths of the second hostLocalTimeNow() gives (0 for an override without).
+inline int hostCentisecondsNow()
+{
+    HostTimeOverride& o = hostTimeOverride();
+    if (o.fn.load(std::memory_order_acquire))
+        if (void* context = o.context.load(std::memory_order_acquire)) {
+            const HostCentiFn centi = o.centi.load(std::memory_order_acquire);
+            return centi ? centi(context) : 0;
+        }
+    const auto t = std::chrono::system_clock::now();
+    const auto whole = std::chrono::system_clock::from_time_t(std::chrono::system_clock::to_time_t(t));
+    const auto cs = std::chrono::duration_cast<std::chrono::milliseconds>(t - whole).count() / 10;
+    return static_cast<int>(cs < 0 ? 0 : cs > 99 ? 99 : cs);
 }
 
 /// True while a recording's (or a playback's) own clock stands in for the host's.
@@ -95,6 +117,16 @@ inline bool hostTimeOverridden()
 inline std::time_t hostClockToTime(std::tm& t)
 {
     return hostTimeOverridden() ? utcToTime(t) : std::mktime(&t);
+}
+
+/// The instant itself, whichever clock is in place: what a clock set by the
+/// guest is kept against, so that starting or stopping a recording does not
+/// move it by the host's zone (bug hunt 2026-12-30).
+inline std::time_t hostClockInstant(std::tm& t)
+{
+    const std::time_t v = hostClockToTime(t);
+    if (v == static_cast<std::time_t>(-1) || !hostTimeOverridden()) return v;
+    return v - static_cast<std::time_t>(hostTimeOverride().zone.load(std::memory_order_acquire));
 }
 
 inline std::tm hostClockFromTime(std::time_t t)

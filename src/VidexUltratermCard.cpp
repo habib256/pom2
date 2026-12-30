@@ -100,6 +100,7 @@ uint8_t VidexUltratermCard::slotRomRead(uint8_t low8)
 
 bool VidexUltratermCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
 {
+    if (offset >= 0x600 && !(ctrl1_ & kMemSel)) return false;
     out = (offset < 0x400 || (ctrl1_ & kMemSel)) ? rom_[0x800u + (offset & 0x7FF)]
                                                  : vram_[windowIndex(offset)];
     return true;
@@ -109,12 +110,17 @@ uint8_t VidexUltratermCard::expansionRomRead(uint16_t offset)
 {
     if (offset < 0x400 || (ctrl1_ & kMemSel))
         return rom_[0x800u + (offset & 0x7FF)];
+    // [B] Videx, UltraTerm OEM Programming Guidelines (Jan. 1984) PDF p. 4 (page
+    // image): "Read screen memory ($CC00-$CDFF)". Nothing answers above.
+    if (offset >= 0x600) return openBus();
     return vram_[windowIndex(offset)];
 }
 
 void VidexUltratermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    // $CFE0-$CFFF is the window's release, not a video write (header).
+    // $CFE0-$CFFF is the window's release, not a video write (header). [F]
+    // Writes at $CE00-$CFDF: the same page says a write "to this range" reaches
+    // the screen memory, and may mean $CC00-$CFDF; the PAL dumps stop at $CDFF.
     if (offset < 0x400 || releasesC800At(offset)) return;
     vram_[windowIndex(offset)] = v;
     videoSwitch_ = true;           // [B] schematic, U24 /PRE (header)

@@ -219,6 +219,7 @@ private:
     void runModem()
     {
         HayesModem modem(host_);
+        card_.forceModemCarrier(modem.forceCarrier);
         auto drops = card_.dtrDrops();
         std::vector<uint8_t> batch, pending;
         std::vector<double> stamps;

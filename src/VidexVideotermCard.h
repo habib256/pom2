@@ -48,12 +48,17 @@
 //       * the $C800 latch is cleared by a 74LS139 over A9-A10: any access to
 //         $CE00-$CFFF releases the window, and RESET does not reach it;
 //       * the 74166's serial input is its own D0: the ninth dot repeats bit 0.
-//     Read there and NOT modelled: a latch of A1 on each $C0nX access sets the
-//     dot counter to 8 dots a cell instead of 9 (POM2 always draws 9), and in
-//     an EVEN slot $CnXX shows firmware[$200 + low] (A8 is the bus's A8).
-//     The v2.4 firmware does neither: slot 3 only, A1 = 0.
+//     And a latch of A1 on each $C0nX access sets the dot counter to 8 dots a
+//     cell instead of 9 (`eightDots_`): 640 dots a line, the character clock
+//     9/8 faster, the bit 0 repeat gone. The v2.4 firmware keeps A1 = 0, so its
+//     next access puts 9 back. [B] also the manual, p. 5-9 (page image): bit 1
+//     "controls whether an eight or nine cell matrix width is being used"
+//     ("there is no reason to change this"). [F] its state at power-on: 9 here.
+//     In an EVEN slot $CnXX shows firmware[$200 + low] (A8 is the bus's A8).
+//     [C] Firmware 2.1, slot independent, has the same 21 bytes at both pages.
 // The v2.4 firmware hard-codes $C0B0/$C0B1, so it only works in SLOT 3
-// (Videoterm manual, 3rd ed.; AppleWin issue #105); the card itself decodes
+// ([B] Videoterm manual, errata p. ix, OCR: "THE VIDEOTERM MUST NOW BE
+// PLACED only IN SLOT 3"; firmware 2.1 was slot independent); the card itself decodes
 // wherever it sits.
 //
 // Glyphs (crtc_update_row, :473-500 @ dc524e15): 16 bytes per glyph, 128 glyphs per
@@ -78,9 +83,13 @@
 //     Switch Theory of Operation" p. 6-6 (OCR; same text in Videx's "The Soft
 //     Video Switch" leaflet, page image): the switch follows AN0 when "the
 //     color killer is on" (TEXT), 40 columns otherwise; AN0 is "set to off by
-//     Autostart on power up and reset"; on, 80 columns. (The switch reads the
-//     colour-killer line, so on a Revision 0 ][ — no killer — it would never
-//     show 80 columns; POM2 ignores that board.)
+//     Autostart on power up and reset"; on, 80 columns.
+// [B] Videx schematic SVS-000 (24 Oct 1981, page image): the switch plugs into
+//     the socket of the motherboard's 9334 (F14) and ANDs its pins 4 and 9
+//     with two diodes; Apple II Reference Manual (Jan. 1978) Fig. S-10: pin 4
+//     is TEXT MODE, pin 9 AN0. The "color killer" of the text is that latch
+//     output, so a Revision 0 ][, which has no killer circuit, switches too
+//     (an inference: no switch was seen running in one).
 // DO NOT SWAP $C058/$C059 on the strength of that page: its next sentence,
 //     "To turn annunciator zero on, a memory reference to $C058 (-16296) must
 //     be made. To turn it off, $C059", is a TYPO. It contradicts Apple's map
@@ -116,7 +125,8 @@ public:
     static constexpr int kPictureHeight = 216;          ///< set_raw(..., 0, 216) :200 @ dc524e15
     /// [B] Videx Videoterm schematic V8010 (10 Aug 1980), p. 1 (page image):
     /// Y1 is 17.430 MHz. [D] MAME HD6845S(..., 17.43_MHz_XTAL / 9) :204 @ dc524e15.
-    static constexpr double kCharClockHz = 17.43e6 / 9.0;
+    static constexpr double kDotClockHz  = 17.43e6;
+    static constexpr double kCharClockHz = kDotClockHz / 9.0;   ///< with 9-dot cells
 
     explicit VidexVideotermCard(int slot);
 
@@ -144,6 +154,8 @@ public:
     const uint8_t* vram() const { return vram_.data(); }
     /// Byte offset of the VRAM quarter the $CC00 window shows (0/512/1024/1536).
     int vramBank() const { return bank_; }
+    /// Dots a cell is wide: 9, or 8 after a $C0nX access with A1 set.
+    int cellWidth() const { return eightDots_ ? 8 : kCellWidth; }
 
     // ─── SlotPeripheral ─────────────────────────────────────────────────
     std::string_view name() const override { return "Videx Videoterm"; }
@@ -152,7 +164,7 @@ public:
     uint8_t slotRomRead      (uint8_t low8) override;
     // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
     // it the stepper read $00 here and F8 over a call into this ROM ran away).
-    bool peekSlotRom(uint8_t low8, uint8_t& out) const override { out = rom_[0x300u + low8]; return true; }
+    bool peekSlotRom(uint8_t low8, uint8_t& out) const override { out = rom_[slotRomPage() + low8]; return true; }
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override
     {
         if (offset >= 0x400) return false;      // VRAM window / open bus
@@ -163,6 +175,7 @@ public:
     uint8_t expansionRomRead (uint16_t offset) override;
     void    expansionRomWrite(uint16_t offset, uint8_t v) override;
     bool    takesC800() const override { return true; }   // a2videoterm.cpp:122 @ dc524e15
+    C800Driver c800Driver() const override { return C800Driver::Videoterm; }
     /// [B] Schematic V8010 (header): a 74LS139 over A10-A9 clears the latch
     /// on any access to $CE00-$CFFF. RESET does not reach it (the default).
     bool    releasesC800At(uint16_t offset) const override { return offset >= 0x600; }
@@ -177,8 +190,8 @@ public:
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     bool ownsScreen(bool textMode, bool an0) const override { return textMode && an0; }
-    int  pictureWidth()  const override { return kPictureWidth; }
-    double dotClockHz()  const override { return kCharClockHz * 9.0; }
+    int  pictureWidth()  const override { return kColumns * cellWidth(); }   // kPictureWidth or 640
+    double dotClockHz()  const override { return kDotClockHz; }
     int  pictureHeight() const override { return kPictureHeight; }
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,
                       uint64_t emuCycles, double cpuHz) const override;
@@ -189,16 +202,18 @@ public:
 
 private:
     int slot_;
+    unsigned slotRomPage() const { return (slot_ & 1) ? 0x300u : 0x200u; }
     std::array<uint8_t, kRomBytes> rom_{};
     std::array<uint8_t, kCharSetBytes> charNormal_{};
     std::array<uint8_t, kCharSetBytes> charAlt_{};
     std::array<uint8_t, kVramBytes> vram_{};
     int  bank_ = 0;
+    bool eightDots_ = false;   ///< the latch of A1 (header)
     bool firmwareLoaded_ = false;
     bool altDerived_ = true;
     pom2::Hd6845Crtc crtc_;
 
-    void selectBank(uint8_t low4) { bank_ = ((low4 >> 2) & 3) * 512; }
+    void latchAddress(uint8_t low4) { bank_ = ((low4 >> 2) & 3) * 512; eightDots_ = (low4 & 2) != 0; }
 };
 
 #endif // POM2_VIDEX_VIDEOTERM_CARD_H

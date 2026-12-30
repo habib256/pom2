@@ -666,8 +666,9 @@ uint64_t IWMDevice::halfWindowSize() const
 
 uint64_t IWMDevice::windowSize() const
 {
-    // [D] MAME `iwm.cpp:349-361 @ mame0289 window_size`, verbatim except row
-    // 0x10. See halfWindowSize.
+    // [B] IWM spec rev 19 p. 4 (page image): "window is 28 clks" (slow 7M), 14
+    // (fast 7M), 16 (fast 8M); row 0x10 below. [D] The Q3 rows: MAME
+    // `iwm.cpp:349-361 @ mame0289 window_size`, which agrees on all but 0x10.
     if (q3ClockActive_) {
         return (mode_ & 0x08) ? 4 : 8;
     }
@@ -758,9 +759,12 @@ int64_t IWMDevice::nextTransition(int64_t from) const
     }
     if (disk_) {
         const int64_t fromLss = (from * 2) / POM2_IWM_TICKS_PER_CPU_CYCLE;
-        const int64_t t = disk_->getNextTransition(qt_, fromLss);
-        if (t != DiskImage::kFluxNever)
-            return (t * POM2_IWM_TICKS_PER_CPU_CYCLE) / 2;
+        // Strictly after `from`, which the halving can round back onto it.
+        for (int64_t t = disk_->getNextTransition(qt_, fromLss); t != DiskImage::kFluxNever;
+             t = disk_->getNextTransition(qt_, t)) {
+            const int64_t tick = (t * POM2_IWM_TICKS_PER_CPU_CYCLE) / 2;
+            if (tick > from) return tick;
+        }
     }
     return noiseTransition(from);
 }
@@ -857,9 +861,13 @@ void IWMDevice::sync(uint64_t nowCycles)
             break;
 
         case MODE_READ: {
-            int64_t nextFluxChange = 0;
+            // -1: an edge on the very tick a call starts at still counts, like one on
+            // the tick a window starts at. A 1 is 7-20, 21-34... FCLK from the last
+            // edge (fast 7M; 8-23, 24-39 in fast 8M, both doubled in slow): [B] IWM
+            // spec rev 19 p. 4, table, and US 4,742,448 col. 7 (page images).
+            int64_t nextFluxChange = -1;
             while (nextSync > lastSync_) {
-                if (nextFluxChange <= static_cast<int64_t>(lastSync_)) {
+                if (nextFluxChange < static_cast<int64_t>(lastSync_)) {
                     // [D] MAME iwm.cpp:402 @ mame0289 (and master) asks for
                     // the first transition after `m_last_sync+1` — an
                     // attotime, so it skips only a flux in the open tick after
@@ -871,15 +879,15 @@ void IWMDevice::sync(uint64_t nowCycles)
                     // the caller's poll boundary every time a sync() call runs
                     // out of time mid-window, so it lands one tick short of a
                     // transition regularly. `nextFluxChange` is a local reset
-                    // to 0 on every entry, so the recompute happens on every
+                    // on every entry, so the recompute happens on every
                     // call and the same transition is skipped for good — a 1
                     // bit read as a 0, roughly once every 35 bytes. Invisible
                     // while the clock was whole CPU cycles (the resolution hid
                     // it in bigger errors); the dominant fault once the tick
                     // clock made everything else line up. A deliberate
                     // divergence from MAME, pinned by sony35_iwm_read_path.
-                    nextFluxChange = nextTransition(static_cast<int64_t>(lastSync_));
-                    if (nextFluxChange <= static_cast<int64_t>(lastSync_)) {
+                    nextFluxChange = nextTransition(static_cast<int64_t>(lastSync_) - 1);
+                    if (nextFluxChange < static_cast<int64_t>(lastSync_)) {
                         nextFluxChange = static_cast<int64_t>(lastSync_ + 1);
                     }
                 }
@@ -902,13 +910,21 @@ void IWMDevice::sync(uint64_t nowCycles)
                     case SR_WINDOW_EDGE_1: {
                         // [A] UncleBernie, Applefritter node 33721 #14 and
                         // #41: rev A could see two pulses only 10 FCLK apart
-                        // in slow 7M. Rev B filters close pulses. This FSM
-                        // ignores new edges during the half window. Its
-                        // cutoff is not a measurement of either revision.
+                        // in slow 7M.
+                        // [B] Rev B ignores an edge closer than 5 FCLK (fast 7M),
+                        // 6 (fast 8M), 10 or 12 (slow), plus one FCLK of doubt, two
+                        // in slow (Apple 343S0061-A, 1988, sheet 53, page image).
+                        // This FSM ignores edges for the whole half window,
+                        // 7/8/14/16: longer. [A] On rev A such an edge
+                        // shifts a 1 and opens a window of its own, down to 6 FCLK in
+                        // slow 7M (same thread, #14 and #16): not modelled. [F] Rev B
+                        // between its filter and the half window: #41 says close pulses
+                        // "just get ignored", with no distance. Settled by: two pulses
+                        // 11 to 13 FCLK apart in slow 7M on a rev B.
                         const uint64_t endw = nextStateChange_ +
                             (rwState_ == SR_WINDOW_EDGE_0 ? windowSize() : halfWindowSize());
                         if (rwState_ == SR_WINDOW_EDGE_0 &&
-                            static_cast<int64_t>(endw) >= nextFluxChange &&
+                            static_cast<int64_t>(endw) > nextFluxChange &&
                             static_cast<int64_t>(nextSync) >= nextFluxChange) {
                             lastSync_        = static_cast<uint64_t>(nextFluxChange);
                             nextStateChange_ = lastSync_;
@@ -1029,7 +1045,11 @@ void IWMDevice::sync(uint64_t nowCycles)
                                 !warned.test_and_set(std::memory_order_relaxed)) {
                                 pom2::log().warn("IWM", "3.5-inch write underrun (further occurrences suppressed)");
                             }
-                            flushWrite(nextSync);
+                            // Here, not at the next access as [D] MAME: [B] IWM spec p. 3,
+                            // /WRREQ goes off at an underrun; US 4,742,448 col. 10,
+                            // "before the next transition of WRDATA occurs". [A] A real
+                            // Liron holds /WRREQ 878.8 us: half a cell and 224 cells.
+                            flushWrite(lastSync_);
                             writeClockStop();
                             whd_      &= ~0x40;
                             lastSync_  = nextSync;

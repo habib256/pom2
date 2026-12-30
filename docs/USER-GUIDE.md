@@ -743,7 +743,8 @@ To call a BBS from the desktop app, stop the listener and choose
 address in **BBS host** and set **TCP port**. The host defaults to
 `127.0.0.1`. Leave raw mode off for Telnet. Click **Start Hayes modem**.
 The guest can now call only that host and port. The connection uses
-plain TCP. **Stop modem** ends access and returns to listener mode.
+plain TCP. Speaker, carrier and duplex commands (M, L, C, F) are accepted and do
+nothing; `A/` repeats the last command. **Stop modem** ends access and returns to listener mode.
 
 In ProTERM 3.1, select **Hayes Personal Modem 1200** and **Apple Super
 Serial Card**, enter the SSC slot (usually 2) and keep `ATX4&C0&D2`.
@@ -956,11 +957,13 @@ Shift+F6, F8 and **New text file**, with the same undo. Neither has directories.
 - CP/M: files go to user 0, or keep their user when they come from another CP/M
   disk. Names are cut to 8.3 (the copy window shows the result). Renaming takes
   `USER/NAME.EXT`, so `4/NOTE.TXT` moves a file to user 4. A read-only file and a
-  disk whose sector order is uncertain are refused. The last file cannot be
+  disk whose sector order is uncertain are refused, and so is a copy that would
+  make it uncertain (a first file that is empty or begins with zeros). The last file cannot be
   deleted, since only its files tell a CP/M disk (except in a `.cpm` image).
 - Pascal: 77 files at most, names of 15 characters. A file needs one free piece
   of the disk, whose size the copy window shows. **Tools → Volume → Krunch**
-  joins the free space, as K(runch in the Pascal Filer does.
+  joins the free space, as K(runch in the Pascal Filer does; a `.BAD` file, which
+  marks damaged blocks, stays in place.
 - A text file (`.TXT`, `.ASM`, a ProDOS or DOS TXT...) becomes the target's own text:
   CR LF and ^Z on CP/M, a `.TEXT` file on Pascal. One that is not plain ASCII is
   stored byte for byte, as any other file is.

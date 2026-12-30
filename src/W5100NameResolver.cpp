@@ -51,7 +51,7 @@ uint32_t systemLookup(const std::string& name)
         sockaddr_in sa{};
         std::memcpy(&sa, p->ai_addr,
                     std::min(sizeof(sa), static_cast<std::size_t>(p->ai_addrlen)));
-        address = sa.sin_addr.s_addr;
+        address = sa.sin_addr.s_addr ? sa.sin_addr.s_addr : W5100NameResolver::kHostBlocked;
         break;
     }
     freeaddrinfo(result);
@@ -112,9 +112,7 @@ W5100Resolver::Result W5100NameResolver::peek(const std::string& name)
     // An entry past its lifetime reads as "not known" — except an address
     // whose refresh is under way, which resolve() is serving meanwhile.
     if (!fresh(e) && !heldStale(e)) return out;
-    out.status  = e.address ? Status::Resolved : Status::Failed;
-    out.address = e.address;
-    return out;
+    return resultOf(e.address, e.blocked);
 }
 
 W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
@@ -130,9 +128,7 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     if (cached != cache_.end()) {
         CacheEntry& e = cached->second;
         if (fresh(e) || heldStale(e)) {
-            out.status  = e.address ? Status::Resolved : Status::Failed;
-            out.address = e.address;
-            return out;
+            return resultOf(e.address, e.blocked);
         }
         // Past kMaxStale an address is no longer worth serving: the name is
         // asked afresh, like a "no" past its lifetime.
@@ -242,9 +238,8 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
             store(name, address, std::chrono::steady_clock::now());
             // A refresh that failed kept the address (see store()).
             if (!address && stale) return serveStale();
-            out.status  = address ? Status::Resolved : Status::Failed;
-            out.address = address;
-            return out;
+            const bool blocked = address == kHostBlocked;
+            return resultOf(blocked ? 0 : address, blocked);
         }
         // Decided under the job's lock, so the answer goes to exactly one
         // place: here (done first) or the mailbox (abandoned first).
@@ -281,6 +276,8 @@ void W5100NameResolver::poll()
 void W5100NameResolver::store(const std::string& name, uint32_t address,
                               std::chrono::steady_clock::time_point answeredAt)
 {
+    const bool blocked = address == kHostBlocked;
+    if (blocked) address = 0;
     const auto existing = cache_.find(name);
     if (existing != cache_.end()) {
         // Two lookups of one name can overlap (a miss abandoned to the
@@ -292,7 +289,7 @@ void W5100NameResolver::store(const std::string& name, uint32_t address,
         // host's resolver says "no" for a network that is down as for a name
         // that is gone. The address is kept and served for kFailureTtl, then
         // asked again; kMaxStale ends it (see resolve()).
-        if (!address && existing->second.address) {
+        if (!address && !blocked && existing->second.address) {
             existing->second.refreshing   = true;
             existing->second.refreshSince = answeredAt;
             return;
@@ -300,7 +297,7 @@ void W5100NameResolver::store(const std::string& name, uint32_t address,
     } else if (cache_.size() >= kMaxCache) {
         cache_.clear();
     }
-    cache_[name] = { address, answeredAt, false, {} };
+    cache_[name] = { address, answeredAt, false, {}, blocked };
 }
 
 void W5100NameResolver::clearCache()

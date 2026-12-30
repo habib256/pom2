@@ -26,7 +26,9 @@
 // get right rather than incidental plumbing.
 
 #include "SocketCompat.h"
+#include "SocketUtil.h"
 #include "W5100Device.h"
+#include "W5100HostSockets.h"
 #include "W5100Resolver.h"
 
 #include "fakes/FakeW5100Socket.h"
@@ -265,6 +267,26 @@ void testConnectRefusedClosesSocket()
     std::printf("  refused connection returns to CLOSED: OK\n");
 }
 
+// ── Case 3b: a reset met while receiving closes the socket and says DISCON ─
+void testResetWhileReceivingRaisesDiscon()
+{
+    W5100Device device;
+    auto factory = std::make_unique<test::FakeW5100SocketFactory>();
+    auto* fake = factory.get();
+    device.setSocketFactory(std::move(factory));
+    device.reset(true);
+    openTcpSocket(device, 0);
+    connectTo(device, 0, 0x0A000001u, 8080);
+    assert(device.socketInfo(0).status == kW5100SnSrEstablished);
+    test::FakeW5100HostSocket::Packet reset;
+    reset.result = {W5100IoStatus::Failed, 0, 0, 0};
+    fake->lastSocket->packets.push_back(std::move(reset));
+    device.poll();
+    assert(device.socketInfo(0).status == kW5100SnSrClosed);
+    assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrDiscon);
+    std::printf("  a reset while receiving raises DISCON: OK\n");
+}
+
 // ── Case 4: a driver that MASKS Sn_TX_WR still sends exactly what it staged ─
 //
 // Sn_TX_RD/WR are free-running counters in the datasheet, but a driver that
@@ -424,6 +446,11 @@ void testDisconFlushesThePendingTail()
     // on Sn_IR DISCON after its DISCON. The deferred close raised nothing.
     assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrDiscon &&
            "the deferred close raises DISCON like the immediate one");
+    assert(fake->finishes == 1 && "the deferred close sends a FIN");
+    openTcpSocket(device, 0);
+    connectTo(device, 0, 0x0A000001u, 8080);
+    device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrDiscon);
+    assert(fake->finishes == 2 && "so does the immediate one");
     std::printf("  DISCON sends the pending tail before closing: OK\n");
 }
 
@@ -654,6 +681,31 @@ void testLoopbackDatagramIsRefused()
     assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrTimeout);
 
     std::printf("  loopback datagram refused, the socket kept: OK\n");
+}
+
+// ── Case 5a: a UDP SEND above 1472 bytes goes out in datagrams of 1472 ────
+void testLargeUdpSendIsCut()
+{
+    W5100Device device;
+    auto factory = std::make_unique<test::FakeW5100SocketFactory>();
+    auto* fake = factory.get();
+    device.setSocketFactory(std::move(factory));
+    device.reset(true);
+    device.writeValueAt(kW5100Tmsr, 0x02);                      // socket 0: 4 KB
+    device.writeValueAt(socketReg(0, kW5100SnMr), kW5100SnMrUdp);
+    device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrOpen);
+    const uint8_t to[] = { 10, 0, 0, 1, 0x1F, 0x90 };
+    for (int i = 0; i < 4; ++i) device.writeValueAt(socketReg(0, uint8_t(kW5100SnDipr0 + i)), to[i]);
+    device.writeValueAt(socketReg(0, kW5100SnDport0), to[4]);
+    device.writeValueAt(socketReg(0, kW5100SnDport1), to[5]);
+    device.writeValueAt(socketReg(0, kW5100SnTxWr0), 3000 >> 8);
+    device.writeValueAt(socketReg(0, kW5100SnTxWr1), 3000 & 255);
+    const int before = fake->sendAttempts;
+    device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrSend);
+    assert(fake->sendAttempts - before == 3);                    // 1472, 1472, 56
+    assert(fake->lastSocket->sentBytes.size() == 3000);
+    assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrSendOk);
+    std::printf("  a UDP SEND of 3000 bytes is three datagrams: OK\n");
 }
 
 // ── Case 5b: a discarded datagram is one datagram, not the socket ─────────
@@ -1117,13 +1169,50 @@ void testRefusalsWarnOncePerCause()
 
 } // namespace
 
+// DISCON with peer data still unread: the host's plain close sent a reset, not
+// the chip's FIN (bug hunt 2026-12-30). On a real loopback pair.
+void testFinishSendsAFinPastUnreadData()
+{
+#if POM2_HAS_SOCKETS
+    ensureSocketStack();                 // first in main: nothing has started Winsock yet
+    socket_t lis = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_c len = sizeof at;
+    assert(isValidSocket(lis) && ::bind(lis, reinterpret_cast<sockaddr*>(&at), len) == 0 &&
+           ::listen(lis, 1) == 0 &&
+           ::getsockname(lis, reinterpret_cast<sockaddr*>(&at), &len) == 0);
+    auto factory = makeHostW5100SocketFactory();
+    auto guest = factory->open(W5100SocketKind::Tcp);
+    assert(guest && guest->connect(at.sin_addr.s_addr, at.sin_port) != W5100ConnectResult::Failed);
+    socket_t peer = ::accept(lis, nullptr, nullptr);
+    assert(isValidSocket(peer));
+    disableSigpipe(peer);
+    while (guest->pollConnect() == W5100ConnectResult::InProgress) {}
+    const std::string sent(5000, 'x');
+    assert(sendSocket(peer, reinterpret_cast<const uint8_t*>(sent.data()), sent.size()) == 5000);
+    uint8_t one = 0;
+    while (guest->receive(&one, 1).status == W5100IoStatus::WouldBlock) {}   // it has arrived
+    guest->finish();
+    guest.reset();
+    char c = 0;
+    assert(recvSocket(peer, &c, 1) == 0 && "the peer reads a FIN, not a reset");
+    closeHostSocket(peer);
+    closeHostSocket(lis);
+    std::printf("  DISCON past unread data ends in a FIN: OK\n");
+#endif
+}
+
 int main()
 {
+    testFinishSendsAFinPastUnreadData();
     std::printf("W5100 host-socket seam\n");
     testFullReceiveRing();
     testOpenUsesInjectedFactory();
     testConnectInProgressParksInSynSent();
     testConnectRefusedClosesSocket();
+    testResetWhileReceivingRaisesDiscon();
     testMaskedTxPointersSendOnlyTheStagedBytes();
     testLoopbackDestinationIsRefused();
     testLoopbackDatagramIsRefused();
@@ -1134,6 +1223,7 @@ int main()
     testStalledPeerRaisesTimeout();
     testListenOnALiveSocketIsIgnored();
     testReceiveWithoutReadingRsr();
+    testLargeUdpSendIsCut();
     testDiscardedDatagramKeepsTheSocket();
     testLocalPortPolicy();
     testListenWarnsOncePerSocket();

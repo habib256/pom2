@@ -244,9 +244,13 @@ public:
     //        [B] SK3518-00 sheet 2 and Sather Fig. 3.8 (page images): only AKD
     //        low or a new key strobe clears the delay; Sather p. 7-12 (text
     //        layer): AKD "stays high until all matrix keys are released", and
-    //        p. 7-13, from the AY-5-3600 sheet, "The code of the last key
+    //        GI's own AY-5-3600 sheet (1980 catalog p. 3-26, page image), "The code of the last key
     //        encoded remains in the output data buffer". So A held and B tapped
-    //        repeats B. Only keys that typed a character count (typedKeys_): a
+    //        repeats B. Shift and Control are latched with the key, so a repeat keeps
+    //        them: [B] Sather, UtA IIe p. 7-13 (page image). [B] There AKD leads the
+    //        strobe by about 10 ms (pp. 7-12, 7-15, page images; 13 ms measured on
+    //        his). Known departure: POM2 raises both at once, a real delay added to
+    //        every key otherwise. Only keys that typed a character count (typedKeys_): a
     //        host key with no Apple counterpart closes no switch.
     //
     // The press is stamped at the first CPU slice after it (stampRepeat,
@@ -327,7 +331,12 @@ public:
     //     immediate once the peer negotiates telnet BINARY — which turns that
     //     filter off (`telnetBinaryRx_`) and leaves the LF in the stream.
     std::size_t pasteKeyStream(const char* data, std::size_t length,
-                               bool foldToUpper);
+                               bool foldToUpper, bool fromCard = false);
+
+    /// The guest took `b` from the serial card: its copy (a character that came
+    /// with `fromCard`), if it is the next one here, is not typed a second time
+    /// (SuperSerialKeyboard.h). A paste or a key of the user's is never taken.
+    void takeBackStreamKey(uint8_t b);
 
     std::size_t pendingPasteSize() const {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -394,6 +403,7 @@ private:
                           bool foldToUpper, bool dropControls, bool& prevCR);
     // One byte into the latch (if free) or the FIFO. `mtx_` held.
     void pushOne(uint8_t b);
+    static constexpr uint8_t kFromCard = 0x80;   // pasteQueue_: the serial card's
     bool pasteInFlight() const { return pasteLatched_ || !pasteQueue_.empty(); }
 
     // mtx_ held by the caller.
@@ -412,6 +422,8 @@ private:
     uint8_t              lastKey_  = 0;
     bool                 keyReady_ = false;
     bool                 pasteLatched_ = false;  // the unread latch belongs to the paste
+    bool                 cardLatched_ = false;   // with pasteLatched_: it came fromCard
+    bool                 pushingCard_ = false;   // pushOne's origin, during pasteKeyStream
     bool                 hostKeysTracked_ = false;
     bool                 injectedKey_ = false;   // latched key queued with no host key held
     std::bitset<512>     heldKeys_;

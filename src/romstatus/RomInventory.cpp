@@ -172,9 +172,11 @@ void RomInventory::scan(const std::string& virtualIIPath)
         p.note  = "The entry is offered but cannot be selected — "
                   "the toolbar's character-set list falls back to the "
                   "profile default.";
+        if (e.addMouseText) p.note += " Also needs the Enhanced //e's set, for its MouseText.";
         p.requiredSize = e.size ? e.size : (e.isIIeClass ? 4096u : 2048u);
         p.files.emplace_back(e.path);
         scanProbe(p);
+        if (e.addMouseText && !pom2::charRomPresent(e)) p.usedIndex = -1;   // half of it is not a set
         if (p.usedIndex < 0 ||
             !p.files[static_cast<std::size_t>(p.usedIndex)].sizeOk)
             ++missingOptional;

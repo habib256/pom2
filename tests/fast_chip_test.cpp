@@ -109,6 +109,16 @@ int main()
         m.memWrite(0xC06B, 0x55);
         expect(fc.enabled() && (m.memRead(0xC06B) & 0x80), "$C06B enables; bit 7 says so");
 
+        // The Guide's registers are 0-7: past them a read is no alias, as a write.
+        m.memWrite(0xC06E, 1);
+        const uint8_t mask = m.memRead(0xC06F);
+        m.memWrite(0xC06F, 0x5A);
+        m.memWrite(0xC06E, 9);
+        expect(m.memRead(0xC06F) == 0, "index 9 is not register 1");
+        m.memWrite(0xC06E, 1);
+        m.memWrite(0xC06F, mask);
+        m.memWrite(0xC06E, 0);
+
         m.memWrite(0xC06D, 33);
         expect(m.memRead(0xC06D) == 33 && std::fabs(m.cpuSpeedMultiplier() - 5.0) < 1e-9, "33 = 5.00 MHz");
         m.memWrite(0xC06D, 77);

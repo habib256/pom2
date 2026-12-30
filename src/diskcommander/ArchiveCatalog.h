@@ -26,6 +26,7 @@ struct ArchiveCatalog {
         bool directory = false;
         bool disk = false;
         bool readable = true;
+        bool hostFile = false;  // of a zip, gzip or 7z: text has the host's line ends
         std::string note;       // what the archive says of it beyond its bytes
         std::vector<uint8_t> data;
     };

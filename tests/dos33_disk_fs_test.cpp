@@ -266,6 +266,27 @@ void testCaseOfNames()
 
 // Leftover pairs past a binary's length (Beagle Bros' Extra K) and a title
 // line pointing at the catalog: the file reads, and a put goes through.
+// A sector beside track 0 is nothing: the list ends, the pair is a hole.
+void testTrackZeroEndsAList()
+{
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("NOTE", FileType::Text, std::vector<uint8_t>(600, 0xC1), 0, error));
+    auto img = disk.image();
+    const uint8_t* entry = sec(img, 17, 15) + 0x0B;
+    uint8_t* list = sec(img, entry[0], entry[1]);
+    list[1] = 0; list[2] = 5;                    // next list "0/5"
+    list[0x0C + 2 * 40 + 1] = 7;                 // pair 40 "0/7"
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    const std::vector<uint8_t> track0Map(sec(img, 17, 0) + 0x38, sec(img, 17, 0) + 0x3C);
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("NOTE", raw, error) && raw.size() == 768);
+    CHECK(disk.removeFile("NOTE", error));
+    img = disk.image();
+    CHECK(std::equal(track0Map.begin(), track0Map.end(), sec(img, 17, 0) + 0x38));
+}
+
 void testLeftoverPairs()
 {
     Dos33Disk disk;
@@ -624,6 +645,7 @@ int main()
     testDamagedFileAllocation();
     testBitmapOutOfStep();
     testCaseOfNames();
+    testTrackZeroEndsAList();
     testLeftoverPairs();
     testEmptyPayload();
     testTaggedHgrFile();

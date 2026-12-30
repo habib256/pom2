@@ -544,6 +544,23 @@ void test_timer_mor_divisor()
         assert(((cpu.getA() & 0x08) != 0) == ((mor & 0x40) != 0));
     }
     std::printf("  ok: TCR read-back PSC bit follows the MOR option\n");
+
+    // [B] MC68705P5 sheet pp. 8 and 16: with TOPT set the six low bits read 1
+    // whatever was written; with it clear, reset loads bits 5, 4, 2-0 from the MOR.
+    for (const auto& [mor, want] : { std::pair<uint8_t, uint8_t>{0x40, 0x3F}, {0x03, 0x43} }) {
+        RomImage rom;
+        //   $0080  3F 09   CLR $09   (TOPT only) / $0082  B6 09   LDA $09
+        rom.emit(0x80, { 0x3F, 0x09, 0xB6, 0x09, 0x20, 0xFE });
+        rom.setReset(mor & 0x40 ? 0x0080 : 0x0082);
+        rom.put(0x784, mor);
+        M68705P3 cpu;
+        assert(cpu.loadRomBytes(rom.bytes.data(), rom.bytes.size()));
+        cpu.reset();
+        cpu.step();
+        if (mor & 0x40) cpu.step();
+        assert(cpu.getA() == want);
+    }
+    std::printf("  ok: TCR low bits under the MOR, and its initial values\n");
 }
 
 }  // namespace

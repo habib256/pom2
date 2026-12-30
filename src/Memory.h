@@ -24,8 +24,8 @@
 // I/O ROM at $C100-$CFFF (motherboard firmware including the slot-3
 // 80-column driver), an aux Language Card overlay, and the IIe paging
 // soft switches at $C000-$C00F (80STORE, RAMRD, RAMWRT, INTCXROM, ALTZP,
-// SLOTC3ROM, 80COL, ALTCHAR) with status reads at $C013-$C018, $C01E,
-// $C01F. RAM routing per address range:
+// SLOTC3ROM, 80COL, ALTCHAR) with status reads at $C013-$C018 and
+// $C01A-$C01F. RAM routing per address range:
 //   $0000-$01FF      ALTZP        → aux else main
 //   $0200-$03FF      RAMRD/RAMWRT → aux else main
 //   $0400-$07FF      80STORE on   → PAGE2 picks aux/main; else RAMRD/WRT
@@ -1036,7 +1036,7 @@ public:
         case K::Paste:        keyboard_.pasteText(e.text.data(), e.text.size(), !iieMode); break;
         case K::PasteRaw:     keyboard_.pasteRawKeys(e.text.data(), e.text.size()); break;
         case K::CancelPaste:  keyboard_.cancelPaste(); break;
-        case K::PasteStream:  keyboard_.pasteKeyStream(e.text.data(), e.text.size(), !iieMode); break;
+        case K::PasteStream:  keyboard_.pasteKeyStream(e.text.data(), e.text.size(), !iieMode, e.b == 1); break;
         case K::Paddle:       paddles_.setPaddle(e.a, static_cast<uint8_t>(e.b)); break;
         case K::PaddleButton: paddles_.setPaddleButton(e.a, on); break;
         case K::OpenApple:    paddles_.setOpenAppleKey(on); break;
@@ -1108,10 +1108,12 @@ public:
     /// (Ctrl-C, $08 backspace, ESC) and the CR/LF collapse state persists
     /// across calls, because the caller delivers one byte at a time. See
     /// `pom2::Keyboard::pasteKeyStream`.
-    size_t pasteKeyStream(const char* data, size_t length) {
-        if (tappedText(pom2::InputEvent::Kind::PasteStream, data, length)) return length;
-        return keyboard_.pasteKeyStream(data, length, /*foldToUpper=*/!iieMode);
+    size_t pasteKeyStream(const char* data, size_t length, bool fromCard = false) {
+        if (tappedText(pom2::InputEvent::Kind::PasteStream, data, length, fromCard)) return length;
+        return keyboard_.pasteKeyStream(data, length, /*foldToUpper=*/!iieMode, fromCard);
     }
+
+    void takeBackStreamKey(uint8_t b) { keyboard_.takeBackStreamKey(b); }
 
     /// How many bytes are still waiting in the paste queue (the Edit menu
     /// shows it); a held key auto-repeating (Keyboard::repeatingHeldKey).
@@ -1586,10 +1588,10 @@ private:
         pom2::InputEvent e; e.kind = k; e.a = a; e.b = b;
         return t->takeInput(e);
     }
-    bool tappedText(pom2::InputEvent::Kind k, const char* data, size_t length) {
+    bool tappedText(pom2::InputEvent::Kind k, const char* data, size_t length, bool fromCard = false) {
         pom2::InputTap* t = inputTap_.load(std::memory_order_acquire);
         if (!t) return false;
-        pom2::InputEvent e; e.kind = k; e.text.assign(data, pom2::recordedTextLength(data, length, kPasteMaxChars));
+        pom2::InputEvent e; e.kind = k; e.b = fromCard ? 1 : 0; e.text.assign(data, pom2::recordedTextLength(data, length, kPasteMaxChars));
         return t->takeInput(e);
     }
     /// The $C000 read, with the paste's wait for a line to be taken
@@ -1689,13 +1691,17 @@ private:
     /// (kNoStrobe: power-on, an older snapshot). Never both: with a TransWarp and
     /// a Zip fast together the span was divided twice (~14x).
     uint64_t stockSincePaddleStrobe(int idx) const;   // MemoryGamePort.cpp
+    /// The CPU cycle of this bus access: [B] Sather, UtA IIe p. 7-2, the timers start
+    /// "when $C07X is detected on the address bus". A socket accelerator maps only
+    /// the cycles already counted: its instruction's first.
+    uint64_t paddleNow() const { return timingAccel() ? cycleCounter : accessCycle(); }
     uint64_t stockSinceCycle(uint64_t latch) const
     {
         // The power-on sentinel sits "after" the counter on purpose and
         // relies on the unsigned wrap (PaddleInputs.h); stockCyclesBetween
         // reads a reversed span as 0, which made every paddle discharge.
-        const uint64_t s = latch <= cycleCounter
-            ? stockCyclesBetween(latch, cycleCounter) : cycleCounter - latch;
+        const uint64_t now = paddleNow();
+        const uint64_t s = latch <= now ? stockCyclesBetween(latch, now) : now - latch;
         const double m = slots.cpuSpeedMultiplier();
         return m > 1.0 ? static_cast<uint64_t>(static_cast<double>(s) / m) : s;
     }

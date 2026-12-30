@@ -111,6 +111,13 @@ public:
 #endif
     }
 
+    void abort() override
+    {
+        linger now{};
+        now.l_onoff = 1;
+        ::setsockopt(fd_, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&now), sizeof(now));
+    }
+
     std::unique_ptr<HostSocket> accept(Endpoint& peer) override
     {
         sockaddr_in a{};
@@ -247,7 +254,7 @@ Bytes queryHostDns(const Bytes& query)
     Bytes answer(65535);
 #if defined(__ANDROID__)
     // Bionic publishes no res_ninit/res_nsend: no host DNS for the guest
-    // there (the NAT answers "no data", as for a failed lookup). Only the
+    // there (the NAT answers SERVFAIL, for a host "no" as well). Only the
     // Android libretro build reaches this, and it runs no network card.
     return {};
 #elif !defined(_WIN32)

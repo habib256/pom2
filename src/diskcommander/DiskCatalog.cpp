@@ -303,6 +303,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
                 File f{m.path, static_cast<uint32_t>(m.data.size()), m.aux, m.type, m.access,
                        m.directory, 0, m.readable};
                 f.disk = m.disk;
+                f.hostFile = m.hostFile;
                 f.note = m.note;
                 list.push_back(std::move(f));
             }
@@ -506,6 +507,8 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         } else if (image.size() == 819200) {
             // [D] Casso c57c591, UniDosLayout::TryPair. Both VTOCs must agree
             // with their geometry before offering either half as a DOS volume.
+            // [B] AmDOS 3.5 documentation (G. B. Little, 1985; textfiles.com amdos.info):
+            // two 400K volumes of 50 tracks, 32 sectors.
             for (bool interleaved : {false, true}) {
                 std::array<dos33fs::Dos33Disk, 2> volumes;
                 bool pair = true;

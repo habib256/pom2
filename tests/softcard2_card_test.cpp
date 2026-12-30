@@ -105,6 +105,13 @@ void testBootMode()
     SoftCardIICard e;
     const uint8_t ldhl[] = { 0x21, 0x34, 0x12 };    // LD HL,$1234
     for (uint8_t b : ldhl) { wr(e, 0, b); e.advanceCycles(20); }
+    // PUSH HL writes H, then L ([B] Zilog UM008011-0816 p. 115): the one-byte
+    // latch keeps the second.
+    SoftCardIICard p;
+    const uint8_t push[] = { 0x21, 0x34, 0x12, 0x31, 0x00, 0x20, 0xE5 };   // LD HL / LD SP,$2000 / PUSH HL
+    for (uint8_t b : push) { wr(p, 0, b); p.advanceCycles(20); }
+    CHECK(rd(p, 0) == 0x34);
+
     CHECK(e.z80().getState().h == 0x12);
     CHECK(e.z80().getState().l == 0x34);
 }
@@ -645,6 +652,16 @@ int testSlotsCallsAndPrinter()
 
 // Equal machine-cycle budgets retire equal NOPs across menu changes. The
 // standalone reference keeps the hardware CPU clock, including acceleration.
+void testUndrivenReads()
+{
+    SlotBus bus;
+    bus.setFloatingBusSource([] { return uint8_t{0xA5}; });
+    auto card = std::make_unique<SoftCardIICard>();
+    auto* raw = card.get();
+    bus.plug(4, std::move(card));
+    CHECK(raw->deviceSelectRead(2) == 0xA5 && raw->deviceSelectRead(3) == 0xA5);
+}
+
 void testMachineClock()
 {
     for (double stock : {1022727.0, 1015625.0})
@@ -672,6 +689,7 @@ void testMachineClock()
 
 int main()
 {
+    testUndrivenReads();
     testMachineClock();
     testBootMode();
     testPace();

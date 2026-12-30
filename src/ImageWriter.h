@@ -1062,6 +1062,8 @@ private:
     void verticalTab();
     bool usChannel(int n);
     bool prowriterEsc(uint8_t& ch);
+    bool tabListError(double stop, bool set);              // ImageWriter_CItoh.cpp
+    void setLeftMarginColumn(int column, double cpi);
     uint8_t  numParam_ = 0, neededParam_ = 0;
     uint8_t  params_[20]{};
 
@@ -1282,13 +1284,20 @@ private:
     bool     epsonItalicCode(uint8_t raw) const;
     std::array<uint8_t, 4> epsonGfxMode_{ 0, 1, 2, 3 };   // ESC K/L/Y/Z as ESC * modes (ESC ?)
     uint32_t epsonSkip_        = 0;       // body bytes left to swallow
-    std::vector<double> epsonHTabs_;      // inches from the left margin
+    std::vector<double> epsonHTabs_;      // inches from the left margin; columns on the MX Graftrax
     bool     epsonHTabsSet_    = false;   // false = power-on stops, every 8 Pica
     /// Room for one line feed between `top` and `bottom` without an eject
     /// (lineFeed ejects when curY_ > bottomMargin_ - lineSpacing_).
     bool pageHoldsALine(double top, double bottom) const
     { return bottom - top >= 2.0 * lineSpacing_ - 1e-9; }
     std::vector<double> epsonVTabs_;      // inches from top of form
+    bool     epsonRightSet_    = false;   // ESC Q since the last reset
+    /// Where a line of text ends: the right margin, but 132 columns in
+    /// Compressed until ESC Q moves it ([B] FX Series vol. 2 p. 290, page image:
+    /// "132 characters per 8-inch line, but can print 137 characters if the
+    /// right margin is changed"; the MX III 132).
+    double   lineEnd() const;
+    double   wrapFullLine(uint8_t ch, double advance);
     bool     epsonVTabsSet_    = false;   // false = power-on stops, every 2 lines at 1/6"
     void     epsonListByte(uint8_t ch);
     void     epsonTab();

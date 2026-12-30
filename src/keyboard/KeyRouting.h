@@ -144,9 +144,11 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
         // [B] Apple IIe Technical Reference (1985) Table 2-3 pp. 14-15 (page
         //     image) and the keyboard ROMs 342-0132-C / 341-0132-D decoded
         //     ([C]); Apple II Reference Manual (1979) p. 7 Table 2 (page
-        //     image) for the ][ / ][+. (The US ROMs and the 1985 manual
-        //     disagree on Ctrl+`-` alone: $2D against $1F. The manual's is
-        //     kept, as before. [C] The US half of the international keyboard
+        //     image) for the ][ / ][+. (The US ROM dumps differ from the printed
+        //     tables on three chords: Ctrl+`-` $2D in both (the manual and
+        //     Sather IIe Table 7.2 pp. 7-16/7-17, page image: $1F);
+        //     Ctrl+Shift+`\` $7F in both (Sather: $1C); Ctrl+`2` $32 in
+        //     342-0132-C only ($00). The printed values are kept. [C] The US half of the international keyboard
         //     ROM (341-0150-A, inside roms/342-0326-a.f12) gives $1F too; [B]
         //     Apple's French //e manual of 1982, Table 2-4 a p. 16 (page
         //     image), prints $2D. Real keyboards may differ.)

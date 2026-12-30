@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include <algorithm>
 #include <cassert>
 #include "SlotBus.h"
 #include "Z80.h"
@@ -248,14 +249,25 @@ void SlotBus::claimExpansion(int slot)
         return;
     }
     if (slot == activeExpansionSlot || otherExpansionSlot_ >= 1) return;
-    // [A] @retro-mike, MAME #15619, INTC8ROM_2p. Both orders give the
-    // same mixed byte. Other card combinations retain the [D] fallback.
+    // [A] @retro-mike, MAME #15619, INTC8ROM_2p: the order does not matter for
+    // these cards (contend). Other combinations retain the [D] fallback.
     using Driver = SlotPeripheral::C800Driver;
     const auto a = slots[activeExpansionSlot]->c800Driver();
     const auto b = slots[slot]->c800Driver();
-    if ((a == Driver::SuperSerial && b == Driver::Liron) ||
-        (a == Driver::Liron && b == Driver::SuperSerial))
-        otherExpansionSlot_ = slot;
+    if (a != Driver::Other && b != Driver::Other && a != b) otherExpansionSlot_ = slot;
+}
+
+uint8_t SlotBus::contend(int slotA, uint8_t a, int slotB, uint8_t b, uint16_t offset) const
+{
+    using Driver = SlotPeripheral::C800Driver;
+    const auto rank = [&](int slot) {
+        return std::min(static_cast<int>(slots[slot]->c800Driver()), static_cast<int>(Driver::SuperSerial));
+    };
+    if (rank(slotA) == rank(slotB)) return a & b;   // SSC and Liron
+    const bool offA = offset == 0x7FF || slots[slotA]->releasesC800At(offset);
+    const bool offB = offset == 0x7FF || slots[slotB]->releasesC800At(offset);
+    if (offA != offB) return offA ? b : a;
+    return rank(slotA) > rank(slotB) ? a : b;
 }
 
 void SlotBus::releaseExpansionSlot(int slot)
@@ -284,7 +296,7 @@ bool SlotBus::peekExpansionRom(uint16_t offset, uint8_t& out) const
     };
     uint8_t other;
     if (!peek(activeExpansionSlot, out) || !peek(otherExpansionSlot_, other)) return false;
-    out &= other;
+    out = contend(activeExpansionSlot, out, otherExpansionSlot_, other, offset);
     return true;
 }
 
@@ -305,7 +317,7 @@ uint8_t SlotBus::expansionRomRead(uint16_t addr)
     const int owner = activeExpansionSlot;
     uint8_t value = read(owner);
     if (other >= 1) {
-        value &= read(other);
+        value = contend(owner, value, other, read(other), offset);
         logAccess(other, addr, value, false);
     }
     logAccess(owner, addr, value, false);

@@ -45,8 +45,8 @@ constexpr float kPi = 3.14159265358979f;
 constexpr int   N = 8;
 
 static const float kLumaK[N + 1] = {
-    0.27941f, 0.23593f, 0.13462f, 0.03665f, -0.01538f,
-    -0.02210f, -0.00999f, -0.00072f, 0.00130f
+    0.41169f, 0.30502f, 0.08357f, -0.07236f, -0.06228f,
+    0.01741f, 0.04143f, -0.00007f, -0.01856f
 };
 static const float kChromaSoft[N + 1] = {
     0.26030f, 0.24788f, 0.21373f, 0.16602f, 0.11509f,

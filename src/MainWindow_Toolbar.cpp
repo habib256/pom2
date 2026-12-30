@@ -118,9 +118,9 @@ void MainWindow::switchToolbarCharRom(pom2::CharRomLocale wanted)
     // Taken only once loaded: a missing file must not rename the set shown.
     const bool byProfile = wanted == pom2::CharRomLocale::ProfileDefault;
     // What the profile starts with, rebuilt 1983 set included.
-    pom2::ProfileCharRom own;
-    if (byProfile) own = pom2::loadProfileCharRom(activeProfile);
-    const std::string newPath = byProfile ? own.path : pom2::resolveCharRomPath(wanted);
+    pom2::ProfileCharRom own = byProfile ? pom2::loadProfileCharRom(activeProfile)
+                                         : pom2::loadCatalogCharRom(pom2::charRomEntry(wanted));
+    const std::string newPath = own.path;
     namespace fs = std::filesystem;
     if (!newPath.empty() && fs::exists(pom2::fsPath(newPath))) {
         // The lock scope ends at `loadCharRom`. `settings->save()`
@@ -134,14 +134,13 @@ void MainWindow::switchToolbarCharRom(pom2::CharRomLocale wanted)
         // The file is read BEFORE the lock too (bug hunt 2026-12-09):
         // only the swap of finished bytes happens under it.
         bool loaded = false;
-        std::vector<uint8_t> romBytes = std::move(own.bytes);
-        std::string readError;
-        if (!romBytes.empty() || Memory::readCharRomFile(newPath.c_str(), romBytes, readError)) {
+        if (!own.bytes.empty()) {
             auto st = controller->lockState();
             loaded = st.memory().loadCharRom(
-                romBytes, newPath.c_str(), pom2::charRomBank(wanted));
+                own.bytes, newPath.c_str(), pom2::charRomBank(wanted));
         } else {
-            pom2::log().warn("CharRom", readError);
+            pom2::log().warn("CharRom", pom2::charRomPresent(pom2::charRomEntry(wanted))
+                ? "not a 2, 4 or 8 KB character set" : "the Enhanced //e's set, which this one needs, is missing");
         }
         if (loaded) {
             charRomLocale = wanted;

@@ -24,7 +24,7 @@
 // C++ — reads/writes through the PIA are interpreted as a command byte
 // stream and replied to with mouse state computed directly from host
 // input. As a result this card only needs the slot EPROM
-// (`mouse_341-0270-c.bin`); no 341-0269 MCU mask ROM required.
+// (`mouse_341-0270-c.bin`); no 341-0269 MCU program ROM required.
 //
 // Protocol mirrored from AppleWin's OnCommand / OnWrite:
 //

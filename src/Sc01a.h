@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -57,6 +58,13 @@ class Sc01a {
         phone_commit();
     }
 public:
+    /// The noise shaping filter's gain at `hz`, for the test that pins it.
+    double noiseShaperGain(double hz) {
+        double a[3], b[3];
+        noiseShaper(a, b);
+        const std::complex<double> z = std::polar(1.0, -2 * 3.14159265358979323846 * hz / m_sclock);
+        return std::abs((a[0] + a[1] * z + a[2] * z * z) / (b[0] + b[1] * z + b[2] * z * z));
+    }
     static constexpr u32 kClockHz = 720000;
     uint8_t input = 63;
     int remaining = 0;      // chip clocks
@@ -162,8 +170,11 @@ public:
         // A record with a phone waiting and no countdown left: advance() never
         // commits it and write() never re-arms, so the driver waiting on CB1
         // hung until a reset. 72 master-clock periods (four chip samples), as
-        // a fresh strobe gets: [B] Votrax SC-01 data sheet (1980) Table 3,
-        // "Strobe must remain low (72x Master Clock Period)".
+        // a fresh strobe gets: [D] MAME votrax.cpp:130-136 @ b6b3f419a7. Not the
+        // data sheet's 72 ([B] p. 4 Table 3, page image; 64 in another 1980
+        // printing): how long STB stays low BEFORE its rising edge. 72 is one scan of
+        // the chip's eight parameter slots ([D] Galibert's vsim @ 47ef7e2f): the 64
+        // looks like the misprint.
         if (pending && remaining == 0) remaining = 72;
         inflection(data);              // the card then gives the live pins
         if (loaded && ticks && !pending) commit();
@@ -283,6 +294,7 @@ private:
 	double m_f4_a[4],  m_f4_b[4];                   // F4 filtering
 	double m_fx_a[1],  m_fx_b[2];                   // Final filtering
 	double m_fn_a[3],  m_fn_b[3];                   // Noise shaping
+	void noiseShaper(double *a, double *b) { build_noise_shaper_filter(a, b, 15500, 14854, 8450, 9523, 14083); }
 
 	// Compute a total capacitor value based on which bits are currently active
 	static double bits_to_caps(u32 value, std::initializer_list<double> caps_values) {
@@ -411,7 +423,11 @@ inline void Sc01a::chip_update()
 			m_phonetick = 0;
 			m_ticks++;
 			// The closure latches on the same delay that gates the
-			// noise amplitude (m_rom_vd here).  US 4,433,210 gives the
+			// noise amplitude (m_rom_vd here).  [D] Galibert's die-derived
+			// simulation (github.com/galibert/vsim @ 47ef7e2f, clv_detect)
+			// reads the same ROM bits.  [A, by report] T. Geczy's line-in
+			// recordings of an SC-01-A (votraxsc01-speech, closure-study.md)
+			// fit within 1-15 ms.  [B] US 4,433,210 gives the
 			// closure and the fricative amplitude one shared delay and
 			// the vocal amplitude a delay of its own; latching on
 			// m_rom_cld, the field that gates the voice amplitude, kept
@@ -432,7 +448,8 @@ inline void Sc01a::chip_update()
 	bool tick_625 = !(m_update_counter & 0xf);
 	bool tick_208 = m_update_counter == 0x28;
 
-	// Formant update.  Die bug there: fc should be updated, not va.
+	// Formant update.  The die, as Galibert read it, updates va here
+	// and not fc; not followed.
 	// The formants are frozen on a pause phone unless both voice and
 	// noise volumes are zero.
 	if(tick_208 && (!m_rom_pause || !(m_filt_fa || m_filt_va))) {
@@ -444,10 +461,18 @@ inline void Sc01a::chip_update()
 		interpolate(m_cur_f3,  m_rom_f3);
 	}
 
-	// Non-formant update. Same bug there, va should be updated, not fc.
+	// Non-formant update. The die updates fc here and not va; fc is
+	// followed, va is not.
 	if(tick_625) {
 		if(m_ticks >= m_rom_vd) {
 			interpolate(m_cur_fa, m_rom_fa);
+			// [F] Which update moves fc and va.  [B] US 4,433,210: fc steps
+			// and freezes with the formants, va has its own delay.  [D]
+			// Galibert's die-derived vsim @ 47ef7e2f: fc on this fast update,
+			// va on the slow one with no delay.  Taken here: fc from the
+			// die, va from the patent, as MAME @ b6b3f419a7 chose by ear
+			// and by recordings.  Settled by: a P and a voiced onset from a
+			// line recording wider than 6 kHz.
 			// fc routes the noise, so it moves with the noise amplitude:
 			// fast and on the same delay.  On the slow formant update a
 			// stop's fc was still drifting toward its own value when the
@@ -556,12 +581,7 @@ inline void Sc01a::filters_commit(bool force)
 							 1122,
 							 23131);
 
-		build_noise_shaper_filter(m_fn_a, m_fn_b,
-								  15500,
-								  14854,
-								  8450,
-								  9523,
-								  14083);
+		noiseShaper(m_fn_a, m_fn_b);
 	}
 
 }
@@ -587,10 +607,15 @@ inline double Sc01a::analog_calc()
 	shift_hist(v, m_voice_3);
 
 	// Noise-only path
-	// 5. Pick up the noise pitch.  Amplitude is linear.  Base
+	// 5. Pick up the noise pitch.  [D] MAME gates every phone's noise with
+	// the pitch counter; [B] US 4,433,210 gates it only while the voice
+	// amplitude is not zero.  Settled by: a held S from a real chip, with
+	// or without a line near 170 Hz.  Amplitude is linear.  Base
 	// intensity checked against line-in SC-01-A recordings: with the
 	// second insertion below corrected, half the previous level.
-	double n = 5e3 * ((m_pitch & 0x40 ? m_cur_noise : false) ? 1 : -1);
+	// The shaper has its real gain since 2026-12-30: 0.5 keeps a held S at the
+	// level 5e3 gave it through MAME's flat one. [F] The level itself.
+	double n = 0.5 * ((m_pitch & 0x40 ? m_cur_noise : false) ? 1 : -1);
 	n = n * m_filt_fa / 15.0;
 	shift_hist(n, m_noise_1);
 
@@ -942,28 +967,34 @@ inline void Sc01a::build_noise_shaper_filter(double *a, double *b,
 {
 	constexpr double PI = 3.14159265358979323846;
 
-	// Coefficients of H(s) = k1*s / (1 + k2*s + k3*s^2)
+	// H(s) = k0*s / (k1 + kd*s + k2*s^2): the equivalent circuit above, with
+	// R = 1/(cclock*C) for a switched C and every term times cclock*c2t*c2b.
+	// AMONT FAUX: [D] MAME votrax.cpp puts k1 on s and 1 in its place, so its
+	// noise goes through flat, 89 dB down, and 1e4 made up for the loss. [B] US
+	// 4,433,210: "a high pass noise shaping filter before injection into the
+	// vocal tract". Peak at 2858 Hz, -8.3 dB. Pinned by `mockingboard_smoke`.
 	double k0 = c2t*c3*c2b/c4;
 	double k1 = c2t*(m_cclock * c2b);
+	double kd = c2t*c2t;
 	double k2 = c1*c2t*c3/(m_cclock * c4);
 
-	// Estimate the filter cutoff frequency
-	double fpeak = sqrt(1/k2)/(2*PI);
+	// The peak, where the warp of the z-transform is taken
+	double fpeak = sqrt(k1/k2)/(2*PI);
 
 	// Turn that into a warp multiplier
 	double zc = 2*PI*fpeak/tan(PI*fpeak / m_sclock);
 
 	// Finally compute the result of the z-transform
 	double m0 = zc*k0;
-	double m1 = zc*k1;
+	double m1 = zc*kd;
 	double m2 = zc*zc*k2;
 
 	a[0] = m0;
 	a[1] = 0;
 	a[2] = -m0;
-	b[0] = 1+m1+m2;
-	b[1] = 2-2*m2;
-	b[2] = 1-m1+m2;
+	b[0] = k1+m1+m2;
+	b[1] = 2*k1-2*m2;
+	b[2] = k1-m1+m2;
 }
 
 /*

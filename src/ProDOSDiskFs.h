@@ -152,11 +152,13 @@ public:
     /// a write-disabled file is refused). Chooses seedling / sapling / tree
     /// by size and allocates the way a sequential ProDOS WRITE does (first
     /// free block first, data block 0 before the index block — TRM § B.3.1).
-    /// Every block is allocated, zeros included (no holes are created).
+    /// Every block is allocated, zeros included; with `sparse` (a copy of a file
+    /// that has holes) an all-zero block after the first is not ([B] ProDOS 8
+    /// Technical Note #30), except in the root's PRODOS, whose loader reads no hole.
     /// All-or-nothing: on failure (disk full, directory full and not
     /// extendable, bad name, inconsistent volume) the image is unchanged.
     bool writeFile(const std::string& path, uint8_t fileType, uint16_t auxType,
-                   const std::vector<uint8_t>& data, std::string& error);
+                   const std::vector<uint8_t>& data, std::string& error, bool sparse = false);
 
     /// A file, or an EMPTY directory. Frees its blocks in the bit map and
     /// clears its entry (storage type 0), updating file_count. A file whose
@@ -172,7 +174,9 @@ public:
     /// and $4 Pascal area, whose blocks are claimed but never rewritten).
     /// False with the first problem found.
     bool verify(std::string& error) const;
-    bool editEntry(const std::string& path, const Entry& revised, std::string& error);
+    /// `dateParents`: a change made by the user, which dates the directories above
+    /// (stampAncestors); without it, a copy's own dates are being put back.
+    bool editEntry(const std::string& path, const Entry& revised, std::string& error, bool dateParents = false);
     bool renameVolume(const std::string& name, std::string& error);
     bool relocate(const std::string& path, const std::string& destination, std::string& error);
     bool reorder(const std::string& directory, const std::vector<std::string>& names, std::string& error);
@@ -223,12 +227,13 @@ private:
     bool freeSlot(const DirRef& dir, Slot& at, std::string& error);
     bool adjustFileCount(uint32_t dirKey, int delta, std::string& error);
     bool writeData(const std::vector<uint8_t>& data, uint8_t& storage, uint32_t& key,
-                   uint32_t& blocksUsed, std::string& error);
+                   uint32_t& blocksUsed, std::string& error, bool sparse);
 
     bool writeFileImpl(const std::string& path, uint8_t fileType, uint16_t auxType,
-                       const std::vector<uint8_t>& data, std::string& error);
+                       const std::vector<uint8_t>& data, std::string& error, bool sparse);
     bool removeFileImpl(const std::string& path, std::string& error);
     bool makeDirectoryImpl(const std::string& path, std::string& error);
+    void stampAncestors(const DirRef& dir);
 
     bool catalogOnly_ = false;
     std::vector<uint8_t> image_;

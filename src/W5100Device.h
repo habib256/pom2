@@ -46,11 +46,16 @@
 //
 // Known limits: no ping is ever answered, whatever MR's Ping Block bit says
 // ([B] data sheet v1.2.8 p. 20: only PB = 1 silences the chip), and an IPRAW
-// SEND above 1480 bytes leaves as one oversized frame ([F] on the chip, which
-// does not fragment: p. 5). [B] WIZnet errata sheet v2.6 (2015): erratum 1, not
+// SEND above 1480 bytes leaves as one oversized frame ([F] what the chip sends:
+// it does not fragment, [B] p. 5; [B] its siblings leave the split to the host:
+// W5100S v1.2.0 p. 42, W5300 v1.3.4 p. 73). A UDP SEND above 1472 is cut into
+// 1472-byte datagrams, as those two and the W5200 do ([B] v1.4.0 p. 35, page
+// image); [F] that the W5100 does. [B] WIZnet errata sheet v2.6 (2015): erratum 1, not
 // modelled, loses a UDP/IPRAW SEND met by an arriving frame (no SEND_OK, Sn_TX_RD
 // left behind; WIZnet has no fix but closing the socket); erratum 3, with SIPR
-// 0.0.0.0 the chip ARPs for the gateway, not the target: macForAddress does too.
+// 0.0.0.0 the chip ARPs for the gateway, not the target: macForAddress does too;
+// erratum 2, not modelled: it answers the ARP request of a 0.0.0.0 node with the
+// gateway's IP as target, where answerArp echoes 0.0.0.0.
 //
 // Memory map ([B] datasheet v1.2.8 § 2 p. 14, page image; [D] AppleWin `W5100.h:15-36` @ d3c98bae)
 // ------------------------------------
@@ -85,7 +90,7 @@
 #include "HostIoEpoch.h"
 #include "NetworkBackend.h"
 #include "NetworkValues.h"
-#include "W5100Socket.h"   // socket_t / kInvalidSocket for Socket::fd
+#include "W5100Socket.h"   // W5100HostSocket, W5100SocketFactory
 
 #include <array>
 #include <cstddef>
@@ -374,16 +379,10 @@ public:
     }
 
 private:
-    /// Lazily initialised to the production host factory.
+    /// Injected by setSocketFactory; null: TCP and UDP stay CLOSED.
     std::unique_ptr<W5100SocketFactory> socketFactory_;
-    /// One of the chip's four sockets. `fd` is a host socket in TCP/UDP
-    /// mode and `kInvalidSocket` otherwise; the raw modes need no host
-    /// socket because they go out through the NetworkBackend.
-    ///
-    /// `pom2::socket_t`, not `int`: Winsock's SOCKET is an unsigned handle
-    /// whose failure value is INVALID_SOCKET, not -1, so the `fd >= 0`
-    /// test this struct used to carry was always true on Windows. See
-    /// SocketCompat.h.
+    /// One of the chip's four sockets. `host` is the host socket in TCP/UDP
+    /// mode and null otherwise; the raw modes go out through the NetworkBackend.
     struct Socket {
         uint16_t transmitBase    = 0;
         uint16_t transmitSize    = 0;
@@ -632,8 +631,7 @@ private:
     void resolveDns(size_t i);
     void macForAddress(uint32_t ipv4, MacAddress& out);
 
-    /// Virtual DNS. Created lazily so a card that never resolves a name
-    /// never starts a resolver.
+    /// Virtual DNS, injected by setNameResolver; null: no resolver.
     std::unique_ptr<W5100Resolver> resolver_;
     void drainPendingDns();
 

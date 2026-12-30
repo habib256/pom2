@@ -48,10 +48,13 @@
 //   0x9   /WRTPRT (0 = protected/empty)   MFMModeOn  (GCR drive: no-op)
 //   0xA   /TKO (0 = track 0)              —
 //   0xB   /TACH (60 pulses a turn)        —
-//   0xC   [B] RDDATA head 1 ([A] 0 at rest) [E] tashnotes "Reset SWITCHED": no-op
+//   0xC   [B] RDDATA head 1 ([A] 0 at rest) [E] tashnotes "Reset SWITCHED": no-op (a)
 //   0xD   unassigned in [B]; [A] reads 0 GCRModeOn
 //   0xE   /READY (0 = medium + motor on)  —
 //   0xF   REVISED (1 = 699-0326, 800K)    —
+//   (a) [E] Apple's driver names agree (bitsavers
+//   Apple_drive_command_and_status_codes.pdf: wNoDiskInPlAdr "will reset the eject
+//   latch"); [C] the 341-0438-A strobes it at drive init ($D374). [F] An 800K drive's answer.
 //
 // [A] in the table: robertrico/a2m2053_controller @ 9eb1d0f7, docs/captures/
 // m1/, one 800K unit, motor off; the same captures read 0x1 = 1, 0x6 = 1 and

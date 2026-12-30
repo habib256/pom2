@@ -289,6 +289,7 @@ iic_smartport_six_units
 iicplus_accelerator
 iicplus_boot35
 iicplus_format35
+iicplus_rom_blockwrite
 iie_aux_paging_conformance
 iie_c8xx_smoke
 iie_langcard_writeenable
@@ -627,6 +628,7 @@ woz_load_smoke
 woz_nibble_write
 woz_recover
 woz_unmapped_track_write
+woz_write_cells
 woz_writeback_smoke
 woz_writeflux_smoke
 woz35_load

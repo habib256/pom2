@@ -573,7 +573,7 @@ void MouseCardAppleWin::onWrite()
     case 0xF0: {
         if (byBuff[0] != 0xF0) break;
         // Where the 68705 keeps the clamp window, read off the LLE card
-        // running the real 341-0269 mask ROM: $47 MinX hi, $48 MinY hi,
+        // running the real 341-0269 program ROM: $47 MinX hi, $48 MinY hi,
         // $49 MinX lo, $4A MinY lo, $4B MaxX hi, $4C MaxY hi, $4D MaxX lo,
         // $4E MaxY lo — [B] TN Mouse #7's eight bytes, in its order. Other
         // addresses are working storage this HLE does not have: 0.

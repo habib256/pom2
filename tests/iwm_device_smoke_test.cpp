@@ -32,8 +32,12 @@
 // dedicated flux-replay smoke test.
 
 #include "TestTempPath.h"
+#include "Disk35Image.h"
 #include "IWMDevice.h"
+#include "Sony35Drive.h"
+#include "Woz35Fixture.h"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -810,8 +814,119 @@ void testCrystalTimeBelowStock()
     std::printf("  ok: the IWM keeps crystal time below the stock clock too\n");
 }
 
+// The read window's edges, on a drive whose flux is written tick by tick.
+// [B] IWM spec rev 19 p. 4: a 1 is 7-20 FCLK from the last edge in fast 7M,
+// 01 is 21-34, 001 is 35-48; 8-23, 24-39 and 40-55 in fast 8M.
+void strobe35(pom2::Sony35Drive& d, uint8_t r)
+{
+    d.seekPhaseW(uint8_t(r & 7)); d.seekPhaseW(uint8_t((r & 7) | 8)); d.seekPhaseW(uint8_t(r & 7));
+}
+
+void testReadWindowEdges()
+{
+    using namespace pom2::test;
+    std::vector<std::vector<uint8_t>> tracks(160);
+    std::vector<uint8_t> payload(12 * 512);
+    for (int s = 0; s < 12; ++s) fillBlock(payload.data() + s * 512, s);
+    tracks[0] = encodeTrack(0, 0, payload.data());
+    const auto path = writeTemp("pom2-iwm-window.woz", buildWoz(tracks));
+    struct Row { uint8_t mode; int apart; uint8_t byte; };
+    for (const Row& row : { Row{0x0F, 7, 0xC0}, Row{0x0F, 20, 0xC0}, Row{0x0F, 21, 0xA0}, Row{0x0F, 34, 0xA0},
+                            Row{0x0F, 35, 0x90}, Row{0x1F, 8, 0xC0}, Row{0x1F, 23, 0xC0}, Row{0x1F, 24, 0xA0},
+                            Row{0x1F, 39, 0xA0}, Row{0x1F, 40, 0x90} }) {
+        pom2::Disk35Image image;
+        assert(image.loadFile(path.string()));
+        image.setWriteBackEnabled(true);
+        pom2::Sony35Drive drive;
+        drive.setImage(&image);
+        const int64_t source = image.trackPeriod125ns(0, 0);
+        // Clear a stretch, then look for two places the drive puts `apart` ticks apart.
+        assert(image.writeFlux125ns(0, 0, 1000, 9000, nullptr, 0, source));
+        IWMDevice iwm;
+        iwm.setSony35(&drive);
+        iwm.write(0xD, 0); iwm.write(0xF, row.mode); iwm.write(0xE, 0); iwm.write(0xC, 0);
+        iwm.write(0x9, 0);
+        strobe35(drive, 2);                                  // MotorOn
+        const uint64_t start = 100;
+        iwm.tick(start);
+        drive.revolutionAnchor(int64_t(start));
+        const int64_t period = drive.ticksPerRev();
+        const auto tickOf = [&](int64_t t) { return (t * period + source / 2) / source; };
+        int64_t first = 4000, second = 0;
+        for (; !second && first < 4200; ++first)
+            for (int64_t t = first + 1; t < first + 80; ++t)
+                if (tickOf(t) - tickOf(first) == row.apart) { second = t; break; }
+        assert(second);
+        const int64_t pair[] = { --first, second };
+        assert(image.writeFlux125ns(0, 0, 3000, 8000, pair, 2, source));
+        drive.notifyMediaChange();
+        strobe35(drive, 2);
+        const int64_t origin = drive.revolutionAnchor(int64_t(start)) * 7;
+        const int64_t edge = drive.nextTransition(origin + tickOf(3500), origin);
+        assert(drive.nextTransition(edge, origin) - edge == row.apart);
+        uint8_t got = 0;
+        // A read every four cycles, the fastest a 6502 polls: the latch clears 14
+        // FCLK after one. What the track before the cleared stretch left is read out first.
+        const uint64_t blank = uint64_t((origin + tickOf(3500)) / 7);
+        for (uint64_t c = uint64_t((origin + tickOf(1500)) / 7); c < blank; c += 4) { iwm.tick(c); (void)iwm.read(0xC); }
+        for (uint64_t c = blank; !(got & 0x80) && c < start + 4000; c += 4) {
+            iwm.tick(c);
+            got = iwm.read(0xC);
+        }
+        if (got != row.byte) {
+            std::fprintf(stderr, "FAIL: mode $%02X, edges %d FCLK apart: $%02X, expected $%02X\n",
+                         row.mode, row.apart, got, row.byte);
+            std::abort();
+        }
+        image.eject();
+    }
+    std::printf("  ok: the read windows are the specification's, both ends included\n");
+}
+
+// An underrun ends the write at the load that found no byte ([B] IWM spec p. 3,
+// US 4,742,448 col. 10), however late the next access is.
+void testUnderrunStopsErasing()
+{
+    std::vector<uint8_t> po(819200);
+    for (size_t i = 0; i < po.size(); ++i) po[i] = uint8_t(i * 7 + i / 512);
+    const auto path = pom2::test::writeTemp("pom2-iwm-underrun.po", po);
+    std::vector<uint8_t> first;
+    for (const uint64_t wait : { 8u, 100u, 17030u }) {
+        pom2::Disk35Image image;
+        assert(image.loadFile(path.string()));
+        image.setWriteBackEnabled(true);
+        pom2::Sony35Drive drive;
+        drive.setImage(&image);
+        IWMDevice iwm;
+        iwm.setSony35(&drive);
+        iwm.tick(100);
+        iwm.write(0xD, 0); iwm.write(0xF, 0x0F); iwm.write(0xE, 0); iwm.write(0xC, 0);
+        iwm.write(0x9, 0);
+        strobe35(drive, 2);
+        drive.revolutionAnchor(100);
+        const auto before = drive.debugCellStream();
+        iwm.tick(5000);
+        iwm.write(0xD, 0); iwm.write(0xF, 0xFF);             // one byte, no second
+        iwm.tick(5000 + 17 + wait);                          // 119 ticks on, nothing to load
+        assert(!(iwm.whd() & 0x40));
+        iwm.write(0xE, 0);
+        const auto after = drive.debugCellStream();
+        assert(before.size() == after.size() && before != after);
+        size_t from = 0, to = before.size() - 1;
+        while (before[from] == after[from]) ++from;
+        while (before[to] == after[to]) --to;
+        assert(to - from < 9 && "the write went on past its last cell");
+        if (first.empty()) first.assign(after.begin(), after.end());
+        assert(std::equal(first.begin(), first.end(), after.begin()));
+        image.eject();
+    }
+    std::printf("  ok: an underrun ends the write at the load, whenever it is seen\n");
+}
+
 int main()
 {
+    testReadWindowEdges();
+    testUnderrunStopsErasing();
     testCrystalTimeBelowStock();
     testResetState();
     testWindowSizeTable();

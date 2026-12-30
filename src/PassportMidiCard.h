@@ -89,11 +89,14 @@ public:
     void setBusClockFraction(double f) override { busClock_.setFraction(f); }
     /// [B] Passport MH-02 demo line 3240 sets control $11 (divide by 16,
     /// Table 5) and leaves the 6840 alone. [A] The clock's source: phase 0,
-    /// slot pin 40. Photos of Yamaha's version of the board (MIC-A-001, both
-    /// sides, Apple II Documentation Project) show no crystal and no contact
-    /// on another clock (pins 35-38). [F] Phase 0 / 2, 511 kHz NTSC, 508 PAL:
-    /// inferred, the only whole division near 500 kHz ([D] MAME's figure).
-    /// Settled by: the trace to pins 3 and 4 (RxC, TxC) of the 6850.
+    /// slot pin 40. Photos (Apple II Documentation Project) of Passport's own
+    /// board (MIDI INTERFACE-A-001, front) and of Yamaha's version (MIC-A-001,
+    /// both sides) show no crystal; Yamaha's has no contact on another clock
+    /// (pins 35-38), and its 6850's pins 3 and 4 (RxC, TxC) are joined.
+    /// [F] Phase 0 / 2, 511 kHz NTSC, 508 PAL: inferred, the only whole
+    /// division near 500 kHz ([D] MAME's figure). Yamaha's IC3 is wired as a
+    /// 74LS74 could be (1 joined to 4, 13 to +5 V), its name hidden by the cable.
+    /// Settled by: the trace from pins 3 and 4 to that chip.
     static constexpr double kBusTicksPerAciaClock = 2.0;
     /// Bytes kept for the host before the oldest are dropped (a frozen UI).
     static constexpr std::size_t kMaxPending = 65536;

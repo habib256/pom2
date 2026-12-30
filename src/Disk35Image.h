@@ -43,7 +43,7 @@ public:
     /// 800K 3.5" geometry: 80 tracks × 2 sides × 10 avg sectors × 512 B
     /// = 819 200 bytes. Per-track sector count is zoned (12/11/10/9/8)
     /// for variable-rate Sony recording. Phase 1 stores the flat
-    /// payload only; the zone schedule lives in `kSectorsForTrack`
+    /// payload only; the zone schedule lives in `sectorsForTrack()`
     /// for the Phase 2 encoder.
     static constexpr int      kTracks       = 80;
     static constexpr int      kSides        = 2;

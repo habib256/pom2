@@ -97,7 +97,7 @@ public:
     /// says the same; [D] MAME quotes it, mc6845.cpp:1275-1277 @ dc524e15,
     /// `m_interlace_adjust = 2`). The HD46505R manual (HLN014) gives RN-1 with
     /// RN even for the same mode — a different part; POM2 models the HD6845S.
-    /// [A] The Compendium, § 19.4.1 p. 203: on CRTC 0, N-2 in this mode.
+    /// [A] The Compendium, § 19.4.1 p. 204: on CRTC 0, N-2 in this mode.
     bool interlaceAndVideo() const { return (r_[8] & 0x03) == 0x03; }
     /// Rasters per character row, interlace adjust included. R8 was latched and read by
     /// nothing, so every interlaced row was one raster short: [C] UltraTerm firmware frm_b537,

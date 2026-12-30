@@ -290,12 +290,13 @@ uint16_t TMS9918::liveVramMask() const
 //   • while visible: M1 (R1 bit 4) = Text, else M2 (R1 bit 3) = Multicolor,
 //     else Graphics I/II. (Same priority openMSX uses; mode bits decoded off
 //     R1 only — R0.M3 doesn't change the access-slot family.)
-TMS9918::TransmissionZone TMS9918::transmissionZone() const
+TMS9918::TransmissionZone TMS9918::transmissionZone(int inFlight) const
 {
+    const int now = (frameCycleCounter + inFlight) % kCyclesPerFrame;   // the access's own cycle
     if ((regs[1] & 0x40) == 0)                          // display OFF
         return TransmissionZone::Blanked;
-    if (frameCycleCounter >= kActiveDisplayCycles       // vertical retrace
-        && (frameCycleCounter < kSpritePickCycles || (regs[1] & 0x10)))
+    if (now >= kActiveDisplayCycles                     // vertical retrace
+        && (now < kSpritePickCycles || (regs[1] & 0x10)))
         return TransmissionZone::VBlank;
     if (regs[1] & 0x10) return TransmissionZone::ActiveText;   // M1
     if (regs[1] & 0x08) return TransmissionZone::ActiveMulti;  // M2
@@ -314,13 +315,13 @@ std::string_view TMS9918::zoneName(TransmissionZone z)
     return "?";
 }
 
-TMS9918::SlotSpan TMS9918::selectSlotTable() const
+TMS9918::SlotSpan TMS9918::selectSlotTable(int inFlight) const
 {
     // The two FREE zones (Blanked, VBlank) ride the dense ScreenOff table:
     // real silicon programs (Rogue, Galaga init) batch their VRAM uploads
     // there and the chip accepts every byte. The mode-specific tables only
     // apply while the visible raster is actually fetching.
-    switch (transmissionZone()) {
+    switch (transmissionZone(inFlight)) {
         case TransmissionZone::Blanked:
         case TransmissionZone::VBlank:
             return SlotSpan{slotsMsx1ScreenOff.data(), slotsMsx1ScreenOff.size()};
@@ -352,7 +353,7 @@ void TMS9918::noteDroppedAccess(char port, uint8_t value)
     DropDiagnostics& d = dropStats;
     ++d.total;
     // port: 'D' = data-port write (newest-wins overwrite), 'r' = data-port read
-    // (prefetch overwritten), 'C' = control-port write (gated, discarded).
+    // (prefetch overwritten), 'C' = control-port write: never passed, not gated.
     switch (port) {
         case 'D': ++d.writeData; break;
         case 'r': ++d.readData;  break;
@@ -388,7 +389,7 @@ void TMS9918::noteDroppedAccess(char port, uint8_t value)
             "drain=%dc linePos=%d nextSlot=%d tbl=%s zone=%.*s "
             "frameCycle=%d R1=%02X PC=$%04X\n",
             (unsigned long long)droppedWrites,
-            (port == 'D' ? 'D' : 'C'),
+            port,
             value, vramAddr, (int)latchIsSecond,
             slotShortBy, posTicks, slotTick, slotTableName(slots.data),
             (int)zn.size(), zn.data(), frameCycleCounter, regs[1], lastAccessPc);
@@ -402,7 +403,7 @@ void TMS9918::dumpDropDiagnostics(std::FILE* out, int topN) const
     const DropDiagnostics& d = dropStats;
     std::fprintf(out, "===== TMS9918 drop diagnostics =====\n");
     std::fprintf(out, "  silicon strict   : %s\n", siliconStrictMode ? "ON" : "OFF");
-    std::fprintf(out, "  total too-fast   : %llu  (newest-wins overwrites + gated control drops)\n",
+    std::fprintf(out, "  total too-fast   : %llu  (newest-wins overwrites)\n",
                  (unsigned long long)d.total);
     if (d.total == 0) {
         std::fprintf(out, "  (none recorded since last reset / strict toggle)\n");
@@ -465,7 +466,7 @@ int TMS9918::nextSlotDelayCycles(int inFlight) const
     const int now        = frameCycleCounter + (inFlight > 0 ? inFlight : 0);
     const int posTicks   = (now * kVdpTicksPerCpuCycle) % kVdpTicksPerLine;
     const int targetTick = posTicks + kVdpDeltaD28Ticks;
-    auto slots = selectSlotTable();
+    auto slots = selectSlotTable(inFlight > 0 ? inFlight : 0);
     int slotTick = slots.back();              // wrap duplicates guarantee a hit
     for (int v : slots) {
         if (v >= targetTick) { slotTick = v; break; }
@@ -576,8 +577,8 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
     // The control port is an INTERNAL latch. Register writes,
     // address setups and the byte flip-flop involve no VRAM cycle, so the
     // chip accepts them at ANY rate — they are NEVER dropped ([D] openMSX VDP.cc:816-859
-    // @ a0a4f24199 applies them immediately; [B] TI Data Manual § 2.1.5 p. 2-4, text
-    // layer, gives a delay for VRAM transfers only). Only the read-address-setup's VRAM
+    // @ a0a4f24199 applies them immediately; [B] TI Data Manual § 2.1.5 p. 2-4 (page
+    // image) gives a delay for VRAM transfers only). Only the read-address-setup's VRAM
     // PREFETCH below is slot-scheduled, exactly as openMSX; data-port gating
     // is unchanged (that IS a VRAM access).
     if (!latchIsSecond) {
@@ -608,7 +609,7 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
         regs[regNum] = controlLatch;
         snapshotDirty = true;             // register change alters rendering
         // A register write ALSO loads the address counter: [B] TI Data Manual
-        // § 2.1.2 NOTE (OCR), "The CPU address is destroyed by writing to the
+        // § 2.1.2 NOTE p. 2-1 (page image), "The CPU address is destroyed by writing to the
         // VDP register"; [D] openMSX for which bits (Planet of the Epas /
         // Utopia / Waves 1.2 depend on it). Note the cascade this implies: a still-
         // pending data-port access will fire at the NEW address (openMSX
@@ -769,6 +770,7 @@ void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
     // time renderers (renderGraphicsI/II/Text/Multicolor/Sprites)
     // intact for any direct callers but routes the snapshot entry
     // through the line-raw path.
+    // [B] TI Data Manual p. 2-16 (page image): a transparent backdrop "defaults to black".
     const uint8_t backdropIdx = snap.regs[7] & 0x0F;
     const uint32_t   backdrop    = (backdropIdx == 0) ? kPalette[1] : kPalette[backdropIdx];
 
@@ -1036,7 +1038,7 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
 // --------------------------------------------------------------------------
 // isIllegalModeRegs — hybrid-mode detector, kept from POM1.
 // Returns true when 2 or more of M1/M2/M3 are simultaneously set
-// ([B] TI Data Manual § 2.2.2 p. 2-5, text layer: its mode table has none of them). Nothing
+// ([B] TI Data Manual § 2.2.2 p. 2-5 (page image): its mode table has none of them). Nothing
 // in POM2 calls it: renderActiveLine() draws those modes from its own mode
 // dispatch.
 //
@@ -1211,7 +1213,7 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
     }
 
     // Sprite engine runs ONLY when M1 is clear — text mode (1/5) has no sprites ([B] TI Data
-    // Manual p. 2-16, text layer; [D] meisei vdp.c:571 `if (~mode&1)`). Cloning
+    // Manual p. 2-16 (page image); [D] meisei vdp.c:571 `if (~mode&1)`). Cloning
     // is part of the sprite engine (spriteRow) and inherits the same gate.
     if (!m1) renderSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask, chipType);
 }
@@ -1329,7 +1331,7 @@ void TMS9918::advanceSpriteScanTo(int activeNow)
 {
     if (activeNow <= lastScanlineProcessed) return;
     // New frame: NOTHING resets. F (bit 7), 5S (bit 6) and C (bit 5) are sticky latches cleared
-    // ONLY by a status-register read or /RESET ([B] TI Data Manual § 2.3.1-3 p. 2-11, text layer;
+    // ONLY by a status-register read or /RESET ([B] TI Data Manual § 2.3.1-3 p. 2-11 (page image);
     // [D] openMSX SpriteChecker.hh:243-250 @ a0a4f24199: frameStart resets no status
     // bits either). Bits 0..4 keep updating per line while 5S is clear.
     for (int line = lastScanlineProcessed + 1; line < activeNow; ++line) {
@@ -1717,8 +1719,9 @@ void TMS9918::scanSpritesForLine(int line, bool picking)
                 statusReg |= 0x40;
                 fiveAlreadyLatched = true;
             }
-            // 5th+ sprites are dropped from rendering and don't contribute
-            // to collision detection.
+            // 5th+ sprites are dropped from rendering and do not collide: [B] TI Data Manual p. 2-16
+            // (page image), "Only those sprites that are active on the display will cause the
+            // coincidence flag to set"; p. 2-11 counts off-screen ones: [F] in the border.
             lastSpriteIdx = i;
             break;
         }

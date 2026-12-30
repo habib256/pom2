@@ -443,8 +443,9 @@ void Memory::setDhiresSwitch(uint8_t low)
 // The IOU's GR output at this access: low in TEXT, and in MIXED while V4 and
 // V2 are both set (the four text lines, and part of VBL).
 // [B] "Graphics mode enable", IIc Technical Reference 2nd ed. (text layer).
-// [F] That it drops in MIXED's text lines on a //c is inferred from the //e's
-//     picture; settled by: `LDA $C071` at line 170 of a MIXED screen.
+// [B] Apple SK3518-00 sheet 1 (IOU emulator logic, preliminary; page image):
+// NOR(ITEXT, MIX AND V2 AND V4), then two registers before the pin. [F] the
+// //c's $C071 there, lag included; settled by: `LDA $C071` at line 170 of MIXED.
 bool Memory::graphicsLine() const
 {
     if (display.textMode) return false;
@@ -502,7 +503,7 @@ bool Memory::vblintEdgeInFlight() const
 // [D] MAME apple2e.cpp:1369-1375 @ mame0289 — line 192, mask sampled there.
 // Cleared by any access to $C070-$C07F ([B] same manual p. 73 and Table 9-2;
 // [B] Apple's listing, 1987 manual p. 445: $C10B STA $C079 "Enable iou access & clear VBL
-// interrupt"), never by a $C019 read ([B] IIc Technical Note #9, which corrects both editions).
+// interrupt"), never by a $C019 read ([B] IIc Technical Note #9, correcting the 2nd edition).
 void Memory::latchVblEdge()
 {
     if (!iieMode || !vblIrqMask) return;

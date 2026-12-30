@@ -71,8 +71,10 @@ void SlinkyCard::onReset()
 // power is turned off, the information on it disappears." A
 // POWER cycle (coldBoot → SlotBus::reset(true)) therefore forgets the
 // megabyte, as EzColorCard's DRAM and Memory::clearRam do; the default
-// onPowerCycle() = onReset() kept it (audit constat 3). The fill a fresh
-// DRAM shows is undocumented [F]: MAME's device_start $FF (:147), which is
+// onPowerCycle() = onReset() kept it (audit constat 3). The fill:
+// [A] (by report) one Apple card, with a refresh fault, starts as 00 00 FF FF
+// repeating (applefritter comment 102939, 2023); [F] in general.
+// Here [D] MAME's device_start $FF (:147), which is
 // also what the sparse snapshot treats as an untouched page.
 void SlinkyCard::onPowerCycle()
 {

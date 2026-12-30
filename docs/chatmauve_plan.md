@@ -79,7 +79,7 @@ patent US 4,631,692.
 | DHGR COL140 | — ([B] a ][ / ][+ card) | ✓ | ✓ | ✓ |
 | DHGR BW560 | — | ✓ | ✓ | ✓ |
 | DHGR **mixed** COL140 + BW560 | — | **—** | ✓ | ✓ |
-| DHGR 160×192 chunky (Video-7 / Apple RGB only) | — | — | — | — |
+| DHGR 160×192 chunky (Video-7; Apple's card by its demo driver [C], not in its manual) | — | — | — | — |
 | Double lo-res | — | ? ([F] not in the Eve manual; [E] fenarinarsa 2022: unsupported) | ✓ ([B] Féline manual p. 39) | ✓ |
 | TEXT colour (fg/bg per character, aux byte) | whole-screen register | ✓ (TXT16) | — | — |
 | TEXT green monochrome | CT = 12 | ✓ (TXTGREEN) | — | — |
@@ -157,7 +157,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 | COL280A/B | the 560 stream in **2-dot cells** (code = dot + 2·next), palettes in the manual's order — read off Purplesoft's `& PLOT` bytes (§ 6) | smoke § 10, goldens `cm/eve/dhgr-hr*-col280*` |
 | SPEC1 / SPEC2 | 5-dot window: `11011` → black (SPEC1), plus `00100` → white (SPEC2); alternating runs stay coloured. HR2 alone is the white-dot rule only | `chatmauve_dot_rules` § 5 (every dot == the PLA's terms), goldens `cm/eve/hgr-spec*`, `cm/eve/hgr-hr2-only` ([B] PLA, § 3.5.1) |
 | DASH | HR3: every one-dot gap black, alone or with HR1 / HR1+HR2 | `chatmauve_dot_rules` § 5, goldens `cm/eve/hgr-*dash` |
-| Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `LeChatMauveCard.cpp:28-34`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
+| Variant selection | one catalog key; `chatmauve_variant` setting (`feline` \| `iic` \| `eve` \| `video7` \| `rvb` — `variantFromKey`, `LeChatMauveCard.cpp`). Chosen in **Slot Configuration** (a "model" combo under the card's row, staged + applied with the slots) or live in the Chat Mauve panel; //c-class connectors are hardware-fixed to the Adaptateur IIc at plug time | — |
 | Snapshot | blob v3 = latch + switch byte + CPREG; v2's two toggles map onto TXT16 / TXTGREEN. **v5** carries the RVB Graph's control byte, CT and eight colour registers (a v4 blob's old mode strobe restores power-on registers) | smoke § 12, § 13 |
 
 The mode latch now beam-races (P6 first rung); the RVB Graph is complete
@@ -201,7 +201,7 @@ ne prévoient pas ces commutations seront toujours en couleur» — the Féline
 comes up in colour. [D] AppleWin and MAME (`m_rgbmode = 3`) both default to
 colour, and AppleWin re-arms it on Ctrl-Reset (`CtrlReset` →
 `VideoResetState` → `RGB_ResetState`, Utilities.cpp @ 7fd7fd7c). [A]
-nicolho, //c adapter (AppleWin #633, 2019-04-28): Renegade's title «in
+nicolho, //c adapter (AppleWin #631, 2019-04-27; quoted in #633): Renegade's title «in
 color after a cold start … after one reboot or more, it always shows up in
 B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` clocks it once with 80COL off — always since 2026-12-22, RESET' leaving AN3 low ([B] Sather IIe p. 7-3, Table 7.1 p. 7-5) (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
 
@@ -288,7 +288,9 @@ nibble of double lo-res to the even rows: [C] Video-7's own MERES driver
 ("Video-7 Apple II RGB Demo", 1984) puts the low nibble there, as Apple does.
 [A] David C. Johnson, an owner, *Apple Assembly Line* 1986-08: «F/B mode is active
 any time the 80 column switch is off and annunciator 3 is off». [C]
-Apple's AppleColor demo disk shows F/B HGR (#851); [D] AppleWin has treated
+Apple's AppleColor demo disk lists F/B text and F/B HGR ("VIDEO MODES") and its
+driver writes the pen to the aux high nibble (HIRES $A553-$A5E3, disassembled);
+Apple's manual mentions neither mode; [D] AppleWin has treated
 the AppleColor card as an alias of the SL7 since 1e43b331f3. POM2 models
 F/B text and F/B HGR, and since 2026-11-28 the DIP-switch text colour
 (setting `chatmauve_video7_text`: white / green / amber / blue, the Chat
@@ -349,14 +351,13 @@ the same (forum.vcfed.org, thread 1249574, 2024).
 two LS173 fit the patent's four-bit shift register and latch, but no plain
 hi-res photo of that card is sharp enough. So the code keeps MAME's table.
 
-### 3.2 The Féline's HGR (also the //c adapter; presumably the Eve's HRAPPLE)
+### 3.2 The Féline's HGR (also the //c adapter and the Eve's HRAPPLE)
 
 [A] fenarinarsa, //c adapter, «all possible combinations» (AppleWin #764,
 2020-02-24); [A] Féline, «checked against real hardware» (PR #837); [D]
 AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c (= v1.29.15.0); GrafX2
 `Update_color_hgr_pixel` (not re-read 2026-11-28). The Eve's HRAPPLE is
-presumed the same [F] (fenarinarsa: «I can only guess it's the same for
-EVE»).
+the same by its PLA (§ 3.5.1, T10-T15: [B] fuse map, pin roles inferred).
 
 1. Slice the 280 dots of a line into 140 **cells of 2 bits**. `01` → colour
    1, `10` → colour 2 (`00`/`11` no colour). The byte's bit 7 picks the
@@ -428,7 +429,7 @@ latch per 4 dots and pins the cases with the AppleWin oracle and the golden
 `cm/feline/dhgr-mixed-boundary`; Extasie's mixed-DHGR title page is pinned
 by `chatmauve_feline_screens`. Dragon Wars encodes bit 7 the other way
 round — and on real //c adapters its title shows in **B&W** ([A] nicolho,
-#633; [A] fenarinarsa, #764): POM2's `invertBit7` is AppleWin's convenience
+#631; [A] fenarinarsa, #764): POM2's `invertBit7` is AppleWin's convenience
 (`-rgb-card-invert-bit7`) [D], not the hardware's behaviour.
 
 ### 3.4 The Eve: switches, CPREG, and table IX-1
@@ -849,10 +850,12 @@ BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
   the Eve manual; 0-0.7 V on the Féline p. 45 and the Eve, 0-1 V on the RVB
   Graph) and a **TTL header carrying the lo-res colour NUMBER** on
   XRGB1/2/4/8, XRGB1 the low bit, plus TTL sync — the Apple /// convention
-  ([B] Féline manual p. 48, Eve manual IX-2 p. 121, RVB Graph manual p. 18;
-  Apple TA30822: a «linear-weighted sum»). It is not RGBI: what a TTL
-  monitor shows for each code is the monitor's, not the card's, and no TTL
-  palette is known [F] — the "TTL-RGBI palette" this plan used to list is
+  ([B] Féline manual p. 46, Eve manual IX-2 p. 121, RVB Graph manual p. 18;
+  Apple TA30822: a «linear-weighted sum»). Its bits are wired as
+  red, blue, green, intensity ([A] M. Orlandi, 2005, scope on an AppleColor
+  card: DB-15 pins 5, 9, 2, 10). An IBM RGBI monitor accepts them but shows
+  five codes in other colours ([B] Checkmate MultiRam RGB manual pp. 41-42, a
+  compatible card). An Apple-type monitor's colours are the monitor's, not known [F] — the "TTL-RGBI palette" this plan used to list is
   withdrawn. *Since 2026-09-04 the two connectors do differ on screen*: `NtscParams::rgbBandwidthMHz` (CRT Settings → Cable
   bandwidth) low-passes the RGB on its own sample grid — 0 = the TTL header,
   ~5-6 MHz = the Péritel cable, which softens a true 560-dot DHGR/COL280
@@ -979,7 +982,7 @@ rule. Pinned by `le_chat_mauve_smoke` § 13, which replays the manual's
 own POKEs.
 
 **P5 — //c adapter quirk (½-1 d, optional). Not started** (the
-`IIcAdapter` variant still behaves as the Féline, `LeChatMauveCard.h:33-36`).
+`IIcAdapter` variant still behaves as the Féline, the variant list in `LeChatMauveCard.h`).
 Model 80COL as inferred from
 the LDPS cadence rather than read from the switch, behind a toggle,
 so the PoP regression reproduces as on the real box. Off by default.

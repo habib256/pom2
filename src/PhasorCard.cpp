@@ -166,6 +166,8 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     // LEFT = ay1+ay2 (the VIA1 pair) and RIGHT = ay3+ay4 (the VIA2 pair).
     // POM2 indexes the same pairing — `onViaPortBChange` routes VIA0 to
     // {ay_[0], ay_[1]} and VIA1 to {ay_[2], ay_[3]}.
+    // [A] A real Phasor (tomcw, mb-audit issue #11): $Cn00's two AYs are on the
+    // left, $Cn80's on the right.
     //
     // As on the Mockingboard, `right == nullptr` renders the mono
     // fold-down, which reproduces the old `/12` summed render exactly.
@@ -393,10 +395,12 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         // fitted chip is ssi_[0]: [C] AE's TTS writes $Cs40-$Cs44, [A] tomcw,
         // mb-audit #36, a real card: "Phasor bottom = $Cs40". ssi_[1] is the
         // second socket, always populated here, silent until written.
+        // [B] p. 5 (text layer): "The upper connector is channel A; the lower
+        // is channel B".
         // [F] That B is VIA1's side, POM2's left: p. 17 gives B to chips 1
         // and 3, VIA1's pair in COMPOSER's numbering, but p. 25 repeats it
         // for Sound Builder, which numbers that pair 1 and 2. Settled by:
-        // continuity from the SSI263's AO (pin 1) and an AY output to a jack.
+        // which jack sounds for a tone on $Cn00's AY.
         // Both voices run on the PSGs' cursor; host mute is only the gain.
         // GROW-only: a `resize` down and back up is still a reallocation, and
         // this runs on the realtime audio thread. See kSpeechScratchReserve.
@@ -485,9 +489,14 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
                 gainRamp = std::min(gainTarget, gainRamp + gainStep);
             else if (gainRamp > gainTarget)
                 gainRamp = std::max(gainTarget, gainRamp - gainStep);
-            // Echo+ mirrors the second VIA's pair to both speakers.
-            // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:576-584.
-            const float l = dcL.process((liveEchoStereo ? side[1] : side[0]) * (1.0f / 6.0f) + 0.5f * speechScratch[0][i]) * gainRamp;
+            // (Echo+ chip selects are active low: [A] AppleWin Mockingboard.cpp:286 @
+            // 3f2fe6612d, "confirmed on real Phasor h/w"; its issue #1192 said high first.)
+            // Echo+ adds the second VIA's pair to the left; the first pair, no
+            // longer addressable, keeps sounding there. [A] A real Phasor
+            // (tomcw, mb-audit issue #11, 2023-02-25; AppleWin issue #1197,
+            // "E+ is silent (wrong)"). [D] AppleWin 3f2fe6612d
+            // Mockingboard.cpp:577-584 replaces the left instead. [F] The ratio.
+            const float l = dcL.process((side[0] + (liveEchoStereo ? side[1] : 0.0f)) * (1.0f / 6.0f) + 0.5f * speechScratch[0][i]) * gainRamp;
             const float r = dcR.process(side[1] * (1.0f / 6.0f) + 0.5f * speechScratch[1][i]) * gainRamp;
             if (right) { left[i] = l; right[i] = r; }
             else       { left[i] = 0.5f * (l + r); }
@@ -727,7 +736,8 @@ void PhasorCard::resetCard(bool powerCycle)
     via_[0]->reset(powerCycle);
     via_[1]->reset(powerCycle);
     for (int i = 0; i < 4; ++i) ay_[i]->reset();
-    mode_ = PH_Mockingboard;       // power-up default = MB compat
+    // [A] RESET "resets Phasor's GAL" to Mockingboard mode (tomcw, AppleWin #175).
+    mode_ = PH_Mockingboard;
     assertIrq(false);
     lastSyncCycle_ = now;
     busNow_ = lastSyncCycle_;
@@ -905,7 +915,8 @@ int PhasorCard::viaSelect(uint8_t low8) const
 {
     // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:683-692,780-790.
     // Decode the address bits over the whole page, without MAME's range
-    // gate. Echo+ maps the second VIA into every 16-byte window.
+    // gate. Echo+ maps the second VIA into every 16-byte window. [A] A real Phasor
+    // (tomcw, mb-audit issue #11): the first VIA "isn't accessible" there.
     if (mode_ == PH_Mockingboard) return (low8 & 0x80) ? 0x2 : 0x1;
     if (mode_ == PH_Phasor) return ((low8 & 0x80) >> 6) | ((low8 & 0x10) >> 4);
     return mode_ == PH_EchoPlus ? 0x2 : 0;
@@ -1087,7 +1098,8 @@ void PhasorCard::onViaPortBChange(int viaIdx)
     } else {
         // Primary = PB4, secondary = PB3, active low; an undriven pin reads
         // high, so it selects no chip ([F]: a GAL sits between).
-        // [D] AppleWin 6c579da5bd94 Mockingboard.cpp:237-262,285-286.
+        // [A] PB4 = the first AY, active low: "confirmed on real Phasor h/w", AppleWin
+        // 3f2fe6612d Mockingboard.cpp:286. [D] The rest, same file :237-262.
         targetMask = ((pb & 0x10) ? 0 : 1) | ((pb & 0x08) ? 0 : 2);
     }
 

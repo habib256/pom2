@@ -209,22 +209,27 @@ void main()
     // it could be coaxed to get green/violet right via a phase hack but
     // never blue/orange (blue rendered orange). Probe-calibrated against
     // the MAME LUT: with the YUV matrix the correct phase offset is 0.
-    // OpenEmulator-exact 17-tap FIR kernels: a Dolph-Chebyshev(50 dB) window ×
+    // Chroma: OpenEmulator's 17-tap FIR kernels, a Dolph-Chebyshev(50 dB) window ×
     // sinc lowpass, built with libemulation's own realIDFT recipe (OEVector.cpp
     // chebyshevWindow/lanczosWindow + OpenGLCanvas.cpp, [D] @ 8288db41) at
-    // the AppleColor Composite Monitor IIe config — luma 2.0 MHz, chroma 0.6
-    // MHz, Y'UV. Coeffs are symmetric, [0]=centre … [8]=edge.
-    //   lumaK  : sum 1, NOTCHES the fs/4 colour subcarrier (|H(0.25)| ≈ 0.002,
-    //            -3 dB ≈ 1.64 MHz) — kills the dot-crawl the old gaussian
-    //            (sigmaY=0.8, |H(0.25)| ≈ 0.46) produced.
+    // the AppleColor Composite Monitor IIe config — chroma 0.6 MHz, Y'UV. Coeffs are symmetric, [0]=centre … [8]=edge.
+    // Luma: [B] Apple's guide for that monitor (030-2053-C, App. p. 11, page
+    // image), "Video bandwidth" 3.0 MHz for NTSC colour graphics (OpenEmulator
+    // has 2.0, 25 dB down there: POM2's until 2026-12-30). [F] The dB criterion,
+    // which Apple does not give: -6 dB here, as OpenEmulator counts its own
+    // figures, and the shape around it. Settled by: a sweep on the monitor. A step
+    // overshoots 9 % (computed). The same table gives 3.8 MHz for PAL colour:
+    // not modelled, a PAL //e takes this kernel too.
+    //   lumaK  : tools/oe_luma_kernel.py. Sum 1, -6 dB at 3.0 MHz, zero at the
+    //            fs/4 colour subcarrier (no dot crawl) and at fs/2.
     //   chroma : sum 2 (the ×2 demod gain). Sharpness is neutral at 0.5,
     //            matching the CPU path / OE-faithful 0.6 MHz kernel. Only
     //            the upper half of the slider blends toward a sharper 2.0 MHz
     //            kernel; using that kernel at the default caused hue-ringed
     //            edges (green/orange, blue/violet swaps) while solid fills
     //            stayed correct.
-    float lumaK[9] = float[](0.27941, 0.23593, 0.13462, 0.03665, -0.01538,
-                             -0.02210, -0.00999, -0.00072, 0.00130);
+    float lumaK[9] = float[](0.41169, 0.30502, 0.08357, -0.07236, -0.06228,
+                             0.01741, 0.04143, -0.00007, -0.01856);
     float chromaSoft[9] = float[](0.26030, 0.24788, 0.21373, 0.16602, 0.11509,
                                   0.07008, 0.03648, 0.01543, 0.00515);
     float chromaSharp[9] = float[](0.55882, 0.47185, 0.26923, 0.07331, -0.03077,

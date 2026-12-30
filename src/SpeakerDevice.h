@@ -188,13 +188,17 @@ private:
     // that comes later moves nothing. Isolated accesses click one time in two.
     // [B] W. Gayler, The Apple II Circuit Description (1983) Fig. C-12 (page
     //     image): C11 .1, R24 47K, CR1, Q4, R25 27 ohms. Sams CC10 Apple IIe,
-    //     main board p. 35 (page image): C79, R39, CR4, Q5 the same, R40 75.
+    //     main board p. 35 (page image): C79, R39, CR4, Q5 the same parts, R40 75;
+    //     Apple's own drawing (below) prints R39 as 51K.
     // [A] K. Kennaway, KansasFest 2022 slides 11-12, scope on a //e: "Held low
     //     for ~30ms (30000 cycles)", "Relaxes over ~70ms"; the next access
     //     "Does not click". Gayler Fig. 7-9 (scope, 1002 Hz): flat halves.
-    // The straight ramp is a reading of that trace. [F] How much of the hold a
-    // short low half gives back: taken as the 47K x .1 = 4.7 ms RC. Settled by
-    // a scope on the speaker: 200 ms high, low for 10 us / 1 ms / 5 ms, high.
+    // The straight ramp is a reading of that trace. A low half recharges the
+    // capacitor through the same resistor: [B] Apple IIe Technical Reference
+    // Fig. 7-14b p. 180 (page image), CR4 is on the base side of R39, which
+    // Apple prints as 51K (5.1 ms); 47K x .1 = 4.7 ms, the ][ value, is kept.
+    // [F] The level after a short low half: computed, never measured. Settled
+    // by a scope on the speaker: 200 ms high, low for 10 us / 1 ms / 5 ms, high.
     // The //c does not let go: its driver holds either level and pushes both
     // ways, so every access clicks. [B] The //c Plus schematic (IIc Technical
     // Reference 2nd ed. Fig. 11-58, sheet 3, p. 414, page image): SPKR reaches

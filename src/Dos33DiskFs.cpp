@@ -343,14 +343,16 @@ bool Dos33Disk::chain(int t, int s, std::vector<std::pair<int, int>>& lists,
         catalogTrack = entry[1];
         catalogSector = entry[2];
     }
-    while (t || s) {
+    // DOS looks at the TRACK byte alone, here and in a pair: [C] DOS 3.3 $AF72, $B0FF;
+    // [B] Beneath Apple DOS ch. 4, "or zero if no more T/S List sectors".
+    while (t) {
         if (!claim(t, s)) return false;
         lists.push_back({ t, s });
         const uint8_t* l = sector(t, s);
         const std::size_t base = std::size_t(l[0x05] | l[0x06] << 8);
         for (int i = 0; i < kPairsPerList; ++i) {
             const int dt = l[0x0C + 2 * i], ds = l[0x0D + 2 * i];
-            if (dt == 0 && ds == 0) continue;
+            if (dt == 0) continue;
             if (!claim(dt, ds)) return false;
             const auto index = base + std::size_t(i);
             if (data.size() <= index) data.resize(index + 1, {0, 0});

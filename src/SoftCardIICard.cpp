@@ -56,7 +56,7 @@ uint8_t SoftCardIICard::deviceSelectRead(uint8_t low4)
     switch (low4 & 3) {
     case 0: fromZ80Full_ = false; return fromZ80_;
     case 1: return status(fromZ80Full_, toZ80Full_);
-    default: return 0xFF;
+    default: return openBus();   // [F] that nothing drives $C0n2-$C0n3
     }
 }
 

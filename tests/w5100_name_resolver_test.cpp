@@ -527,8 +527,30 @@ void testThrowingLookupIsAFailure()
     std::printf("  a throwing lookup is a failure, its slot is released: OK\n");
 }
 
+// A hosts file's 0.0.0.0 is a "no" that says who said it, from the cache and
+// from a late answer alike, and it replaces an address held past its lifetime.
+void testBlockedNameIsMarked()
+{
+    std::atomic<uint32_t> answer{W5100NameResolver::kHostBlocked};
+    W5100NameResolver resolver([&](const std::string&) { return answer.load(); });
+    for (int i = 0; i < 2; ++i) {
+        const auto r = resolver.resolve("ads.test", kAnswerMs);
+        assert(r.status == Status::Failed && r.blocked && r.address == 0);
+    }
+    assert(resolver.peek("ads.test").blocked);
+    answer = 0;
+    assert(!resolver.resolve("gone.test", kAnswerMs).blocked);
+    answer = 0x01020304;
+    resolver.setPositiveTtl(std::chrono::seconds(0));
+    assert(resolver.resolve("was.test", kAnswerMs).address == 0x01020304);
+    answer = W5100NameResolver::kHostBlocked;
+    assert(resolver.resolve("was.test", kAnswerMs).blocked);
+    std::printf("  a name the host blocks is marked as such: OK\n");
+}
+
 int main()
 {
+    testBlockedNameIsMarked();
     std::printf("W5100 virtual-DNS resolver\n");
     testCacheAvoidsSecondLookup();
     testFailureIsCachedToo();

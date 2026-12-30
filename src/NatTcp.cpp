@@ -41,8 +41,14 @@ void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
                        segment.sequence == guestNext_ - 1;
     const bool answerProbe = probe && (!probeAcked_ || nowMs - probeAckMs_ >= kProbeAckMs);
     if (!probe || answerProbe) lastActivityMs_ = nowMs;
-    if (segment.flags & kTcpRst) { close(); return; }
+    // The peer must see an abort, not a FIN that makes a cut upload look whole.
+    if (segment.flags & kTcpRst) { if (host_) host_->abort(); close(); return; }
     if (state_ == State::SynSent) {
+        // [B] RFC 9293 § 3.10.7.3: an unacceptable ACK is answered by a reset.
+        if ((segment.flags & kTcpAck) && segment.acknowledgment != ourNext_) {
+            sendToGuest(kTcpRst, segment.acknowledgment, nullptr, 0, 0);
+            return;
+        }
         if ((segment.flags & (kTcpSyn | kTcpAck)) != (kTcpSyn | kTcpAck) ||
             segment.acknowledgment != ourNext_) return;
         guestNext_ = segment.sequence + 1;
@@ -85,14 +91,14 @@ void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
         probeAckMs_ = nowMs;
         sendAck();
     }
-    if (segment.flags & kTcpAck) onAck(segment);
+    if (segment.flags & kTcpAck) onAck(segment, nowMs);
     onData(segment);
     onFin(segment);
 }
 
 /// An acknowledgment of nothing new, or of more than was sent, changes
 /// nothing but the window.
-void TcpConnection::onAck(const TcpSegment& segment)
+void TcpConnection::onAck(const TcpSegment& segment, uint64_t nowMs)
 {
     const uint32_t delta = segment.acknowledgment - ourUnacked_;
     if (delta > inFlight()) return;
@@ -103,6 +109,7 @@ void TcpConnection::onAck(const TcpSegment& segment)
     const std::size_t dataAcked = std::min<std::size_t>(delta, toGuest_.size());
     toGuest_.erase(toGuest_.begin(), toGuest_.begin() + static_cast<std::ptrdiff_t>(dataAcked));
     ourUnacked_  = segment.acknowledgment;
+    lastSendMs_  = nowMs;   // [B] RFC 6298 § 5.3: new data acknowledged restarts the timer
     retransmits_ = 0;
     if (finSent_ && ourUnacked_ == ourNext_) finAcked_ = true;
 }
@@ -240,7 +247,7 @@ void TcpConnection::pumpGuestSend(uint64_t nowMs)
 
 /// The oldest unacknowledged segment — data, or the FIN — with a timeout that
 /// doubles on each resend from kRetransmitMs up to kMaxRtoMs ([B] RFC 6298
-/// § 5.5), up to kMaxRetransmits times: about three minutes without progress,
+/// § 5.5), up to kMaxRetransmits times: the last resend at about three minutes, the reset at four,
 /// above RFC 1122 § 4.2.3.5's R2 floor of 100 s. A fixed 1 s timer reset
 /// the connection after ~9 s — a guest busy on a 5.25" overlay for that
 /// long lost its transfer (bug hunt 2026-11-07).

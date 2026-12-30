@@ -166,7 +166,8 @@ int main()
     // the bus as the scanner passes. The INX sits at $C054 (page 1) and the byte
     // it reads and drops at $C055 (page 2): without that read the next fetch
     // comes from the wrong page. [A] (by report) his hardware breaks at $0316
-    // with X = $34 and Y = $44; which machine is not said.
+    // with X = $34 and Y = $44; which machine is not said. GH#1549 (2026-12-17,
+    // photograph): a real ][+ also takes LDA abs's two operand bytes off the bus.
     for (const bool iie : { false, true }) {
         for (const bool cmos : { false, true }) {
             if (cmos && !iie) continue;

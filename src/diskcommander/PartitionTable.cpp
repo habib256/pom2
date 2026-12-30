@@ -12,7 +12,8 @@ namespace pom2 {
 namespace {
 
 constexpr uint64_t kBlock = 512;
-// [B] ProDOS 8 Technical Reference Manual § B.2.2: total_blocks is 16 bits.
+// The 65536-block stride of a card's partitions (cffa() below). [B] A ProDOS
+// volume itself holds 65535 at most: Technical Reference Manual § B.2.2.
 constexpr uint64_t kMaxVolume = 65536;
 using Block = std::array<uint8_t, kBlock>;
 using Partition = PartitionTable::Partition;
@@ -53,9 +54,10 @@ struct Finder {
             else if (p.start + extent > total) { p.prodos = false; p.note = "This ProDOS volume is cut short by the end of the image."; }
             return;
         }
-        // [D] CiderPress II @ 3134148d, DiskArc/FS/HFS-notes.md (from Inside
-        // Macintosh: Files): signature, count and size of allocation blocks,
-        // first one, all big-endian.
+        // [B] Inside Macintosh: Files, ch. 2, "Master Directory Blocks" (Apple's
+        // HTML edition): signature, count and size of allocation blocks, first
+        // one, all big-endian; the copy of this header is the next-to-last
+        // block, hence the + 2.
         if (b[0] == 0x42 && b[1] == 0x44) {
             extent = (b[0x1C] << 8 | b[0x1D]) + uint64_t(b[0x12] << 8 | b[0x13]) * (be32(&b[0x14]) / kBlock) + 2;
             const auto name = label(&b[0x25], std::min<std::size_t>(b[0x24], 27));
@@ -78,8 +80,9 @@ struct Finder {
         result.partitions.push_back(std::move(p));
     }
 
-    // [D] CiderPress II @ 3134148d, DiskArc/Multi/APM-notes.md (from Inside
-    // Macintosh: Devices, ch. 3): one entry a block from block 1, big-endian.
+    // [B] Inside Macintosh: Devices, ch. 3, "Partition Map Entry Record" (Apple's
+    // HTML edition): one entry a block from block 1, big-endian. [D] CiderPress
+    // II @ 3134148d, DiskArc/Multi/APM-notes.md: the same.
     bool applePartitionMap()
     {
         Block b;
@@ -133,8 +136,10 @@ struct Finder {
         return !result.partitions.empty();
     }
 
-    // [B] CFFA Manual 2.11 p. 22 and Table 7 p. 34: volumes of 32 MB one after
-    // the other, 13 at most, and nothing that says so.
+    // [B] CFFA Manual 2.11, firmware listing p. 65 (Block2LBA, text layer: the
+    // drive number is the high 16 bits of the block address, so a volume every
+    // 65536 blocks) and Table 7 p. 34 (13 at most); nothing on the disk says so.
+    // Not handled: a card set to start past block 0 (BlockOffsetDev0).
     // [D] CiderPress II @ 3134148d, DiskArc/Multi/CFFA-notes.md: with the GS/OS
     // driver, the fifth may take 1 GB and a sixth starts after it.
     bool cffa()
