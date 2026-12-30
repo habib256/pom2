@@ -57,12 +57,16 @@
 //  - **The ROM** is on at power-up and after $C0n5, repeated over $0000-$7FFF;
 //    while it is on the low 32 KB of RAM is neither read nor written ([B] the
 //    schematic: A15 low with the shadow flip-flop set selects U12 and holds
-//    the RAM's CAS off). Not modelled: while it is on and jumper E8-E9 is
-//    fitted, every memory cycle, ROM or RAM, gets wait states (U22, and U26
-//    counting to QC: four by our reading of the drawing, an inference). [F]
-//    Whether boards shipped with the jumper; settled by: a board, or the
-//    ROM's timeout with a stopwatch (OEM manual p. 18: about two minutes;
-//    84 s here, about 154 s with four waits). The
+//    the RAM's CAS off). While it is on, every memory cycle, ROM or RAM, gets
+//    four wait states (kRomWaitT): U22 samples /MREQ, U26 counts to QC, and U18
+//    pulls /WAIT through E9-E8. [B] The schematic draws E9-E8 with a solid line,
+//    where it dots an option not fitted, and marks the PROM "(650NS)", too slow
+//    for a 6 MHz Z80 without them. [A] Two boards photographed (S/N 26345, and
+//    12047 at gglabs.us/files/PCPI-Appli-Card.jpg) have no R1, the line's only
+//    pull-up, so nothing but E9-E8 can hold /WAIT high. That the boards have the
+//    link is INFERRED from the two: it would be on the solder side, not seen.
+//    Settled by: continuity E8-E9, or the ROM's timeout with a stopwatch (OEM
+//    manual p. 18: about two minutes; 154 s here, 84 s with no wait). The
 //    RAM keeps its contents across a reset (the ROM skips its memory test
 //    on a warm start).
 //  - **Clock**: [B] OEM manual p. 15: "4 MHZ or 6 MHZ Z-80" — two versions.
@@ -70,7 +74,8 @@
 //    6 MHz one is modelled; timed in T-states against the live CPU clock as the
 //    SoftCard II is. [A] Board photo (mirrors.apple2.org.za, Interface
 //    Cards/Z80 Cards/PCPI Appli-Card): an SGS Z8400BB1 (Z80B), a 12.000
-//    crystal and the V9.0 boot ROM, the one POM2 runs.
+//    crystal and the V9.0 boot ROM, the one POM2 runs. The second board has
+//    the same three.
 
 #ifndef POM2_APPLICARD_CARD_H
 #define POM2_APPLICARD_CARD_H
@@ -149,6 +154,7 @@ public:
 
 private:
     uint8_t z80MemRead(uint16_t addr) override;
+    uint8_t z80Peek(uint16_t addr) override { return romOn_ && addr < 0x8000 ? rom_[addr % kRomBytes] : ram_[addr]; }
     void    z80MemWrite(uint16_t addr, uint8_t v) override;
     uint8_t z80IoRead(uint16_t port) override;
     void    z80IoWrite(uint16_t port, uint8_t v) override;
@@ -169,6 +175,8 @@ private:
 
     double cpuHz_ = 1'022'727.0;
     double tOwed_ = 0.0;
+    static constexpr int kRomWaitT = 4;   // header, "The ROM"
+    int waitT_ = 0;                       // the instruction in hand's
 };
 
 #endif // POM2_APPLICARD_CARD_H
