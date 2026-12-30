@@ -72,6 +72,7 @@ const std::vector<CharRomLocale> kAllLocales = {
     CharRomLocale::AppleIIeUK_Unenhanced,
     CharRomLocale::AppleIIeGerman,
     CharRomLocale::AppleIIeGermanImproved,
+    CharRomLocale::AppleIIeGermanEnhanced,
     CharRomLocale::AppleIIeFrench8k_FR,
     CharRomLocale::AppleIIeFrench8k_US,
     CharRomLocale::AppleIIeFrenchTouchBlock,
@@ -137,6 +138,7 @@ int main()
             { CharRomLocale::AppleIIeUK_Unenhanced,            "iie_uk_unenh" },
             { CharRomLocale::AppleIIeGerman,                   "iie_de" },
             { CharRomLocale::AppleIIeGermanImproved,           "iie_de_improved" },
+            { CharRomLocale::AppleIIeGermanEnhanced,           "iie_de_enh" },
             { CharRomLocale::AppleIIeFrench8k_FR,              "iie_fr8k_fr" },
             { CharRomLocale::AppleIIeFrench8k_US,              "iie_fr8k_us" },
             { CharRomLocale::AppleIIeFrenchTouchBlock,         "iie_ft_block" },
@@ -406,6 +408,29 @@ int main()
         }
     }
 
+    // ── The Enhanced German set, 342-0275-A, built from two dumps ────────
+    {
+        const auto& entry = pom2::charRomEntry(CharRomLocale::AppleIIeGermanEnhanced);
+        const auto de = pom2::loadCatalogCharRom(entry);
+        const auto us = pom2::loadCatalogCharRom(pom2::charRomEntry(CharRomLocale::AppleIIeUS_Enhanced));
+        if (de.bytes.size() == 4096 && us.bytes.size() == 4096) {
+            expect(pom2::charRomPresent(entry) && de.rebuilt && !us.rebuilt, "German set completed, US set as read");
+            uint32_t crc = 0xFFFFFFFFu;
+            for (const auto* half : { &de.bytes, &us.bytes })
+                for (uint8_t b : *half) {
+                    crc ^= b;
+                    for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+                }
+            expect(~crc == 0xdac59882u, "German set + US set = Apple's 342-0275-A");
+        } else {
+            std::printf("char_rom_catalog: skip the Enhanced German set\n");
+        }
+        std::vector<uint8_t> small(2048), whole(4096, 1), donor(4096, 2);
+        expect(!pom2::addMouseText(small, donor) && !pom2::addMouseText(whole, small), "4 KB sets only");
+        expect(pom2::addMouseText(whole, donor) && std::count(whole.begin(), whole.end(), 2) == 256 &&
+               whole[0x200] == 2 && whole[0x2FF] == 2, "codes $40-$5F alone");
+    }
+
     // ── National keyboards ───────────────────────────────────────────────
     // [B] Apple IIc Technical Reference, 2nd ed., Table E-9 p. 494, E-2 to E-5
     // pp. 483-488; Apple //e Manuel de référence (1982), Table 2-3 pp. 15-16.
@@ -416,6 +441,7 @@ int main()
                setFor(CharRomLocale::AppleIIeFrench, SystemProfile::AppleIIcPAL) == Set::French &&
                setFor(CharRomLocale::AppleIIeFrenchCanadian, iie) == Set::Canadian &&
                setFor(CharRomLocale::AppleIIeGerman, iie) == Set::German &&
+               setFor(CharRomLocale::AppleIIeGermanEnhanced, iie) == Set::German &&
                setFor(CharRomLocale::AppleIIeUK_Enhanced, iie) == Set::British,
                "the character set names the keyboard");
         expect(setFor(CharRomLocale::AppleIIeFrench8k_US, iie) == Set::None &&

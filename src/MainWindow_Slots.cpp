@@ -189,8 +189,8 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     // capitals. The choice is kept for the machines it is for.
     const bool charRomFits = charRomLocale != pom2::CharRomLocale::ProfileDefault &&
         pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale), p);
-    hooks.charRomOverride = [this, charRomFits]() -> std::string {
-        return charRomFits ? pom2::resolveCharRomPath(charRomLocale) : std::string();
+    hooks.charRomOverride = [this, charRomFits] {
+        return charRomFits ? pom2::loadCatalogCharRom(pom2::charRomEntry(charRomLocale)) : pom2::ProfileCharRom{};
     };
     hooks.charRomBank = charRomFits ? pom2::charRomBank(charRomLocale) : 0;
     hooks.plugSlots = [this](pom2::StateAccess& st, bool iieMode) {

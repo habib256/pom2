@@ -48,10 +48,12 @@
 //       * the $C800 latch is cleared by a 74LS139 over A9-A10: any access to
 //         $CE00-$CFFF releases the window, and RESET does not reach it;
 //       * the 74166's serial input is its own D0: the ninth dot repeats bit 0.
-//     Read there and NOT modelled: a latch of A1 on each $C0nX access sets the
-//     dot counter to 8 dots a cell instead of 9 (POM2 always draws 9; the
-//     v2.4 firmware keeps A1 = 0). [B] also the manual, p. 5-9 (page image): bit 1
-//     "controls whether an eight or nine cell matrix width is being used".
+//     And a latch of A1 on each $C0nX access sets the dot counter to 8 dots a
+//     cell instead of 9 (`eightDots_`): 640 dots a line, the character clock
+//     9/8 faster, the bit 0 repeat gone. The v2.4 firmware keeps A1 = 0, so its
+//     next access puts 9 back. [B] also the manual, p. 5-9 (page image): bit 1
+//     "controls whether an eight or nine cell matrix width is being used"
+//     ("there is no reason to change this"). [F] its state at power-on: 9 here.
 //     In an EVEN slot $CnXX shows firmware[$200 + low] (A8 is the bus's A8).
 //     [C] Firmware 2.1, slot independent, has the same 21 bytes at both pages.
 // The v2.4 firmware hard-codes $C0B0/$C0B1, so it only works in SLOT 3
@@ -123,7 +125,8 @@ public:
     static constexpr int kPictureHeight = 216;          ///< set_raw(..., 0, 216) :200 @ dc524e15
     /// [B] Videx Videoterm schematic V8010 (10 Aug 1980), p. 1 (page image):
     /// Y1 is 17.430 MHz. [D] MAME HD6845S(..., 17.43_MHz_XTAL / 9) :204 @ dc524e15.
-    static constexpr double kCharClockHz = 17.43e6 / 9.0;
+    static constexpr double kDotClockHz  = 17.43e6;
+    static constexpr double kCharClockHz = kDotClockHz / 9.0;   ///< with 9-dot cells
 
     explicit VidexVideotermCard(int slot);
 
@@ -151,6 +154,8 @@ public:
     const uint8_t* vram() const { return vram_.data(); }
     /// Byte offset of the VRAM quarter the $CC00 window shows (0/512/1024/1536).
     int vramBank() const { return bank_; }
+    /// Dots a cell is wide: 9, or 8 after a $C0nX access with A1 set.
+    int cellWidth() const { return eightDots_ ? 8 : kCellWidth; }
 
     // ─── SlotPeripheral ─────────────────────────────────────────────────
     std::string_view name() const override { return "Videx Videoterm"; }
@@ -185,8 +190,8 @@ public:
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     bool ownsScreen(bool textMode, bool an0) const override { return textMode && an0; }
-    int  pictureWidth()  const override { return kPictureWidth; }
-    double dotClockHz()  const override { return kCharClockHz * 9.0; }
+    int  pictureWidth()  const override { return kColumns * cellWidth(); }   // kPictureWidth or 640
+    double dotClockHz()  const override { return kDotClockHz; }
     int  pictureHeight() const override { return kPictureHeight; }
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,
                       uint64_t emuCycles, double cpuHz) const override;
@@ -203,11 +208,12 @@ private:
     std::array<uint8_t, kCharSetBytes> charAlt_{};
     std::array<uint8_t, kVramBytes> vram_{};
     int  bank_ = 0;
+    bool eightDots_ = false;   ///< the latch of A1 (header)
     bool firmwareLoaded_ = false;
     bool altDerived_ = true;
     pom2::Hd6845Crtc crtc_;
 
-    void selectBank(uint8_t low4) { bank_ = ((low4 >> 2) & 3) * 512; }
+    void latchAddress(uint8_t low4) { bank_ = ((low4 >> 2) & 3) * 512; eightDots_ = (low4 & 2) != 0; }
 };
 
 #endif // POM2_VIDEX_VIDEOTERM_CARD_H

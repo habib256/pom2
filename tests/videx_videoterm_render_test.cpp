@@ -366,6 +366,47 @@ int main()
                "no card pointer: the Apple's picture");
     }
 
+    // ── 8-dot cells: A1 of any $C0nX access ([B] manual p. 5-9) ──────────
+    {
+        VidexVideotermCard c(3);
+        expect(c.loadCharRoms(font(), {}), "8-dot font");
+        for (int r = 0; r < 16; ++r) {
+            static const uint8_t kInit[16] = { 0x7B, 0x50, 0x5E, 0x2F, 0x1B, 0x08, 0x18, 0x19,
+                                               0x00, 0x08, 0x20, 0x08, 0x00, 0x00, 0x00, 0x00 };
+            c.deviceSelectWrite(0, static_cast<uint8_t>(r));
+            c.deviceSelectWrite(1, kInit[r]);
+        }
+        for (int a = 0; a < 512; ++a) c.expansionRomWrite(static_cast<uint16_t>(0x400 + a), 0x41);
+        const uint64_t second = 1022727, nine = c.crtcFrameAt(100 * second, 1022727.0);
+        expect(c.pictureWidth() == 720, "9 dots at power-on");
+        (void)c.deviceSelectRead(2);
+        expect(c.pictureWidth() == 640 && c.vramBank() == 0, "A1 set: 80 cells of 8 dots");
+        const uint64_t eight = c.crtcFrameAt(100 * second, 1022727.0);
+        expect(eight > nine * 9 / 8 - 2 && eight < nine * 9 / 8 + 2, "the same dots: 9/8 the frames");
+        const auto draw = [](const VidexVideotermCard& card) {
+            std::vector<uint32_t> p(static_cast<std::size_t>(card.pictureWidth()) * card.pictureHeight());
+            card.paintPicture(p.data(), kWhite, kBlack, 0, 1022727.0);
+            return p;
+        };
+        const auto p = draw(c);
+        bool cells = true;                       // raster 0 of 'A' is $81, no ninth dot
+        for (int x = 0; x < 640; ++x)
+            cells = cells && (p[static_cast<std::size_t>(x)] == kWhite) == (x % 8 == 0 || x % 8 == 7);
+        expect(cells, "each cell is the glyph's eight bits, once");
+        std::vector<uint8_t> blob;
+        c.appendSnapshotState(blob);
+        VidexVideotermCard back(3);
+        expect(back.loadCharRoms(font(), {}), "8-dot font, second card");
+        back.loadSnapshotState(blob.data(), blob.size());
+        expect(back.pictureWidth() == 640 && draw(back) == p, "a snapshot keeps the 8-dot cells");
+        c.onReset();
+        expect(c.pictureWidth() == 640, "RESET does not reach the latch");
+        c.deviceSelectWrite(0, 0);
+        expect(c.pictureWidth() == 720, "an access with A1 clear: 9 dots");
+        back.onPowerCycle();
+        expect(back.pictureWidth() == 720, "9 dots after a power cycle");
+    }
+
     if (failures) {
         std::printf("videx_videoterm_render: %d failure(s)\n", failures);
         return 1;

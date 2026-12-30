@@ -24,6 +24,7 @@ namespace {
 // never travel (SlotPeripheral.h contract).
 constexpr uint8_t kMagic[4] = { 'V', 'D', 'X', 'T' };
 constexpr uint8_t kVersion  = 1;
+constexpr uint8_t kVersion8 = 2;   // the same, saved with 8-dot cells
 constexpr std::size_t kHeader = 4 + 1 + 1;
 constexpr std::size_t kBlobBytes =
     kHeader + pom2::Hd6845Crtc::kStateBytes + VidexVideotermCard::kVramBytes;
@@ -94,7 +95,7 @@ uint8_t VidexVideotermCard::deviceSelectRead(uint8_t low4)
     // a2videoterm.cpp:382-392 @ dc524e15 — the bank follows the address of EVERY
     // access; only an odd address reads the 6845 ([B] schematic V8010: RS = A0,
     // VidexVideotermCard.h). An even one is not a status register on this card.
-    selectBank(low4);
+    latchAddress(low4);
     if (low4 & 1) return crtc_.registerRead();
     return openBus();
 }
@@ -112,7 +113,7 @@ void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // $C0B0/4/8/C, so it cannot tell.
     if (low4 & 1) crtc_.registerWrite(v);
     else          crtc_.addressWrite(v);
-    selectBank(low4);
+    latchAddress(low4);
 }
 
 uint8_t VidexVideotermCard::slotRomRead(uint8_t low8)
@@ -154,6 +155,7 @@ void VidexVideotermCard::onPowerCycle()
     // on the card, the picture from before power-off stayed up until the
     // firmware ran (bug hunt 2026-11-18). [F] real power-on VRAM is noise.
     vram_.fill(0);
+    eightDots_ = false;
     bank_ = 0;       // [F] a 4013 powers up either way; the ROM selects a page
     crtc_ = {};
     onReset();
@@ -163,7 +165,7 @@ uint64_t VidexVideotermCard::crtcFrameAt(uint64_t emuCycles, double cpuHz) const
 {
     // Fields, the blink's clock (Hd6845Crtc::fieldRateHz). [C] Videoterm 2.4 (50 and 60 Hz),
     // CRTC table +$0A1, has R8 = 0: the chip runs non-interlaced, a field is a frame.
-    double hz = crtc_.fieldRateHz(kCharClockHz);
+    double hz = crtc_.fieldRateHz(kDotClockHz / cellWidth());
     if (!(hz > 0.0)) hz = 60.0;   // registers not programmed yet
     if (!(cpuHz > 0.0)) return 0;
     const double frames = std::floor(static_cast<double>(emuCycles) * hz / cpuHz);
@@ -181,14 +183,15 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
     // after the last raster of a row. Each raster is crtc_update_row
     // (a2videoterm.cpp:473-500 @ dc524e15). What lies outside R1 × R6 rows is black,
     // as outside the display-enable window of a real CRTC.
-    std::fill(dst, dst + kPictureWidth * kPictureHeight, dark);
+    const int cell = cellWidth(), width = pictureWidth();
+    std::fill(dst, dst + width * kPictureHeight, dark);
     // [B] Schematic V8010: DISPEN (6845 pin 18) goes through U22 to gate the
     // video; Hitachi U70-A (1987) p. 179 (page image): R8 bits 5-4 = 11 stops
     // it. Both v2.4 ROMs write R8 = 0 ([C] table at +$A1).
     if (crtc_.displayOff()) return;
 
     const int rasters = crtc_.rasterCount();
-    const int cols    = std::min(crtc_.horizDisplayed(), kPictureWidth / kCellWidth);
+    const int cols    = std::min(crtc_.horizDisplayed(), kColumns);
     const int rows    = crtc_.vertDisplayed();
     if (cols <= 0 || rows <= 0) return;
 
@@ -202,7 +205,7 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
             if (y >= kPictureHeight) break;
             int cursorX = -1;
             if (!crtc_.cursorVisible(ra, lineAddr, blink, cursorX)) cursorX = -1;
-            uint32_t* p = dst + static_cast<std::size_t>(y) * kPictureWidth;
+            uint32_t* p = dst + static_cast<std::size_t>(y) * width;
             const std::size_t glyphRow = static_cast<std::size_t>(ra & 0x0F);
             for (int i = 0; i < cols; ++i) {
                 const uint8_t chr = vram_[static_cast<std::size_t>((lineAddr + i) & 0x7FF)];
@@ -215,7 +218,7 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
                 if (i == cursorX) std::swap(fg, bg);
                 // Bits 7..0 then bit 0 once more: `data = (data << 1) |
                 // (data & 1)` shifts the low bit in behind itself.
-                for (int j = 0; j < kCellWidth; ++j) {
+                for (int j = 0; j < cell; ++j) {
                     *p++ = (data & 0x80) ? fg : bg;
                     data = static_cast<uint8_t>((data << 1) | (data & 1));
                 }
@@ -228,7 +231,7 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
 void VidexVideotermCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     out.insert(out.end(), kMagic, kMagic + 4);
-    out.push_back(kVersion);
+    out.push_back(eightDots_ ? kVersion8 : kVersion);
     out.push_back(static_cast<uint8_t>(bank_ / 512));
     crtc_.saveState(out);
     out.insert(out.end(), vram_.begin(), vram_.end());
@@ -237,7 +240,7 @@ void VidexVideotermCard::appendSnapshotState(std::vector<uint8_t>& out) const
 void VidexVideotermCard::appendReplayWitness(std::vector<uint8_t>& out) const
 {
     // The blob's head, then the VRAM as a digest (SlotPeripheral.h).
-    out.push_back(static_cast<uint8_t>(bank_ / 512));
+    out.push_back(static_cast<uint8_t>(bank_ / 512 | (eightDots_ ? 0x80 : 0)));
     crtc_.saveState(out);
     pom2::putReplayWitnessHash(out, vram_.data(), vram_.size());
 }
@@ -247,13 +250,14 @@ void VidexVideotermCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Refuse a foreign, older or short blob WHOLE: nothing is applied until
     // every field has been validated (card_snapshot_contract P2/P3).
     if (!data || len < kBlobBytes) return;
-    if (!std::equal(kMagic, kMagic + 4, data) || data[4] != kVersion) return;
+    if (!std::equal(kMagic, kMagic + 4, data) || (data[4] != kVersion && data[4] != kVersion8)) return;
     const uint8_t bank = data[5];
     if (bank > 3) return;
     pom2::Hd6845Crtc crtc;
     if (!crtc.loadState(data + kHeader, pom2::Hd6845Crtc::kStateBytes)) return;
     crtc_ = crtc;
     bank_ = bank * 512;
+    eightDots_ = data[4] == kVersion8;
     const uint8_t* v = data + kHeader + pom2::Hd6845Crtc::kStateBytes;
     std::copy(v, v + kVramBytes, vram_.begin());
 }

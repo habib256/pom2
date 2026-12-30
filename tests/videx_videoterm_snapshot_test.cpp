@@ -114,7 +114,7 @@ int main()
     }
     auto foreign = blob; foreign[0] = 'G';
     untouched(foreign, "foreign magic: refused");
-    auto future = blob; future[4] = 2;
+    auto future = blob; future[4] = 3;
     untouched(future, "unknown version: refused");
     auto badBank = blob; badBank[5] = 4;
     untouched(badBank, "bank 4 does not exist: refused");

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <utility>
 
 namespace pom2 {
@@ -70,10 +71,12 @@ const std::vector<CharRomEntry>& catalogStorage()
           "//e — UK Unenhanced (341-0160-A)",      "roms/apple2e_char_uk_unenh.rom",    true },
         // [D] MAME apple2e.cpp @ 4033598f: this set + the 1983 US one is
         // 341-0161-A (CRC32 0862a145). Apple's Enhanced German part, 342-0275-A
-        // (dac59882), is this set with MouseText at $40-$5F; the "Improved" file
-        // below is not it: its ä ö ü ß are redrawn, by whom is unknown [F].
+        // (dac59882), is this set with MouseText at $40-$5F, and is built so
+        // (addMouseText); the "Improved" file is not it: its ä ö ü ß are redrawn, by whom is unknown [F].
         { CharRomLocale::AppleIIeGerman,
           "//e — German (341-0161-A)",             "roms/apple2e_char_de.rom",          true },
+        { CharRomLocale::AppleIIeGermanEnhanced,
+          "//e/c — German Enhanced (342-0275-A)",  "roms/apple2e_char_de.rom",          true, 0, 0, true },
         { CharRomLocale::AppleIIeGermanImproved,
           "//e/c — German with MouseText (not Apple's)", "roms/apple2e_char_de_improved.rom", true },
 
@@ -159,6 +162,7 @@ const char* charRomLocaleKey(CharRomLocale l)
         case CharRomLocale::AppleIIeUK_Unenhanced:               return "iie_uk_unenh";
         case CharRomLocale::AppleIIeGerman:                      return "iie_de";
         case CharRomLocale::AppleIIeGermanImproved:              return "iie_de_improved";
+        case CharRomLocale::AppleIIeGermanEnhanced:              return "iie_de_enh";
         case CharRomLocale::AppleIIeFrench8k_FR:                 return "iie_fr8k_fr";
         case CharRomLocale::AppleIIeFrench8k_US:                 return "iie_fr8k_us";
         case CharRomLocale::AppleIIeFrenchTouchBlock:            return "iie_ft_block";
@@ -205,6 +209,7 @@ CharRomLocale charRomLocaleFromKey(const std::string& key)
     if (key == "iie_uk_unenh")      return CharRomLocale::AppleIIeUK_Unenhanced;
     if (key == "iie_de")            return CharRomLocale::AppleIIeGerman;
     if (key == "iie_de_improved")   return CharRomLocale::AppleIIeGermanImproved;
+    if (key == "iie_de_enh")        return CharRomLocale::AppleIIeGermanEnhanced;
     if (key == "iie_fr8k_fr")       return CharRomLocale::AppleIIeFrench8k_FR;
     if (key == "iie_fr8k_us")       return CharRomLocale::AppleIIeFrench8k_US;
     if (key == "iie_ft_block")      return CharRomLocale::AppleIIeFrenchTouchBlock;
@@ -220,20 +225,51 @@ bool removeMouseText(std::vector<uint8_t>& rom)
     return true;
 }
 
+bool addMouseText(std::vector<uint8_t>& rom, const std::vector<uint8_t>& enhanced)
+{
+    if (rom.size() != 4096 || enhanced.size() != 4096) return false;
+    std::copy_n(enhanced.begin() + 0x40 * 8, 0x20 * 8, rom.begin() + 0x40 * 8);
+    return true;
+}
+
+namespace {
+// The US Enhanced set, under its two names.
+const char* const kEnhancedUs[] = { "roms/apple2e_char_us.rom", "roms/apple2e_char.rom" };
+
+ProfileCharRom read(const std::string& candidate)
+{
+    ProfileCharRom r;
+    r.path = resolveCharRomPath(candidate);
+    if (r.path.empty()) return r;
+    std::ifstream f(fsPath(r.path), std::ios::binary);
+    std::vector<uint8_t> bytes(8193);
+    f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    bytes.resize(static_cast<std::size_t>(f.gcount()));
+    if (bytes.size() == 2048 || bytes.size() == 4096 || bytes.size() == 8192) r.bytes = std::move(bytes);
+    return r;
+}
+}  // namespace
+
+bool charRomPresent(const CharRomEntry& e)
+{
+    if (resolveCharRomPath(std::string(e.path)).empty()) return false;
+    return !e.addMouseText || std::any_of(std::begin(kEnhancedUs), std::end(kEnhancedUs),
+        [](const char* p) { return !resolveCharRomPath(std::string(p)).empty(); });
+}
+
+ProfileCharRom loadCatalogCharRom(const CharRomEntry& e)
+{
+    ProfileCharRom r = read(e.path);
+    if (r.bytes.empty() || !e.addMouseText) return r;
+    for (const char* donor : kEnhancedUs)
+        if (addMouseText(r.bytes, read(donor).bytes)) { r.rebuilt = true; return r; }
+    r.bytes.clear();
+    return r;
+}
+
 ProfileCharRom loadCharRomSet(const std::vector<std::string>& order,
                               const std::vector<std::string>& enhanced)
 {
-    const auto read = [](const std::string& candidate) {
-        ProfileCharRom r;
-        r.path = resolveCharRomPath(candidate);
-        if (r.path.empty()) return r;
-        std::ifstream f(fsPath(r.path), std::ios::binary);
-        std::vector<uint8_t> bytes(8193);
-        f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        bytes.resize(static_cast<std::size_t>(f.gcount()));
-        if (bytes.size() == 2048 || bytes.size() == 4096 || bytes.size() == 8192) r.bytes = std::move(bytes);
-        return r;
-    };
     ProfileCharRom best;
     for (const auto& candidate : order) {
         best = read(candidate);

@@ -533,11 +533,11 @@ std::vector<hgrpaint::IHgrPaintHost::CharSetInfo> Pom2HgrPaintHost::characterSet
         info.name = e->displayName;
         info.file = e->path;
         const std::string resolved = pom2::resolveCharRomPath(e->path);
-        info.present = !resolved.empty();
+        info.present = pom2::charRomPresent(*e);
         info.altSet = e->isIIeClass;
         info.running = !runningSetName_.empty()
             ? runningSetName_ == e->displayName
-            : (info.present && e->bank == 0 && resolved == runningSetPath_);
+            : (info.present && e->bank == 0 && !e->addMouseText && resolved == runningSetPath_);
         out.push_back(std::move(info));
     }
     return out;
@@ -562,11 +562,11 @@ bool Pom2HgrPaintHost::adoptCharSet(int set)
     if (set == failedSet_) return false;
     if (setRomLoaded_ != set) {
         const pom2::CharRomEntry& e = *rows[static_cast<std::size_t>(set - 1)];
-        const std::string path = pom2::resolveCharRomPath(e.path);
+        const pom2::ProfileCharRom rom = pom2::loadCatalogCharRom(e);
         // A file read, but on a private Memory and with no lock held.
         auto m = std::make_unique<Memory>();
         m->setIIEMode(e.isIIeClass);
-        if (path.empty() || !m->loadCharRom(path.c_str(), e.bank)) {
+        if (rom.bytes.empty() || !m->loadCharRom(rom.bytes, rom.path.c_str(), e.bank)) {
             failedSet_ = set;
             return false;
         }
