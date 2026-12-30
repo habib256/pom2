@@ -171,6 +171,14 @@ int main()
         crtcWrite(mem, 1, 0x50);
         crtcWrite(mem, 6, 0x18);
         for (int a = 0; a < 2048; ++a) vramPoke(mem, a, 0x20);
+        // R1 > R0: the address never moves on, the first row repeats.
+        vramPoke(mem, 0, 0x42);
+        crtcWrite(mem, 1, 130);
+        const auto stuck = paint(*card);
+        expect(px(stuck, 0, 2) == kWhite && px(stuck, 0, 9 + 2) == kWhite && px(stuck, 0, 23 * 9 + 2) == kWhite,
+               "R1 > R0: the first row repeats");
+        crtcWrite(mem, 1, 0x50);
+        vramPoke(mem, 0, 0x20);
     }
 
     // ── Start address scroll + 2 KB wrap ────────────────────────────────
@@ -383,9 +391,9 @@ int main()
         expect(c.pictureWidth() == 640 && c.vramBank() == 0, "A1 set: 80 cells of 8 dots");
         const uint64_t eight = c.crtcFrameAt(100 * second, 1022727.0);
         expect(eight > nine * 9 / 8 - 2 && eight < nine * 9 / 8 + 2, "the same dots: 9/8 the frames");
-        const auto draw = [](const VidexVideotermCard& card) {
-            std::vector<uint32_t> p(static_cast<std::size_t>(card.pictureWidth()) * card.pictureHeight());
-            card.paintPicture(p.data(), kWhite, kBlack, 0, 1022727.0);
+        const auto draw = [](const VidexVideotermCard& vid) {
+            std::vector<uint32_t> p(static_cast<std::size_t>(vid.pictureWidth()) * vid.pictureHeight());
+            vid.paintPicture(p.data(), kWhite, kBlack, 0, 1022727.0);
             return p;
         };
         const auto p = draw(c);

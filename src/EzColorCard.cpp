@@ -85,6 +85,7 @@ void EzColorCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     if (cpu_) vdp_.setLastAccessPc(cpu_->getProgramCounter());   // the drop histogram's site
     const int k = inFlight();
     vdp_.renderBeamCatchUp(k);
+    vdp_.syncSpriteScanToBeam(k);     // the lines before this store, with their own registers
     // The access window judged at the access cycle, not the instruction's
     // first (bug hunt 2026-12-17).
     if ((low4 & 1) == 0) vdp_.writeData(v, k);

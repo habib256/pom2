@@ -54,6 +54,12 @@
 //     next access puts 9 back. [B] also the manual, p. 5-9 (page image): bit 1
 //     "controls whether an eight or nine cell matrix width is being used"
 //     ("there is no reason to change this"). [F] its state at power-on: 9 here.
+//     NOT MODELLED: the picture blanks while the Apple is in the $CC00 window.
+//     [B] V8010 (page image): U9 pin 5 ($CC00-$CDFF, no R/W term) clears U22,
+//     which carries DISPEN and CURSOR, through a diode with C2 (100 pF) on the
+//     line; [B] manual pp. 6-2/6-3 (page images) says it of writes. [F] How
+//     long: the bus access, C2's recharge, then two character clocks for DISPEN.
+//     Settled by: a scope on U22 pin 1, or a film of a fast screen fill.
 //     In an EVEN slot $CnXX shows firmware[$200 + low] (A8 is the bus's A8).
 //     [C] Firmware 2.1, slot independent, has the same 21 bytes at both pages.
 // The v2.4 firmware hard-codes $C0B0/$C0B1, so it only works in SLOT 3

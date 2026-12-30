@@ -1314,7 +1314,7 @@ pom2::tms::BeamGeometry TMS9918::beamGeometry() const
 void TMS9918::renderBeamCatchUp(int inFlightCycles)
 {
     // No early return for a blanked display: its backdrop splits too (TMS9918.h).
-    if (frameCycleCounter >= kActiveDisplayCycles) return;  // VBlank — beam past active
+    if (frameCycleCounter > kActiveDisplayCycles) return;   // VBlank — beam past active
 
     const int pos = frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0);
     const pom2::tms::BeamPos bp = pom2::tms::beamPosAt(beamGeometry(), pos);   // shared BeamClock (Étape 3)
@@ -1348,11 +1348,10 @@ void TMS9918::advanceSpriteScanTo(int activeNow)
 // the exact read cycle (not merely as of the last advanceCycles). inFlightCycles
 // = CPU cycles accumulated for the in-flight instruction — the same
 // sub-instruction idiom as renderBeamCatchUp; the scan itself moves a line at
-// a time. No-op when blanked (the sprite engine is idle).
+// a time. A blanked line is passed, not scanned; a register write comes after this.
 void TMS9918::syncSpriteScanToBeam(int inFlightCycles)
 {
-    if ((regs[1] & 0x40) == 0) return;                      // blanked — scan skipped
-    if (frameCycleCounter >= kActiveDisplayCycles) return;  // VBlank — scan already complete
+    if (frameCycleCounter > kActiveDisplayCycles) return;   // VBlank — scan already complete
     const int pos = frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0);
     advanceSpriteScanTo(pom2::tms::beamPosAt(beamGeometry(), pos).line);  // shared BeamClock (Étape 3)
 }

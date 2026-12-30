@@ -150,7 +150,7 @@ inline void buildBitStream(const uint8_t* ram, uint16_t rowAddr,
 // every other pattern fragmented. [D] AppleWin @ 98b72658 NTSC.cpp
 // `updateScreenDoubleLores40` builds the same bytes. [B] The bit order inside the 7 MHz load
 // follows from Sather pp. 8-12 (the nibble twice, rotated two bits in odd columns), 8-14 (LSB
-// first) and 8-22 (VID7M = 7M), page images; no capture: confirmed by one of Accurapple's
+// first) and 8-22 (VID7M = 7M), page images; no capture: settled by one of Accurapple's
 // multi_mode.s TEST 8 on a real //e.
 inline uint8_t sevenMLoresByte(uint8_t nibble, int col)
 {

@@ -174,6 +174,60 @@ void testAccessAtItsCycle()
     CHECK(oldWouldDiffer > 0 && "the instruction's first cycle gives other drops (the test discriminates)");
 }
 
+// The lines scanned before a store see the registers of before it. Two sprites meet
+// on one line only; a STA that blanks the display starts around that line's end,
+// and C is set exactly when the store itself comes after it. The last cycle of
+// line 191 is still that line, for a status read too.
+void testScanBeforeAStore()
+{
+    auto prepare = [](TMS9918& v, int line) {
+        v.setSiliconStrictMode(true);
+        v.reset();
+        const uint8_t r[8] = { 0, 0xC0, 0, 0x80, 1, 8, 3, 4 };
+        for (int i = 0; i < 8; ++i) v.editorSetRegister(i, r[i]);
+        for (int i = 0; i < 16384; ++i) v.editorPokeVram(i, 0);
+        v.editorPokeVram(0x1800, 0xFF);
+        for (int s = 0; s < 2; ++s) {
+            v.editorPokeVram(0x400 + 4 * s, uint8_t(line - 1));
+            v.editorPokeVram(0x401 + 4 * s, 50);
+            v.editorPokeVram(0x403 + 4 * s, 15);
+        }
+        v.editorPokeVram(0x408, 0xD0);
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        v.readControl();
+    };
+    constexpr int kEnd = (TMS9918::kCyclesPerFrame * 101 + 261) / 262;   // of line 100
+    int lost = 0, kept = 0;
+    for (int start = kEnd - 8; start <= kEnd + 4; ++start) {
+        Memory mem;
+        M6502 cpu{ &mem };
+        mem.setCpu(&cpu);
+        auto owned = std::make_unique<EzColorCard>();
+        EzColorCard* card = owned.get();
+        mem.slotBus().plug(3, std::move(owned));
+        card->setCpu(&cpu);
+        const uint8_t prog[] = { 0xA9, 0x81, 0x8D, 0xB1, 0xC0 };
+        for (uint16_t i = 0; i < sizeof prog; ++i) mem.memWrite(uint16_t(0x300 + i), prog[i]);
+        cpu.setProgramCounter(0x300);
+        cpu.run(1);
+        prepare(card->vdp(), 100);
+        card->vdp().advanceCycles(start);
+        card->vdp().writeControl(0x80);
+        cpu.run(1);                                        // STA $C0B1: R1 = $80
+        const bool c = (card->vdp().readControl() & 0x20) != 0;
+        if (start + 3 > kEnd) { kept += c; lost += !c; }
+        if (start + 3 < kEnd - 1) CHECK(!c && "blanked before the line's end");
+    }
+    CHECK(lost == 0 && kept > 0 && "a line that ends inside the store keeps its collision");
+    for (const int late : { 0, 1 }) {
+        TMS9918 v;
+        prepare(v, 191);
+        v.advanceCycles(TMS9918::kActiveDisplayCycles + late);
+        v.syncSpriteScanToBeam(3);
+        CHECK((v.readControl() & 0x20) != 0 && "line 191's collision, read as it ends");
+    }
+}
+
 // 9. Streams faster than the window, against araubi's runs on real chips in
 //    Graphics II with the display on ([A] second-hand; dates and links at
 //    TMS9918::owedIncrements). Wrong bytes in 1024: writes 108 / 97 at 24
@@ -455,6 +509,7 @@ int main(int argc, char** argv)
     testTiFifthSprite();
     testTableMasks();
     testAccessAtItsCycle();
+    testScanBeforeAStore();
     testTooFastStreams();
     Memory mem;
     auto owned = std::make_unique<EzColorCard>();

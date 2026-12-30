@@ -224,7 +224,7 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
                 }
             }
         }
-        lineAddr = static_cast<uint16_t>((lineAddr + crtc_.horizDisplayed()) & 0x3FFF);
+        lineAddr = static_cast<uint16_t>((lineAddr + crtc_.rowAdvance()) & 0x3FFF);
     }
 }
 

@@ -73,7 +73,8 @@ void Hd6845Crtc::registerWrite(uint8_t v)
 {
     // [B] The two high bits of R12, R14 and R16 are always 0: UMC Data Book
     //     1986 p. 5-23 (UM6845, listed with the HD6845S; text layer).
-    // [D] The other masks: MAME mc6845.cpp:218-280 @ dc524e15. R16/R17 are read-only, R18/R19 (transparent
+    // [B] The other widths: Hitachi HLN062 Table 1 p. 168 (page image), as in writeMask; [D] MAME
+    // mc6845.cpp:218-280 @ dc524e15 the same. R16/R17 are read-only, R18/R19 (transparent
     // update address) do not exist on the HD6845S, R20-R31 decode nothing.
     if (latch_ >= kRegisters) return;
     const uint8_t mask = writeMask(latch_);
@@ -173,6 +174,8 @@ bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
     // [F] start > end: none here ([D] MAME). T. Seddon's 6845-tests README @ cb62b14d82 reads
     //     a real chip (type not named) as a flip-flop that would show a cursor. Settled
     //     by: R10 > R11 on a marked HD6845S.
+    //     [B] HLN062 p. 171 (page image) forbids it: Ncstart <= Ncend <= Nr (Nr + 1 in
+    //     interlace sync & video).
     // [B] Hitachi HLN062 p. 188 (page image), HD6845S against HD6845R: in interlace sync &
     // video "Cursor is displayed in both EVEN field and ODD field", every raster start..end.
     if (ra < start || ra > cursorEnd()) return false;

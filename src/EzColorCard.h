@@ -47,7 +47,7 @@
 // progressive raster. The access window is ENFORCED — silicon-strict mode,
 // on from construction: a data access that comes before the chip has served the
 // last one takes its place, so a byte or two are lost and the rest stay in step,
-// as measured on the real part (TMS9918.h, owedIncrements), and it is counted
+// as measured on a TMS9928A ([F] writes on a 9918A; TMS9918.h, owedIncrements), and it is counted
 // (`vdp().droppedWriteCount()`).
 // The slots come from openMSX's TMS9918 tables, so the gap needed depends on
 // the mode and the beam (~2 cycles in VBlank but its last line, or with the
