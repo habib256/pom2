@@ -150,7 +150,9 @@ static void testNewNameOfAnotherEntry()
     std::set<std::string> sticky;
     assert(pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get()).ok);
     assert(slurp(dir / "doc.txt") == "txt" && !fs::exists(dir / ".pom2-conflicts"));
-    assert(slurp(dir / "DOC.1.txt") == "Nin");
+    // On a case-sensitive host the suffix goes on the spelling already there.
+    const bool upper = fs::exists(dir / "DOC.1.txt");
+    assert(slurp(dir / (upper ? "DOC.1.txt" : "doc.1.txt")) == "Nin");
 }
 
 // The same in a directory the mount did not serve: the guest made GAMES, the
