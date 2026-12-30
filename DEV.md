@@ -615,7 +615,9 @@ port repeated over its 32-port range, `$C0n8-$C0nF` the same as `$C0n0-$C0n7`,
 `$C0n1` write only, bit 7 alone driven on the two status ports, and a read of
 `$Cnxx` returning the last byte from the Z80 (MAME differs on all of these).
 The Apple's RESET is not wired to the card: only `$C0n5` and a power cycle
-reset the Z80, and PCPI's 6502 boot code strobes `$C0n5` itself.
+reset the Z80, and PCPI's 6502 boot code strobes `$C0n5` itself. While the boot ROM is
+on, every Z80 memory cycle takes four wait states (the schematic's U22/U26; the link E8-E9 is inferred
+fitted, `ApplicardCard.h`).
 ROM-gated on
 `roms/applicard_v9.bin` (RetroBIOS `a2aplcrd.zip`). PCPI's CP/M 2.2 boots
 from it; pinned by `applicard_card`.
@@ -1763,13 +1765,14 @@ the hi-res colour map and its bit-7 rule, the Eve PLA's hi-res terms, SPEC2,
 the 140-colour double hi-res and the mixed mode's rule, the text colour
 registers, the Péritel levels (no gamma added). Not settled, each with what
 would settle it [F]: the Video-7's own colours (the patent leaves them to the
-monitor's maker: a capture of an AppleColor 100); its hi-res rule — the
-Féline's, which POM2 borrows, is refuted by a film of the card, the exact one
-stays open (`docs/chatmauve_plan.md` § 3.1.2); lo-res and double lo-res on the //c
+monitor's maker: a capture of an AppleColor 100); its hi-res rule:
+POM2 draws MAME's since 2026-12-25 ([D]; a film of the card rules out the
+Féline's), the exact one stays open (`docs/chatmauve_plan.md` § 3.1.2); lo-res and double lo-res on the //c
 adapter, which has no data bus and must decode the dot stream (a capture);
 double lo-res on the Eve (reported unsupported, [E]); the Eve revision A's
 colour order (manual p. 127); which byte's bit 7 colours a hi-res cell that
-crosses a byte boundary ([D] only).
+crosses a byte boundary on the Féline ([D] only; on the Eve the dot's own, from
+its PLA, pin roles inferred: plan § 3.5.1).
 
 **Three rules from bug hunt #6** *(2026-09-08)*. `clockFifo` stamps the
 latch ring with `Memory::videoAccessCycle()` — the data cycle the video events
@@ -6913,7 +6916,7 @@ and an MC6850 ACIA at `$C0n8-$C0n9`, both from their Motorola data sheets
 ([B], read 2026-11-18; the scans are in the 6800 catalogue at
 alshapton.github.io/MC6800Catalogue). The card map and the ÷16 are Passport's MH-02
 manual ([B], `PassportMidiCard.h`); the ACIA clock comes from phase 0, the only clock
-the board takes from the slot ([A] photos), divided by 2 ([F] inferred, same file); the
+Yamaha's version takes from the slot, and Passport's own has no crystal ([A] photos), divided by 2 ([F] inferred, same file); the
 1 MHz timer clocks are MAME `a2midi.cpp` @ mame0289 ([D]); RESET reaches the PTM and not the ACIA, as there.
 
 | Taken from `a2midi.cpp` | Deliberately not |
@@ -11632,7 +11635,10 @@ after the write state begins (7, 8, 14 or 16 FCLK by mode; the spec p. 2 says
 seven CLK, Apple's IWM notes of 29 Nov 1983 "Eight +/- 1/2"), toggles WRDATA
 half a cell after that and loads each next byte as the last cell ends ([B]
 those notes, sheet 2; [A] 28 FCLK on a real Liron in mode $07; MAME's first
-flux comes after half of it); a store resets the handshake bit in every
+flux comes after half of it); an underrun ends the write at the load that
+found no byte ([B] US 4,742,448 col. 10; MAME ends it at the next access); an
+edge N FCLK after the last is a 1 for 7-20 (fast 7M) or 8-23 (fast 8M), twice
+that in slow mode, both ends included ([B] spec p. 4); a store resets the handshake bit in every
 asynchronous mode ([B] same notes, MAME asks for the latch bit too).
 The drive-disable timer uses [A] [published rev B counts](docs/audits/sources-research-2026-12-28/README.md#drive-enable-after-motor-off)
 of 4,063 FCLK with LATCH set and 8,322,815 with it clear, rounded up to
@@ -12685,7 +12691,8 @@ programs `$10` for it (`src/client/prodos/serial/ssc.asm:130`,
 external clock "not supported" — it is what the silicon does, not what Apple
 documented.
 
-**One departure is kept, and is now written down**: the receiver. The 6551
+**Three departures are kept, all in the receiver**: it works with DTR off and
+with DCD off (reasons in `SuperSerialCard.h`), and its depth. The 6551
 "single-buffers data transfers" (p. 47) and a byte arriving before the last
 was read sets OVERRUN and is lost (glossary). POM2 queues 4 KB on the host
 side and raises overrun only when that overflows, losing the bytes that
@@ -14354,8 +14361,10 @@ Reset), and the CRC, on transmit, as a *guarantee* rather than two bytes
 on a wire (a received frame does put its two FCS bytes in the FIFO) —
 `receiveFrame` takes a `crcError` flag for a caller that wants to present a
 bad FCS. What is not modelled is what only exists *between* the bytes: bit
-stuffing, the flag patterns, and the FM0/DPLL line coding. No register can see
-any of it.
+stuffing, the flag patterns, and the FM0/DPLL line coding. One register sees
+the last: RR10 D7/D6, One and Two Clocks Missing ([B] Zilog 1992 p. 5-26, page
+image), always 0 here. The card's firmware tests D7 as carrier sense before it
+transmits ([C] 341-0358-A `$DD45-$DD51`), so a LocalTalk peer would have to drive it.
 
 One number is worth knowing because it is easy to inherit wrong: **an SDLC
 byte is exactly its data bits.** MAME's `update_serial` always hands diserial
@@ -16282,9 +16291,18 @@ manual p. 34 (page image), the ImageWriter manual and TR p. 6 say so in the same
 words; [C] the II's ROM returns at once (`$368B`). POM2 used to swallow the
 parameters.
 
-Note the ImageWriter I and DMP correspondence banks are currently
-byte-identical to the II's upstream — web-a2e seeds them from it. POM2 keeps
-them as separate banks anyway so a future divergence lands automatically, and
+**The ImageWriter I against its own ROM** (2026-12-30, [C] 8510B-APL.bin, SHA-1
+1602786a; not in the repository): graphics past the edge continue on the next
+line, DEL is dropped, `ESC L` moves the head either way on an empty line and not
+at all on another, a faulty `ESC (` or `ESC )` list clears every tab, `ESC R` with
+a control code does nothing, a refused `GS` load still sets the top of form, and
+five proportional widths were wrong. Known and left: a bad digit in a count reads
+as 0 instead of ending the command, `ESC s` before `ESC p` is lost, a second BOF
+or an empty line in a `GS` load refuses it, two backspaces step back twice.
+Pinned by `imagewriter_residue`.
+
+Note the ImageWriter I correspondence bank started as the II's (web-a2e seeds
+it so); its ROM differs in some twenty glyphs. POM2 keeps separate banks, and
 `printer_glyph` deliberately does not assert that the faces differ.
 
 **The Epson FX-80 row is NOT another C. Itoh data variation.** It
@@ -17087,12 +17105,12 @@ character, plus a perforation skip every few. Slot Config warns; slots
 1/2/4/5/7 print correctly (verified against the real 4 KB dump on both
 `apple2p.rom` and `apple2e.rom`).
 
-**Custom characters** *(2026-10-20)*, ImageWriter II only (Technical
-Reference ch. 7): `ESC -` / `ESC +` (8- or 16-dot maximum, erases the set,
+**Custom characters** *(2026-10-20)*, both ImageWriters (Technical
+Reference ch. 7; [B] the I's manual, Part I pp. 65-68): `ESC -` / `ESC +` (8- or 16-dot maximum, erases the set,
 8-bit mode), `ESC I KEY WIDTH DATA… CTRL-D` (width `A`-`P` on wires 1-8,
 `a`-`p` on 2-9), `ESC '` / `ESC *` (high ASCII by key − 128) / `ESC $`.
 Kept across `ESC c`, lost at power-off; an undefined key prints its
-standard character. The I and DMP keep consuming these as no-ops; the 8510A and the
+standard character. The ImageWriter I starts at the 16-dot maximum ([C] its ROM). The DMP keeps consuming the commands as no-ops ([F]); the 8510A and the
 NEC ignore them, with some thirty other letters their manuals do not list.
 
 **Once not modelled, both now are** *(2026-12-09)*: `ESC ?` answers "IW10" (plus "C" with the colour ribbon, then a CR) up a serial cable (§ The serial cable talks back), and `CAN` ($18) cancels the line being printed from a copy taken at the line start (§ CTRL-X and DC1 / DC3, `ImageWriter_LineBuffer.cpp`).

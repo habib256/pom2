@@ -58,7 +58,6 @@ and its result. Its tab distances are now a test.
 - The speaker's level after a short low half: a scope on J18 would tell.
 - Which jack of a Phasor belongs to `$Cn00`; the MusicSystem's filter, and the input of its interrupt counter.
 - `$C800` conflicts beyond the two bytes measured, or on a //e.
-- On a real //e any-key-down leads the strobe by about 10 ms; POM2 raises both at once.
 
 ## Not covered
 

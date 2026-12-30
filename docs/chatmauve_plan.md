@@ -79,7 +79,7 @@ patent US 4,631,692.
 | DHGR COL140 | — ([B] a ][ / ][+ card) | ✓ | ✓ | ✓ |
 | DHGR BW560 | — | ✓ | ✓ | ✓ |
 | DHGR **mixed** COL140 + BW560 | — | **—** | ✓ | ✓ |
-| DHGR 160×192 chunky (Video-7 / Apple RGB only) | — | — | — | — |
+| DHGR 160×192 chunky (Video-7; Apple's card by its demo driver [C], not in its manual) | — | — | — | — |
 | Double lo-res | — | ? ([F] not in the Eve manual; [E] fenarinarsa 2022: unsupported) | ✓ ([B] Féline manual p. 39) | ✓ |
 | TEXT colour (fg/bg per character, aux byte) | whole-screen register | ✓ (TXT16) | — | — |
 | TEXT green monochrome | CT = 12 | ✓ (TXTGREEN) | — | — |
@@ -288,7 +288,9 @@ nibble of double lo-res to the even rows: [C] Video-7's own MERES driver
 ("Video-7 Apple II RGB Demo", 1984) puts the low nibble there, as Apple does.
 [A] David C. Johnson, an owner, *Apple Assembly Line* 1986-08: «F/B mode is active
 any time the 80 column switch is off and annunciator 3 is off». [C]
-Apple's AppleColor demo disk shows F/B HGR (#851); [D] AppleWin has treated
+Apple's AppleColor demo disk lists F/B text and F/B HGR ("VIDEO MODES") and its
+driver writes the pen to the aux high nibble (HIRES $A553-$A5E3, disassembled);
+Apple's manual mentions neither mode; [D] AppleWin has treated
 the AppleColor card as an alias of the SL7 since 1e43b331f3. POM2 models
 F/B text and F/B HGR, and since 2026-11-28 the DIP-switch text colour
 (setting `chatmauve_video7_text`: white / green / amber / blue, the Chat
@@ -349,14 +351,13 @@ the same (forum.vcfed.org, thread 1249574, 2024).
 two LS173 fit the patent's four-bit shift register and latch, but no plain
 hi-res photo of that card is sharp enough. So the code keeps MAME's table.
 
-### 3.2 The Féline's HGR (also the //c adapter; presumably the Eve's HRAPPLE)
+### 3.2 The Féline's HGR (also the //c adapter and the Eve's HRAPPLE)
 
 [A] fenarinarsa, //c adapter, «all possible combinations» (AppleWin #764,
 2020-02-24); [A] Féline, «checked against real hardware» (PR #837); [D]
 AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c (= v1.29.15.0); GrafX2
 `Update_color_hgr_pixel` (not re-read 2026-11-28). The Eve's HRAPPLE is
-presumed the same [F] (fenarinarsa: «I can only guess it's the same for
-EVE»).
+the same by its PLA (§ 3.5.1, T10-T15: [B] fuse map, pin roles inferred).
 
 1. Slice the 280 dots of a line into 140 **cells of 2 bits**. `01` → colour
    1, `10` → colour 2 (`00`/`11` no colour). The byte's bit 7 picks the
@@ -849,10 +850,12 @@ BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
   the Eve manual; 0-0.7 V on the Féline p. 45 and the Eve, 0-1 V on the RVB
   Graph) and a **TTL header carrying the lo-res colour NUMBER** on
   XRGB1/2/4/8, XRGB1 the low bit, plus TTL sync — the Apple /// convention
-  ([B] Féline manual p. 48, Eve manual IX-2 p. 121, RVB Graph manual p. 18;
-  Apple TA30822: a «linear-weighted sum»). It is not RGBI: what a TTL
-  monitor shows for each code is the monitor's, not the card's, and no TTL
-  palette is known [F] — the "TTL-RGBI palette" this plan used to list is
+  ([B] Féline manual p. 46, Eve manual IX-2 p. 121, RVB Graph manual p. 18;
+  Apple TA30822: a «linear-weighted sum»). Its bits are wired as
+  red, blue, green, intensity ([A] M. Orlandi, 2005, scope on an AppleColor
+  card: DB-15 pins 5, 9, 2, 10). An IBM RGBI monitor accepts them but shows
+  five codes in other colours ([B] Checkmate MultiRam RGB manual pp. 41-42, a
+  compatible card). An Apple-type monitor's colours are the monitor's, not known [F] — the "TTL-RGBI palette" this plan used to list is
   withdrawn. *Since 2026-09-04 the two connectors do differ on screen*: `NtscParams::rgbBandwidthMHz` (CRT Settings → Cable
   bandwidth) low-passes the RGB on its own sample grid — 0 = the TTL header,
   ~5-6 MHz = the Péritel cable, which softens a true 560-dot DHGR/COL280

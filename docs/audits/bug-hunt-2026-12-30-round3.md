@@ -53,9 +53,10 @@ are identical, 51 before. A write that follows a sense lays down the P6's flux a
 
 ## Unknown
 
-- The byte a //e reads at `$CFFF` with its internal ROM in: MAME gives the ROM's, Apple's MMU drawing suggests the slot's.
+- The byte a //e reads at `$CFFF` with its internal ROM in: MAME gives the ROM's, two MMU drawings the slot's, followed since the [sixth round](bug-hunt-2026-12-30-round6.md).
 - `BBR` / `BBS`: Sather's table is about plain branches; that these behave alike is inferred.
-- What an IWM does with its last cell when a write ends.
+- What an IWM does with a cell cut by L7 falling in the middle of a byte. (At an underrun the last cell is
+  whole: [B] US 4,742,448 col. 10, and a real Liron's /WRREQ, [sixth round](bug-hunt-2026-12-30-round6.md).)
 - The No-Slot Clock's hundredths and the CFFA's saved settings, open here, were corrected in the [fourth round](bug-hunt-2026-12-30-round4.md).
 
 ## Not covered

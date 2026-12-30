@@ -10,6 +10,24 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-30 — Sixth round: a modem that dials, 3.5" writes that stop, the ImageWriter I's own ROM
+
+[The round](docs/audits/bug-hunt-2026-12-30-round6.md): sources, what stays open, what is unknown.
+
+- **A name blocked in the host's hosts file is blocked for the guest again**: the fifth round asked
+  the DNS server behind its back.
+- **`PR#2` works with the Hayes modem and Apple's ROM**: carrier is on from the start (`&C0`, the
+  factory profile), so a number can be dialled. `AT&C1` still makes it follow the call.
+- A 3.5" write stops at its underrun instead of erasing until the next access, and the read
+  windows are the IWM specification's to the clock.
+- The Sound/Speech I's S, F and SH are filtered as on the chip: less low hiss. Pitfall: MAME's
+  coefficients had two terms swapped, and a factor of 10,000 hid the lost level.
+- **The ImageWriter I follows its own ROM**: custom characters, long graphics lines, margins, tabs,
+  five proportional widths.
+- A stopped SCSI disk is not ready; the ROM's RESERVE, RELEASE and diagnostic calls are answered.
+- The Applicard's boot ROM runs at its real pace, with four wait states a memory cycle.
+- Without the Super Serial Card's ROM, `$Cn07` prints and `$Cn05` reads, as the manual says.
+
 ## 2026-12-30 — Fifth round: AppleTalk calls that end, speech pitch, CP/M passwords
 
 [The round](docs/audits/bug-hunt-2026-12-30-round5.md): sources, what stays open, what is unknown.
