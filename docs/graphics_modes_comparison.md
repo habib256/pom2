@@ -67,7 +67,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 4. `rotl4b(lutEntry, absX)` extracts the 4-bit palette index for the
    current NTSC phase (4 phases every 4 dots).
 5. `kLoResPalette[16]` (MAME's `apple2_palette[]`) yields the final RGB
-   color ([`:1334`](../src/Apple2Display.cpp)).
+   color (`Apple2Display::kLoResPalette`).
 6. Downsample 560 → 280 by averaging pairs (the optical low-pass of a
    real CRT; otherwise the 14 MHz pattern aliases against the 7 MHz grid).
 
@@ -170,7 +170,7 @@ The card taps the pre-modulation digital stream at the slot connector:
   - `Mixed` — per-byte MSB chooses color-cell vs bit-mapped mono.
   - `Chunky160` — each video byte (aux, then main) is two 4-bit codes, the
     low nibble on 4 dots then the high nibble on 3, across the full 560
-    (US 4,631,692; the split and the order are [F]).
+    (US 4,631,692; low nibble first [A], an owner's report, *Apple Assembly Line* 1986-08; the 4 + 3 split is [F]).
   - `COL140` — the power-on mode of the Féline, //c adapter, Eve and RVB
     Graph (the Video-7 powers up in BW560); Ctrl-Reset does not change the
     latch. 4-dot block → nibble → `rotl4(n,1)` →
@@ -214,16 +214,16 @@ OpenEmulator code copied, POM2 stays under its own license.
 **POM2 algorithm** (fragment shader at
 [`NtscPostProcessor.cpp:160-293`](../src/NtscPostProcessor.cpp)):
 
-1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2182`](../src/Apple2Display.cpp))
+1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
    serializes the current mode into 1-bit luminance at 14.318 MHz (560×192 R8).
    HGR/DHGR/40-col/80-col text/40-col lo-res all supported.
 2. Upload the R8 texture.
 3. Fragment shader, per fragment — **demodulation only**
    ([`NtscPostProcessor.cpp:135-153`](../src/NtscPostProcessor.cpp)):
-   - 17 taps around the current column, with OpenEmulator-exact FIR
-     kernels (Dolph-Chebyshev 50 dB window × sinc, AppleColor Composite
-     Monitor IIe config).
-   - Y: 2.0 MHz luma FIR that notches the fs/4 subcarrier.
+   - 17 taps around the current column, for the AppleColor Composite Monitor
+     IIe; the chroma kernels are OpenEmulator's (Dolph-Chebyshev 50 dB
+     window × sinc).
+   - Y: luma FIR at the 3.0 MHz of Apple's guide, zero at the fs/4 subcarrier.
    - U/V: OE chroma FIR (soft 0.6 MHz at Sharpness **0.5** = neutral, identical
      to the CPU path; the upper half of the slider blends toward a 2.0 MHz
      kernel); demod `sin/cos(π/2·((x+phaseOffset) & 3))` — **DHGR:
@@ -452,7 +452,7 @@ Video-7 keep AppleWin's capture, `kChatMauveLoResPalette`):
 |---|---|---|---|
 | 5 | `0xFF808080` (neutral gray) | `0xFF829891` | distinct! |
 | 10 | `0xFF808080` (neutral gray — same as 5) | `0xFF7D676E` | distinct! |
-| others | MAME `apple2_palette[]` | resistor network, two or three levels a gun | similar |
+| others | MAME `apple2_palette[]` | resistor network, two or three resistors a gun (four levels of red and of green, eight of blue) | similar |
 
 Source: tables `kLoResPalette` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
 and the Chat Mauve ones ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)).
@@ -520,7 +520,7 @@ combined with the other rows into a claim that every CPU path sustains
 - External articles:
   - Nerdly Pleasures — Apple II Composite Artifact Color http://nerdlypleasures.blogspot.com/2021/10/apple-ii-composite-artifact-color-ntsc.html
   - Apple II Colors (MROB) http://www.mrob.com/pub/xapple2/colors.html
-  - Apple IIe Technical Note #3, Double High-Resolution Graphics https://archive.retro.co.za/mirrors/apple/ftp.uni-kl.de-19990701/pub/apple2/technotes/apple2e/tn-aiie-003
+  - Apple IIe Technical Note #3, Double High-Resolution Graphics https://mirrors.apple2.org.za/ground.icaen.uiowa.edu/Technotes/Tn/aiie/TN.AIIE.003
 
 ---
 

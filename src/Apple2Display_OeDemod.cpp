@@ -55,17 +55,17 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     const int   sh = std::min(rows, kSignalHeight);     // ≤ 192 (per-row FIR)
     const uint8_t* sig = signalBuf.data();
 
-    // OpenEmulator-exact 17-tap FIR kernels (Dolph-Chebyshev(50 dB) × sinc,
-    // realIDFT recipe, [D] libemulation OEVector.cpp + OpenGLCanvas.cpp
-    // @ 8288db41 — see NtscPostProcessor.cpp for the GPU twin). lumaK: 2.0
-    // MHz, sum 1, notches fs/4
-    // (|H(0.25)| ≈ 0.002). chromaSoft: OE-faithful 0.6 MHz, sum 2 (the ×2
+    // 17-tap FIR kernels; see NtscPostProcessor.cpp for the GPU twin and the
+    // sources. lumaK: -6 dB at Apple's 3.0 MHz, sum 1, zero at fs/4
+    // (tools/oe_luma_kernel.py). The chroma ones are OpenEmulator's
+    // (Dolph-Chebyshev(50 dB) × sinc, realIDFT recipe, [D] libemulation
+    // OEVector.cpp + OpenGLCanvas.cpp @ 8288db41). chromaSoft: OE-faithful 0.6 MHz, sum 2 (the ×2
     // demod gain) — the neutral kernel at Sharpness 0.5. chromaSharp: the
     // 2.0 MHz kernel × 2, blended in over the upper half of the Sharpness
     // slider exactly like the GPU shader's mix(). Symmetric, [0]=centre.
     static const float lumaK[N + 1] = {
-        0.27941f, 0.23593f, 0.13462f, 0.03665f, -0.01538f,
-        -0.02210f, -0.00999f, -0.00072f, 0.00130f
+        0.41169f, 0.30502f, 0.08357f, -0.07236f, -0.06228f,
+        0.01741f, 0.04143f, -0.00007f, -0.01856f
     };
     // A PAL line whose sync saw text has the Apple's 3.56 MHz luminance trap
     // out (ColourBurst.h LineBurst::trap, [B] Sather Fig. 8.6; [A] the

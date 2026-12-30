@@ -153,8 +153,8 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "flip the video write log does not cover.",
       "Apple2Display.h/.cpp" },
     { "oe", "Video", "Composite NTSC (OpenEmulator)", AbsLevel::L1,
-      "14.318 MHz 1-bit signal → FIR demodulation (Y @ 2.0, C @ 0.6 MHz) → "
-      "YUV→RGB, PAL line-phase alternation",
+      "14.318 MHz 1-bit signal → FIR demodulation (Y @ 3.0, C @ 0.6 MHz) → "
+      "YUV→RGB, PAL delay line",
       "Pure-analog IIR-on-signal is deferred as academic (5-10 d).",
       "NtscPostProcessor.*, OpenGLShader.*" },
     { "lut", "Video", "Artifact-colour LUT modes", AbsLevel::H1,
