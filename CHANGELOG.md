@@ -12,6 +12,15 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2026-12-31 — Two POM2 windows no longer undo each other's settings
+
+- A save wrote this window's whole store over `state.cfg`: the last window closed put back every setting changed in the
+  others. `Settings::save()` now reads the file again, one window at a time (`MediaCommitLock`), and writes only the
+  keys changed here since the last load or save. An edit made by hand while POM2 runs is kept too. Pinned by
+  `settings_roundtrip`.
+- Pitfall: a key absent when a window started and set since counts as changed there. When two windows change one key,
+  the last save wins. The panel layout (`imgui.ini`) is still written whole.
+
 ## 2026-12-31 — 80 columns start 7 dots left of 40
 
 - On a //e the 80-column and double-res picture starts 7 dots of 14M before the 40-column one ([A] Accurapple's

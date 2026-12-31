@@ -2041,6 +2041,7 @@ add_executable(test_settings_roundtrip
     ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
 )
 target_include_directories(test_settings_roundtrip PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_settings_roundtrip PRIVATE Threads::Threads)
 add_test(NAME settings_roundtrip COMMAND test_settings_roundtrip)
 set_tests_properties(settings_roundtrip PROPERTIES TIMEOUT 5)
 

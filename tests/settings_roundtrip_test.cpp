@@ -52,6 +52,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 int main()
@@ -689,11 +690,81 @@ int main()
             assert(e.path().extension() != ".pom2tmp");
     }
 
+    // ── Two POM2 windows on one state.cfg ──
+    // Each save put its whole store over the file: the last window closed
+    // undid every setting changed in the other.
+    {
+        const auto need = [](bool ok, const char* what) {   // holds in Release too
+            if (ok) return;
+            std::fprintf(stderr, "two windows: %s\n", what);
+            std::abort();
+        };
+        const auto onDisk = [] { pom2::Settings s; (void)s.load(); return s; };
+        const fs::path file = pom2::Settings().getStorePath();
+        std::error_code ec;
+        fs::remove(file, ec);
+        {
+            pom2::Settings s;
+            (void)s.load();
+            s.setString("keep", "k"); s.setString("volume", "1");
+            s.setString("profile", "iie"); s.setString("gone", "x");
+            need(s.save(), "the first save");
+        }
+        pom2::Settings a, b;
+        need(a.load() && b.load(), "load");
+        a.setString("volume", "0.5"); a.setString("new_a", "1"); a.erase("gone");
+        need(a.save(), "save A");
+        b.setString("profile", "iic");
+        b.setString("volume", "1");                    // written again, unchanged
+        need(b.save(), "save B");
+        {
+            const auto d = onDisk();
+            need(d.getString("volume") == "0.5", "B put its old value over A's change");
+            need(d.getString("new_a") == "1", "B dropped a key A added");
+            need(!d.has("gone"), "B brought back a key A erased");
+            need(d.getString("profile") == "iic", "B's own change is not there");
+            need(d.getString("keep") == "k", "an untouched key went");
+        }
+        need(b.getString("volume") == "1", "A's value entered the running B");
+        // A second save of A: B's change stands, and A's own later one wins.
+        a.setString("volume", "0.7");
+        need(a.save(), "save A again");
+        need(onDisk().getString("profile") == "iic", "A's next save undid B's");
+        need(onDisk().getString("volume") == "0.7", "A's next change is lost");
+        b.setString("volume", "0.2");
+        need(b.save() && onDisk().getString("volume") == "0.2", "the last change of one key wins");
+        // An erase here goes over the file too.
+        b.erase("new_a"); b.erase("keep");
+        need(b.save() && !onDisk().has("keep"), "an erase is lost");
+        need(onDisk().has("new_a"), "a key this window never had was erased");
+        // No file any more: the whole store is written.
+        fs::remove(file, ec);
+        a.setString("volume", "0.9");
+        need(a.save() && onDisk().getString("profile") == "iie", "a deleted file is not written whole");
+        // Saves at the same moment: every window's key is in the file.
+        // Loaded first: a load is not under the lock, and on Windows one that
+        // crosses another window's rename can fail.
+        std::vector<pom2::Settings> stores(6);
+        for (auto& s : stores) (void)s.load();
+        std::vector<std::thread> windows;
+        for (int w = 0; w < 6; ++w)
+            windows.emplace_back([w, &s = stores[static_cast<std::size_t>(w)]] {
+                for (int i = 0; i < 15; ++i) {
+                    s.setInt("window_" + std::to_string(w), i);
+                    (void)s.save();
+                }
+            });
+        for (auto& t : windows) t.join();
+        const auto d = onDisk();
+        for (int w = 0; w < 6; ++w)
+            need(d.getInt("window_" + std::to_string(w), -1) == 14, "a save lost another one's key");
+    }
+
     fs::remove_all(home);
     std::printf("OK settings_roundtrip (#-in-value, newline, backslash, "
                 "boundary whitespace, int/float/bool round-trip, partial "
                 "parses rejected, joystick binding keys, config dir, "
                 "unchanged-save skip, list encoding, absent-vs-empty undo, "
-                "setting+rebuild revert, path-list side file)\n");
+                "setting+rebuild revert, path-list side file, two windows)\n");
     return 0;
 }

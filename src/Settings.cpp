@@ -17,6 +17,7 @@
 #include "Settings.h"
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "MediaFileLock.h"
 #include "PersistentFs.h"
 #include "ReadWholeFile.h"
 #include "ResourcePaths.h"
@@ -31,6 +32,8 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
+#include <memory>
 #include <sstream>
 
 namespace pom2 {
@@ -191,45 +194,8 @@ size_t findSeparator(const std::string& line)
     return std::string::npos;
 }
 
-} // namespace
-
-bool Settings::load()
+void parseStore(const std::string& text, std::map<std::string, std::string>& out)
 {
-    store.clear();
-    heldPaths_.clear();
-    lastWritten_.clear();
-    hasWritten_ = false;
-    unreadableOnDisk_ = false;
-    const fs::path path = resolveStorePath();
-    // A file that is there but could not be read is NOT a first run: the
-    // session starts on defaults, and the first save would rename those
-    // defaults over every setting the user had (the AI token with them).
-    // save() moves it aside instead — see setAsideUnreadable().
-    auto refuse = [&](const std::string& why) {
-        pom2::log().warn("Settings", why + pom2::utf8(path) +
-                         " — it will be kept aside, not overwritten");
-        unreadableOnDisk_ = true;
-        return false;
-    };
-    {
-        std::error_code ec;
-        const auto type = fs::status(path, ec).type();
-        if (type == fs::file_type::not_found &&
-            (!ec || ec == std::errc::no_such_file_or_directory)) return false;
-        if (ec || type != fs::file_type::regular)
-            return refuse("Cannot read settings file (not a regular file): ");
-    }
-    // ONE handle, read to its end (ReadWholeFile.h). A size taken first and a
-    // second open after it raced a second POM2's save: the rename between the
-    // two left a good file "unreadable" (a size that no longer matched), and
-    // this process's next save set it aside.
-    std::string text;
-    switch (readWholeFile(path, text, kMaxSettingsBytes)) {
-        case FileRead::Ok:         break;
-        case FileRead::CannotOpen: return refuse("Cannot open settings file: ");
-        case FileRead::Failed:     return refuse("Cannot read complete settings file: ");
-        case FileRead::TooLarge:   return refuse("Refusing oversized settings file: ");
-    }
     std::istringstream input(text);
     std::string line;
     bool first = true;
@@ -255,8 +221,56 @@ bool Settings::load()
         const size_t eq = findSeparator(line);
         if (eq == std::string::npos) continue;
         const std::string key   = unescapeValue(trim(line.substr(0, eq)));
-        if (!key.empty()) store[key] = decodeValue(trim(line.substr(eq + 1)));
+        if (!key.empty()) out[key] = decodeValue(trim(line.substr(eq + 1)));
     }
+}
+
+} // namespace
+
+bool Settings::load()
+{
+    store.clear();
+    heldPaths_.clear();
+    lastWritten_.clear();
+    hasWritten_ = false;
+    knowsFile_ = false;
+    unreadableOnDisk_ = false;
+    const fs::path path = resolveStorePath();
+    // A file that is there but could not be read is NOT a first run: the
+    // session starts on defaults, and the first save would rename those
+    // defaults over every setting the user had (the AI token with them).
+    // save() moves it aside instead — see setAsideUnreadable().
+    auto refuse = [&](const std::string& why) {
+        pom2::log().warn("Settings", why + pom2::utf8(path) +
+                         " — it will be kept aside, not overwritten");
+        unreadableOnDisk_ = true;
+        return false;
+    };
+    {
+        std::error_code ec;
+        const auto type = fs::status(path, ec).type();
+        if (type == fs::file_type::not_found &&
+            (!ec || ec == std::errc::no_such_file_or_directory)) {
+            knowsFile_ = true;   // no file: every key set from here on is ours
+            return false;
+        }
+        if (ec || type != fs::file_type::regular)
+            return refuse("Cannot read settings file (not a regular file): ");
+    }
+    // ONE handle, read to its end (ReadWholeFile.h). A size taken first and a
+    // second open after it raced a second POM2's save: the rename between the
+    // two left a good file "unreadable" (a size that no longer matched), and
+    // this process's next save set it aside.
+    std::string text;
+    switch (readWholeFile(path, text, kMaxSettingsBytes)) {
+        case FileRead::Ok:         break;
+        case FileRead::CannotOpen: return refuse("Cannot open settings file: ");
+        case FileRead::Failed:     return refuse("Cannot read complete settings file: ");
+        case FileRead::TooLarge:   return refuse("Refusing oversized settings file: ");
+    }
+    parseStore(text, store);
+    lastWritten_ = store;
+    knowsFile_ = true;
     pom2::log().info("Settings",
         "Loaded " + std::to_string(store.size()) + " keys from " + pom2::utf8(path));
     return true;
@@ -299,10 +313,7 @@ bool Settings::save() const
     // and suppression is not an error.
     if (readOnly_) return true;
     // Nothing changed since this process last wrote the file: skip. The check
-    // is against what we wrote, not against the file (which would mean reading
-    // it back), so an external edit is not clobbered any more or less than
-    // before — the next real change still overwrites it, exactly as it did
-    // when every save wrote unconditionally.
+    // is against what we wrote, not against the file.
     if (hasWritten_ && store == lastWritten_) return true;
     const fs::path path = copyPath_.empty() ? resolveStorePath() : copyPath_;
     // Validate the encoded size before moving aside an unreadable file or
@@ -313,9 +324,36 @@ bool Settings::save() const
                          ": encoded settings exceed 4 MiB");
         return false;
     };
+    // Another POM2 window, or an editor, may have written the file since this
+    // process last read or wrote it. Until 2026-12-31 a save put this
+    // process's whole store over it, so the last window closed undid every
+    // setting changed in the others. Now the file is read again, one save at
+    // a time (MediaFileLock.h), and only the keys changed HERE go over it.
+    // The other window's values are not taken into the running store: this
+    // machine is not the one they describe. (Idea: Casso @ 913dcf14, MIT.)
+    // Known limit: a key absent when this process loaded and set since counts
+    // as changed here, a default written at the first quit included.
+    std::map<std::string, std::string> merged;
+    const std::map<std::string, std::string>* out = &store;
+    std::unique_ptr<MediaCommitLock> turn;
+    if (copyPath_.empty()) turn = std::make_unique<MediaCommitLock>(pom2::utf8(path));
+    std::error_code readEc;
+    if (copyPath_.empty() && knowsFile_ && fs::is_regular_file(path, readEc)) {
+        std::string onDisk;
+        if (readWholeFile(path, onDisk, kMaxSettingsBytes) == FileRead::Ok) {
+            parseStore(onDisk, merged);
+            for (const auto& [key, value] : store) {
+                const auto was = lastWritten_.find(key);
+                if (was == lastWritten_.end() || was->second != value) merged[key] = value;
+            }
+            for (const auto& entry : lastWritten_)
+                if (store.count(entry.first) == 0) merged.erase(entry.first);
+            out = &merged;
+        }
+    }
     std::string text = "# POM2 runtime config — written automatically on exit.\n"
                        "# Edit by hand at your own risk; unknown keys are preserved.\n";
-    for (const auto& [key, value] : store) {
+    for (const auto& [key, value] : *out) {
         const auto remaining = kMaxSettingsBytes - text.size();
         if (key.size() > remaining || value.size() > remaining - key.size()) return tooLarge();
         const auto escapedKey = escapeValue(key, /*isKey=*/true);
@@ -396,6 +434,7 @@ bool Settings::save() const
     markPersistentStateDirty();
     lastWritten_ = store;
     hasWritten_  = true;
+    knowsFile_   = true;
     return true;
 }
 

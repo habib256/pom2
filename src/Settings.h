@@ -33,9 +33,10 @@
 // Saving is atomic: writes to a sibling temporary — `state.cfg.<pid>-<n>.
 // pom2tmp`, unique per process and per call, see `tempSiblingPath` — then
 // renames it over the live file, so a crash mid-write never corrupts the
-// existing config. (A fixed `state.cfg.tmp` was the old name; two POM2
-// instances sharing one $HOME both opened it and published a file made of
-// both.)
+// existing config. Two POM2 windows share the file: a save reads it again and
+// writes only the keys changed in this process. (A fixed `state.cfg.tmp` was
+// the old name; two POM2 instances sharing one $HOME both opened it and
+// published a file made of both.)
 
 #ifndef POM2_SETTINGS_H
 #define POM2_SETTINGS_H
@@ -62,6 +63,11 @@ public:
     /// Persist the current key/value store. Atomic rename. Returns true
     /// on success; logs a warning on failure (no exceptions).
     /// The encoded output must fit the reader's 4 MiB limit.
+    ///
+    /// Only what changed here since the last load() or save() goes over the
+    /// file: a key another POM2 window, or an editor, changed meanwhile keeps
+    /// its value there, and does not enter this store. A Settings that never
+    /// called load() writes its whole store.
     ///
     /// A save whose content matches the last one this process wrote is
     /// skipped — it would rewrite the file byte for byte. That is what lets
@@ -155,11 +161,14 @@ private:
     std::map<std::string, std::string> store;
     bool readOnly_ = false;   // see setReadOnly()
     std::set<std::string> heldPaths_;   // see holdUnresolvedPath()
-    /// Snapshot of `store` as of the last successful write, and whether there
-    /// has been one. Mutable because save() is const — it does not change what
-    /// the store holds, only what is known about the file.
+    /// Snapshot of `store` as of the last load or successful write, what
+    /// save() compares with to find the keys changed here; whether there has
+    /// been a write, and whether the snapshot stands for the file at all.
+    /// Mutable because save() is const — it does not change what the store
+    /// holds, only what is known about the file.
     mutable std::map<std::string, std::string> lastWritten_;
     mutable bool hasWritten_ = false;
+    mutable bool knowsFile_ = false;
     /// load() found a file it could not read (permissions, I/O error,
     /// oversized, not a regular file). The first save renames it to
     /// a free `state.cfg.unreadable-<time>[-<suffix>]` name instead of
