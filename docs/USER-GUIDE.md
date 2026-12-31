@@ -324,10 +324,12 @@ address and the bank it is in, as the Debugger names it (`main:$0800`,
 the characters they are on the Apple II's text screen (inverse ones boxed,
 flashing ones in a dim box). Choose what it reads: the **CPU view** (what the
 6502 fetches at each address right now) or one bank (main RAM, an aux or
-RamWorks bank, a language-card bank, the ROM, a card's ROM). **CPU**, **Main**,
-**LC1** and **LC2** (and **Aux** and **ALTZP** on a //e) pick the usual ones in
-one click, in Hex and in Code; in Code the chosen bank stands over the CPU
-view. The wheel moves
+RamWorks bank, a language-card bank, the ROM, a card's ROM). **CPU** and the
+boxes beside it do it in one click, in Hex and in Code: **Main** or **Aux** for
+the RAM, **LC1** or **LC2** for the language card, and **ALTZP** for the
+auxiliary page zero, stack and language card. They combine as the switches of
+the machine do; a second click clears one. In Code the banks chosen stand over
+the CPU view. The wheel moves
 three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
 byte to select it, drag for a range (its start, end and length show at the
 bottom), double-click a byte to jump to the 16-bit address stored there

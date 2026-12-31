@@ -136,7 +136,7 @@ void MemoryViewer_ImGui::setSettings(const mv::ViewerSettings& s)
 
 void MemoryViewer_ImGui::noteAuxIndex()
 {
-    if (set_.source.kind == DebugBank::Aux || set_.source.kind == DebugBank::AuxLanguage) auxIndex_ = set_.source.index;
+    if (mv::usesAux(set_.source)) auxIndex_ = set_.source.index;
 }
 
 // What the user is looking at: the cursor when it is on screen, else the view
@@ -322,8 +322,7 @@ void MemoryViewer_ImGui::render(const MemoryViewerFrame& f, const Context& ctx)
     // A bank this machine has not (another profile, a smaller RamWorks, a card
     // taken out): the CPU view, rather than its name over other bytes.
     const DebugBank& s = set_.source;
-    const bool aux = s.kind == DebugBank::Aux || s.kind == DebugBank::AuxLanguage;
-    if ((aux && (!f.iie || s.index >= f.auxBanks)) || (s.kind == DebugBank::Slot && !f.slotHasCard[s.index]))
+    if ((mv::usesAux(s) && (!f.iie || s.index >= f.auxBanks)) || (s.kind == DebugBank::Slot && !f.slotHasCard[s.index]))
         swapSource({});
     if (auxIndex_ >= f.auxBanks) auxIndex_ = 0;
     // Following a register: a scroll suspends it until the machine next
@@ -372,36 +371,46 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
                           "Shift+double-click opens it in a new Code window.\n"
                           "Left goes back. Tab goes to the PC.");
 
-    // The bank: what the CPU sees now, or one physical bank. The usual ones
+    // The bank: what the CPU sees now, one physical bank, or several. The usual ones
     // are one click away (Grouik, 2026-12-31), the list has them all.
     {
-        struct Quick { const char* label; mv::QuickBank pick; bool iie; const char* tip; };
-        static const Quick kQuick[] = {
-            {"CPU", mv::QuickBank::Cpu, false, "What the CPU reads now, as the switches stand"},
-            {"Main", mv::QuickBank::Main, false, "Main RAM, $0000-$BFFF"},
-            {"Aux", mv::QuickBank::Aux, true, "Auxiliary RAM, $0000-$BFFF, its page zero and stack included"},
-            {"LC1", mv::QuickBank::Lc1, false, "Language card RAM, $D000 bank 1 and $E000-$FFFF"},
-            {"LC2", mv::QuickBank::Lc2, false, "Language card RAM, $D000 bank 2 and $E000-$FFFF"},
+        using Ram = mv::Switches::Ram;
+        const mv::Switches now = mv::switchesOf(set_.source);
+        const auto box = [&](const char* label, bool on, const char* tip) {
+            sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize(label).x + 8.0f);
+            const bool clicked = ImGui::Checkbox(label, &on);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip);
+            return clicked;
         };
-        const bool lc = set_.source.kind == DebugBank::Language || set_.source.kind == DebugBank::AuxLanguage;
-        bool altzp = set_.source.kind == DebugBank::AuxLanguage;
-        for (const Quick& q : kQuick) {
-            if (q.iie && !f.iie) continue;
-            sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize(q.label).x + 8.0f);
-            if (ImGui::RadioButton(q.label, mv::quickShows(q.pick, set_.source)))
-                chooseSource(mv::quickSource(q.pick, altzp, auxIndex_));
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", q.tip);
-        }
+        const auto ram = [&](Ram r) {                 // a second click clears it
+            mv::Switches w = now;
+            w.ram = now.ram == r ? Ram::None : r;
+            chooseSource(mv::sourceOf(w, auxIndex_));
+        };
+        const auto card = [&](uint8_t bank) {
+            mv::Switches w = now;
+            w.lc = now.lc == bank ? uint8_t{0} : bank;
+            chooseSource(mv::sourceOf(w, auxIndex_));
+        };
+        sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize("CPU").x + 8.0f);
+        if (ImGui::RadioButton("CPU", set_.source.kind == DebugBank::Any)) chooseSource({});
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("What the CPU reads now, as the switches stand.\n"
+                              "The boxes: what it would read with these ones.");
+        if (box("Main", now.ram == Ram::Main, "Main RAM, $0200-$BFFF. Its page zero and stack: ALTZP off")) ram(Ram::Main);
+        if (f.iie && box("Aux", now.ram == Ram::Aux, "Auxiliary RAM, $0200-$BFFF. Its page zero and stack: ALTZP"))
+            ram(Ram::Aux);
+        if (box("LC1", now.lc == 1, "Language card RAM, $D000 bank 1 and $E000-$FFFF")) card(1);
+        if (box("LC2", now.lc == 2, "Language card RAM, $D000 bank 2 and $E000-$FFFF")) card(2);
         if (f.iie) {
-            sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize("ALTZP").x + 8.0f);
-            ImGui::BeginDisabled(!lc);
-            if (ImGui::Checkbox("ALTZP", &altzp))
-                chooseSource(mv::quickSource(set_.source.segment == 2 ? mv::QuickBank::Lc2 : mv::QuickBank::Lc1,
-                                             altzp, auxIndex_));
+            ImGui::BeginDisabled(now.ram == Ram::None && now.lc == 0);
+            if (box("ALTZP", now.altzp, "The auxiliary page zero, stack and language card,\n"
+                                        "instead of the main ones")) {
+                mv::Switches w = now;
+                w.altzp = !now.altzp;
+                chooseSource(mv::sourceOf(w, auxIndex_));
+            }
             ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("With LC1 or LC2: the auxiliary language card, the one ALTZP selects.\n"
-                                  "(The auxiliary page zero and stack are in Aux.)");
         }
     }
     const std::string current = mv::sourceLabel(set_.source);

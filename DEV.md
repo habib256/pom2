@@ -23061,10 +23061,13 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   stopped, different from the stop before this one; running, changed since
   the previous UI frame and kept marked 45 UI frames (host time, display
   only). A viewer that was hidden starts over.
-- **Banks in one click.** CPU, Main, Aux, LC1, LC2 (`memview::quickSource`) and
-  ALTZP, which with LC1 / LC2 takes the aux language card; the list beside
-  them has every bank. One bank at a time: Aux shows its own page zero, so
-  ALTZP is off there. The view stays where it stands; a bank with no byte
+- **Banks in one click.** CPU, or boxes that combine as the switches do
+  (`memview::Switches`): Main or Aux for $0200-$BFFF, LC1 or LC2, and ALTZP
+  for the side of page zero, the stack and the language card. One bank is its
+  own source (`auxN` alone has its own page zero: ALTZP ticked); several make a
+  `DebugBank::Mixed`, a viewer's own kind that `sourcePart` resolves to the one
+  bank behind each address, so nothing outside the viewers ever sees it. The
+  list beside them has every bank. The view stays where it stands; a source with no byte
   there goes to the last place seen in its half of the map (`chooseSource`).
   A bank the machine has not (another profile, a smaller RamWorks, a card
   taken out) gives the CPU view back. "Show in the Memory Viewer" from

@@ -178,22 +178,40 @@ private:
 //   rom0       the motherboard ROM: the //e internal $C100-$CFFF, $D000-$FFFF
 //   slotN      slot N's ROM page $Cn00-$CnFF and its $C800-$CFFE window,
 //              as far as the card can show it without an action
+// and, from the toolbar's boxes, several of them at once (sourceText).
 
 /// A source this viewer can show (index / segment in range).
 bool validSource(const DebugBank& source);
 /// Whether `source` has a byte at `addr` at all.
 bool sourceCovers(const DebugBank& source, uint16_t addr);
-/// The toolbar's quick choices (Grouik, 2026-12-31): one click for the banks a
-/// //e program pages, the list beside them for the rest.
-enum class QuickBank : uint8_t { Cpu, Main, Aux, Lc1, Lc2 };
-/// The source a quick choice gives: `altzp`, for Lc1 / Lc2, the aux language
-/// card, as ALTZP selects; `auxIndex`, the RamWorks bank of the aux ones.
-DebugBank quickSource(QuickBank pick, bool altzp, uint8_t auxIndex);
+/// The toolbar's boxes (Grouik, 2026-12-31), as the switches a //e program
+/// throws: which RAM ($0200-$BFFF), which $D000 bank of the language card (0:
+/// none), and ALTZP, which picks the side of the zero page, the stack and the
+/// language card. Without `ram` the zero page is not shown either.
+struct Switches {
+    enum class Ram : uint8_t { None, Main, Aux };
+    Ram ram = Ram::None;
+    uint8_t lc = 0;
+    bool altzp = false;
+};
+/// The boxes `source` ticks; all clear for the CPU view, the ROM, a slot.
+/// `auxN` alone is the whole bank, its own zero page included: ALTZP ticked.
+Switches switchesOf(const DebugBank& source);
+/// The source those boxes give (Any when all are clear), a bank of its own when
+/// it is one, else DebugBank::Mixed. `auxIndex`: the RamWorks bank.
+DebugBank sourceOf(const Switches& switches, uint8_t auxIndex);
+/// The one bank behind `addr` of a source: itself unless it is a mix.
+DebugBank sourcePart(const DebugBank& source, uint16_t addr);
+/// Whether some of it is aux / RamWorks memory (bank `index`).
+bool usesAux(const DebugBank& source);
+/// The name in the title and the settings: DebugBank::text(), or for a mix
+/// `main+lc1`, `aux0+lc2+altzp`, `aux0+mainzp`. parseSource reads it back.
+std::string sourceText(const DebugBank& source);
+bool parseSource(std::string_view text, DebugBank& out);
 /// The source that shows the cell `at` names, the CPU view (Any) when none
-/// does. `lc0` ($E000-$FFFF) goes under the $D000 bank `current` has.
+/// does; `current` itself when it shows that cell. `lc0` ($E000-$FFFF) goes
+/// under the $D000 bank `current` has.
 DebugBank sourceFor(DebugAddress at, const DebugBank& current);
-/// Whether `source` is what that choice shows (its button is lit).
-bool quickShows(QuickBank pick, const DebugBank& source);
 /// The first address `source` has a byte at (its own ROM page for a slot).
 uint16_t sourceFirst(const DebugBank& source);
 /// Whether the snapshot contains a readable byte. `known` is the optional

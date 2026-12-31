@@ -401,12 +401,23 @@ int main()
         ImGui::ActivateItemByID(ImGui::FindWindowByName("Memory viewer")->GetID(button));
         frame(); frame();
     };
+    // The boxes combine as the switches do (Grouik, 2026-12-31), the view
+    // staying where it is as long as the mix has bytes there.
+    const auto shows = [&](const char* text, uint16_t addr) {
+        return pom2::memview::sourceText(viewer.source()) == text && viewer.settings().addr == addr;
+    };
     pick("LC1");
-    assert(viewer.source().text() == "lc1" && viewer.settings().addr == 0xD000);
+    assert(shows("aux0+lc1+altzp", 0x3200) && "aux0 alone is ALTZP ticked: its own page zero");
     pick("ALTZP");
-    assert(viewer.source().text() == "aux0lc1");
+    assert(shows("aux0+lc1", 0x3200));
+    pick("Aux");                                      // clears it: the card alone
+    assert(shows("lc1", 0xD000));
+    pick("ALTZP");
+    assert(shows("aux0lc1", 0xD000));
+    pick("ALTZP"); pick("LC1");
+    assert(viewer.source().kind == pom2::DebugBank::Any && "nothing ticked: the CPU view");
     pick("Main");
-    assert(viewer.source().text() == "main" && viewer.settings().addr == 0x3200);
+    assert(shows("main", 0x3200) && "back where it was in the RAM");
     pick("CPU");
     assert(viewer.source().kind == pom2::DebugBank::Any);
     // Bug hunt of 2026-12-31. A bank picked after a scroll keeps the view, not
@@ -434,7 +445,9 @@ int main()
     pick("Main");
     assert(viewer.settings().addr == 0x3900);
     pick("LC2");
-    assert(viewer.settings().addr == 0xD123);
+    assert(shows("main+lc2", 0x3900));
+    pick("Main");
+    assert(shows("lc2", 0xD123));
     // Another window's "Show in the Memory Viewer" means what the CPU sees,
     // unless it names the bank.
     pick("Aux");
@@ -471,9 +484,40 @@ int main()
     viewer.show({0x3A20, {pom2::DebugBank::Aux, 5}}); frame();
     assert(viewer.source().kind == pom2::DebugBank::Any);
     pick("Aux");
-    assert(viewer.source().text() == "aux0" && "the button takes a bank that exists");
-    pick("LC1"); pick("ALTZP");
-    assert(viewer.source().text() == "aux0lc1");
+    assert(pom2::memview::sourceText(viewer.source()) == "aux0+mainzp" && "the box takes a bank that exists");
+    // Each region's bytes, and its line, come from the bank the mix gives it.
+    memory.memWrite(0xC009, 0);                       // ALTZP: the aux page zero
+    memory.memWrite(0x0080, 0xA1);
+    memory.memWrite(0xC008, 0);
+    memory.memWrite(0x0080, 0xB2);
+    const auto byteAt = [&](uint16_t a) { return copy.bytesFor(viewer.source(), nullptr)[a]; };
+    const auto bankAt = [&](uint16_t a) { return pom2::memview::sourceBankAt(viewer.source(), a).text(); };
+    // The four $D000 cells: bank 1 / 2 ($C08B / $C083, read twice), main / aux.
+    for (const bool aux : {false, true}) {
+        memory.memWrite(aux ? 0xC009 : 0xC008, 0);
+        for (const uint16_t bank : {0xC08B, 0xC083}) {
+            (void)memory.memRead(bank); (void)memory.memRead(bank);
+            memory.memWrite(0xD000, static_cast<uint8_t>((aux ? 0xE0 : 0x40) + (bank == 0xC08B ? 1 : 2)));
+        }
+    }
+    memory.memWrite(0xC008, 0);
+    (void)memory.memRead(0xC082);                     // the ROM again, card protected
+    memory.memWrite(0xC005, 0); memory.memWrite(0x3D00, 0xC3);
+    memory.memWrite(0xC004, 0); memory.memWrite(0x3D00, 0xD4);
+    frame();
+    assert(byteAt(0x0080) == 0xB2 && bankAt(0x0080) == "main" && byteAt(0x3D00) == 0xC3 && bankAt(0x3D00) == "aux0");
+    pick("LC1");
+    assert(byteAt(0xD000) == 0x41);
+    pick("LC2");
+    assert(byteAt(0xD000) == 0x42);
+    pick("ALTZP");
+    assert(byteAt(0xD000) == 0xE2);
+    pick("LC1");
+    assert(byteAt(0xD000) == 0xE1);
+    assert(byteAt(0x0080) == 0xA1 && bankAt(0x0080) == "aux0" && bankAt(0xD000) == "aux0lc1" && bankAt(0xF000) == "aux0lc0");
+    pick("Main");
+    assert(byteAt(0x0080) == 0xA1 && byteAt(0x3D00) == 0xD4 && bankAt(0x3D00) == "main" && bankAt(0xD000) == "aux0lc1");
+    pick("CPU");
     // Following the PC goes on through a change of bank, and a bank that goes
     // away moves nothing.
     copy.pc = 0x3A40;
@@ -485,7 +529,7 @@ int main()
         other.setSettings(follow);
         std::swap(viewer, other);
         frame(); pick("Aux");
-        assert(viewer.settings().addr == 0x3A40 && viewer.source().text() == "aux0");
+        assert(shows("aux0+mainzp", 0x3A40));
         copy.pc = 0x3A60; frame();
         assert(viewer.settings().addr == 0x3A60 && "still following");
         std::swap(viewer, other);

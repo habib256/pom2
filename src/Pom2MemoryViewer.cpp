@@ -52,7 +52,8 @@ void captureMemoryViewerFrame(const Memory& mem, const std::vector<DebugBank>& s
             bool ok = true;
             // Every read below is a plain load (Memory.h: the heatmap's
             // peeks): no soft switch, no card register, no latch.
-            switch (s.kind) {
+            const DebugBank part = mv::sourcePart(s, addr);
+            switch (part.kind) {
                 case DebugBank::Main:
                     v = mem.lcPhysicalPeek(addr);                        // < $C000: main RAM
                     break;
@@ -63,11 +64,11 @@ void captureMemoryViewerFrame(const Memory& mem, const std::vector<DebugBank>& s
                     if (ok) v = mem.auxPhysicalPeek(s.index, addr, /*cardCells=*/false);
                     break;
                 case DebugBank::Language:
-                    v = mem.lcPhysicalPeek(mv::languageCardCell(s, addr));
+                    v = mem.lcPhysicalPeek(mv::languageCardCell(part, addr));
                     break;
                 case DebugBank::AuxLanguage:
                     ok = auxOk;
-                    if (ok) v = mem.auxPhysicalPeek(s.index, mv::languageCardCell(s, addr));
+                    if (ok) v = mem.auxPhysicalPeek(s.index, mv::languageCardCell(part, addr));
                     break;
                 case DebugBank::Rom:
                     if (addr >= 0xD000) v = mem.romPeek(addr);

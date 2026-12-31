@@ -163,24 +163,47 @@ void testSources()
 // The toolbar's CPU / Main / Aux / LC1 / LC2 and its ALTZP box.
 void testQuickBanks()
 {
-    using Q = mv::QuickBank;
+    using Ram = mv::Switches::Ram;
     const DebugBank cpu{}, aux3{DebugBank::Aux, 3};
-    check(mv::quickSource(Q::Cpu, false, 3) == cpu && mv::quickSource(Q::Main, false, 3).text() == "main",
-          "quick: CPU, Main");
-    check(mv::quickSource(Q::Aux, false, 0).text() == "aux0", "quick: Aux is bank 0 at first");
-    check(mv::quickSource(Q::Aux, false, 3) == aux3,
-          "quick: Aux keeps the RamWorks bank");
-    check(mv::quickSource(Q::Lc2, false, 3).text() == "lc2" &&
-          mv::quickSource(Q::Lc1, true, 3).text() == "aux3lc1", "quick: LC, ALTZP takes the aux one");
-    for (Q pick : {Q::Cpu, Q::Main, Q::Aux, Q::Lc1, Q::Lc2})
-        for (bool altzp : {false, true}) {
-            const DebugBank source = mv::quickSource(pick, altzp, 0);
-            check(mv::validSource(source), "quick: a source the viewer has");
-            check(mv::sourceCovers(source, mv::sourceFirst(source)), "quick: its first byte exists");
-            int lit = 0;
-            for (Q other : {Q::Cpu, Q::Main, Q::Aux, Q::Lc1, Q::Lc2}) lit += mv::quickShows(other, source);
-            check(lit == 1 && mv::quickShows(pick, source), "quick: one button lit");
-        }
+    const auto text = [](Ram ram, int lc, bool altzp, uint8_t index) {
+        return mv::sourceText(mv::sourceOf({ram, static_cast<uint8_t>(lc), altzp}, index));
+    };
+    check(text(Ram::None, 0, false, 3) == "*" && text(Ram::Main, 0, false, 3) == "main" &&
+          text(Ram::Aux, 0, true, 3) == "aux3" && text(Ram::None, 2, false, 3) == "lc2" &&
+          text(Ram::None, 1, true, 3) == "aux3lc1", "boxes: one bank keeps its name");
+    check(text(Ram::Aux, 0, false, 3) == "aux3+mainzp" && text(Ram::Main, 1, false, 3) == "main+lc1" &&
+          text(Ram::Aux, 2, true, 3) == "aux3+lc2+altzp" && text(Ram::Main, 2, true, 3) == "main+lc2+altzp3" &&
+          text(Ram::Main, 0, true, 0) == "main+altzp", "boxes: a mix");
+    for (const Ram ram : {Ram::None, Ram::Main, Ram::Aux})
+        for (uint8_t lc = 0; lc <= 2; ++lc)
+            for (const bool altzp : {false, true})
+                for (const uint8_t index : {uint8_t{0}, uint8_t{3}, uint8_t{127}}) {
+                    const DebugBank s = mv::sourceOf({ram, lc, altzp}, index);
+                    const mv::Switches back = mv::switchesOf(s);
+                    const bool any = ram != Ram::None || lc;
+                    check(back.ram == ram && back.lc == lc && back.altzp == (any && altzp), "boxes: ticked again");
+                    check(mv::validSource(s) && mv::sourceCovers(s, mv::sourceFirst(s)), "boxes: a source");
+                    DebugBank read;
+                    check(mv::parseSource(mv::sourceText(s), read) && read == s, "boxes: the name read back");
+                    mv::ViewerArray viewers{};
+                    viewers[2].source = s;
+                    check(mv::parse(mv::serialize(viewers))[2].source == s, "boxes: saved and read back");
+                    if (!any) continue;
+                    for (int a = 0; a < 0x10000; a += 0x80) {
+                        const auto at = static_cast<uint16_t>(a);
+                        if (!mv::sourceCovers(s, at)) continue;
+                        const DebugBank b = mv::sourceBankAt(s, at);
+                        const bool aux = a < 0x200 || a >= 0xD000 ? altzp : ram == Ram::Aux;
+                        const bool isAux = b.kind == DebugBank::Aux || b.kind == DebugBank::AuxLanguage;
+                        if (ram == Ram::None && a < 0xC000) check(false, "boxes: the card alone has no RAM");
+                        check(isAux == aux && pom2::namesCell({at, b}) && (!aux || b.index == index),
+                              "boxes: each region's bank");
+                    }
+                }
+    DebugBank none;
+    check(!mv::parseSource("mixed", none) && !mv::parseSource("main+lc3", none) && !DebugBank::parse("main+lc1", none) &&
+          !mv::validSource({DebugBank::Mixed, 0, 0}) && !mv::validSource({DebugBank::Mixed, 0, 3}),
+          "boxes: only the names they have");
     const DebugBank slot6{DebugBank::Slot, 6}, rom{DebugBank::Rom, 0};
     check(mv::sourceFirst(slot6) == 0xC600 && mv::sourceCovers(rom, mv::sourceFirst(rom)), "first: slot 6, ROM");
     // The bank that shows a named cell; the CPU view when no source does.
@@ -188,6 +211,11 @@ void testQuickBanks()
     const DebugBank lc0{DebugBank::Language, 0, 0}, lc2{DebugBank::Language, 0, 2};
     check(shows(0xF000, lc0, cpu) == "lc1" && shows(0xF000, lc0, lc2) == "lc2", "sourceFor: lc0");
     check(shows(0x0300, aux3, cpu) == "aux3" && shows(0x0300, cpu, aux3) == "*", "sourceFor: aux, any");
+    const DebugBank mix = mv::sourceOf({Ram::Aux, 1, true}, 3);
+    check(mv::sourceFor({0x0300, aux3}, mix) == mix && mv::sourceFor({0xD000, lc2}, mix) == lc2,
+          "sourceFor: a mix that shows the cell stays");
+    check(shows(0xF000, {DebugBank::AuxLanguage, 0, 0}, mv::sourceOf({Ram::Aux, 2, false}, 0)) == "aux0lc2" &&
+          shows(0xF000, lc0, mv::sourceOf({Ram::Main, 2, true}, 0)) == "lc2", "sourceFor: a mix's $D000 bank");
     check(shows(0xE000, {DebugBank::Main}, cpu) == "*" && shows(0x2000, {DebugBank::Io}, cpu) == "*" &&
           shows(0x0123, {DebugBank::AuxA15, 0}, cpu) == "*", "sourceFor: no such cell there");
 }

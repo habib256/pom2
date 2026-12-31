@@ -196,19 +196,24 @@ an idle hook work there as on an ordinary slice. Step Over and Step Out track
 
 ## Memory viewer
 
-The memory viewer shows the current 64 KiB CPU read mapping, or one physical
-bank chosen in its bank list. **Go to** takes a hexadecimal address, a symbol or
-`bank:$address`, which selects that bank. **Search** accepts
+The memory viewer shows the current 64 KiB CPU read mapping, one physical
+bank chosen in its bank list, or the banks its boxes combine. **Go to** takes a hexadecimal address, a symbol or
+`bank:$address`, which selects that bank unless the banks shown already include
+that cell. **Search** accepts
 hex bytes such as `A9 FF 48`, or an ASCII string. ASCII matching also accepts
 characters with their high bit set. Searches continue after the previous
 match, or from the selected byte, and wrap round the 64 KiB; a match never spans
 `$FFFF`.
 
-**CPU**, **Main**, **Aux**, **LC1** and **LC2** switch the bank shown in one
-click, in Hex and in Code; the list has the others (RamWorks banks, ROM,
-slots). **ALTZP**, with LC1 or LC2, shows the auxiliary language card instead
-of the main one. In Code the chosen bank stands over the CPU view: where it
-has no byte, the line shows, and names, what the CPU reads.
+**CPU** shows what the CPU reads now. The boxes beside it show what it would
+read with the switches you tick, in Hex and in Code: **Main** or **Aux** for
+`$0200-$BFFF`, **LC1** or **LC2** for the language card, and **ALTZP** for the
+auxiliary page zero, stack and language card instead of the main ones. A second
+click clears a box; the title names the mix (`Code aux0+lc1+altzp`), and every
+line its own bank. The list has the others (RamWorks banks, ROM, slots);
+80STORE has no box, the CPU view shows its effect. In
+Code the banks chosen stand over the CPU view: where they have no byte, the
+line shows, and names, what the CPU reads.
 
 Click a byte and type two hex digits to change it (the CPU view only, never in
 `$C000-$CFFF`); Escape cancels. A double-click follows the 16-bit address stored

@@ -17,7 +17,10 @@ struct DebugBank {
     // language card bank (1 or 2) at $D000-$DFFF, 0 elsewhere. It names the
     // access, never a stored breakpoint: physicalCell() turns it into the
     // cell it reaches. Last, so every kind before it keeps its number.
-    enum Kind : uint8_t { Any, Main, Aux, Language, AuxLanguage, Rom, Slot, Io, Flat, Ignored, AuxA15 };
+    // Mixed is no bank either: what a Memory Viewer shows when several are
+    // ticked (memview::switchesOf reads `index` and `segment`). It never
+    // leaves the viewers: parse() refuses it, sourceBankAt() names the cell.
+    enum Kind : uint8_t { Any, Main, Aux, Language, AuxLanguage, Rom, Slot, Io, Flat, Ignored, AuxA15, Mixed };
     Kind kind = Any;
     uint8_t index = 0, segment = 0;
     bool operator<(const DebugBank& b) const {
@@ -36,6 +39,7 @@ struct DebugBank {
                             (segment ? "lc" + std::to_string(segment) : std::string());
         case Rom: return "rom" + std::to_string(index);
         case Slot: return "slot" + std::to_string(index);
+        case Mixed: return "mixed";
         }
         return "?";
     }
@@ -148,6 +152,7 @@ inline bool namesCell(DebugAddress at)
 {
     const DebugAddress c = physicalCell(at);
     switch (c.bank.kind) {
+    case DebugBank::Mixed:
     case DebugBank::AuxA15: return false;
     case DebugBank::Main:
     case DebugBank::Aux:    return c.addr < 0xC000;

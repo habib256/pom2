@@ -22,8 +22,9 @@ marker and the previous one.
   the same lines), so whoever knows better has to say so (`disassembleAt`).
 - **The Memory row names the bank read and the bank written** (`RAM R main W aux0`), the language card too. `$0400` and
   `$2000` appear only when 80STORE sends the display pages elsewhere. Pinned by `debugger`.
-- **Memory Viewer: CPU, Main, Aux, LC1, LC2 and ALTZP in one click**, in Hex and in Code. The code view used to show the
-  CPU's mapping only; a chosen bank now stands over it, each line naming its bank. Pinned by `memory_viewer_policy` and
+- **Memory Viewer: Main or Aux, LC1 or LC2, and ALTZP in one click**, in Hex and in Code, combined as the machine's
+  switches are. The code view used to show the CPU's mapping only; the banks chosen now stand over it, each line naming
+  its own. Pinned by `memory_viewer_policy` and
   `memory_viewer_write_lock`. A viewer saved in Code while a bank was chosen in Hex now opens on that bank.
 - **Going up to a known instruction.** The guess that shows a table's first bytes as data could swallow a known start
   (the PC's, a breakpoint's) just before the table, a lone `RTS` for instance. Pinned by `disasm_navigation`.

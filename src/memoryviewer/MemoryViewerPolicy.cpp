@@ -173,6 +173,7 @@ bool validSource(const DebugBank& s)
         case DebugBank::AuxLanguage: return s.index <= 127 && (s.segment == 1 || s.segment == 2);
         case DebugBank::Rom:         return s.index == 0;
         case DebugBank::Slot:        return s.index >= 1 && s.index <= 7;
+        case DebugBank::Mixed:       return s.index <= 127 && switchesOf(s).lc <= 2 && s == sourceOf(switchesOf(s), s.index);
         default:                     return false;
     }
 }
@@ -185,6 +186,7 @@ bool sourceCovers(const DebugBank& s, uint16_t a)
         case DebugBank::Aux:         return a < 0xC000;
         case DebugBank::Language:
         case DebugBank::AuxLanguage: return a >= 0xD000;
+        case DebugBank::Mixed:       return a < 0xC000 || (a >= 0xD000 && switchesOf(s).lc);
         case DebugBank::Rom:         return a >= 0xC100;
         case DebugBank::Slot:
             return (a >> 8) == (0xC0u | s.index) || (a >= 0xC800 && a <= 0xCFFE);
@@ -192,31 +194,83 @@ bool sourceCovers(const DebugBank& s, uint16_t a)
     }
 }
 
-DebugBank quickSource(QuickBank pick, bool altzp, uint8_t index)
+namespace {
+// DebugBank::Mixed: `index` the aux / RamWorks bank, `segment` these bits.
+constexpr uint8_t kMixLc = 3, kMixAuxRam = 4, kMixAltzp = 8;
+}
+
+Switches switchesOf(const DebugBank& s)
 {
-    switch (pick) {
-        case QuickBank::Main: return {DebugBank::Main};
-        case QuickBank::Aux:  return {DebugBank::Aux, index};
-        case QuickBank::Lc1:
-        case QuickBank::Lc2: {
-            const uint8_t segment = pick == QuickBank::Lc1 ? 1 : 2;
-            return altzp ? DebugBank{DebugBank::AuxLanguage, index, segment}
-                         : DebugBank{DebugBank::Language, 0, segment};
-        }
-        default: return {};
+    using Ram = Switches::Ram;
+    switch (s.kind) {
+        case DebugBank::Main:        return {Ram::Main, 0, false};
+        case DebugBank::Aux:         return {Ram::Aux, 0, true};     // its own page zero
+        case DebugBank::Language:    return {Ram::None, s.segment, false};
+        case DebugBank::AuxLanguage: return {Ram::None, s.segment, true};
+        case DebugBank::Mixed:
+            return {s.segment & kMixAuxRam ? Ram::Aux : Ram::Main, static_cast<uint8_t>(s.segment & kMixLc),
+                    (s.segment & kMixAltzp) != 0};
+        default:                     return {};
     }
 }
 
-bool quickShows(QuickBank pick, const DebugBank& s)
+DebugBank sourceOf(const Switches& w, uint8_t auxIndex)
 {
-    const bool lc = s.kind == DebugBank::Language || s.kind == DebugBank::AuxLanguage;
-    switch (pick) {
-        case QuickBank::Cpu:  return s.kind == DebugBank::Any;
-        case QuickBank::Main: return s.kind == DebugBank::Main;
-        case QuickBank::Aux:  return s.kind == DebugBank::Aux;
-        case QuickBank::Lc1:  return lc && s.segment == 1;
-        case QuickBank::Lc2:  return lc && s.segment == 2;
-    }
+    using Ram = Switches::Ram;
+    if (w.ram == Ram::None)
+        return !w.lc ? DebugBank{} : w.altzp ? DebugBank{DebugBank::AuxLanguage, auxIndex, w.lc}
+                                             : DebugBank{DebugBank::Language, 0, w.lc};
+    // One bank alone keeps its own name.
+    const bool aux = w.ram == Ram::Aux;
+    if (!w.lc && aux == w.altzp) return aux ? DebugBank{DebugBank::Aux, auxIndex} : DebugBank{DebugBank::Main};
+    return {DebugBank::Mixed, aux || w.altzp ? auxIndex : uint8_t{0},
+            static_cast<uint8_t>(w.lc | (aux ? kMixAuxRam : 0) | (w.altzp ? kMixAltzp : 0))};
+}
+
+DebugBank sourcePart(const DebugBank& s, uint16_t a)
+{
+    if (s.kind != DebugBank::Mixed) return s;
+    // As Memory::iieReadFromAux and the language card route a read: ALTZP
+    // moves $0000-$01FF and the card, RAMRD $0200-$BFFF. 80STORE is no box:
+    // the CPU view shows what it does.
+    const Switches w = switchesOf(s);
+    if (a >= 0xD000 && w.lc)
+        return w.altzp ? DebugBank{DebugBank::AuxLanguage, s.index, w.lc} : DebugBank{DebugBank::Language, 0, w.lc};
+    const bool aux = a < 0x0200 ? w.altzp : w.ram == Switches::Ram::Aux;
+    return aux ? DebugBank{DebugBank::Aux, s.index} : DebugBank{DebugBank::Main};
+}
+
+bool usesAux(const DebugBank& s)
+{
+    return s.kind == DebugBank::Aux || s.kind == DebugBank::AuxLanguage ||
+           (s.kind == DebugBank::Mixed && (s.segment & (kMixAuxRam | kMixAltzp)));
+}
+
+std::string sourceText(const DebugBank& s)
+{
+    if (s.kind != DebugBank::Mixed) return s.text();
+    const Switches w = switchesOf(s);
+    const bool aux = w.ram == Switches::Ram::Aux;
+    const std::string index = std::to_string(s.index);
+    std::string text = aux ? "aux" + index : "main";
+    if (w.lc) text += "+lc" + std::to_string(w.lc);
+    if (!w.altzp) return w.lc ? text : text + "+mainzp";
+    return text + "+altzp" + (aux || !s.index ? "" : index);   // the bank ALTZP takes
+}
+
+bool parseSource(std::string_view text, DebugBank& out)
+{
+    if (DebugBank::parse(text, out)) return validSource(out);
+    // The mixes are few: the one whose name this is.
+    using Ram = Switches::Ram;
+    for (const Ram ram : {Ram::Main, Ram::Aux})
+        for (uint8_t lc = 0; lc <= 2; ++lc)
+            for (const bool altzp : {false, true})
+                for (int index = 0; index <= 127; ++index) {
+                    const DebugBank s = sourceOf({ram, lc, altzp}, static_cast<uint8_t>(index));
+                    if (s.kind == DebugBank::Mixed && sourceText(s) == text) { out = s; return true; }
+                    if (!usesAux(s)) break;
+                }
     return false;
 }
 
@@ -225,9 +279,11 @@ DebugBank sourceFor(DebugAddress at, const DebugBank& current)
     const DebugBank cpu{};
     const DebugAddress cell = physicalCell(at);
     if (cell.addr != at.addr) return cpu;              // an A15 spelling: the CPU's address
+    if (at.bank.kind != DebugBank::Any && current.kind != DebugBank::Any && sourceCovers(current, at.addr) &&
+        physicalCell({at.addr, sourceBankAt(current, at.addr)}) == cell) return current;   // shown already
     DebugBank b = cell.bank;
     if ((b.kind == DebugBank::Language || b.kind == DebugBank::AuxLanguage) && b.segment == 0)
-        b.segment = current.segment == 2 ? 2 : 1;      // the shared 8 KB, under either $D000 bank
+        b.segment = switchesOf(current).lc == 2 ? 2 : 1;      // the shared 8 KB, under either $D000 bank
     return validSource(b) && sourceCovers(b, at.addr) ? b : cpu;
 }
 
@@ -244,8 +300,8 @@ uint16_t sourceFirst(const DebugBank& s)
 
 DebugBank sourceBankAt(const DebugBank& s, uint16_t a)
 {
-    DebugBank b = s;
-    if ((s.kind == DebugBank::Language || s.kind == DebugBank::AuxLanguage) && a >= 0xE000)
+    DebugBank b = sourcePart(s, a);
+    if ((b.kind == DebugBank::Language || b.kind == DebugBank::AuxLanguage) && a >= 0xE000)
         b.segment = 0;    // $E000-$FFFF is one bank: the debugger calls it lc0
     return b;
 }
@@ -294,7 +350,7 @@ std::string sourceLabel(const DebugBank& s)
             return "LC bank " + std::to_string(s.segment) + " (aux " + std::to_string(s.index) + ")";
         case DebugBank::Rom:         return "ROM";
         case DebugBank::Slot:        return "slot " + std::to_string(s.index) + " ROM";
-        default:                     return s.text();
+        default:                     return sourceText(s);
     }
 }
 
@@ -468,7 +524,7 @@ bool parseEntry(std::string_view fields, ViewerSettings& out)
     if (f[0] == "hex") v.mode = Mode::Hex;
     else if (f[0] == "code") v.mode = Mode::Code;
     else return false;
-    if (!DebugBank::parse(f[1], v.source) || !validSource(v.source)) return false;
+    if (!parseSource(f[1], v.source)) return false;
     unsigned n = 0;
     if (!parseHex(f[2], 0xFFFF, n)) return false;
     v.addr = static_cast<uint16_t>(n);
@@ -501,7 +557,7 @@ std::string serialize(const ViewerArray& viewers)
         if (v == def) continue;
         char entry[96];
         std::snprintf(entry, sizeof entry, "%d:%s,%s,%04X,%d,%d,%s,%02X", i + 1,
-                      v.mode == Mode::Code ? "code" : "hex", v.source.text().c_str(), v.addr,
+                      v.mode == Mode::Code ? "code" : "hex", sourceText(v.source).c_str(), v.addr,
                       v.width, v.text ? 1 : 0, followName(v.follow), v.zp);
         if (!out.empty()) out += ';';
         out += entry;

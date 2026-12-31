@@ -124,7 +124,7 @@ HeatData::Cell HeatData::locate(uint16_t addr, DebugBank bank)
         const DebugAddress cell = physicalCell({addr, bank});
         return cell.bank.kind == B::AuxA15 ? Cell{} : locate(cell.addr, cell.bank);
     }
-    case B::Any:
+    case B::Mixed: case B::Any:
         return {};
     }
     return {};
