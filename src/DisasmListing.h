@@ -77,7 +77,8 @@ struct ListingFrame {
     DebugBank pcWriteBank{};
     uint8_t   pcWriteReplaced = 0;
     /// What the owner knows about where instructions start (the PC, what
-    /// the CPU ran, breakpoints, labels: DisasmNavigation.h). May be null.
+    /// the CPU ran, breakpoints, stated starts, labels: DisasmNavigation.h).
+    /// May be null.
     const DisasmEvidence* evidence = nullptr;
 };
 
@@ -209,7 +210,8 @@ struct ListingHooks {
     std::function<void(uint16_t addr, DebugBank bank, bool isBp, bool wildcard)> toggleBreakpoint;
     /// Whether the breakpoint at that address is switched off.
     std::function<bool(DebugAddress)> disabled;
-    /// Inside the line's right-click popup (already open): its items.
+    /// Inside the line's right-click popup (already open), under the listing's
+    /// own "Disassemble from here": the owner's items.
     std::function<void(uint16_t addr, int len, const std::string& mnemonic,
                        bool isBp, bool wildcard)> lineMenu;
     /// The other names the symbols give a cell, beside the label shown

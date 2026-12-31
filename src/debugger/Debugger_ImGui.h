@@ -359,8 +359,8 @@ private:
     /// its cursor, the address last clicked — the target of Run To Cursor.
     ListingCursor listing_;
     /// What the listing knows about where instructions start, this frame
-    /// (DisasmNavigation.h): the PC, the history's and the profile's entries
-    /// and the PC breakpoints in the bank mapped now (sorted), then the
+    /// (DisasmNavigation.h): the PC, the history's and the profile's entries,
+    /// the PC breakpoints and the stated starts mapped now (sorted), then the
     /// labels of the symbols. Built from the snapshot, so nothing is spent
     /// while the panel is closed.
     std::vector<uint16_t> knownStarts_;

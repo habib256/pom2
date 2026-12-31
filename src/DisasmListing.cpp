@@ -125,13 +125,17 @@ void StatedStarts::add(const DisasmView& view, const DebugBank* banks, uint16_t 
 void StatedStarts::applyTo(const DisasmView& view, const DebugBank* banks, int pc, std::vector<uint16_t>& known) const
 {
     std::vector<uint16_t> stated;
-    for (const Start& s : starts_) {
+    for (auto it = starts_.rbegin(); it != starts_.rend(); ++it) {   // the later word first
+        const Start& s = *it;
+        const int length = disasmOpcodeLength(view.mem, s.addr, view.set);
         if (view.mem[s.addr] != s.opcode || physicalCell({s.addr, banks[s.addr]}) != s.cell) continue;
         const auto overlaps = [&](uint16_t other) {
             const int after = static_cast<uint16_t>(other - s.addr), before = static_cast<uint16_t>(s.addr - other);
-            return after != 0 && (after < s.length || before < disasmOpcodeLength(view.mem, other, view.set));
+            return after != 0 && (after < length || before < disasmOpcodeLength(view.mem, other, view.set));
         };
         if (pc >= 0 && overlaps(static_cast<uint16_t>(pc))) continue;
+        // Two stated under different banks (lc1:$DFFE, then lc0:$E000).
+        if (std::any_of(stated.begin(), stated.end(), overlaps)) continue;
         known.erase(std::remove_if(known.begin(), known.end(), overlaps), known.end());
         stated.push_back(s.addr);
     }

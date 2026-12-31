@@ -16,9 +16,9 @@ marker and the previous one.
 
 - **A line stuck as `.BYTE`.** Go to an address inside an instruction drew the byte above it as data, and the listing
   kept that line for good: neither the wheel nor an instruction assembled there brought it back. A right click now has
-  **Disassemble from here**, remembered until POM2 closes; an instruction assembled in the Debugger is listed as one
+  **Disassemble from here**, remembered for the session; an instruction assembled in the Debugger is listed as one
   there, and Go to such a line reads it again.
-  Pinned by `disasm_navigation`. Pitfall: `DisasmWalk` never re-checks a line kept as data (a scroll must come back to
+  Pinned by `disasm_navigation` and, for the menu and what is remembered, `memory_viewer_write_lock`. Pitfall: `DisasmWalk` never re-checks a line kept as data (a scroll must come back to
   the same lines), so whoever knows better has to say so (`disassembleAt`).
 - **The Memory row names the bank read and the bank written** (`RAM R main W aux0`), the language card too. `$0400` and
   `$2000` appear only when 80STORE sends the display pages elsewhere. Pinned by `debugger`.

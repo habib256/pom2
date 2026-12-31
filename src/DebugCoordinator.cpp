@@ -243,7 +243,11 @@ void DebugCoordinator::renderMemoryViewers(Debugger_ImGui& debugger)
                 case K::Address:
                     if (r.action == DebugAddressAction::ShowInMemoryViewer) {
                         lastFocused_ = i;
-                        showInMemoryViewer(r.addr, r.bank);
+                        // This very viewer: an address without a bank keeps the
+                        // one chosen, as following it does.
+                        if (r.bank.kind == DebugBank::Any) v.navigateToAddress(r.addr);
+                        else                               v.show({r.addr, r.bank});
+                        focusNext_[static_cast<std::size_t>(i)] = true;
                     } else {
                         debugger.applyAddressAction(controller_, r.action, r.addr,
                                                     memview::windowId(i), r.bank);

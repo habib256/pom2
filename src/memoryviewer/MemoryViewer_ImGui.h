@@ -214,7 +214,8 @@ private:
     // ── Code view ────────────────────────────────────────────────────────
     pom2::ListingCursor listing_;
     /// Where instructions are known to start, this frame (DisasmNavigation.h):
-    /// the PC and the PC breakpoints mapped now (sorted), then the labels.
+    /// the PC, the PC breakpoints and the stated starts in the bank listed
+    /// (sorted), then the labels.
     std::vector<uint16_t> knownStarts_;
     pom2::ListingLabel evidenceLabel_;
     const pom2::DebugBank* evidenceBanks_ = nullptr;
@@ -243,6 +244,7 @@ private:
     void goTo(pom2::DebugAddress location);
     void applyLocation(pom2::DebugAddress location);
     void chooseSource(pom2::DebugBank source);   ///< another bank, at a place it has
+    void swapSource(pom2::DebugBank source);     ///< another bank, nothing moves
     void goToMachine(const MemoryViewerFrame& f, uint16_t addr);
     uint16_t shown() const;            ///< the cursor if on screen, else the view
     void noteAuxIndex();

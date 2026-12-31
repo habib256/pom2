@@ -470,6 +470,52 @@ int main()
     // A bank the machine has not: the CPU view, in name too.
     viewer.show({0x3A20, {pom2::DebugBank::Aux, 5}}); frame();
     assert(viewer.source().kind == pom2::DebugBank::Any);
+    pick("Aux");
+    assert(viewer.source().text() == "aux0" && "the button takes a bank that exists");
+    pick("LC1"); pick("ALTZP");
+    assert(viewer.source().text() == "aux0lc1");
+    // Following the PC goes on through a change of bank, and a bank that goes
+    // away moves nothing.
+    copy.pc = 0x3A40;
+    {
+        pom2::memview::ViewerSettings follow;
+        follow.follow = pom2::memview::Follow::Pc;
+        follow.mode = pom2::memview::Mode::Code;
+        MemoryViewer_ImGui other;
+        other.setSettings(follow);
+        std::swap(viewer, other);
+        frame(); pick("Aux");
+        assert(viewer.settings().addr == 0x3A40 && viewer.source().text() == "aux0");
+        copy.pc = 0x3A60; frame();
+        assert(viewer.settings().addr == 0x3A60 && "still following");
+        std::swap(viewer, other);
+    }
+    for (const auto mode : {pom2::memview::Mode::Code, pom2::memview::Mode::Hex}) {
+        viewer.setMode(mode);
+        viewer.show({0x3800, {pom2::DebugBank::Aux, 0}}); frame();
+        wheel(-2.0f);
+        const uint16_t was = viewer.settings().addr;
+        memory.setIIEMode(false); frame();
+        assert(viewer.source().kind == pom2::DebugBank::Any && viewer.settings().addr == was);
+        memory.setIIEMode(true);
+    }
+    // Hex rows wrap at $FFFF: a cursor on $0010 under them is on screen.
+    {
+        pom2::memview::ViewerSettings top;
+        top.addr = 0xFF80;
+        top.width = 16;
+        MemoryViewer_ImGui other;
+        other.setSettings(top);
+        std::swap(viewer, other);
+        frame();
+        viewer.navigateToAddress(0x0010); frame();
+        for (int i = 0; i < 2; ++i) wheel(1.0f);
+        const uint16_t wrapped = viewer.settings().addr;
+        assert(wrapped > 0xFF00);
+        pick("Main");
+        assert(viewer.settings().addr == wrapped && "Main holds the byte under the cursor");
+        std::swap(viewer, other);
+    }
     memory.setIIEMode(false);
 
     // The debugger uses the same listing but centres the PC and draws
@@ -615,6 +661,13 @@ int main()
     assert(std::find(known.begin(), known.end(), 0x3701) == known.end() && "the PC wins over it");
     pcNow = -1;
     alsoKnown.clear();
+    // Stated in one bank, then across its edge in another: the later word.
+    program[0x3800] = 0x20;                           // JSR, three bytes
+    here.disassembleAt(hereView, banks.data(), 0x3800);
+    banks[0x3800].kind = pom2::DebugBank::Aux;
+    here.disassembleAt(hereView, banks.data(), 0x3802);
+    banks[0x3800] = {}; draw();
+    assert(std::count(known.begin(), known.end(), 0x3802) == 1 && std::count(known.begin(), known.end(), 0x3800) == 0);
     ImGui::DestroyContext();
     std::printf("memory_viewer_write_lock_test: OK (%d writes applied)\n", writeCalls);
     return 0;

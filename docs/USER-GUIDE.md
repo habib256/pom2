@@ -347,8 +347,9 @@ or Enter. Left returns to the instruction, and Tab goes to the PC.
 **Shift+double-click** opens the operand in a second Code window so you can
 keep the caller in sight. Use the horizontal scrollbar to read long labels
 in a narrow tab. **Tools → Memory → New Memory Viewer** opens another one (up to eight), each with
-its own place, bank and view. Its title shows Hex or Code, and the bank
-when you chose one, so you can identify it among docked tabs. The windows return to their
+its own place, bank and view. Its title shows Hex or
+Code; with a bank chosen, the bank alone in Hex (`aux0`) and `Code aux0` in
+Code, so you can identify it among docked tabs. The windows return to their
 saved positions at the next launch.
 
 **Ctrl+G** focuses Go to. **Ctrl+F** opens Find, with **Find next** and

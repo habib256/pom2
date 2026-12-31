@@ -147,7 +147,7 @@ uint16_t MemoryViewer_ImGui::shown() const
     if (wantsCode())
         return std::find(listing_.listed.begin(), listing_.listed.end(), cursor) != listing_.listed.end()
             ? cursor : listing_.viewAddr;
-    return cursor >= top_ && cursor < top_ + rowsShown_ * bprShown_ ? cursor : top_;
+    return static_cast<uint16_t>(cursor - top_) < rowsShown_ * bprShown_ ? cursor : top_;   // rows wrap at $FFFF
 }
 
 uint16_t MemoryViewer_ImGui::here() const
@@ -197,6 +197,19 @@ void MemoryViewer_ImGui::applyLocation(DebugAddress location)
     set_.addr = set_.mode == mv::Mode::Code ? addr : top_;
 }
 
+// The bytes shown change, nothing else: the view, the cursor's address and
+// what is followed stay.
+void MemoryViewer_ImGui::swapSource(DebugBank source)
+{
+    const uint16_t view = listing_.viewAddr, top = top_;
+    const bool moved = userMoved_;
+    applyLocation({shown(), source});
+    listing_.viewAddr = view;
+    top_ = top;
+    set_.addr = wantsCode() ? view : top;
+    userMoved_ = moved;
+}
+
 // Another bank, the view where it stands (and still following what it
 // follows); at the last place seen in its half of the map when the bank has no
 // byte there (LC1 picked from $0800 shows $D000).
@@ -205,13 +218,9 @@ void MemoryViewer_ImGui::chooseSource(DebugBank source)
     if (source == set_.source) return;
     uint16_t at = shown();
     if (mv::sourceCovers(source, at)) {
-        const uint16_t view = listing_.viewAddr, top = top_;
-        const bool moved = userMoved_;
-        goTo({at, source});
-        listing_.viewAddr = view;
-        top_ = top;
-        set_.addr = wantsCode() ? view : top;
-        userMoved_ = moved;
+        const DebugAddress from{at, set_.source};
+        swapSource(source);
+        history_.visit(from);
         return;
     }
     at = mv::sourceFirst(source);
@@ -314,11 +323,9 @@ void MemoryViewer_ImGui::render(const MemoryViewerFrame& f, const Context& ctx)
     // taken out): the CPU view, rather than its name over other bytes.
     const DebugBank& s = set_.source;
     const bool aux = s.kind == DebugBank::Aux || s.kind == DebugBank::AuxLanguage;
-    if ((aux && (!f.iie || s.index >= f.auxBanks)) || (s.kind == DebugBank::Slot && !f.slotHasCard[s.index])) {
-        const bool moved = userMoved_;
-        applyLocation({shown(), {}});
-        userMoved_ = moved;
-    }
+    if ((aux && (!f.iie || s.index >= f.auxBanks)) || (s.kind == DebugBank::Slot && !f.slotHasCard[s.index]))
+        swapSource({});
+    if (auxIndex_ >= f.auxBanks) auxIndex_ = 0;
     // Following a register: a scroll suspends it until the machine next
     // stops or runs, as the Debugger's Follow PC.
     if (wasRunning_ != f.running) userMoved_ = false;
@@ -481,7 +488,9 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
     ImGui::SameLine();
     if ((ImGui::Button("Go") || entered) && gotoBuf_[0]) {
         DebugAddress at;
-        gotoFailed_ = !(ctx.resolve && ctx.resolve(gotoBuf_, at));
+        // A cell no access reaches (main:$D000) is refused, as in the Debugger.
+        gotoFailed_ = !(ctx.resolve && ctx.resolve(gotoBuf_, at)) ||
+                      (at.bank.kind != DebugBank::Any && !pom2::namesCell(at));
         if (!gotoFailed_) {
             if (at.bank.kind == DebugBank::Any) go(at.addr);
             else show(at);
@@ -543,7 +552,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("+")) requestNewViewer(here());
+    if (ImGui::Button("+")) requestNewViewer(shown());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open another Memory Viewer here");
     if (!undo_.empty() || !redo_.empty()) {
         ImGui::SameLine();
@@ -557,7 +566,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
         ImGui::EndDisabled();
     }
     if (!code) drawComparison(f);
-    if (gotoFailed_) ImGui::TextColored(ImVec4(0.85f, 0.30f, 0.25f, 1.0f), "unknown address or label");
+    if (gotoFailed_) ImGui::TextColored(ImVec4(0.85f, 0.30f, 0.25f, 1.0f), "unknown address or label, or no such cell in that bank");
 }
 
 void MemoryViewer_ImGui::drawComparison(const MemoryViewerFrame& f)
@@ -967,6 +976,7 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
             requests_.push_back(r);
         };
         hooks.lineMenu = [&](uint16_t addr, int len, const std::string&, bool isBp, bool wildcard) {
+            userMoved_ = true;                 // the line stays under its menu, whatever is followed
             char item[96];
             // The PC and the Debugger's listing go through the CPU's mapping:
             // from a bank it does not see they would name another byte.

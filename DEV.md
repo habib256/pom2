@@ -23013,8 +23013,8 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   (`PanelRegistry::hideFromUi`) but persisted, closed by a preset's
   `showOnly`, captured and restored by a personal layout like any panel. The
   window identity is fixed (`memview::windowId`: `Memory viewer`, `Memory
-  viewer 2` … `8`; the title includes the mode or physical bank before
-  `###<id>`), so imgui.ini, the dock
+  viewer 2` … `8`; the title gives the mode, or the
+  physical bank chosen (`Code aux0` in Code), before `###<id>`), so imgui.ini, the dock
   and `UserLayouts` find each one; viewer 1 keeps the old window's identity,
   so an existing dock place carries over. A pool rather than windows made at
   run time: ImGui and the layout files key everything on the window name,
@@ -23082,7 +23082,8 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   reads through, and each line names its bank. No line is the PC's when the
   CPU runs another bank there (`ListingFrame::pcElsewhere`); "Set the PC
   here" and "Show in the Debugger's listing" are off on a line the CPU does
-  not see, and Tab goes back to the CPU view.
+  not see, and Tab goes to the PC, in the CPU view when the bank chosen holds
+  another byte there.
   Its line menu: break here / remove, run to here, set PC (stopped), show in
   the Debugger, follow the operand, the operand's own menu.
 - **Keys and mouse.** Hex: wheel 3 rows a notch (`memview::wheelSteps`, the
