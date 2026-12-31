@@ -599,12 +599,16 @@ selects any other CPU renderer the application has, and `displayMode()` reads it
 
 | `DisplayMode` | Application mode | Width |
 |---|---|---|
-| `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 |
+| `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 (all modes but `Rgb`: 567, below) |
 | `CompositeMedium`, `CompositeSharp` | `ColorCompMedium`, `ColorComp4Bit` | 280 or 560 |
 | `CompositeOpenEmulator` | `ColorCompositeOECpu`, the OpenEmulator demodulation on the CPU (with a PAL decoder's delay line on a PAL //e; a //c PAL or a ][ / ][+ on PAL timing sends no PAL signal) | 560 |
 | `AppleWinMonitor`, `AppleWinTv`, `AppleWinIdealized` | `ColorAppleWin` and its three sub-modes: AppleWin's Color Monitor and Color TV, and POM2's own saturated variant (the Monitor's luma, chroma ×1.6 — despite its name, not AppleWin's "Idealized" mode, a different renderer) | 560 |
 | `MonoWhite`, `MonoGreen`, `MonoAmber` | the monochrome monitors (amber with persistence) | 560 |
 | `Rgb` | `ChatMauveRGB`; refused, mode unchanged, without `attachRgbCard()` | 560 |
+
+A //e frame that shows 40-column or single-resolution lines **and** 80-column or
+double-resolution ones is 567 dots wide: the second kind starts 7 dots further left
+on the real machine. Read `width` on every frame.
 
 `setRgbMonitor(true)` is `setDisplayMode(Rgb)`; `setRgbMonitor(false)` returns to
 `Composite`.

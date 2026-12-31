@@ -190,6 +190,7 @@ public:
     const uint32_t* pixels() const {
         const_cast<Apple2Display*>(this)->finishPendingCpuDemod();
         if (useCardPicture_) return frameCard_.data();
+        if (leadFrame_) return const_cast<Apple2Display*>(this)->assembleLeadFrame();
         return useFrame80_ ? frame80.data() : frame.data();
     }
 
@@ -205,11 +206,21 @@ public:
     int             width()  const
     {
         if (useCardPicture_) return cardPictureW_;
+        if (leadFrame_) return kWidthLead;
         return useFrame80_ ? kWidth80 : kWidth;
     }
+    /// 80-column text and the double-res modes start 7 periods of 14M left of
+    /// the single-res ones on a //e (noteDoubleResRows, with the sources). A
+    /// frame that shows both kinds of line is published 567 dots wide: its
+    /// double-res lines from dot 0, the others from dot 7. Every other frame
+    /// keeps its 280 or 560 dots.
+    static constexpr int kLeadDots  = 7;
+    static constexpr int kWidthLead = 560 + kLeadDots;
     /// The dot clock of a card's picture, 0 when it is not known or the
     /// picture is the Apple's (width() dots of a 560-dot 14.31818 MHz line).
-    double cardDotClockHz() const { return useCardPicture_ ? cardDotHz_ : 0.0; }
+    /// The 567-dot frame states its clock: it is a longer line, not finer dots.
+    double cardDotClockHz() const
+    { return useCardPicture_ ? cardDotHz_ : leadFrame_ ? 14318180.0 : 0.0; }
     /// 192 for every Apple picture; a card picture has its own height (the
     /// Videx Videoterm's is 216 — 24 rows of 9 rasters).
     int             height() const { return useCardPicture_ ? cardPictureH_ : kHeight; }
@@ -603,6 +614,7 @@ private:
     const uint32_t* cardLoResPalette_ = nullptr;   // compositePalette()
     bool monoForcedByCard_ = false;                // the text tint still applies
     bool cardCrispBand_    = false;                // the MIXED band stays crisp
+    bool cardDrawsApple_   = false;                // the card draws the Apple's modes itself
     /// The frame a card's beam record is read at: the published frame's
     /// start, or "now" on a stopped machine (the same reason as
     /// applyIdleSwitchOverride: a stopped machine publishes nothing).
@@ -690,9 +702,11 @@ private:
                 r.monoHiRes = r.monoHiRes || a.monoHiRes;
                 r.monoDouble = r.monoDouble || a.monoDouble;
                 r.crispMixedText = r.crispMixedText || a.crispMixedText;
+                r.drawsAppleModes = r.drawsAppleModes || a.drawsAppleModes;
                 if (!r.loResPalette) r.loResPalette = a.loResPalette;
             }
             d.cardCrispBand_ = r.crispMixedText;
+            d.cardDrawsApple_ = r.drawsAppleModes;
             if (d.isMonochrome() || d.chatMauveActive()) return;   // the user's monitor / RGB card
             // What the frame shows, from its first state through every switch.
             bool hgr = false, dhgr = false, lores = false;
@@ -725,6 +739,7 @@ private:
             d.cardLoResPalette_ = nullptr;
             d.monoForcedByCard_ = false;
             d.cardCrispBand_ = false;
+            d.cardDrawsApple_ = false;
         }
         CardModeScope(const CardModeScope&) = delete;
         CardModeScope& operator=(const CardModeScope&) = delete;
@@ -1024,6 +1039,12 @@ private:
     // their column 0 (0 = it was, 1 / 2 = that hi-res page, 3 = not hi-res).
     unsigned hblDot(const Memory& mem, const Memory::DisplayState& state, int y) const;
     void noteHblFetch(Memory& mem, const std::vector<Memory::VideoEvent>& events);
+    // The 7-dot lead of the double-res lines (Apple2Display_Beam.cpp).
+    void noteDoubleResRows(Memory& mem, const std::vector<Memory::VideoEvent>& events);
+    const uint32_t* assembleLeadFrame();
+    bool leadFrame_ = false;                  // this frame shows both kinds of line
+    std::array<bool, 192> doubleResRow_{};
+    std::vector<uint32_t> frameLead_;         // kWidthLead x kHeight, when leadFrame_
     std::array<uint8_t, 192> hblFetch_{};
     bool hblFetchNoted_ = false;
     std::array<uint8_t, 192 * 40> sevenMRows_{};

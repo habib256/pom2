@@ -265,15 +265,8 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 // PAGE2 or HIRES is the same placement in the old convention. Pinned by
 // raster_switch_kind_offset, ft_loader_sync and vbl_edge_phase.
 //
-// Not modelled: on a //e the 80-column / double-res picture starts 7 dots of
-// 14M LEFT of the 40-column one; POM2 draws both from the same x.
-// [A] Logic analyser on a real //e (Accurapple video_scanner/test_c_palhal.lac
-//     and test_n_palhal.lac @ 15ed7739): LDPS' falls ~345 ns after PHASE 0
-//     falls in both modes, and also ~835 ns after it in double-res — the aux
-//     byte, half a cycle before the main one.
-// [B] Sather, Understanding the Apple IIe, p. 8-26 (page image): the left
-//     blanking lasts 1/2 us longer than in DOUBLE-RES, until the motherboard
-//     pattern loads. The colour phase agrees (-7 = +1 mod 4). TODO.md § 2.
+// This is a column, not a dot: the 7 dots the double-res picture starts early
+// are noteDoubleResRows' business.
 static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
                            bool eightyColNow)
 {
@@ -730,6 +723,77 @@ void Apple2Display::noteHblFetch(Memory& mem, const std::vector<Memory::VideoEve
         }
         applyVideoEvent(s, e.kind, e.value);
     }
+}
+
+// On a //e the 80-column / double-res picture starts 7 dots of 14M LEFT of the
+// 40-column one.
+// [A] Logic analyser on a real //e (Accurapple video_scanner/test_c_palhal.lac
+//     and test_n_palhal.lac @ 15ed7739): LDPS' falls ~345 ns after PHASE 0
+//     falls in both modes, and also ~835 ns after it in double-res — the aux
+//     byte, half a cycle before the main one.
+// [B] Sather, Understanding the Apple IIe, p. 8-26 (page image): the left
+//     blanking lasts 1/2 us longer than in DOUBLE-RES, until the motherboard
+//     pattern loads. The colour phase agrees (-7 = +1 mod 4: setSignalPhase).
+// [D] AppleWin (NTSC.cpp @ d3c98bae) draws both from the same place.
+// It shows only where the two share a screen, so only such a frame is shifted:
+// alone on the screen, either is just a picture a monitor centres.
+// Left as they were, both from the same x:
+// [F] a frame with a line that is double-res on one side only: what the shift
+//     register sends in the 7 dots after the last double-res byte is not
+//     measured. Settled by: a trace of a mid-line $C00C.
+// [F] an RGB card (it has its own shift timing) and a card that draws the
+//     Apple's modes itself (VidHD). Settled by: a photo of HGR MIXED with
+//     80-column text through a Chat Mauve.
+// [F] a //c is taken as a //e. Settled by the same photo on a //c.
+void Apple2Display::noteDoubleResRows(Memory& mem, const std::vector<Memory::VideoEvent>& events)
+{
+    leadFrame_ = false;
+    if (!mem.isIIE() || chatMauveActive() || cardDrawsApple_) return;
+    Memory::DisplayState start = (!events.empty() || frameCounter > 0)
+                                     ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
+    applyIdleSwitchOverride(start, mem);
+    if (!start.eightyCol && std::none_of(events.begin(), events.end(), [](const auto& e) {
+            return e.kind == Memory::VideoEventKind::EightyCol; })) return;
+    const auto isDouble = [](const Memory::DisplayState& s, int y) {
+        return s.eightyCol && (s.textMode || s.dhgr || (s.mixedMode && y >= kMixedTextFirstScanline));
+    };
+    bool split = false;
+    const auto note = [&](const Memory::DisplayState& s, int y0, int y1, int col0) {
+        for (int y = y0; y < y1; ++y) {
+            const bool dbl = isDouble(s, y);
+            bool& row = doubleResRow_[static_cast<std::size_t>(y)];
+            if (col0 == 0) row = dbl;
+            else if (row != dbl) split = true;
+        }
+    };
+    if (events.empty()) {
+        note(start, 0, kHeight, 0);
+    } else {
+        forEachBeamSegment(start, events, mem.videoStandard(), 0b11,
+            [&](const Memory::DisplayState& s, int y0, int y1, int col0, int, uint8_t) {
+                note(s, y0, y1, col0);
+            });
+    }
+    leadFrame_ = !split && std::find(doubleResRow_.begin(), doubleResRow_.end(), !doubleResRow_[0])
+                               != doubleResRow_.end();
+}
+
+// The published picture of such a frame, from the finished 560 dots: after the
+// demodulators and the burst, which decode each line in its own phase.
+const uint32_t* Apple2Display::assembleLeadFrame()
+{
+    frameLead_.assign(static_cast<std::size_t>(kWidthLead) * kHeight, 0xFF000000u);
+    for (int y = 0; y < kHeight; ++y) {
+        uint32_t* out = frameLead_.data() + static_cast<std::size_t>(y) * kWidthLead +
+                        (doubleResRow_[static_cast<std::size_t>(y)] ? 0 : kLeadDots);
+        if (useFrame80_) {
+            std::copy_n(frame80.data() + static_cast<std::size_t>(y) * kWidth80, kWidth80, out);
+        } else {
+            const uint32_t* in = frame.data() + static_cast<std::size_t>(y) * kWidth;
+            for (int x = 0; x < kWidth80; ++x) out[x] = in[x / 2];
+        }
+    }
+    return frameLead_.data();
 }
 
 void Apple2Display::renderInternalBeamTime(Memory& mem, const Memory::DisplayState& state)

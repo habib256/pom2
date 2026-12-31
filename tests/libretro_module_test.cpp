@@ -315,7 +315,7 @@ bool environment(unsigned command, void* data)
 void video(const void* data, unsigned width, unsigned height, size_t pitch)
 {
     ++frontend.videoFrames;
-    if (!data || !frontend.xrgb8888 || (width != 280 && width != 560) ||
+    if (!data || !frontend.xrgb8888 || (width != 280 && width != 560 && width != 567) ||
         height != 192 || pitch < width * sizeof(uint32_t)) {
         frontend.badFrame = true;
         return;
@@ -487,7 +487,7 @@ void run(Core& core, unsigned frames)
         frontend.inRun = false;
     }
     require(!frontend.badFrame && frontend.videoFrames - beforeVideo == frames,
-            "expected one valid 280/560 x 192 XRGB8888 frame per retro_run");
+            "expected one valid 280/560/567 x 192 XRGB8888 frame per retro_run");
     require(frontend.polls - beforePolls == frames, "expected one input poll per retro_run");
     require(frontend.audioBatches - beforeBatches == frames, "expected one audio batch per retro_run");
     const double expected = frames * audioRate / ntscRate;

@@ -144,9 +144,15 @@ void testEightyToFortyColumnSplitIsOneFrame()
     mem.setCycleCounter(static_cast<uint64_t>(8) * kCyclesPerLine);
     mem.memRead(CLR_TEXT);
     disp.render(mem);
-    assert(disp.width() == 560 &&
-           "a frame with an 80-col segment must be published at 560");
-    const std::vector<uint32_t> top = rows(disp, 0, 8);
+    // 567 = 560 + the 7 dots the 80 columns start left of the lo-res below
+    // (Apple2Display::noteDoubleResRows): they are at dots 0-559.
+    assert(disp.width() == 567 &&
+           "80 columns above a 40-column picture must be published at 567");
+    std::vector<uint32_t> top;
+    for (int y = 0; y < 8; ++y) {
+        const std::vector<uint32_t> line = rows(disp, y, y + 1);
+        top.insert(top.end(), line.begin(), line.begin() + 560);
+    }
     assert(top == textTop && "rows 0-7 must be this frame's 80-col text, not "
                              "the previous frame's picture");
     std::puts("  80-col/40-col beam split is one frame: OK");
@@ -201,13 +207,15 @@ void testPerLinePageSplitDoesNotGhostAcrossSegments()
     const auto f1 = shot(SET_PAGE1, false, w1);
     const auto f2 = shot(SET_PAGE2, false, w2);
     const auto fb = shot(SET_PAGE1, true,  wb);
-    assert(w1 == 560 && w2 == 560 && wb == 560);
+    // HGR over 80-column text: 567 dots, the HGR lines from dot 7, so its
+    // column 20 is dot 287 (Apple2Display::noteDoubleResRows).
+    assert(w1 == 567 && w2 == 567 && wb == 567);
     int dl = 0, dr = 0;
     for (int y = 0; y < 160; ++y)
         for (int x = 0; x < wb; ++x) {
             const size_t k = static_cast<size_t>(y) * wb + x;
-            const uint32_t want = (x < 280) ? f1[k] : f2[k];
-            if (fb[k] != want) { if (x < 280) ++dl; else ++dr; }
+            const uint32_t want = (x < 287) ? f1[k] : f2[k];
+            if (fb[k] != want) { if (x < 287) ++dl; else ++dr; }
         }
     assert(dl == 0 && "left half must be page 1");
     assert(dr == 0 && "right half must be page 2 — the left segment's dots "

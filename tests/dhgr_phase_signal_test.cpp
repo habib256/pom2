@@ -226,8 +226,11 @@ int main()
         d.render(split);
         assert(d.signalPhaseAt(40) == 0 && d.signalPhaseAt(150) == 1);
         const uint32_t* p = d.pixels();
-        const std::vector<uint32_t> top(p + 40 * d.width(), p + 41 * d.width());
-        const std::vector<uint32_t> bottom(p + 150 * d.width(), p + 151 * d.width());
+        // Both bands on one screen: DHGR from dot 0, HGR from dot 7
+        // (Apple2Display::noteDoubleResRows).
+        assert(d.width() == 567 && hgrRow.size() == 560 && dhgrRow.size() == 560);
+        const std::vector<uint32_t> top(p + 40 * 567 + 7, p + 41 * 567);
+        const std::vector<uint32_t> bottom(p + 150 * 567, p + 150 * 567 + 560);
         assert(top == hgrRow && "the HGR band took the DHGR band's phase");
         assert(bottom == dhgrRow);
         std::printf("split HGR/DHGR: each band demodulates with its own phase\n");
@@ -273,8 +276,11 @@ int main()
         d.render(split);
         assert(d.signalPhaseAt(40) == 0 && d.signalPhaseAt(150) == 1);
         const uint32_t* p = d.pixels();
-        const std::vector<uint32_t> top(p + 40 * d.width(), p + 41 * d.width());
-        const std::vector<uint32_t> bottom(p + 150 * d.width(), p + 151 * d.width());
+        // Both bands on one screen: DHGR from dot 0, HGR from dot 7
+        // (Apple2Display::noteDoubleResRows).
+        assert(d.width() == 567 && hgrRow.size() == 560 && dhgrRow.size() == 560);
+        const std::vector<uint32_t> top(p + 40 * 567 + 7, p + 41 * 567);
+        const std::vector<uint32_t> bottom(p + 150 * 567, p + 150 * 567 + 560);
         assert(top == hgrRow && "the HGR band took the DHGR band's phase");
         assert(bottom == dhgrRow);
         std::printf("split HGR/DHGR: AppleWin demod, same\n");

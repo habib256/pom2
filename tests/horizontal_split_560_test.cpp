@@ -218,6 +218,79 @@ int main()
         std::printf("  ok: 40- and 80-column cells share a line\n");
     }
 
+    // ── 4. The 7-dot lead: 80 columns start 7 dots of 14M left of 40.
+    //       [A] Accurapple test_c_palhal.lac / test_n_palhal.lac @ 15ed7739,
+    //       [B] Sather, Understanding the Apple IIe, p. 8-26
+    //       (Apple2Display::noteDoubleResRows). Explicit checks, not assert():
+    //       they must hold in a Release build too.
+    {
+        using Mode = Apple2Display::HiResMode;
+        const auto need = [](bool ok, const char* what, int y) {
+            if (ok) return;
+            std::fprintf(stderr, "7-dot lead: %s (y=%d)\n", what, y);
+            std::abort();
+        };
+        struct Picture { int w = 0; std::vector<uint32_t> px; };
+        const auto show = [](Memory& mem, Mode mode) {
+            Apple2Display d;
+            d.setAuxMemory(mem.auxDataMutable());
+            d.setHiResMode(mode);
+            d.render(mem);
+            Picture p;
+            p.w = d.width();
+            const uint32_t* px = d.pixels();
+            p.px.assign(px, px + static_cast<size_t>(p.w) * d.height());
+            return p;
+        };
+        const auto at = [](const Picture& p, int y, int x) {   // x in 14M dots
+            return p.px[static_cast<size_t>(y) * p.w + (p.w == 280 ? x / 2 : x)];
+        };
+        const auto hgr = [](Memory& m, bool mixed) {           // 80COL on, AN3 high: single HGR
+            m.setIIEMode(true); populate(m);
+            m.memWrite(IIE_80COL_ON, 0);
+            m.memRead(CLR_TEXT); m.memRead(SET_HIRES);
+            m.memRead(mixed ? 0xC053 : 0xC052);
+        };
+        constexpr int kLead = 7, kWide = W + kLead;            // spelled out: the pinned numbers
+        for (const Mode mode : {Mode::ColorNTSC, Mode::ColorCompMedium, Mode::ColorComp4Bit,
+                                Mode::MonoWhite, Mode::ColorCompositeOECpu,
+                                Mode::ColorCompositeOE, Mode::ColorAppleWin}) {
+            Memory mx; hgr(mx, true);
+            const Picture p = show(mx, mode);
+            need(p.w == kWide, "HGR over 80-column text is not 567 dots wide", 0);
+            for (int y = 0; y < 160; ++y)
+                for (int x = 0; x < kLead; ++x)
+                    need((at(p, y, x) & 0xFFFFFF) == 0, "a dot left of the HGR picture", y);
+            for (int y = 160; y < 192; ++y)
+                for (int x = W; x < kWide; ++x)
+                    need((at(p, y, x) & 0xFFFFFF) == 0, "a dot right of the 80 columns", y);
+        }
+        {   // Each half is the picture it is alone, only placed.
+            Memory mx, h, t; hgr(mx, true); hgr(h, false); makeText(t);
+            const Picture p = show(mx, Mode::ColorNTSC), ph = show(h, Mode::ColorNTSC),
+                          pt = show(t, Mode::ColorNTSC);
+            need(ph.w == 280 && pt.w == W, "a picture alone changed width", 0);
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < W; ++x)
+                    need(y < 160 ? at(p, y, x + kLead) == at(ph, y, x) : at(p, y, x) == at(pt, y, x),
+                         "a half is not the picture it is alone", y);
+        }
+        {   // Both halves double-res: nothing to shift.
+            Memory m; setup560(m); m.memRead(CLR_TEXT); m.memRead(0xC053);
+            need(show(m, Mode::ColorNTSC).w == W, "DHGR over 80 columns changed width", 0);
+        }
+        {   // A switch in the blanking: 40 columns above, 80 below.
+            Memory m;
+            m.setIIEMode(true); populate(m); m.memRead(SET_TEXT); m.memWrite(0xC00C, 0);
+            m.setCycleCounter(0);
+            m.beginVideoEventFrame();
+            m.setCycleCounter(static_cast<uint64_t>(kBandTop) * 65 + 5);
+            m.memWrite(IIE_80COL_ON, 0);
+            need(show(m, Mode::ColorNTSC).w == kWide, "a 40/80 band split is not 567 dots wide", kBandTop);
+        }
+        std::printf("  ok: 80 columns start 7 dots left of 40\n");
+    }
+
     std::printf("horizontal_split_560 OK\n");
     return 0;
 }

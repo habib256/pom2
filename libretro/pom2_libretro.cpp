@@ -55,7 +55,7 @@ using pom2::libretro::coreOption;
 
 VideoTiming machineTiming = POM2_TIMING_NTSC;
 constexpr unsigned kWidth = 280;
-constexpr unsigned kMaxWidth = 560;
+constexpr unsigned kMaxWidth = 567;   // Apple2Display::kWidthLead: 40 and 80 columns on one screen
 constexpr unsigned kHeight = POM2_TIMING_NTSC.visibleScanlines;
 constexpr unsigned kSampleRate = 44100;
 constexpr unsigned kMaxAudioFrames =

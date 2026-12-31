@@ -791,7 +791,7 @@ public:
     void setJoystickAxes(float x, float y);
 
     /// Render the current Apple II video state entirely on the CPU. No GL
-    /// context is involved; width is 280 or 560 (docs/SDK.md § Rendering, by mode).
+    /// context is involved; width is 280, 560 or 567 (docs/SDK.md § Rendering, by mode).
     /// At construction this is POM2's composite colour table (setDisplayMode()
     /// selects another CPU renderer, OpenEmulator's composite included). The
     /// CRT glass pass never runs here, so a frame is technical evidence and

@@ -2256,8 +2256,13 @@ left") is about where 80-column video sits: [A] Accurapple's captures
 ~345 ns after PHASE 0 falls in both modes, and also ~835 ns after it in
 double-res, so the aux byte leaves 7 dots of 14M before the place of a
 40-column byte; [B] Sather, *Understanding the Apple IIe*, p. 8-26, says the
-same. POM2 draws both pictures from the same x (owner's decision, `TODO.md`
-§ 2); 80COL's own column is left as measured. The table beside the photographs gives the same order
+same. Since 2026-12-31 a frame that shows both kinds of line is published
+567 dots wide, the double-res lines from dot 0 and the others from dot 7
+(`Apple2Display::noteDoubleResRows`, applied to the finished picture by
+`assembleLeadFrame`; pinned by `horizontal_split_560`). Any other frame keeps
+its 280 or 560 dots. Left aligned, [F]: a frame with a line that is double-res
+on one side only, an RGB card, a VidHD. 80COL's own column is left as
+measured. The table beside the photographs gives the same order
 (TEXT/MIXED 3, PAGE2 2, ALTCHAR 1 on the IIgs scale, "//e −1"), and [D] MAME
 `apple2video.cpp` @ mame0289 delays `altcharset_w` like `an3_w`. In 80
 columns the change falls between a column's aux and main halves ([B,
@@ -4494,7 +4499,7 @@ black.
 | `NTSC_REMOVE_WHITE_RINGING` / `_BLACK_GHOSTING` / `_GRAY_CHROMA` = 1 (`:38-40`; `:998-1032`, `:1047-1063`) | **Taken**: white and black forced in both tables, the two greys (`0x83`, `0x78`) in the Monitor's only |
 | Lookup `getScanlineColor` `:395-399` | **Taken** |
 | Line start two pixels early, TV always and the Monitor on a coloured line (`:766-769`, GH#341); the black-and-white Monitor line unshifted | **Taken** (`kLead`; per column, so a mid-line switch is placed as AppleWin's `:2081-2105` places it) |
-| One more pixel early for DHGR / DLGR / 80-column text (`:776-784`, GH#555) | **Not taken**: it undoes AppleWin's one-dot data delay of those modes (`:1405`, `:1810`), which POM2 does not have (its 14 MHz phase is `phaseOffset`, MAME's rotl4 absX+1); POM2's DHGR and 80 columns land where AppleWin's do relative to hi-res. AppleWin's DLGR has no data delay and still takes the pixel (`:1478-1515`), one dot left of its DHGR: **not followed** — POM2's DLGR is placed and phased as its DHGR |
+| One more pixel early for DHGR / DLGR / 80-column text (`:776-784`, GH#555) | **Not taken**: it undoes AppleWin's one-dot data delay of those modes (`:1405`, `:1810`), which POM2 does not have (its 14 MHz phase is `phaseOffset`, MAME's rotl4 absX+1); inside the 560 dots POM2's DHGR and 80 columns land where AppleWin's do relative to hi-res; the real 7-dot lead, which AppleWin does not draw, is added afterwards (`assembleLeadFrame`). AppleWin's DLGR has no data delay and still takes the pixel (`:1478-1515`), one dot left of its DHGR: **not followed** — POM2's DLGR is placed and phased as its DHGR |
 | Two samples past the line's end (`:686-711`): the last column's pixel, then 0 | **Taken** as two 0 samples (POM2's stream has no data delay, so both are 0); AppleWin then forces its DHGR's last pixel black (`:706-709`): **not followed** (one column) |
 | Black-and-white table per line when the burst counter says so (`updatePixels` `:603-655`) | **Taken**, per byte column, but **which** columns is POM2's burst model, not AppleWin's counter |
 | Burst window `VIDEO_SCANNER_HORZ_COLORBURST_BEG/END` hpos 12-15 (`:98-99`), the counter (graphics set 1024, text −1 per cycle in the window, colour while ≥ 2: `:581-584`, `:1709-1737`) — the first TEXT frame keeps colour until it decays | **Not taken**: POM2's burst gate is Sather's hpos 13-16 (`ColourBurst.h`, [B]) and its monitor's answer `BurstMonitor.h` |

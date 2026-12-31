@@ -121,6 +121,9 @@ public:
         bool grey       = false;   ///< every graphics mode in grey
         /// The MIXED band's text stays crisp (not the user's MIXED text choice).
         bool crispMixedText = false;
+        /// The card draws the Apple's modes from the bus, not from the
+        /// motherboard's video signal: no 7-dot lead between them.
+        bool drawsAppleModes = false;
         /// 16 colours (0xAABBGGRR) for lo-res and double lo-res, or null.
         const uint32_t* loResPalette = nullptr;
     };

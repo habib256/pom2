@@ -153,7 +153,7 @@ by definition; it leaves the latch 00 until the next text page).
 | M15 HGR edges, bit-7 pairs | A-07 | `renderHiResChatMauve80`, the bank of a straddling cell, the first/last dots ([D] AppleWin only) | the colour of each pair's shared cell (which byte's bit 7 wins); whether dots 0, 1, 278, 279 show |
 | M16 MIXED boundaries | A-06 | mixed DHGR cut / repeat over a free 4-dot grid ([A] one unit) | each bit-7 change at the four grid phases (stream bytes 20-23): POM2's capture is the prediction; a second unit |
 | M17 latch changed mid-frame | A-05 | the latch replay (`forEachBeamSegment`, `latchBefore`), the AN3 column (h − 24, [F]) | BW560 to line 64, MIXED to 128, COL140 below; the line and column where each change lands |
-| M18 40/80 alignment | A-13 | 80-column picture aligned with 40 (POM2 = MAME) | `!` columns in line = POM2; 80 columns half a character left = the shift arekkusu42's table reports for the //e |
+| M18 40/80 alignment | A-13 | 80-column picture against 40 (POM2 since 2026-12-31: 7 dots left, as on a //e; MAME: aligned) | 80 columns half a character left = POM2, the //e's shift; `!` columns in line = MAME |
 | M19 the reel | A-03 | plan P5: does the adapter infer 80COL from what it sees? | § The reel |
 | M20 adapter set to colour | A-99 | hazard | a text page; the latch COL140 |
 

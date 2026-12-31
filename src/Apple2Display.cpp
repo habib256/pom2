@@ -638,7 +638,7 @@ void Apple2Display::render(Memory& mem)
     publishCardBorderRows(mem, /*cardPicture=*/false);
     CardModeScope cardModes(*this, mem, events);   // a card's rules for the Apple's modes
     BeamTimeRam beamRam(*this, mem, events);   // after the card: see _Beam.cpp
-    noteHblFetch(mem, events);                 // a ][: hblDot (_Beam.cpp)
+    noteHblFetch(mem, events); noteDoubleResRows(mem, events);   // hblDot, the 7-dot lead (_Beam.cpp)
     computeBurstResponse(mem, events);         // per-line colour burst (_Burst.cpp)
     // Whether the 32-row text band needs patching is NOT a property of the
     // frame's final state, and it is not "any band was mixed graphics"

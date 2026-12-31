@@ -953,11 +953,13 @@ void testMixedTextChoice()
         gSwWrite = true;
         const Hand split = mixedShot(Mode::ColorNTSC, ntsc, MT::Coloured, 0xC00D, 176, 2);
         gSwWrite = false;
-        assert(split.w == 560 && t80.w == 560 && t40.w == 280);
+        // Both widths on one screen: 567 dots, the 80 columns from dot 0 and
+        // the rest from dot 7 (Apple2Display::noteDoubleResRows).
+        assert(split.w == 567 && t80.w == 567 && t40.w == 280);
         assert(rowsEqual(split, t80, 176, 192) && "80-column part = an 80-column band");
         for (int y = 160; y < 176; ++y)
             for (int x = 0; x < 560; ++x)
-                assert(split.px[size_t(y) * 560 + x] == t40.px[size_t(y) * 280 + x / 2] &&
+                assert(split.px[size_t(y) * 567 + 7 + x] == t40.px[size_t(y) * 280 + x / 2] &&
                        "40-column part = a 40-column band");
     }
     // A page flip in vertical blanking: the band is page 1's, as the

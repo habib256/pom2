@@ -12,6 +12,15 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2026-12-31 — 80 columns start 7 dots left of 40
+
+- On a //e the 80-column and double-res picture starts 7 dots of 14M before the 40-column one ([A] Accurapple's
+  logic-analyser captures, [B] Sather, *Understanding the Apple IIe*, p. 8-26). POM2 drew both from the same x. A frame
+  that shows both (HGR or GR MIXED over 80-column text, a mode change between two lines) is now 567 dots wide, each
+  line in its place. The dots themselves are unchanged, and so is every other frame.
+- Pitfall: the SDK and the libretro core can now hand over a third width. Not shifted, [F]: a frame with a line split
+  between the two, an RGB card, a VidHD.
+
 ## 2026-12-30 — Eighth round: wide WOZ tracks, protected hard disks, F12 and the tape
 
 [The round](docs/audits/bug-hunt-2026-12-30-round8.md): sources, what stays open, what is unknown.

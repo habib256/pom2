@@ -236,6 +236,10 @@ pom2::CardVideoSource::AppleModeRules VidHDCard::appleModeRules() const
     const bool hiResMono = prefs_.monochrome == Monochrome::HiResAndDhgr ||
                            pom2::vidhd::monochromeFlag(monoColor_);
     AppleModeRules r;
+    // [F] Where the card puts 80 columns against 40 is not known; it does not
+    // see the motherboard's shift register. Settled by: a capture of its HDMI
+    // output in HGR MIXED with 80-column text.
+    r.drawsAppleModes = true;
     r.grey       = grey();
     r.monoDouble = dhgrMonochrome() || hiResMono || prefs_.monochrome != Monochrome::No;
     r.monoHiRes  = hiResMono;

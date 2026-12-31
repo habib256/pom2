@@ -442,8 +442,8 @@ def group_m():
     p.picture += TSTR(PG_T80, 20, 12, "80 COLUMNS: ! AT COLUMNS 0 1 78 79")
     p.picture += COPY(PG_T80, 12, 13, 24)
     p.spec = "A-13"
-    p.settles = "Whether the 80-column picture sits 7 dots left of the 40-column one (POM2 = MAME: aligned)"
-    p.outcomes = "Left bars of both halves in line = POM2; the 80-column bar half a character left = shift"
+    p.settles = "Whether the 80-column picture sits 7 dots left of the 40-column one (POM2: yes, as on a //e; MAME: aligned)"
+    p.outcomes = "Left bars of both halves in line = MAME; the 80-column bar half a character left = POM2"
 
     # A-03 the reel
     p = P('M', 19, "REEL", "MODE SEQUENCE REEL", "", "SPACE: NEXT CASE",
