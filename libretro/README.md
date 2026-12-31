@@ -259,6 +259,28 @@ phosphor gamma, scanlines, curvature, centre lighting, mask type and
 strength, luminance gain, bloom, analog bandwidth). The shaders run with the
 Vulkan, Metal, Direct3D 11/12 and GL core video drivers.
 
+### On Batocera
+
+Batocera names the shader itself each time it starts RetroArch, so the core
+preset above is never loaded there: POM2's presets have to be Batocera
+*shader sets*. `batocera/boot-custom.sh`, in the Linux ZIPs, declares them at
+every boot, along with the core. Written for Batocera 44:
+
+1. Copy `cores/pom2_libretro.so` and `info/pom2_libretro.info` to
+   `/userdata/bios/pom2/core/`, and your ROMs to `/userdata/bios/pom2/`.
+2. Copy the folder `shaders/shaders_slang/pom2` to `/userdata/shaders/pom2`.
+3. Copy `batocera/boot-custom.sh` to `/boot/boot-custom.sh` (the BATOCERA
+   partition; `mount -o remount,rw /boot` over SSH). If you already have one,
+   add the function `pom2_install` and its call to it. Restart.
+4. Choose **libretro: pom2** as the emulator of the Apple II system.
+
+The colour monitor, `pom2-crt`, is then the Apple II default. For another
+one, set **Game Rendering & Shaders → Shader Set** to `pom2-crt-monochrome`,
+`pom2-crt-monochrome-white` or `pom2-crt-peritel`. A shader set already
+chosen there, for all systems, for the Apple II or for one game, wins over
+the default: put it back to **Auto**, or choose `pom2-crt`. The default
+applies to the whole Apple II system, MAME's libretro core included.
+
 ## Controllers
 
 Choose the controller type in **Quick Menu → Controls → Port 1 Controls →

@@ -12,6 +12,13 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2026-12-31 — Libretro: the CRT shaders on Batocera
+
+- **Batocera showed the bare picture.** It starts RetroArch with `--set-shader` (its general default,
+  `sharp-bilinear-simple`), which wins over the core preset `presets/POM2/POM2.slangp`. The presets are now four Batocera
+  shader sets, `pom2-crt` the Apple II default, declared by `libretro/batocera/boot-custom.sh`, which the Linux ZIPs carry.
+  Pinned by `libretro_batocera_install`. Pitfall: a set chosen in EmulationStation still wins over that default.
+
 ## 2026-12-31 — Debugger: disassemble from here, the banks written, code in any bank
 
 - **A line stuck as `.BYTE`.** Go to an address inside an instruction drew the byte above it as data, and the listing
