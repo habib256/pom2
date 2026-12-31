@@ -23846,11 +23846,13 @@ button had opened it and nothing failed. A machine that runs is never touched.
 The rule is `pom2::romDownloadEnd` (`RomOfferText.h`, pinned in `rom_fetch`);
 until 2026-12-18 the new user was left on an empty screen with 61 ROMs and a
 sentence about the Profile menu.
-A ROM the user drops or imports starts it the same way (`startMachineAfterRomImport`).
+A ROM the user drops or imports starts it the same way (`startMachineAfterRomImport`),
+and withdraws the download offer if it is open: the next launch offers what is still missing.
 **A disk asked for while no ROM was loaded** (command line, Explorer, a drop, a URL, Recent disks, the Disk Library's
 insert + boot) waits in `DiskWaitingForRom` (`RomOfferText.h`); `bootDiskThatWaited`, polled every frame, boots it as
 soon as a ROM is loaded, whoever loaded it. Until 2026-12-31 it was lost with one log line. The last one asked for
-wins; a session loaded meanwhile drops it. It lives in memory only: a restart forgets it. `--prodos-folder` and
+wins; a session loaded meanwhile drops it, and so does **Do not start this disk** on the empty screen. Inserting another
+disk without booting does not. Once it boots, the Welcome panel closes: it covered the screen. It lives in memory only: a restart forgets it. `--prodos-folder` and
 SmartPort `--mount`s given beside it do not survive the switch to the new machine.
 `MainWindow`'s
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only

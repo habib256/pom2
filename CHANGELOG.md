@@ -12,6 +12,11 @@ marker and the previous one.
 
 **v1.3.5 marker** — 2026-12-30. Release notes: [v1.3.5](docs/releases/v1.3.5.md). Libretro core released with it: [libretro-v1.3.5](docs/releases/libretro-v1.3.5.md).
 
+## 2027-01-01 — CI: the macOS tests run again
+
+- **The macOS job stopped before its tests.** `libretro_batocera_install` is registered on Linux alone, and
+  `tools/ctest_registered.txt` required it on macOS too. It carries the `linux` tag now.
+
 ## 2026-12-31 — Libretro: the CRT shaders on Batocera
 
 - **Batocera showed the bare picture.** It starts RetroArch with `--set-shader` (its general default,
@@ -27,9 +32,10 @@ The published v1.3.5 ZIP, driven on GitHub's Windows runners.
   offered the ROMs, and the machine then started without it: only the log said so. The last disk asked for waits
   (`DiskWaitingForRom`, `RomOfferText.h`), is named on the empty screen, and boots however the ROM arrives: download,
   import, Reload ROM, Machine ▸ Profile. The Disk Library's insert + boot waits too. A session loaded meanwhile
-  drops it. The holder and its wiring are pinned by `rom_fetch`; the boot itself was seen on the real window.
+  drops it, and so does **Do not start this disk** on the empty screen. Welcome closes when it boots: it covered the
+  screen. The holder and its wiring are pinned by `rom_fetch`; the boot itself was seen on the real window.
 - **A ROM dropped or imported starts a machine that had none**, as a download did. Dropped together with a disk, it is
-  installed first; it used to be skipped.
+  installed first; it used to be skipped. The download offer, if open, goes: it stood over the machine, its count stale.
 - **A disk named at launch that does not boot says why in a dialog**, not only in the log.
 - **The Windows ZIP stores `/`, not `\`** ([B] PKWARE APPNOTE 6.3.10 § 4.4.17.1): PowerShell 5.1's `Compress-Archive`
   wrote 220 of its 226 names with backslashes. CMake's archiver makes it now, and the release refuses a malformed one

@@ -86,6 +86,11 @@ void MainWindow::renderRomDownloadOffer()
     if (!ImGui::BeginPopupModal(kRomOfferTitle, nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize))
         return;
+    if (!romOfferPending_) {   // withdrawn: a ROM of the user's own started the machine
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
 
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
     // The catalogue's size and what is missing: an upgrade that grew the
@@ -197,6 +202,9 @@ void MainWindow::startMachineAfterRomImport()
     if (romLoaded_) return;
     reloadMissingFirmware();
     if (!romLoaded_) return;   // no main ROM among them: the notice stays
+    // Its count is stale and it stood over the running machine. Not recorded
+    // as answered: the next launch offers what is still missing.
+    romOfferPending_ = false;
     tapeStatusMessage = "ROM installed: " +
         std::string(pom2::profileConfig(activeProfile).displayName) + " started.";
     tapeStatusUntil = lastFrameTime + 8.0;
@@ -208,6 +216,9 @@ void MainWindow::bootDiskThatWaited()
     if (disk.empty()) return;
     std::string error;
     if (insertAndBootImage(disk, error)) {
+        // It opened by itself for want of a ROM, and floats over the screen
+        // the disk now starts on. Help has it.
+        show(pom2::PanelId::Welcome) = false;
         tapeStatusMessage = "Booted: " + pom2::mediaDisplayName(disk);
         tapeStatusUntil   = lastFrameTime + 8.0;
         pom2::log().info("ROM", "ROM installed: booted the disk asked for before it: " + disk);
@@ -334,9 +345,11 @@ void MainWindow::renderMissingFirmwareNotice()
             const bool busy = romStatusPanel && romStatusPanel->downloadRunning();
             ImGui::TextWrapped("Download the ROMs: the machine then starts by itself. "
                                "Or drop your ROM file onto this window.");
-            if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty())
+            if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty()) {
                 ImGui::TextWrapped("%s starts once the ROM is installed.",
                                    pom2::mediaDisplayName(disk).c_str());
+                if (ImGui::Button("Do not start this disk")) diskWaitingForRom_.forget();
+            }
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Download missing ROMs")) openRomSetup(true);
             if (ImGui::Button("Reload ROM")) reloadMissingFirmware();
