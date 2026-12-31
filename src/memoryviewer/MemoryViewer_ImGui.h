@@ -136,6 +136,10 @@ public:
 
     /// Put the view on `address` (the history keeps where it was).
     void navigateToAddress(int address);
+    /// The cell `location` names, in the bank that holds it; an unqualified
+    /// address is one the CPU sees, so in the CPU view (navigateToAddress
+    /// keeps the bank chosen).
+    void show(pom2::DebugAddress location);
 
     /// The byte under the cursor (the moving end of the selection); false
     /// when nothing is selected.
@@ -225,6 +229,7 @@ private:
     pom2::DisasmView codeView(const MemoryViewerFrame& f) const { return {codeBytes_.data(), f.isa, &evidence_}; }
     /// Where the view was below $C000 and above, for chooseSource().
     uint16_t lowPlace_ = 0x0000, highPlace_ = 0xD000;
+    uint8_t  auxIndex_ = 0;            ///< the RamWorks bank last shown (Aux, ALTZP)
 
     void drawToolbar(const MemoryViewerFrame& f, const Context& ctx);
     void drawComparison(const MemoryViewerFrame& f);
@@ -238,9 +243,12 @@ private:
     void goTo(pom2::DebugAddress location);
     void applyLocation(pom2::DebugAddress location);
     void chooseSource(pom2::DebugBank source);   ///< another bank, at a place it has
+    void goToMachine(const MemoryViewerFrame& f, uint16_t addr);
+    uint16_t shown() const;            ///< the cursor if on screen, else the view
+    void noteAuxIndex();
     void back();
     void forward();
-    uint16_t here() const;             ///< the place the history records
+    uint16_t here() const;             ///< the cursor, on screen or not
     void search(const MemoryViewerFrame& frame, bool backwards);
     void stageEdit(uint16_t address, uint8_t value);
     void undo();

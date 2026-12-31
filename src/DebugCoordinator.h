@@ -67,7 +67,8 @@ public:
     /// "Show $xxxx in the Memory Viewer" from another window: the viewer
     /// focused last if it is open, else the first one open, else viewer 1,
     /// opened and brought forward.
-    void showInMemoryViewer(uint16_t addr);
+    /// `bank`: the byte's own when the asker knows it, else what the CPU sees.
+    void showInMemoryViewer(uint16_t addr, DebugBank bank = {});
     /// "New Memory Viewer": the first one closed, opened at `addr` (or where
     /// the viewer focused last stands). False when all eight are open.
     bool openNewViewer(int addr = -1);

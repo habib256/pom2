@@ -14,7 +14,8 @@ bytes long and nothing says where the one before an address began. The guess
 takes the longest run of ordinary instructions that ends exactly on the line,
 and what is known wins over it: the PC, your PC breakpoints and, in the
 Debugger, the instructions in its history and profile are instruction starts
-no line may cover when the line is walked; your labels count as starts too,
+no line may cover when the line is walked (a line you chose **Disassemble from
+here** on is one too, and wins over all of them but the PC); your labels count as starts too,
 more softly. A line already drawn is re-checked only for its length: a
 breakpoint added inside it, or one removed from where it cut a line, shows
 once those lines are walked anew (the listing taken to an address outside
@@ -167,13 +168,15 @@ RAM, `D000:4C no write` when the card is write-protected.
 
 When the listing starts at the wrong byte (a **Go to** that lands on an
 operand draws `.BYTE` lines), right-click the line where the instruction
-starts and choose **Disassemble from here**.
+starts and choose **Disassemble from here**. The window remembers it until POM2
+closes, while the byte there stays the same.
 
 The **Memory** row (**more**, or the pointer on the state row) names the bank
 the CPU reads (**R**) and the one it writes (**W**): `RAM R main W aux0` is
 RAMWRT on with RAMRD off, `$D000 R rom0 W --` a write-protected language
 card. `$0400` and `$2000` appear only when 80STORE sends the display pages to
-another bank than the rest of the RAM.
+another bank than the rest of the RAM. `--` on the read side is a RamWorks
+bank that is not installed.
 
 A breakpoint stops before its instruction executes. Resuming with **Run**, the
 toolbar or another run control lets that instruction execute once before the

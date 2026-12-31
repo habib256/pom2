@@ -203,8 +203,13 @@ uint16_t disasmPrevious(const DisasmView& view, uint16_t addr)
     if (plausibleRun(view, addr, kResyncCheck) < kResyncCheck) {
         int shortBy = 0, longest = run;
         for (int k = 1; k <= 3; ++k) {
+            // Not over a Known start: it may begin those bytes only when its
+            // instruction ends at `addr`, and none lies inside them.
+            const bool known = view.at(back(k)) == StartEvidence::Known;
+            if (known && disasmOpcodeLength(view.mem, back(k), view.set) != k) break;
             const int reach = longestRun(chainsTo(view, back(k)));
             if (reach >= kDataRun && reach + k > longest) { longest = reach + k; shortBy = k; }
+            if (known) break;
         }
         if (shortBy) return back(shortBy);
     }
@@ -252,14 +257,14 @@ void DisasmWalk::rebuild(uint16_t addr)
     anchor_ = 0;
 }
 
-void DisasmWalk::anchorAt(const DisasmView& view, uint16_t addr)
+void DisasmWalk::anchorAt(const DisasmView& view, uint16_t addr, bool readAgain)
 {
     const int found = find(addr);
     if (found < 0) { rebuild(addr); return; }
     const auto i = static_cast<std::size_t>(found);
     // Where the anchor already is: a scroll left it there (its cut lines
     // stay, or the way back would differ), or nothing changed.
-    if (i == anchor_) return;
+    if (i == anchor_ && !readAgain) return;
     anchor_ = i;
     if (data_[i]) rewalkFrom(view, i, /*whole=*/false);
 }

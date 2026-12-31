@@ -93,11 +93,18 @@ bool DebugCoordinator::anyViewerOpen() const
     return memview::showTarget(openFlags(), -1) >= 0;
 }
 
-void DebugCoordinator::showInMemoryViewer(uint16_t addr)
+void DebugCoordinator::showInMemoryViewer(uint16_t addr, DebugBank bank)
 {
     const int i = target();
     if (flag_) flag_(i) = true;
-    viewers_[static_cast<std::size_t>(i)]->navigateToAddress(addr);
+    MemoryViewer_ImGui& v = *viewers_[static_cast<std::size_t>(i)];
+    // A viewer on the CPU view stays there when that shows the cell (bytes
+    // are typed over in that view only).
+    if (bank.kind != DebugBank::Any && v.source().kind == DebugBank::Any) {
+        auto st = controller_.lockState();
+        if (physicalCell({addr, st.memory().debugBank(addr)}) == physicalCell({addr, bank})) bank = {};
+    }
+    v.show({addr, bank});
     focusNext_[static_cast<std::size_t>(i)] = true;
     lastFocused_ = i;
 }
@@ -236,7 +243,7 @@ void DebugCoordinator::renderMemoryViewers(Debugger_ImGui& debugger)
                 case K::Address:
                     if (r.action == DebugAddressAction::ShowInMemoryViewer) {
                         lastFocused_ = i;
-                        showInMemoryViewer(r.addr);
+                        showInMemoryViewer(r.addr, r.bank);
                     } else {
                         debugger.applyAddressAction(controller_, r.action, r.addr,
                                                     memview::windowId(i), r.bank);

@@ -96,7 +96,7 @@ std::string whenText(const Debugger::Condition* condition, const Debugger::Gate*
 
 void Debugger_ImGui::showInListing(uint16_t addr, DebugBank bank)
 {
-    listing_.viewAddr = addr;
+    listing_.goTo(addr);
     listing_.cursorAddr = addr;
     listing_.cursorBank = {};
     listing_.cursorValid = true;

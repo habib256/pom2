@@ -605,6 +605,37 @@ void testDisassembleFromHere()
         walk.layout(marked, 8, 20, lines);
         healed("from here wins over a Known start");
     }
+    {   // Go to the line the anchor already stands on (a small scroll put it
+        // there) reads it again too; the scroll itself does not.
+        mem[0x0C00] = 0x58;
+        DisasmWalk walk;
+        walk.anchorAt(view, 0x0C00);
+        walk.layout(view, 9, 20, lines);
+        walk.scroll(view, -1);
+        walk.anchorAt(view, 0x0BFF);
+        walk.layout(view, 8, 20, lines);
+        check(walk.anchor() == 0x0BFF && at(0x0BFF).data, "a scroll keeps the .BYTE line");
+        walk.anchorAt(view, 0x0BFF, /*readAgain=*/true);
+        walk.layout(view, 8, 20, lines);
+        healed("Go to the anchor's own .BYTE line reads it again");
+    }
+    {   // Code, RTS, a table: going up to the Known RTS from inside the table
+        // never swallows it (it did, whenever a long run ended just before).
+        std::vector<uint8_t> prog(0x10000, 0xEA);
+        prog[0x0304] = 0x60;
+        for (int a = 0x0305; a < 0x0340; ++a) prog[a] = a < 0x0307 ? 0x02 : 0x00;
+        const pom2::DisasmEvidence known = [](uint16_t a) {
+            return a == 0x0304 ? pom2::StartEvidence::Known : pom2::StartEvidence::None;
+        };
+        const DisasmView marked{prog.data(), Cpu6502Set::Nmos6502, &known};
+        for (uint16_t from = 0x0305; from < 0x0310; ++from) {
+            DisasmWalk walk;
+            walk.anchorAt(marked, from);
+            walk.layout(marked, 14, 20, lines);
+            check(at(0x0304).length == 1 && contiguous(prog, Cpu6502Set::Nmos6502, lines),
+                  "going up: a Known start is never inside a data line");
+        }
+    }
     {   // A longer instruction swallows kept lines and rejoins them; an
         // address outside the walk starts a new one.
         DisasmWalk walk;

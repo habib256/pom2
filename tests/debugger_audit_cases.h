@@ -328,10 +328,28 @@ void testMemoryRow()
     assert(has(row, "RAM R main W main") && has(row, "$0400 R aux0 W aux0") && !has(row, "$2000"));
     (void)mem.memRead(0xC057);                           // HIRES
     assert(has(text(mem), "$2000 R aux0 W aux0"));
+    (void)mem.memRead(0xC054);                           // PAGE1: only the stores differ
+    mem.memWrite(0xC005, 0);
+    row = text(mem);
+    assert(has(row, "RAM R main W aux0") && has(row, "$0400 R main W main") && has(row, "$2000 R main W main"));
+    mem.memWrite(0xC004, 0);
+    mem.memWrite(0xC003, 0);
+    assert(has(text(mem), "RAM R aux0 W main") && has(text(mem), "$0400 R main W main"));
+    mem.memWrite(0xC002, 0);
     mem.memWrite(0xC009, 0);                             // ALTZP
     assert(has(text(mem), "ZP aux0"));
     (void)mem.memRead(0xC08A);                           // read ROM, writes dropped
     assert(has(text(mem), "$D000 R rom0 W --"));
+    // What stands out: a bank paged in, a read of no memory at all; not a
+    // write-protected language card under the ROM.
+    using B = pom2::DebugBank;
+    const auto paged = [](B read, B write) {
+        pom2::MemoryRow r{};
+        r.ram = r.text = r.hires = {read, write};
+        return pom2::memoryRowTokens(r).front().paged;
+    };
+    assert(!paged({B::Main}, {B::Main}) && !paged({B::Rom}, {B::Ignored}));
+    assert(paged({B::Main}, {B::Aux}) && paged({B::Aux}, {B::Main}) && paged({B::Ignored}, {B::Ignored}));
     std::printf("[ OK ] Memory row: read and write banks, display pages under 80STORE\n");
 }
 

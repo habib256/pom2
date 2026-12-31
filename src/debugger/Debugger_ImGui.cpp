@@ -163,7 +163,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // does not hold", 2026-11-25).
     if (wasRunning_ != snap.running) listing_.lookingAround = false;
     if (!snap.running && (selectPc_ || wasRunning_ || cursorCycles_ != snap.cycles)) {
-        listing_.viewAddr = listing_.cursorAddr = snap.pc;
+        listing_.goTo(listing_.cursorAddr = snap.pc);
         listing_.cursorBank = snap.pcBank;
         listing_.cursorValid = true;
         listing_.lookingAround = false;
@@ -172,7 +172,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     }
     cursorCycles_ = snap.cycles;
     wasRunning_ = snap.running;
-    if (following()) listing_.viewAddr = snap.pc;
+    if (following() && listing_.viewAddr != snap.pc) listing_.goTo(snap.pc);
     // "Show $xxxx in the listing", asked while this panel was closed or a
     // hidden tab: applied HERE, after the lines above — which, on the frame
     // the panel comes back, would send the listing to the PC again.
@@ -184,7 +184,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         // a Run To Cursor on that key could never stop.
         const DebugAddress spot = cpuSpot(
             {showAddr_, namesCell({showAddr_, showBank_}) ? showBank_ : DebugBank{}}, snap.banks.data());
-        listing_.viewAddr = listing_.cursorAddr = spot.addr;
+        listing_.goTo(listing_.cursorAddr = spot.addr);
         listing_.cursorBank = spot.bank;
         listing_.cursorValid = true;
         listing_.lookingAround = true;
@@ -195,8 +195,10 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         // The instruction just written, even where the listing had drawn
         // `.BYTE`. The scroll suspends the following; the box is the user's.
         const auto at = static_cast<uint16_t>(assembledAt_);
-        listing_.disassembleAt(listingView(snap), at);
-        listing_.viewAddr = at;
+        listing_.disassembleAt(listingView(snap), snap.banks.data(), at);
+        listing_.viewAddr = listing_.cursorAddr = at;
+        listing_.cursorBank = snap.banks[at];
+        listing_.cursorValid = true;
     }
     assembledAt_ = -1;
     handleKeys(ctrl, snap);
@@ -1183,7 +1185,8 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
             "blanking), numbered like AppleWin's v: and h:. Green while the beam\n"
             "draws, yellow in blanking. \"more\" shows these rows above the listing.\n"
             "RAM = $0200-$BFFF. R = the bank the CPU reads, W = the one it writes\n"
-            "(-- : the write is dropped). $0400 and $2000 are named when 80STORE\n"
+            "(-- : no memory there: a write-protected language card, or a RamWorks\n"
+            "bank that is not installed). $0400 and $2000 are named when 80STORE\n"
             "sends the display pages to another bank than the rest.",
             snap.p,
             snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
@@ -1296,6 +1299,7 @@ void Debugger_ImGui::noteKnownStarts(const Snapshot& snap)
     for (const auto& e : snap.history) if (mappedNow(e.pc, e.bank)) knownStarts_.push_back(e.pc);
     for (const auto& e : snap.profile) if (mappedNow(e.pc, e.bank)) knownStarts_.push_back(e.pc);
     for (const auto& bp : snap.breakpoints) if (mappedNow(bp.addr, bp.bank)) knownStarts_.push_back(bp.addr);
+    listing_.stated.applyTo({snap.memory.data(), snap.isa, nullptr}, snap.banks.data(), snap.pc, knownStarts_);
     std::sort(knownStarts_.begin(), knownStarts_.end());
     knownStarts_.erase(std::unique(knownStarts_.begin(), knownStarts_.end()), knownStarts_.end());
     evidence_ = [this](uint16_t addr) {
@@ -1332,7 +1336,7 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
         gotoFailed_ = !symbols_.resolveLocation(gotoEntry_, location) || !namesCell(location);
         if (!gotoFailed_) {
             const DebugAddress spot = cpuSpot(location, snap.banks.data());   // A15: maybe elsewhere
-            listing_.viewAddr    = spot.addr;
+            listing_.goTo(spot.addr);
             listing_.lookingAround = true;
             listing_.cursorAddr  = spot.addr;
             listing_.cursorBank  = spot.bank;
@@ -1395,7 +1399,7 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     const auto moveCursor = [&](uint16_t to) {
         listing_.cursorAddr = to; listing_.cursorBank = snap.banks[to]; listing_.cursorValid = true;
     };
-    const auto show = [&](uint16_t to) { listing_.viewAddr = to; listing_.lookingAround = true; moveCursor(to); };
+    const auto show = [&](uint16_t to) { listing_.goTo(to); listing_.lookingAround = true; moveCursor(to); };
     const uint16_t cursor = listing_.cursorValid ? listing_.cursorAddr : snap.pc;
     // On macOS ImGui swaps Ctrl and Cmd: the physical Ctrl arrives as Super.
     // Only there — elsewhere Super is the Windows key, and Win+Down must not
@@ -1429,7 +1433,7 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     }
     const auto returnToPc = [&] {
         listing_.lookingAround = false;
-        listing_.viewAddr = snap.pc;
+        listing_.goTo(snap.pc);
         moveCursor(snap.pc);
         operandHistory_.clear();
     };

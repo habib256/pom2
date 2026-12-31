@@ -51,8 +51,8 @@ namespace pom2 {
 /// One frame of the machine, as a listing reads it: pointers into the
 /// owner's copy.
 struct ListingFrame {
-    const uint8_t*   memory = nullptr;   ///< 64 KiB, the CPU's view (snapshotCpuView)
-    const DebugBank* banks  = nullptr;   ///< 64 Ki entries, Memory::debugBank of each
+    const uint8_t*   memory = nullptr;   ///< 64 KiB: the CPU's view, or a viewer's bank laid over it
+    const DebugBank* banks  = nullptr;   ///< 64 Ki entries: the bank each of those bytes is in
     Cpu6502Set isa = Cpu6502Set::Nmos6502;
     uint16_t pc = 0;
     bool     running = false;
@@ -112,6 +112,25 @@ inline std::string writeCellNote(uint16_t addr, DebugBank readBank, uint8_t read
     return text;
 }
 
+/// The instructions the user stated ("Disassemble from here", one assembled):
+/// Known starts for the owner's evidence, so a Go to elsewhere and back finds
+/// them read right. For the session only. One counts while its bank is the one
+/// listed there and its opcode is still the byte stated.
+class StatedStarts {
+public:
+    static constexpr std::size_t kMax = 256;   ///< then the oldest is forgotten
+    /// An instruction starts at `addr`: a start stated before that overlaps it
+    /// is withdrawn, the later word being the right one.
+    void add(const DisasmView& view, const DebugBank* banks, uint16_t addr);
+    /// Add them to the owner's `known` starts, which overlap none of them
+    /// afterwards: an old run or a breakpoint inside gives way to the user's
+    /// word. The PC (`pc`, -1: not in this view) does not: the CPU is there.
+    void applyTo(const DisasmView& view, const DebugBank* banks, int pc, std::vector<uint16_t>& known) const;
+private:
+    struct Start { DebugAddress cell; uint16_t addr = 0; uint8_t opcode = 0, length = 1; };
+    std::vector<Start> starts_;
+};
+
 /// Where a listing stands, and its cursor. One per window that draws one.
 struct ListingCursor {
     /// The anchor: centred in the debugger. The owner may set it anywhere;
@@ -122,6 +141,10 @@ struct ListingCursor {
     DisasmWalk walk;
     /// A scroll / Go to moved the view away from what the owner follows.
     bool      lookingAround = false;
+    /// The owner put viewAddr there (goTo): a line kept as data is read again,
+    /// even the one the anchor stands on. Never set by a scroll.
+    bool      readAgain = false;
+    StatedStarts stated;
     uint16_t  cursorAddr = 0;            ///< the line last clicked
     DebugBank cursorBank{};
     bool      cursorValid = false;
@@ -129,19 +152,28 @@ struct ListingCursor {
     float     wheelAccum = 0.0f;
     /// Addresses of the lines drawn last frame (cursor keys stay among them).
     std::vector<uint16_t> listed;
+    /// The view on `addr`: a Go to, a followed operand, the PC.
+    void goTo(uint16_t addr) { viewAddr = addr; readAgain = true; }
+    /// The walk at viewAddr, before it is moved or drawn.
+    void place(const DisasmView& view)
+    {
+        walk.anchorAt(view, viewAddr, readAgain);
+        readAgain = false;
+    }
     /// Move the anchor `lines` lines along the walk (the wheel, Page Up /
     /// Down, a cursor key leaving the lines drawn).
     void scrollLines(const DisasmView& view, int lines)
     {
-        walk.anchorAt(view, viewAddr);
+        place(view);
         walk.scroll(view, lines);
         viewAddr = walk.anchor();
     }
     /// "Disassemble from here": an instruction starts at `addr`
     /// (DisasmWalk::disassembleAt).
-    void disassembleAt(const DisasmView& view, uint16_t addr)
+    void disassembleAt(const DisasmView& view, const DebugBank* banks, uint16_t addr)
     {
-        walk.anchorAt(view, viewAddr);
+        stated.add(view, banks, addr);
+        place(view);
         walk.disassembleAt(view, addr);
         viewAddr = walk.anchor();
         lookingAround = true;

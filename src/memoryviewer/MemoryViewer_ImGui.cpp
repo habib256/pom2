@@ -128,6 +128,26 @@ void MemoryViewer_ImGui::setSettings(const mv::ViewerSettings& s)
     top_ = mv::alignRow(set_.addr, set_.width ? set_.width : 16);
     listing_ = {};
     listing_.viewAddr = set_.addr;
+    lowPlace_ = 0x0000;
+    highPlace_ = 0xD000;
+    auxIndex_ = 0;
+    noteAuxIndex();
+}
+
+void MemoryViewer_ImGui::noteAuxIndex()
+{
+    if (set_.source.kind == DebugBank::Aux || set_.source.kind == DebugBank::AuxLanguage) auxIndex_ = set_.source.index;
+}
+
+// What the user is looking at: the cursor when it is on screen, else the view
+// (a scroll and "follow" move the view and leave the cursor behind).
+uint16_t MemoryViewer_ImGui::shown() const
+{
+    const uint16_t cursor = here();
+    if (wantsCode())
+        return std::find(listing_.listed.begin(), listing_.listed.end(), cursor) != listing_.listed.end()
+            ? cursor : listing_.viewAddr;
+    return cursor >= top_ && cursor < top_ + rowsShown_ * bprShown_ ? cursor : top_;
 }
 
 uint16_t MemoryViewer_ImGui::here() const
@@ -139,7 +159,7 @@ uint16_t MemoryViewer_ImGui::here() const
 void MemoryViewer_ImGui::setMode(mv::Mode mode)
 {
     if (set_.mode == mode) return;
-    const uint16_t at = here();
+    const uint16_t at = shown();
     set_.mode = mode;
     applyLocation({at, set_.source});
 }
@@ -151,7 +171,7 @@ void MemoryViewer_ImGui::go(uint16_t addr)
 
 void MemoryViewer_ImGui::goTo(DebugAddress location)
 {
-    const DebugAddress from{here(), set_.source};
+    const DebugAddress from{shown(), set_.source};
     if (location != from) history_.visit(from);
     applyLocation(location);
 }
@@ -162,11 +182,12 @@ void MemoryViewer_ImGui::applyLocation(DebugAddress location)
     // Another bank: the lines walked in the old one mean nothing here.
     if (set_.source != location.bank) listing_.walk = {};
     set_.source = location.bank;
+    noteAuxIndex();
     userMoved_ = true;
     editAddr_ = -1;
     searchMatched_ = false;
     status_.clear();
-    listing_.viewAddr = addr;
+    listing_.goTo(addr);
     listing_.cursorAddr = addr;
     listing_.cursorBank = DebugBank{};
     listing_.cursorValid = true;
@@ -176,36 +197,61 @@ void MemoryViewer_ImGui::applyLocation(DebugAddress location)
     set_.addr = set_.mode == mv::Mode::Code ? addr : top_;
 }
 
-// Another bank at the same address; at the last place seen in its half of the
-// map when it has no byte there (LC1 picked from $0800 shows $D000).
+// Another bank, the view where it stands (and still following what it
+// follows); at the last place seen in its half of the map when the bank has no
+// byte there (LC1 picked from $0800 shows $D000).
 void MemoryViewer_ImGui::chooseSource(DebugBank source)
 {
-    uint16_t at = here();
-    if (at < 0xC000) lowPlace_ = at;
-    else if (at >= 0xD000) highPlace_ = at;
-    if (!mv::sourceCovers(source, at)) {
-        at = mv::sourceFirst(source);
-        const uint16_t place = at < 0xC000 ? lowPlace_ : highPlace_;
-        if (mv::sourceCovers(source, place)) at = place;
+    if (source == set_.source) return;
+    uint16_t at = shown();
+    if (mv::sourceCovers(source, at)) {
+        const uint16_t view = listing_.viewAddr, top = top_;
+        const bool moved = userMoved_;
+        goTo({at, source});
+        listing_.viewAddr = view;
+        top_ = top;
+        set_.addr = wantsCode() ? view : top;
+        userMoved_ = moved;
+        return;
     }
+    at = mv::sourceFirst(source);
+    const uint16_t place = at < 0xC000 ? lowPlace_ : highPlace_;
+    if (mv::sourceCovers(source, place)) at = place;
     goTo({at, source});
+}
+
+// A place the machine names (the PC, the stack): in the CPU view when the
+// bank chosen holds another byte there.
+void MemoryViewer_ImGui::goToMachine(const MemoryViewerFrame& f, uint16_t addr)
+{
+    const DebugBank mapped = f.banks.size() == 0x10000 ? f.banks[addr] : f.pageBanks[addr >> 8];
+    const bool covered = mv::sourceCovers(set_.source, addr);
+    const bool same = set_.source.kind == DebugBank::Any ||
+        (covered ? pom2::physicalCell({addr, mv::sourceBankAt(set_.source, addr)}) == pom2::physicalCell({addr, mapped})
+                 : wantsCode());                       // Code reads the CPU view there
+    goTo({addr, same ? set_.source : DebugBank{}});
 }
 
 void MemoryViewer_ImGui::back()
 {
     DebugAddress to;
-    if (history_.back({here(), set_.source}, to)) applyLocation(to);
+    if (history_.back({shown(), set_.source}, to)) applyLocation(to);
 }
 
 void MemoryViewer_ImGui::forward()
 {
     DebugAddress to;
-    if (history_.forward({here(), set_.source}, to)) applyLocation(to);
+    if (history_.forward({shown(), set_.source}, to)) applyLocation(to);
 }
 
 void MemoryViewer_ImGui::navigateToAddress(int address)
 {
     go(static_cast<uint16_t>(address & 0xFFFF));
+}
+
+void MemoryViewer_ImGui::show(DebugAddress location)
+{
+    goTo({location.addr, mv::sourceFor(location, set_.source)});
 }
 
 MemoryViewer_ImGui::ViewportRange MemoryViewer_ImGui::getViewportRange() const
@@ -264,13 +310,22 @@ void MemoryViewer_ImGui::render(const MemoryViewerFrame& f, const Context& ctx)
         ImGui::TextDisabled("memory not attached");
         return;
     }
+    // A bank this machine has not (another profile, a smaller RamWorks, a card
+    // taken out): the CPU view, rather than its name over other bytes.
+    const DebugBank& s = set_.source;
+    const bool aux = s.kind == DebugBank::Aux || s.kind == DebugBank::AuxLanguage;
+    if ((aux && (!f.iie || s.index >= f.auxBanks)) || (s.kind == DebugBank::Slot && !f.slotHasCard[s.index])) {
+        const bool moved = userMoved_;
+        applyLocation({shown(), {}});
+        userMoved_ = moved;
+    }
     // Following a register: a scroll suspends it until the machine next
     // stops or runs, as the Debugger's Follow PC.
     if (wasRunning_ != f.running) userMoved_ = false;
     wasRunning_ = f.running;
     uint16_t target = 0;
     if (!userMoved_ && mv::followTarget(set_.follow, f.pc, f.sp, set_.zp, f.cpu.data(), target)) {
-        if (set_.mode == mv::Mode::Code) listing_.viewAddr = target;
+        if (set_.mode == mv::Mode::Code) { if (listing_.viewAddr != target) listing_.goTo(target); }
         else top_ = mv::keepVisible(top_, rowsShown_, bprShown_, target);
     }
 
@@ -286,6 +341,8 @@ void MemoryViewer_ImGui::render(const MemoryViewerFrame& f, const Context& ctx)
     }
     drawStatus(f);
     set_.addr = set_.mode == mv::Mode::Code ? listing_.viewAddr : top_;
+    if (const uint16_t at = shown(); at < 0xC000) lowPlace_ = at;
+    else if (at >= 0xD000) highPlace_ = at;
 }
 
 // ── The toolbar ─────────────────────────────────────────────────────────
@@ -325,7 +382,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
             if (q.iie && !f.iie) continue;
             sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize(q.label).x + 8.0f);
             if (ImGui::RadioButton(q.label, mv::quickShows(q.pick, set_.source)))
-                chooseSource(mv::quickSource(q.pick, altzp, set_.source));
+                chooseSource(mv::quickSource(q.pick, altzp, auxIndex_));
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", q.tip);
         }
         if (f.iie) {
@@ -333,7 +390,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
             ImGui::BeginDisabled(!lc);
             if (ImGui::Checkbox("ALTZP", &altzp))
                 chooseSource(mv::quickSource(set_.source.segment == 2 ? mv::QuickBank::Lc2 : mv::QuickBank::Lc1,
-                                             altzp, set_.source));
+                                             altzp, auxIndex_));
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("With LC1 or LC2: the auxiliary language card, the one ALTZP selects.\n"
@@ -426,10 +483,8 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
         DebugAddress at;
         gotoFailed_ = !(ctx.resolve && ctx.resolve(gotoBuf_, at));
         if (!gotoFailed_) {
-            if (at.bank.kind == DebugBank::Language || at.bank.kind == DebugBank::AuxLanguage)
-                if (at.bank.segment == 0) at.bank.segment = 1;
-            goTo({at.addr, at.bank.kind != DebugBank::Any && mv::validSource(at.bank)
-                               ? at.bank : set_.source});
+            if (at.bank.kind == DebugBank::Any) go(at.addr);
+            else show(at);
         }
     }
     sameLineOrWrap(buttonWidth(ICON_FA_ARROW_LEFT) + buttonWidth(ICON_FA_ARROW_RIGHT) +
@@ -463,9 +518,9 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
         ImGui::Separator();
         char item[32];
         std::snprintf(item, sizeof item, "PC  $%04X", f.pc);
-        if (ImGui::MenuItem(item)) go(f.pc);
+        if (ImGui::MenuItem(item)) goToMachine(f, f.pc);
         std::snprintf(item, sizeof item, "SP  $%04X", 0x0100 + f.sp);
-        if (ImGui::MenuItem(item)) go(static_cast<uint16_t>(0x0100 + f.sp));
+        if (ImGui::MenuItem(item)) goToMachine(f, static_cast<uint16_t>(0x0100 + f.sp));
         ImGui::EndPopup();
     }
     ImGui::SameLine();
@@ -821,7 +876,9 @@ void MemoryViewer_ImGui::byteMenu(const MemoryViewerFrame& f, const uint8_t* byt
     // The menu every address gets (BP / BPMR / BPMW, Watch, the listing, a
     // Memory Viewer) — BP / BPMR / BPMW and the Watch in this bank when a
     // physical one is shown (Debugger_ImGui::applyAddressAction).
-    address(pom2::debugAddressMenuItems(a), a, bank);
+    const bool mapped = set_.source.kind == DebugBank::Any ||
+                        pom2::physicalCell({a, bank}) == pom2::physicalCell({a, f.pageBanks[a >> 8]});
+    address(pom2::debugAddressMenuItems(a, mapped), a, bank);
     ImGui::Separator();
     char item[80];
     std::snprintf(item, sizeof item, "Show $%04X in a new Memory Viewer", a);
@@ -862,13 +919,19 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
     const float statusH = ImGui::GetTextLineHeightWithSpacing();
     ImGui::BeginChild("##code", ImVec2(0, std::max(4.0f * statusH, ImGui::GetContentRegionAvail().y - statusH)),
                       ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_HorizontalScrollbar);
-    if (!composeCode(f)) {
+    bool ready = composeCode(f);
+    if (ready) {
+        noteKnownStarts(f, ctx);
+        const DebugBank before = set_.source;
+        codeKeys(f);
+        // Tab or Left went to another bank: its bytes, not the ones just laid.
+        if (set_.source != before && (ready = composeCode(f))) noteKnownStarts(f, ctx);
+    }
+    if (!ready) {
         ImGui::TextDisabled("reading...");   // the frame after switching to Code or to a bank
         ImGui::EndChild();
         return;
     }
-    noteKnownStarts(f, ctx);
-    codeKeys(f);
     {
         pom2::ToolFont mono(ctx.mono);
         pom2::ListingFrame lf;
@@ -907,8 +970,10 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
             char item[96];
             // The PC and the Debugger's listing go through the CPU's mapping:
             // from a bank it does not see they would name another byte.
-            const bool mapped = pom2::physicalCell({addr, codeBanks_[addr]}) ==
-                                pom2::physicalCell({addr, f.banks[addr]});
+            const auto seen = [&](uint16_t a) {
+                return pom2::physicalCell({a, codeBanks_[a]}) == pom2::physicalCell({a, f.banks[a]});
+            };
+            const bool mapped = seen(addr);
             std::snprintf(item, sizeof item, isBp ? "Remove the breakpoint at $%04X" : "Break at $%04X  (BP)", addr);
             if (ImGui::MenuItem(item)) {
                 Request r;
@@ -934,14 +999,23 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
             if (ImGui::MenuItem(item)) go(target);
             std::snprintf(item, sizeof item, "Operand $%04X", target);
             if (ImGui::BeginMenu(item)) {
-                address(pom2::debugAddressMenuItems(target), target,
-                        set_.source.kind == DebugBank::Any ? DebugBank{} : codeBanks_[target]);
+                // The bank chosen, where it holds the operand; elsewhere the
+                // address alone, as in the CPU view: the bank READ there is
+                // not the one a store reaches (ROM over the language card).
+                const bool own = set_.source.kind != DebugBank::Any && mv::sourceCovers(set_.source, target) &&
+                                 codeBanks_[target] == mv::sourceBankAt(set_.source, target);
+                address(pom2::debugAddressMenuItems(target, seen(target)), target,
+                        own ? codeBanks_[target] : DebugBank{});
                 std::snprintf(item, sizeof item, "Show $%04X in a new Memory Viewer", target);
                 if (ImGui::MenuItem(item)) requestNewViewer(target);
                 ImGui::EndMenu();
             }
         };
+        const uint16_t view = listing_.viewAddr;
         pom2::drawListing(lf, listing_, ctx.label, ctx.ioNames, hooks);
+        // "Disassemble from here" moved it: that suspends "follow" as a scroll
+        // does, or the next frame would undo it.
+        if (listing_.viewAddr != view) userMoved_ = true;
     }
     ImGui::EndChild();
 }
@@ -976,6 +1050,8 @@ void MemoryViewer_ImGui::noteKnownStarts(const MemoryViewerFrame& f, const Conte
     };
     if (!pcElsewhere_) knownStarts_.push_back(f.pc);
     for (const auto& bp : f.breakpoints) if (mappedNow(bp)) knownStarts_.push_back(bp.addr);
+    listing_.stated.applyTo({codeBytes_.data(), f.isa, nullptr}, codeBanks_.data(),
+                             pcElsewhere_ ? -1 : f.pc, knownStarts_);
     std::sort(knownStarts_.begin(), knownStarts_.end());
     knownStarts_.erase(std::unique(knownStarts_.begin(), knownStarts_.end()), knownStarts_.end());
     evidence_ = [this](uint16_t addr) {
@@ -1018,7 +1094,7 @@ void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
         if (pom2::disasmFollowTarget(mem, cursor, f.isa, to)) go(to);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) back();
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) goTo({f.pc, pcElsewhere_ ? DebugBank{} : set_.source});
+    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) goToMachine(f, f.pc);
 }
 
 // ── The status line ─────────────────────────────────────────────────────
@@ -1030,6 +1106,7 @@ void MemoryViewer_ImGui::drawStatus(const MemoryViewerFrame& f)
         const uint16_t at = here();
         line = DebugAddress{at, codeBanks_.size() == 0x10000 ? codeBanks_[at] : DebugBank{}}.text();
         line += f.running ? "  |  Running" : "  |  Stopped";
+        if (pcElsewhere_ && f.banks.size() == 0x10000) line += "  |  PC in " + DebugAddress{f.pc, f.banks[f.pc]}.text();
     } else if (sel_.active && sel_.length() > 1) {
         line = mv::selectionText(sel_) + "  |  " + regionName(sel_.first());
     } else {

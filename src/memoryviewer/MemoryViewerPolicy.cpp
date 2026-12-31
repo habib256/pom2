@@ -192,10 +192,8 @@ bool sourceCovers(const DebugBank& s, uint16_t a)
     }
 }
 
-DebugBank quickSource(QuickBank pick, bool altzp, const DebugBank& current)
+DebugBank quickSource(QuickBank pick, bool altzp, uint8_t index)
 {
-    const bool onAux = current.kind == DebugBank::Aux || current.kind == DebugBank::AuxLanguage;
-    const uint8_t index = onAux ? current.index : uint8_t{0};
     switch (pick) {
         case QuickBank::Main: return {DebugBank::Main};
         case QuickBank::Aux:  return {DebugBank::Aux, index};
@@ -220,6 +218,17 @@ bool quickShows(QuickBank pick, const DebugBank& s)
         case QuickBank::Lc2:  return lc && s.segment == 2;
     }
     return false;
+}
+
+DebugBank sourceFor(DebugAddress at, const DebugBank& current)
+{
+    const DebugBank cpu{};
+    const DebugAddress cell = physicalCell(at);
+    if (cell.addr != at.addr) return cpu;              // an A15 spelling: the CPU's address
+    DebugBank b = cell.bank;
+    if ((b.kind == DebugBank::Language || b.kind == DebugBank::AuxLanguage) && b.segment == 0)
+        b.segment = current.segment == 2 ? 2 : 1;      // the shared 8 KB, under either $D000 bank
+    return validSource(b) && sourceCovers(b, at.addr) ? b : cpu;
 }
 
 uint16_t sourceFirst(const DebugBank& s)

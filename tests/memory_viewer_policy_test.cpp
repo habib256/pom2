@@ -165,16 +165,16 @@ void testQuickBanks()
 {
     using Q = mv::QuickBank;
     const DebugBank cpu{}, aux3{DebugBank::Aux, 3};
-    check(mv::quickSource(Q::Cpu, false, aux3) == cpu && mv::quickSource(Q::Main, false, aux3).text() == "main",
+    check(mv::quickSource(Q::Cpu, false, 3) == cpu && mv::quickSource(Q::Main, false, 3).text() == "main",
           "quick: CPU, Main");
-    check(mv::quickSource(Q::Aux, false, cpu).text() == "aux0", "quick: Aux is bank 0 at first");
-    check(mv::quickSource(Q::Aux, false, DebugBank{DebugBank::AuxLanguage, 3, 1}) == aux3,
+    check(mv::quickSource(Q::Aux, false, 0).text() == "aux0", "quick: Aux is bank 0 at first");
+    check(mv::quickSource(Q::Aux, false, 3) == aux3,
           "quick: Aux keeps the RamWorks bank");
-    check(mv::quickSource(Q::Lc2, false, aux3).text() == "lc2" &&
-          mv::quickSource(Q::Lc1, true, aux3).text() == "aux3lc1", "quick: LC, ALTZP takes the aux one");
+    check(mv::quickSource(Q::Lc2, false, 3).text() == "lc2" &&
+          mv::quickSource(Q::Lc1, true, 3).text() == "aux3lc1", "quick: LC, ALTZP takes the aux one");
     for (Q pick : {Q::Cpu, Q::Main, Q::Aux, Q::Lc1, Q::Lc2})
         for (bool altzp : {false, true}) {
-            const DebugBank source = mv::quickSource(pick, altzp, cpu);
+            const DebugBank source = mv::quickSource(pick, altzp, 0);
             check(mv::validSource(source), "quick: a source the viewer has");
             check(mv::sourceCovers(source, mv::sourceFirst(source)), "quick: its first byte exists");
             int lit = 0;
@@ -183,6 +183,13 @@ void testQuickBanks()
         }
     const DebugBank slot6{DebugBank::Slot, 6}, rom{DebugBank::Rom, 0};
     check(mv::sourceFirst(slot6) == 0xC600 && mv::sourceCovers(rom, mv::sourceFirst(rom)), "first: slot 6, ROM");
+    // The bank that shows a named cell; the CPU view when no source does.
+    const auto shows = [](uint16_t a, DebugBank b, DebugBank now) { return mv::sourceFor({a, b}, now).text(); };
+    const DebugBank lc0{DebugBank::Language, 0, 0}, lc2{DebugBank::Language, 0, 2};
+    check(shows(0xF000, lc0, cpu) == "lc1" && shows(0xF000, lc0, lc2) == "lc2", "sourceFor: lc0");
+    check(shows(0x0300, aux3, cpu) == "aux3" && shows(0x0300, cpu, aux3) == "*", "sourceFor: aux, any");
+    check(shows(0xE000, {DebugBank::Main}, cpu) == "*" && shows(0x2000, {DebugBank::Io}, cpu) == "*" &&
+          shows(0x0123, {DebugBank::AuxA15, 0}, cpu) == "*", "sourceFor: no such cell there");
 }
 
 void testText()

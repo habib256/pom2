@@ -16,14 +16,17 @@ marker and the previous one.
 
 - **A line stuck as `.BYTE`.** Go to an address inside an instruction drew the byte above it as data, and the listing
   kept that line for good: neither the wheel nor an instruction assembled there brought it back. A right click now has
-  **Disassemble from here**, an assembled instruction is always listed as one, and Go to such a line reads it again.
+  **Disassemble from here**, remembered until POM2 closes; an instruction assembled in the Debugger is listed as one
+  there, and Go to such a line reads it again.
   Pinned by `disasm_navigation`. Pitfall: `DisasmWalk` never re-checks a line kept as data (a scroll must come back to
   the same lines), so whoever knows better has to say so (`disassembleAt`).
 - **The Memory row names the bank read and the bank written** (`RAM R main W aux0`), the language card too. `$0400` and
   `$2000` appear only when 80STORE sends the display pages elsewhere. Pinned by `debugger`.
 - **Memory Viewer: CPU, Main, Aux, LC1, LC2 and ALTZP in one click**, in Hex and in Code. The code view used to show the
   CPU's mapping only; a chosen bank now stands over it, each line naming its bank. Pinned by `memory_viewer_policy` and
-  `memory_viewer_write_lock`.
+  `memory_viewer_write_lock`. A viewer saved in Code while a bank was chosen in Hex now opens on that bank.
+- **Going up to a known instruction.** The guess that shows a table's first bytes as data could swallow a known start
+  (the PC's, a breakpoint's) just before the table, a lone `RTS` for instance. Pinned by `disasm_navigation`.
 
 ## 2026-12-31 — Two POM2 windows no longer undo each other's settings
 

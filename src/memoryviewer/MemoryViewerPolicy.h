@@ -186,10 +186,12 @@ bool sourceCovers(const DebugBank& source, uint16_t addr);
 /// The toolbar's quick choices (Grouik, 2026-12-31): one click for the banks a
 /// //e program pages, the list beside them for the rest.
 enum class QuickBank : uint8_t { Cpu, Main, Aux, Lc1, Lc2 };
-/// The source a quick choice gives from `current`: Lc1 / Lc2 stay on the side
-/// (`altzp`: the aux language card, as ALTZP selects) and on the RamWorks bank
-/// `current` has.
-DebugBank quickSource(QuickBank pick, bool altzp, const DebugBank& current);
+/// The source a quick choice gives: `altzp`, for Lc1 / Lc2, the aux language
+/// card, as ALTZP selects; `auxIndex`, the RamWorks bank of the aux ones.
+DebugBank quickSource(QuickBank pick, bool altzp, uint8_t auxIndex);
+/// The source that shows the cell `at` names, the CPU view (Any) when none
+/// does. `lc0` ($E000-$FFFF) goes under the $D000 bank `current` has.
+DebugBank sourceFor(DebugAddress at, const DebugBank& current);
 /// Whether `source` is what that choice shows (its button is lit).
 bool quickShows(QuickBank pick, const DebugBank& source);
 /// The first address `source` has a byte at (its own ROM page for a slot).

@@ -105,6 +105,39 @@ void drawInstruction(ImDrawList& draw, ImVec2 pos, std::string_view code, bool l
 
 }  // namespace
 
+// ── StatedStarts ─────────────────────────────────────────────────────────
+
+void StatedStarts::add(const DisasmView& view, const DebugBank* banks, uint16_t addr)
+{
+    const auto length = static_cast<uint8_t>(disasmOpcodeLength(view.mem, addr, view.set));
+    const DebugAddress cell = physicalCell({addr, banks[addr]});
+    const auto overlaps = [&](const Start& s) {
+        if (s.cell == cell) return true;
+        if (physicalCell({s.addr, banks[s.addr]}) != s.cell) return false;   // of another bank
+        const int after = static_cast<uint16_t>(s.addr - addr), before = static_cast<uint16_t>(addr - s.addr);
+        return after < length || before < s.length;
+    };
+    starts_.erase(std::remove_if(starts_.begin(), starts_.end(), overlaps), starts_.end());
+    if (starts_.size() >= kMax) starts_.erase(starts_.begin());
+    starts_.push_back({cell, addr, view.mem[addr], length});
+}
+
+void StatedStarts::applyTo(const DisasmView& view, const DebugBank* banks, int pc, std::vector<uint16_t>& known) const
+{
+    std::vector<uint16_t> stated;
+    for (const Start& s : starts_) {
+        if (view.mem[s.addr] != s.opcode || physicalCell({s.addr, banks[s.addr]}) != s.cell) continue;
+        const auto overlaps = [&](uint16_t other) {
+            const int after = static_cast<uint16_t>(other - s.addr), before = static_cast<uint16_t>(s.addr - other);
+            return after != 0 && (after < s.length || before < disasmOpcodeLength(view.mem, other, view.set));
+        };
+        if (pc >= 0 && overlaps(static_cast<uint16_t>(pc))) continue;
+        known.erase(std::remove_if(known.begin(), known.end(), overlaps), known.end());
+        stated.push_back(s.addr);
+    }
+    known.insert(known.end(), stated.begin(), stated.end());
+}
+
 void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& label,
                  bool ioNames, const ListingHooks& hooks)
 {
@@ -135,7 +168,7 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
     // would swallow a known start, or nothing before the next line lands on
     // it) is shown as the bytes it holds.
     const DisasmView view = listingView(f);
-    c.walk.anchorAt(view, c.viewAddr);
+    c.place(view);
     std::vector<DisasmLine> lines;
     c.walk.layout(view, above, rows, lines);
     c.listed.resize(lines.size());
@@ -299,7 +332,7 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
             c.lookingAround = true;
             // For a line that starts at the wrong byte: a Go to landed on an
             // operand, or data was read as code (Grouik, 2026-12-31).
-            if (ImGui::MenuItem("Disassemble from here")) c.disassembleAt(view, addr);
+            if (ImGui::MenuItem("Disassemble from here")) c.disassembleAt(view, f.banks, addr);
             ImGui::Separator();
             if (hooks.lineMenu) hooks.lineMenu(addr, len, mnem, isBp, wildcard);
             ImGui::EndPopup();

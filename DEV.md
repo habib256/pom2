@@ -22422,7 +22422,13 @@ additions, asked for by Grouik while writing his own demos in POM2:
   (`assembledAt_`, applied on the next frame's bytes) make it a whole
   instruction whatever is Known. Only the lines up to the next kept one that
   fits change (`DisasmWalk::disassembleAt`). A Go to elsewhere starts a new
-  walk, and the guess with it.
+  walk, and the guess with it; what the user stated comes back as a Known
+  start (`StatedStarts`, per window, for the session, 256 at most) while its
+  bank is listed there and its opcode unchanged. A later statement that
+  overlaps an earlier one withdraws it, and a breakpoint or an old run
+  overlapping it gives way; the PC does not, the CPU being there. A Go to
+  (`ListingCursor::goTo`) reads the line again even when the anchor already
+  stands on it; a scroll never does, or the way back would differ.
   The Debugger centres its anchor; Memory Viewers keep three lines above it.
 - **Beam H/V.** `BeamPosition.h` reads the beam clock (`Memory::videoNow`)
   through the SAME arithmetic `pushVideoEventLocked` stamps soft switches
@@ -22544,9 +22550,13 @@ itself is UI and has no test.
 - **The header is five aligned rows** — CPU, Video, Memory, Beam, Cycles —
   each behind the same 8-character label. *Video* spells the live switches
   (GRAPHICS/TEXT, HIRES/LORES, PAGE1/PAGE2, MIXED, 80COL, DHGR, 80STORE,
-  ALTCHAR), bright when on; *Memory* gives the bank the CPU reads at ZP,
-  $0200, $0400, $2000, $C300, $D000 and $E000, yellow when it is not plain
-  main RAM or ROM.
+  ALTCHAR), bright when on; *Memory* (`DebuggerMemoryRow.h`) names the
+  bank the CPU reads and the one it writes, `RAM R main W aux0`, for the RAM
+  ($0200-$BFFF), $D000 and $E000, and one bank for ZP (ALTZP moves both) and
+  $C300; $0400 and $2000 are added only when 80STORE sends the display pages
+  to another bank than the rest. Yellow when it is not plain main RAM, ROM or
+  I/O, or when nothing answers the reads (`--`, a RamWorks bank not
+  installed). Pinned by `debugger` (`testMemoryRow`).
 - **The machine's own addresses are named with no file loaded**
   (`AppleIoNames.h`): an absolute operand gets a note — `LDA $C055 ; PAGE2
   on (page 2)`, `JSR $FDED ; COUT`, `STA $C404 ; Mockingboard slot 4: VIA 1
@@ -23054,8 +23064,12 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
 - **Banks in one click.** CPU, Main, Aux, LC1, LC2 (`memview::quickSource`) and
   ALTZP, which with LC1 / LC2 takes the aux language card; the list beside
   them has every bank. One bank at a time: Aux shows its own page zero, so
-  ALTZP is off there. A bank with no byte at the address goes to the last
-  place seen in its half of the map (`chooseSource`).
+  ALTZP is off there. The view stays where it stands; a bank with no byte
+  there goes to the last place seen in its half of the map (`chooseSource`).
+  A bank the machine has not (another profile, a smaller RamWorks, a card
+  taken out) gives the CPU view back. "Show in the Memory Viewer" from
+  another window means what the CPU sees, unless that window names the bank
+  (`show`, the heatmap).
 - **Code view.** The Debugger's listing, unchanged — moved out of
   `Debugger_ImGui::drawDisassembly` into `DisasmListing.h/.cpp`
   (`drawListing`, `listingOperandNote`, `ListingFrame`, `ListingCursor`,

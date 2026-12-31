@@ -30,7 +30,8 @@
 //   3. failing both, the vote of every chain that lands (the only rule until
 //      2026-12-16), and failing even that, the byte before, shown as data.
 // What is KNOWN wins over the guess (`StartEvidence::Known`: the PC, what the
-// CPU ran — the Debugger's history and profile —, a PC breakpoint): no line
+// CPU ran — the Debugger's history and profile —, a PC breakpoint, a start the
+// user stated): no line
 // WALKED covers a Known start (the line before it is cut to `.BYTE`, both
 // ways), and none starts inside a Known instruction. The lines a DisasmWalk
 // keeps are re-checked for their length only (holds): a Known start added or
@@ -86,7 +87,7 @@ namespace pom2 {
 enum class StartEvidence : uint8_t {
     None  = 0,
     Label = 1,   ///< a label of the user's symbols
-    Known = 2,   ///< the PC, an instruction the CPU ran, a PC breakpoint
+    Known = 2,   ///< the PC, an instruction the CPU ran, a PC breakpoint, a stated start
 };
 /// The owner's answer for one address (null: nothing is known).
 using DisasmEvidence = std::function<StartEvidence(uint16_t)>;
@@ -148,7 +149,8 @@ public:
     /// Put the anchor on `addr`: the lines already walked are kept when
     /// `addr` is one of them, else the walk starts again from `addr`. A line
     /// kept as data the anchor is newly put on is read again (header).
-    void anchorAt(const DisasmView& view, uint16_t addr);
+    /// `readAgain`: so is one it already stands on (a Go to there, not a scroll).
+    void anchorAt(const DisasmView& view, uint16_t addr, bool readAgain = false);
     /// An instruction starts at `addr`, the user says: its line is that whole
     /// instruction, and the lines after it are walked again up to the next
     /// one already kept. An anchor inside the new lines moves up to the line

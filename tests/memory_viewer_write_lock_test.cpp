@@ -53,6 +53,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cfloat>
 #include <cstdint>
@@ -408,6 +409,67 @@ int main()
     assert(viewer.source().text() == "main" && viewer.settings().addr == 0x3200);
     pick("CPU");
     assert(viewer.source().kind == pom2::DebugBank::Any);
+    // Bug hunt of 2026-12-31. A bank picked after a scroll keeps the view, not
+    // the cursor left behind; the button already lit does nothing.
+    const auto wheel = [&](float notches) {
+        io.AddMousePosEvent(kWinW * 0.5f, kWinH * 0.6f); frame();
+        io.AddMouseWheelEvent(0.0f, notches); frame();
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); frame();
+    };
+    for (const auto mode : {pom2::memview::Mode::Code, pom2::memview::Mode::Hex}) {
+        viewer.setMode(mode);
+        viewer.navigateToAddress(0x3800); frame();
+        for (int i = 0; i < 20; ++i) wheel(-5.0f);
+        const uint16_t scrolled = viewer.settings().addr;
+        assert(scrolled > 0x3820);
+        for (const char* button : {"Main", "Main", "Aux", "CPU"}) {
+            pick(button);
+            assert(viewer.settings().addr == scrolled && "another bank, the same view");
+        }
+    }
+    viewer.setMode(pom2::memview::Mode::Code);
+    // The places are remembered however they were reached.
+    viewer.navigateToAddress(0x3900); frame();
+    viewer.navigateToAddress(0xD123); frame();
+    pick("Main");
+    assert(viewer.settings().addr == 0x3900);
+    pick("LC2");
+    assert(viewer.settings().addr == 0xD123);
+    // Another window's "Show in the Memory Viewer" means what the CPU sees,
+    // unless it names the bank.
+    pick("Aux");
+    viewer.show({0x0300, {}}); frame();
+    assert(viewer.source().kind == pom2::DebugBank::Any && viewer.settings().addr == 0x0300);
+    viewer.show({0x0300, {pom2::DebugBank::Aux, 0}}); frame();
+    assert(viewer.source().text() == "aux0");
+    // Tab, the PC running in another bank: the lines are that bank's at once,
+    // the ones a fresh viewer draws.
+    for (int i = 0; i < 0x200; ++i) {
+        memory.memWrite(0xC005, 0); memory.memWrite(0x3A00 + i, static_cast<uint8_t>(i * 73 + 11));
+        memory.memWrite(0xC004, 0); memory.memWrite(0x3A00 + i, static_cast<uint8_t>(i * 151 + (i >> 3) * 29 + 7));
+    }
+    context.label = nullptr;
+    const auto drawn = [&] { frame(); return viewer.getViewportRange(); };
+    for (uint16_t pc = 0x3A40; pc < 0x3AC0; ++pc) {
+        copy.pc = pc;
+        viewer.show({0x3A20, {pom2::DebugBank::Aux, 0}}); frame(); frame();
+        ImGui::SetWindowFocus("Memory viewer"); ImGui::ClearActiveID(); frame();
+        io.AddKeyEvent(ImGuiKey_Tab, true); frame();
+        io.AddKeyEvent(ImGuiKey_Tab, false);
+        const auto tabbed = drawn();
+        assert(viewer.source().kind == pom2::DebugBank::Any && viewer.settings().addr == pc);
+        MemoryViewer_ImGui other;
+        pom2::memview::ViewerSettings at3 = viewer.settings();
+        other.setSettings(at3);
+        std::swap(viewer, other);
+        frame();
+        const auto expected = drawn();
+        std::swap(viewer, other);
+        assert(tabbed.startAddress == expected.startAddress && tabbed.endAddress == expected.endAddress);
+    }
+    // A bank the machine has not: the CPU view, in name too.
+    viewer.show({0x3A20, {pom2::DebugBank::Aux, 5}}); frame();
+    assert(viewer.source().kind == pom2::DebugBank::Any);
     memory.setIIEMode(false);
 
     // The debugger uses the same listing but centres the PC and draws
@@ -458,6 +520,101 @@ int main()
         ImGui::End();
         ImGui::Render();
     }
+    // "Disassemble from here", by the mouse: a Go to on an operand draws the
+    // byte above it as data, and that line's menu makes it one instruction.
+    // The word outlives a Go to elsewhere, in its own bank only, and only
+    // while the opcode is the one it was given for.
+    program[0x3500] = 0x85;                           // STA $58 / INY
+    program[0x3501] = 0x58;
+    program[0x3502] = 0xC8;
+    listing.debugger = false;
+    pom2::ListingCursor here;
+    std::vector<uint16_t> known;
+    const pom2::DisasmEvidence evidence = [&](uint16_t a) {
+        return std::find(known.begin(), known.end(), a) != known.end() ? pom2::StartEvidence::Known
+                                                                       : pom2::StartEvidence::None;
+    };
+    listing.evidence = &evidence;
+    ImVec2 dataLine, menuItem;
+    bool popupOpen = false;
+    const pom2::ListingLabel locate = [&](uint16_t address, pom2::DebugBank) {
+        if (address == 0x3500)
+            dataLine = {ImGui::GetCursorScreenPos().x + 10.0f,
+                        ImGui::GetCursorScreenPos().y + ImGui::GetTextLineHeight() / 2};
+        return std::string();
+    };
+    pom2::ListingHooks menuHooks;
+    menuHooks.lineMenu = [&](uint16_t, int, const std::string&, bool, bool) {
+        popupOpen = true;                             // the first item is above these
+        menuItem = {ImGui::GetWindowPos().x + 20.0f,
+                    ImGui::GetWindowPos().y + ImGui::GetStyle().WindowPadding.y + ImGui::GetTextLineHeight() / 2};
+        ImGui::MenuItem("another item");
+    };
+    std::vector<uint16_t> alsoKnown;                  // a breakpoint, an old run
+    int pcNow = -1;
+    const auto draw = [&] {
+        known = alsoKnown;
+        here.stated.applyTo({program.data(), listing.isa, nullptr}, banks.data(), pcNow, known);
+        popupOpen = false;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({820, 400});
+        ImGui::Begin("Listing menu");
+        pom2::drawListing(listing, here, locate, false, menuHooks);
+        ImGui::End();
+        ImGui::Render();
+    };
+    const auto lists = [&](uint16_t a) {
+        return std::find(here.listed.begin(), here.listed.end(), a) != here.listed.end();
+    };
+    here.viewAddr = 0x3501;
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    draw(); draw();
+    assert(lists(0x3500) && lists(0x3501));
+    io.AddMousePosEvent(dataLine.x, dataLine.y); draw();
+    io.AddMouseButtonEvent(1, true); draw();
+    io.AddMouseButtonEvent(1, false); draw(); draw();
+    assert(popupOpen && "a right click opens the line's menu");
+    io.AddMousePosEvent(menuItem.x, menuItem.y); draw();
+    io.AddMouseButtonEvent(0, true); draw();
+    io.AddMouseButtonEvent(0, false); draw(); draw();
+    assert(!popupOpen && here.viewAddr == 0x3500 && lists(0x3500) && !lists(0x3501) && lists(0x3502));
+    here.viewAddr = 0x6000; draw();
+    assert(known == std::vector<uint16_t>{0x3500});
+    here.viewAddr = 0x3502; draw();
+    assert(lists(0x3500) && !lists(0x3501) && "still one instruction after a Go to elsewhere");
+    banks[0x3500].kind = pom2::DebugBank::Aux; draw();
+    assert(known.empty() && "it says nothing of another bank");
+    banks[0x3500] = {}; draw();
+    assert(known.size() == 1);
+    program[0x3500] = 0xEA; draw();
+    assert(known.empty() && "nor of another opcode");
+    program[0x3500] = 0x85;
+    // A later word that overlaps it wins.
+    const pom2::DisasmView hereView{program.data(), listing.isa, &evidence};
+    here.disassembleAt(hereView, banks.data(), 0x3501); draw();
+    assert(known == std::vector<uint16_t>{0x3501});
+    // Code, the stated RTS, a table: the guess going up gets this one wrong,
+    // the user's word does not. A breakpoint inside gives way; the PC does not.
+    program[0x3600] = 0x60;
+    program[0x3601] = program[0x3602] = 0x02;
+    for (int i = 0x3603; i < 0x3640; ++i) program[i] = 0x00;
+    here.viewAddr = 0x3602; draw();
+    assert(!lists(0x3600) && "the guess alone loses it");
+    here.disassembleAt(hereView, banks.data(), 0x3600);
+    here.viewAddr = 0x6000; draw();
+    here.viewAddr = 0x3602; draw(); draw();
+    assert(lists(0x3600) && "the stated start outlives a Go to elsewhere");
+    program[0x3700] = 0xAD; program[0x3701] = 0xA9; program[0x3702] = 0x00;
+    alsoKnown = {0x3700};
+    here.disassembleAt(hereView, banks.data(), 0x3701);
+    here.viewAddr = 0x6000; draw();
+    here.viewAddr = 0x3704; draw(); draw();
+    assert(lists(0x3701) && "a stated start wins over a breakpoint around it");
+    pcNow = 0x3700; draw();
+    assert(std::find(known.begin(), known.end(), 0x3701) == known.end() && "the PC wins over it");
+    pcNow = -1;
+    alsoKnown.clear();
     ImGui::DestroyContext();
     std::printf("memory_viewer_write_lock_test: OK (%d writes applied)\n", writeCalls);
     return 0;

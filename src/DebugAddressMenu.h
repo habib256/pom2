@@ -38,14 +38,15 @@ enum class DebugAddressAction : uint8_t {
     ShowInMemoryViewer,
 };
 
-/// Call inside an open popup. Returns the item picked this frame.
-inline DebugAddressAction debugAddressMenuItems(uint16_t addr)
+/// Call inside an open popup. Returns the item picked this frame. `mapped`:
+/// the CPU sees that byte now, so the Debugger's listing can show it.
+inline DebugAddressAction debugAddressMenuItems(uint16_t addr, bool mapped = true)
 {
     DebugAddressAction picked = DebugAddressAction::None;
     char item[64];
-    const auto offer = [&](const char* format, DebugAddressAction action) {
+    const auto offer = [&](const char* format, DebugAddressAction action, bool enabled = true) {
         std::snprintf(item, sizeof item, format, addr);
-        if (ImGui::MenuItem(item)) picked = action;
+        if (ImGui::MenuItem(item, nullptr, false, enabled)) picked = action;
     };
     // The three kinds first, in AppleWin's names — French Touch's request:
     // "right-click an address and choose the breakpoint: BP, BPMR, BPMW".
@@ -56,7 +57,7 @@ inline DebugAddressAction debugAddressMenuItems(uint16_t addr)
     ImGui::Separator();
     offer("Watch $%04X",                          DebugAddressAction::Watch);
     offer("Watch $%04X as a 16-bit word",         DebugAddressAction::WatchWord);
-    offer("Show $%04X in the Debugger's listing", DebugAddressAction::ShowInListing);
+    offer("Show $%04X in the Debugger's listing", DebugAddressAction::ShowInListing, mapped);
     offer("Show $%04X in the Memory Viewer",      DebugAddressAction::ShowInMemoryViewer);
     return picked;
 }

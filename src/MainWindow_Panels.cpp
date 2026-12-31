@@ -315,7 +315,7 @@ void MainWindow::registerPanelDraws()
                 debuggerPanel->showAddressInListing(request.at.addr, request.at.bank);
                 break;
             case R::Kind::MemoryViewer:
-                debugCoordinator_->showInMemoryViewer(request.at.addr);
+                debugCoordinator_->showInMemoryViewer(request.at.addr, request.at.bank);
                 break;
             case R::Kind::Watch:
                 debuggerPanel->applyAddressAction(*controller, pom2::DebugAddressAction::Watch,

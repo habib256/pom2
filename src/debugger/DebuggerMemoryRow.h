@@ -35,10 +35,13 @@ struct MemoryRow {
 inline MemoryRow readMemoryRow(const Memory& mem)
 {
     const auto at = [&](uint16_t a) { return MemoryRow::Banks{mem.debugBank(a), mem.debugBank(a, true)}; };
-    return {at(0x0200), at(0x0000), at(0x0400), at(0x2000), at(0xD000), at(0xE000), mem.debugBank(0xC300)};
+    // $2001, not $2000: that one byte can be the Premium SoftCard's status.
+    return {at(0x0200), at(0x0000), at(0x0400), at(0x2001), at(0xD000), at(0xE000), mem.debugBank(0xC300)};
 }
 
-/// One piece of the row; `paged`: not plain main RAM, ROM or I/O.
+/// One piece of the row; `paged`: not plain main RAM, ROM or I/O. A region
+/// READ as `--` (a RamWorks bank that is not installed) is paged too; a
+/// write-protected language card (`R rom0 W --`) is the machine at rest.
 struct MemoryRowToken {
     std::string text;
     bool paged = false;
@@ -54,10 +57,10 @@ inline std::vector<MemoryRowToken> memoryRowTokens(const MemoryRow& row)
     std::vector<MemoryRowToken> out;
     const auto both = [&](const char* region, const MemoryRow::Banks& b) {
         out.push_back({std::string(region) + " R " + name(b.read) + " W " + name(b.write) + "  ",
-                       paged(b.read) || paged(b.write)});
+                       paged(b.read) || paged(b.write) || b.read.kind == DebugBank::Ignored});
     };
     const auto one = [&](const char* region, DebugBank b) {
-        out.push_back({std::string(region) + " " + name(b) + "  ", paged(b)});
+        out.push_back({std::string(region) + " " + name(b) + "  ", paged(b) || b.kind == DebugBank::Ignored});
     };
     both("RAM", row.ram);
     one("ZP", row.zeroPage.read);          // ALTZP moves reads and writes together

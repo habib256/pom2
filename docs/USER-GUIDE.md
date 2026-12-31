@@ -98,7 +98,8 @@ instruction before an address began): the listing takes the longest run of
 ordinary instructions, lets the PC, what the CPU ran and your breakpoints and
 labels override it, and shows bytes it cannot place as `.BYTE`. The wheel and
 Page Up / Down move along the lines already shown, so scrolling back returns to
-them; Shift+Up / Down moves the listing by one byte.
+them; Shift+Up / Down moves the listing by one byte. When a line starts at the
+wrong byte, right-click it and choose **Disassemble from here**.
 Click another instruction to inspect its effective address and byte with the
 current X and Y. A conditional branch at the selected PC shows whether it will
 be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
@@ -323,7 +324,10 @@ address and the bank it is in, as the Debugger names it (`main:$0800`,
 the characters they are on the Apple II's text screen (inverse ones boxed,
 flashing ones in a dim box). Choose what it reads: the **CPU view** (what the
 6502 fetches at each address right now) or one bank (main RAM, an aux or
-RamWorks bank, a language-card bank, the ROM, a card's ROM). The wheel moves
+RamWorks bank, a language-card bank, the ROM, a card's ROM). **CPU**, **Main**,
+**LC1** and **LC2** (and **Aux** and **ALTZP** on a //e) pick the usual ones in
+one click, in Hex and in Code; in Code the chosen bank stands over the CPU
+view. The wheel moves
 three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
 byte to select it, drag for a range (its start, end and length show at the
 bottom), double-click a byte to jump to the 16-bit address stored there
@@ -343,13 +347,13 @@ or Enter. Left returns to the instruction, and Tab goes to the PC.
 **Shift+double-click** opens the operand in a second Code window so you can
 keep the caller in sight. Use the horizontal scrollbar to read long labels
 in a narrow tab. **Tools → Memory → New Memory Viewer** opens another one (up to eight), each with
-its own place, bank and view. Its title shows Hex, Code or the physical
-bank so you can identify it among docked tabs. The windows return to their
+its own place, bank and view. Its title shows Hex or Code, and the bank
+when you chose one, so you can identify it among docked tabs. The windows return to their
 saved positions at the next launch.
 
 **Ctrl+G** focuses Go to. **Ctrl+F** opens Find, with **Find next** and
 **Find previous** for hex bytes or Apple II text. On macOS, use **Cmd**.
-Find searches the bank shown in Hex view and the CPU view in Code view.
+Find searches the bank shown, in Hex and in Code.
 
 In **Hex**, open **Compare** and choose **Capture bank** or **Capture
 selection**. Run or step the program. The button shows how many bytes now
