@@ -38,6 +38,7 @@
 #include "SystemProfile.h"
 #include "Version.h"
 #include "ScreenEffects.h"
+#include "ScreenLead.h"
 #include "EmulationController.h"
 #include "IconsFontAwesome6.h"
 #include "Logger.h"
@@ -386,7 +387,17 @@ void MainWindow::drawScreenImage()
             break;
         }
     }
-    const int dstW = std::max(1, static_cast<int>(size.x + 0.5f));
+    const ImVec2 bodySize = bezel
+        ? ImVec2(size.x * 690.0f / 608.0f, size.y * 512.0f / 432.0f) : size;
+    const ImVec2 margin = bezel
+        ? ImVec2(size.x * 41.0f / 608.0f, size.y * 40.0f / 432.0f) : ImVec2(0, 0);
+    // A frame with the 7-dot lead keeps the 40-column picture where it was
+    // (ScreenLead.h). The artwork covers all but the picture: no free space.
+    const bool leadFrame = screenTextureWidth == Apple2Display::kWidthLead && !show(pom2::PanelId::Voxel);
+    const pom2::ScreenLead lead = pom2::placeScreenLead(
+        size.x, bezel ? 0.0f : std::max(0.0f, (avail.x - bodySize.x) * 0.5f),
+        screenTextureWidth, leadFrame ? Apple2Display::kLeadDots : 0);
+    const int dstW = std::max(1, static_cast<int>(lead.w + 0.5f));
     const int dstH = std::max(1, static_cast<int>(size.y + 0.5f));
 
     const pom2::ScreenTarget target{
@@ -435,12 +446,8 @@ void MainWindow::drawScreenImage()
     // and bottom borders. See `measuredWindowAspect` for which half of that
     // is Sather's and which is POM2's own.
     ImVec2 cur = ImGui::GetCursorPos();
-    const ImVec2 bodySize = bezel
-        ? ImVec2(size.x * 690.0f / 608.0f, size.y * 512.0f / 432.0f) : size;
-    const ImVec2 margin = bezel
-        ? ImVec2(size.x * 41.0f / 608.0f, size.y * 40.0f / 432.0f) : ImVec2(0, 0);
     ImGui::SetCursorPos(ImVec2(
-        cur.x + std::max(0.0f, (avail.x - bodySize.x) * 0.5f) + margin.x,
+        cur.x + std::max(0.0f, (avail.x - bodySize.x) * 0.5f) + margin.x + lead.x,
         cur.y + std::max(0.0f, (avail.y - bodySize.y) * 0.5f) + margin.y));
 
     if (border) {
@@ -466,13 +473,15 @@ void MainWindow::drawScreenImage()
             y = run;
         }
     }
-    ImGui::Image(static_cast<ImTextureID>(presentTex), size);
+    ImGui::Image(static_cast<ImTextureID>(presentTex), ImVec2(lead.w, size.y));
     // Capture the screen widget's screen-space rect so the GLFW
     // cursor-pos callback (Phase 5) can map a host position onto Apple
     // pixels. The rect answers "*where* in the screen", never "is the
     // screen the one being pointed at" — see screenHovered_ below.
     screenRectMin = ImGui::GetItemRectMin();
     screenRectMax = ImGui::GetItemRectMax();
+    screenRectMin.x += lead.rectX - lead.x;
+    screenRectMax.x = screenRectMin.x + lead.rectW;
     // ...and ImGui's own z-order aware verdict on whether the pointer is
     // actually on the screen widget, which is what decides *ownership* of a
     // click (mouseGrabContext). Unlike the rect, this is false while a
@@ -513,7 +522,7 @@ void MainWindow::drawScreenImage()
         }
     }
     if (bezel) {
-        const ImVec2 bodyMin(screenRectMin.x - margin.x, screenRectMin.y - margin.y);
+        const ImVec2 bodyMin(screenRectMin.x - lead.rectX - margin.x, screenRectMin.y - margin.y);
         ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(bezel),
             bodyMin, ImVec2(bodyMin.x + bodySize.x, bodyMin.y + bodySize.y));
         // Reserve the bottom case margin without making it a guest target.

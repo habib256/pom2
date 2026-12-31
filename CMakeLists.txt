@@ -1525,6 +1525,7 @@ set(POM2_MACHINE_HEADERS
     src/Apple2VideoDecode.h
     src/AppleKeyLatch.h
     src/CpuClock.h
+    src/ScreenLead.h
     src/CpuSocketAccelerator.h
     src/MemoryProfile.h
     src/MemoryWatchSink.h

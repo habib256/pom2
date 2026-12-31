@@ -2260,9 +2260,10 @@ same. Since 2026-12-31 a frame that shows both kinds of line is published
 567 dots wide, the double-res lines from dot 0 and the others from dot 7
 (`Apple2Display::noteDoubleResRows`, applied to the finished picture by
 `assembleLeadFrame`; pinned by `horizontal_split_560`). Any other frame keeps
-its 280 or 560 dots. Left aligned, [F]: a frame with a line that is double-res
-on one side only, an RGB card, a VidHD. 80COL's own column is left as
-measured. The table beside the photographs gives the same order
+its 280 or 560 dots. An RGB card shows it too ([A] a photo, beside
+the code). Left aligned, [F]: a frame with a line that is double-res on one
+side only, a VidHD. The window places such a frame with `ScreenLead.h`.
+80COL's own column is left as measured. The table beside the photographs gives the same order
 (TEXT/MIXED 3, PAGE2 2, ALTCHAR 1 on the IIgs scale, "//e −1"), and [D] MAME
 `apple2video.cpp` @ mame0289 delays `altcharset_w` like `an3_w`. In 80
 columns the change falls between a column's aux and main halves ([B,

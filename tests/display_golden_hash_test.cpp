@@ -705,11 +705,11 @@ const std::map<std::string, uint64_t> kGolden = {
     { "iie/hgran3/monoamber", 0xd15625c7a582af83ULL },
     { "iie/hgran3/signal", 0x61b68cc1d13d53c3ULL },
     // 2026-12-31: 567 dots wide, the 80 columns 7 dots left of the HGR picture
-    // (Apple2Display::noteDoubleResRows); chatmauve and signal unchanged.
+    // (Apple2Display::noteDoubleResRows); the RGB card too; signal unchanged.
     { "iie/hgr80colmix/ntsc", 0xe4ee6180d9a03cdcULL },
     { "iie/hgr80colmix/medium", 0x1361ad9627fed39cULL },
     { "iie/hgr80colmix/4bit", 0xc7b276170ebb6e9cULL },
-    { "iie/hgr80colmix/chatmauve", 0x07c696a7596236dcULL },
+    { "iie/hgr80colmix/chatmauve", 0xb943cb50af5678dcULL },
     { "iie/hgr80colmix/monowhite", 0xb0d760136991815cULL },
     { "iie/hgr80colmix/monogreen", 0x828ec4d36275655cULL },
     { "iie/hgr80colmix/monoamber", 0xef9bb6b5b5b83d4cULL },

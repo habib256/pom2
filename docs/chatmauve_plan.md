@@ -1065,6 +1065,7 @@ Purplesoft need.
 | ~~SPEC1 / SPEC2 / DASH exact rules~~ **Closed 2026-12-24** by the PLA ([B] roles inferred, wiring partly traced, § 3.5.1) | a photograph of `& GR 4` with `HCOLOR=1` would confirm it |
 | PLA: HR3 → I5, the path after F0 (HRBW and bit 7) and what feeds I14 on the graphics side [F] — the rest is § 3.5.1; the dump is a rev B's | a continuity check on a board |
 | Eve palette (any revision) [F] | a capture from an owner (system-cfg, WDA forums) |
+| 40 against 80 columns on one screen: the Video-7 starts the 80 columns 7 dots left, as composite does ([A] photo, `noteDoubleResRows`); the Chat Mauve cards taken alike [F] | a photo of HGR MIXED over 80-column text through a Chat Mauve |
 | ~~RVB Graph HGR colour registers~~ **Closed 2026-10-20**: its manual (§ 3.6) | — |
 | ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
 | RVB Graph: the 74LS258A input order [F]; ~~a 3-tick dot at a bit-7 byte boundary; R/W truly absent~~ closed 2026-12-25 (§ 3.6) | a real card's RGB output |

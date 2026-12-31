@@ -18,8 +18,14 @@ marker and the previous one.
   logic-analyser captures, [B] Sather, *Understanding the Apple IIe*, p. 8-26). POM2 drew both from the same x. A frame
   that shows both (HGR or GR MIXED over 80-column text, a mode change between two lines) is now 567 dots wide, each
   line in its place. The dots themselves are unchanged, and so is every other frame.
+- The RGB cards too: a photo of a real //e shows the text left of the picture on the composite and on the RGB screen
+  ([A], MAME issue #10759). Le Chat Mauve is taken as the Video-7 of the photo ([F]). A //c is taken as a //e ([E], the
+  "Apple II Fonts" page names it).
+- In the window the 40-column picture keeps its place and scale, the 7 dots go in the free space on its left, and the
+  mouse still lands on the dot under the pointer (`ScreenLead.h`). Without that space, or under the monitor artwork,
+  the frame is drawn 1.2 % narrower, the mouse still right.
 - Pitfall: the SDK and the libretro core can now hand over a third width. Not shifted, [F]: a frame with a line split
-  between the two, an RGB card, a VidHD.
+  between the two, a VidHD.
 
 ## 2026-12-30 — Eighth round: wide WOZ tracks, protected hard disks, F12 and the tape
 

@@ -599,7 +599,7 @@ selects any other CPU renderer the application has, and `displayMode()` reads it
 
 | `DisplayMode` | Application mode | Width |
 |---|---|---|
-| `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 (all modes but `Rgb`: 567, below) |
+| `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 (in any mode: 567, below) |
 | `CompositeMedium`, `CompositeSharp` | `ColorCompMedium`, `ColorComp4Bit` | 280 or 560 |
 | `CompositeOpenEmulator` | `ColorCompositeOECpu`, the OpenEmulator demodulation on the CPU (with a PAL decoder's delay line on a PAL //e; a //c PAL or a ][ / ][+ on PAL timing sends no PAL signal) | 560 |
 | `AppleWinMonitor`, `AppleWinTv`, `AppleWinIdealized` | `ColorAppleWin` and its three sub-modes: AppleWin's Color Monitor and Color TV, and POM2's own saturated variant (the Monitor's luma, chroma ×1.6 — despite its name, not AppleWin's "Idealized" mode, a different renderer) | 560 |

@@ -27,9 +27,12 @@
 // Plan: TODO.md [Display] "Split horizontal mid-scanline", 560-wide increment.
 
 #include "Apple2Display.h"
+#include "LeChatMauveCard.h"
 #include "Memory.h"
+#include "ScreenLead.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -274,6 +277,45 @@ int main()
                 for (int x = 0; x < W; ++x)
                     need(y < 160 ? at(p, y, x + kLead) == at(ph, y, x) : at(p, y, x) == at(pt, y, x),
                          "a half is not the picture it is alone", y);
+        }
+        {   // Through an RGB card as well ([A] photo, noteDoubleResRows).
+            using V = LeChatMauveCard::Variant;
+            for (const V v : {V::Video7, V::Feline}) {
+                const auto rgb = [&](Memory& mem) {
+                    LeChatMauveCard card;
+                    card.setVariant(v);
+                    Apple2Display d;
+                    d.setAuxMemory(mem.auxDataMutable());
+                    d.setChatMauveCard(&card);
+                    d.setHiResMode(Mode::ChatMauveRGB);
+                    d.render(mem);
+                    Picture p;
+                    p.w = d.width();
+                    const uint32_t* px = d.pixels();
+                    p.px.assign(px, px + static_cast<size_t>(p.w) * d.height());
+                    return p;
+                };
+                Memory mx, h, t; hgr(mx, true); hgr(h, false); makeText(t);
+                const Picture p = rgb(mx), ph = rgb(h), pt = rgb(t);
+                need(p.w == kWide, "an RGB card's HGR over 80 columns is not 567 dots wide", 0);
+                for (int y = 0; y < 192; ++y)
+                    for (int x = 0; x < W; ++x)
+                        need(y < 160 ? at(p, y, x + kLead) == at(ph, y, x) : at(p, y, x) == at(pt, y, x),
+                             "an RGB card's half is not the picture it is alone", y);
+            }
+        }
+        {   // The window (ScreenLead.h): the 40-column picture keeps its place
+            // and scale, and the mouse its rectangle.
+            const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+            const auto wide = pom2::placeScreenLead(1120.0f, 40.0f, kWide, kLead);
+            need(near(wide.x, -14.0f) && near(wide.w, 1134.0f) && near(wide.rectX, 0.0f) &&
+                 near(wide.rectW, 1120.0f), "with room on the left the picture moved", 0);
+            const auto tight = pom2::placeScreenLead(1134.0f, 13.0f, kWide, kLead);
+            need(near(tight.x, 0.0f) && near(tight.w, 1134.0f) && near(tight.rectX, 14.0f) &&
+                 near(tight.rectW, 1120.0f), "without room the mouse rectangle is wrong", 0);
+            const auto plain = pom2::placeScreenLead(1120.0f, 40.0f, W, 0);
+            need(near(plain.x, 0.0f) && near(plain.w, 1120.0f) && near(plain.rectX, 0.0f) &&
+                 near(plain.rectW, 1120.0f), "an ordinary frame moved", 0);
         }
         {   // Both halves double-res: nothing to shift.
             Memory m; setup560(m); m.memRead(CLR_TEXT); m.memRead(0xC053);

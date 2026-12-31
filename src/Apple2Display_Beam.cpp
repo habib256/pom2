@@ -737,18 +737,32 @@ void Apple2Display::noteHblFetch(Memory& mem, const std::vector<Memory::VideoEve
 // [D] AppleWin (NTSC.cpp @ d3c98bae) draws both from the same place.
 // It shows only where the two share a screen, so only such a frame is shifted:
 // alone on the screen, either is just a picture a monitor centres.
+// An RGB card shows it too:
+// [A] photo of a real //e, composite and RGB screens side by side ("Applecolor
+//     Monitor 100", Tech Time Traveller, youtube 4lDRv2MudvI at 23:11; the card
+//     named Video-7 in MAME issue #10759): HGR MIXED over 80 columns, the text
+//     starts left of the picture on both. On the RGB one 6.2 dots by the `P`,
+//     whose cell opens with a dark dot: 7.
+// [F] Le Chat Mauve is taken as the Video-7. Settled by: the same photo.
+// A //c is taken as a //e:
+// [E] R. Bettencourt, "Apple II Fonts" (kreativekorp.com), gives the 7 dots
+//     for the IIc by name, with a BASIC program that shows them. (The same page
+//     names the II+, which has no such mode.) Settled by: a photo on a //c.
+//     Apple's own figures do not help: the //e's (Technical Reference, fig.
+//     7-11) and the //c's (fig. 11-22, 11-23) are one drawing, whose 40-column
+//     load falls with the FIRST 80-column one, against the //e traces above.
 // Left as they were, both from the same x:
-// [F] a frame with a line that is double-res on one side only: what the shift
-//     register sends in the 7 dots after the last double-res byte is not
-//     measured. Settled by: a trace of a mid-line $C00C.
-// [F] an RGB card (it has its own shift timing) and a card that draws the
-//     Apple's modes itself (VidHD). Settled by: a photo of HGR MIXED with
-//     80-column text through a Chat Mauve.
-// [F] a //c is taken as a //e. Settled by the same photo on a //c.
+// [F] a frame with a line that is double-res on one side only. [A] a photo of
+//     a real //e with $C00D / $C00C mid-line (MAME PR #15247, "VIDMODE
+//     LATENCY"), at the resolution it has, does not show a plain paste of a
+//     shifted segment: the 40-column character before it looks whole and no dark
+//     gap follows it. Which dots fill both ends cannot be read off it.
+//     Settled by: a trace of the serial output.
+// [F] a card that draws the Apple's modes itself (VidHD).
 void Apple2Display::noteDoubleResRows(Memory& mem, const std::vector<Memory::VideoEvent>& events)
 {
     leadFrame_ = false;
-    if (!mem.isIIE() || chatMauveActive() || cardDrawsApple_) return;
+    if (!mem.isIIE() || cardDrawsApple_) return;
     Memory::DisplayState start = (!events.empty() || frameCounter > 0)
                                      ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
     applyIdleSwitchOverride(start, mem);
