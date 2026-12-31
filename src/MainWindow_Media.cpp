@@ -456,20 +456,23 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
         if (!got.ok) { errOut = got.error; return false; }
         path = got.localPath;
     }
-    // No ROM means no Monitor and no Applesoft: the boot PROM would still
-    // pull sector 0 and jump into a loader that calls firmware entry points
-    // backed by nothing, hanging on a garbage screen. Say so instead of
-    // mounting and then reporting a boot that cannot happen.
-    if (!romLoaded_) {
-        errOut = "This machine has no Apple II ROM, so nothing can start on it.\n\n"
-                 "Help > ROM Status shows which ROM file is missing and where to put it.";
-        return false;
-    }
     const auto kind = classifyDiskForSlot(path);
     if (kind == DiskSlotClass::Unknown) {
         errOut = pom2::explainUnknownDisk(path);
         return false;
     }
+    // No ROM means no Monitor and no Applesoft: the boot PROM would still
+    // pull sector 0 and jump into a loader that calls firmware entry points
+    // backed by nothing, hanging on a garbage screen. Say so instead of
+    // mounting and then reporting a boot that cannot happen.
+    if (!romLoaded_) {
+        diskWaitingForRom_.hold(source);   // boots when a ROM arrives
+        errOut = "This machine has no Apple II ROM, so nothing can start on it.\n\n"
+                 "Help > ROM Status > Download missing ROMs installs it, or shows where to put your own. "
+                 "The disk starts once the ROM is installed.";
+        return false;
+    }
+    diskWaitingForRom_.forget();
     const auto mounted = pom2::mediaboot::prepareBoot(*controller, *storageCoordinator_,
         *slotProvisioningCoordinator_, *settings, activeProfile, kind, path);
     if (!mounted.ok) {

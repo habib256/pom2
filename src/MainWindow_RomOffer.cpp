@@ -31,6 +31,7 @@
 #include "IconsFontAwesome6.h"
 #include "AudioCoordinator.h"
 #include "EmulationController.h"
+#include "MediaSource.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
 #include "SystemProfile.h"
@@ -100,6 +101,8 @@ void MainWindow::renderRomDownloadOffer()
         "fallback. Every file is checked against its SHA-256 before it is "
         "installed.");
     ImGui::TextDisabled("Saving into: %s", pom2::displayPath(pom2::writableRomsDir()).c_str());
+    if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty())
+        ImGui::TextWrapped("%s starts once they are installed.", pom2::mediaDisplayName(disk).c_str());
     ImGui::Spacing();
     ImGui::TextDisabled("Later: Help \xe2\x96\xb8 ROM Status \xe2\x96\xb8 Download missing ROMs.");
     ImGui::PopTextWrapPos();
@@ -164,7 +167,10 @@ void MainWindow::openRomSetup(bool download)
 
 void MainWindow::finishRomDownload()
 {
+    bootDiskThatWaited();
     if (!romStatusPanel) return;
+    // A ROM the user gave starts a machine that had none, as a download does.
+    if (romStatusPanel->takeImported()) startMachineAfterRomImport();
     const auto done = romStatusPanel->takeFinishedDownload();
     if (!done) return;
     const pom2::RomDownloadEnd end = pom2::romDownloadEnd(
@@ -184,6 +190,37 @@ void MainWindow::finishRomDownload()
     tapeStatusMessage = "ROMs installed: " + name + " started. Machine \xe2\x96\xb8 Profile has the others.";
     tapeStatusUntil   = lastFrameTime + 8.0;
     if (end.closePanel) show(pom2::PanelId::RomStatus) = false;
+}
+
+void MainWindow::startMachineAfterRomImport()
+{
+    if (romLoaded_) return;
+    reloadMissingFirmware();
+    if (!romLoaded_) return;   // no main ROM among them: the notice stays
+    tapeStatusMessage = "ROM installed: " +
+        std::string(pom2::profileConfig(activeProfile).displayName) + " started.";
+    tapeStatusUntil = lastFrameTime + 8.0;
+}
+
+void MainWindow::bootDiskThatWaited()
+{
+    const std::string disk = diskWaitingForRom_.take(romLoaded_);
+    if (disk.empty()) return;
+    std::string error;
+    if (insertAndBootImage(disk, error)) {
+        tapeStatusMessage = "Booted: " + pom2::mediaDisplayName(disk);
+        tapeStatusUntil   = lastFrameTime + 8.0;
+        pom2::log().info("ROM", "ROM installed: booted the disk asked for before it: " + disk);
+    } else {
+        pom2::log().warn("ROM", "the disk asked for before the ROM did not start: " + error);
+        showDiskRefusal(disk, error);
+    }
+}
+
+void MainWindow::reportLaunchDiskRefusal(const std::string& path, const std::string& why)
+{
+    // Not held: a missing file, or not a disk. The empty screen has no name to show.
+    if (romLoaded_ || diskWaitingForRom_.source().empty()) showDiskRefusal(path, why);
 }
 
 void MainWindow::reloadMissingFirmware()
@@ -296,7 +333,10 @@ void MainWindow::renderMissingFirmwareNotice()
 #else
             const bool busy = romStatusPanel && romStatusPanel->downloadRunning();
             ImGui::TextWrapped("Download the ROMs: the machine then starts by itself. "
-                               "Or drop your ROM file onto this window and choose Reload ROM.");
+                               "Or drop your ROM file onto this window.");
+            if (const std::string& disk = diskWaitingForRom_.source(); !disk.empty())
+                ImGui::TextWrapped("%s starts once the ROM is installed.",
+                                   pom2::mediaDisplayName(disk).c_str());
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Download missing ROMs")) openRomSetup(true);
             if (ImGui::Button("Reload ROM")) reloadMissingFirmware();

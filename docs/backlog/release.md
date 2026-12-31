@@ -455,6 +455,15 @@ so a personal tap is the Homebrew route. An AUR `pom2-bin` and Scoop / winget
 manifests point at the existing release archives. macOS notarisation stays
 deferred (standing decision).
 
+**Tried 2026-12-31** on GitHub's Windows runners with local manifests and the
+v1.3.5 ZIP. Scoop installs it, starts it from the Start menu and removes it;
+settings stay. ROM downloads go to the per-user folder since. Left for its
+manifest: guest saves on `bundled_disks/` go with the version's folder.
+winget (1.11.510) refuses the ZIP: "Archive scan detected malware", while
+Microsoft Defender finds no threat. [F] The cause is not known; the ZIP had
+backslashes in its names, corrected since. Submit nothing to winget before
+an install of a corrected ZIP passes that scan as it is.
+
 **Acceptance criterion:** each manifest installs the current release on a
 clean machine of its platform; the release checklist updates their versions.
 

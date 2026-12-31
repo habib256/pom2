@@ -327,6 +327,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
         videotermRomDraft_ = {};
         ++mediaPanelSeedGen_;
         storageCoordinator_->clearAutoProvisioned();
+        diskWaitingForRom_.forget();   // the session has its own disks
         romLoaded_ = true; romStatus = "Firmware restored from session";
         romPath.clear(); charRomPath.clear();
         aiServer->attach(controller.get(), display.get(), primaryDiskII());

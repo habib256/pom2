@@ -213,7 +213,8 @@ std::filesystem::path writableRomsDir();
 
 /// True when POM2 may add dumps to `romsDir`: a writable directory that is
 /// not inside a macOS `.app` (a file added to a notarized bundle breaks its
-/// seal, and an app update replaces the whole bundle).
+/// seal, and an app update replaces the whole bundle), nor in a folder Scoop
+/// installed (an uninstall deletes it, an update moves to another).
 bool romsDirTakesDownloads(const std::filesystem::path& romsDir);
 /// Where an install of `destRel` goes: `destRoot`, or a writable earlier
 /// search root whose wrong dump would otherwise shadow it (RomFetch.cpp).

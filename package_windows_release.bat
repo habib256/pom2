@@ -15,6 +15,8 @@ REM packaging/stage_data.sh --verify refuses a tree with a ROM dump in it. The
 REM first launch offers to download the dumps; POM2 also probes
 REM %%LOCALAPPDATA%%\POM2 for them.
 setlocal EnableDelayedExpansion
+REM Every path below is relative to the source tree, the rmdir included.
+cd /d "%~dp0" || goto :fail
 
 if "%POM2_VERSION%"=="" (
     for /f "tokens=3" %%v in ('findstr /b /c:"project(pom2_imgui VERSION" CMakeLists.txt') do set POM2_VERSION=%%v
@@ -86,9 +88,9 @@ REM --- zip ------------------------------------------------------------------
 set ZIP=dist\POM2-Windows-v%POM2_VERSION%.zip
 if exist "%ZIP%" del /q "%ZIP%"
 powershell -NoProfile -Command ^
-  "Compress-Archive -Path '%STAGE%\*' -DestinationPath '%ZIP%' -Force" || goto :fail
+  "$ErrorActionPreference='Stop'; $zip=Join-Path (Get-Location) '%ZIP%'; Set-Location '%STAGE%'; $names=@(Get-ChildItem -Name); cmake -E tar cf $zip --format=zip -- $names; exit $LASTEXITCODE" || goto :fail
 if not exist "%ZIP%" (
-    echo ERROR: Compress-Archive did not produce %ZIP%
+    echo ERROR: cmake did not produce %ZIP%
     exit /b 1
 )
 

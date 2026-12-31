@@ -46,9 +46,10 @@ those exports use their existing generated filenames in the printout folder.
 If the selected machine has no system ROM, its screen shows **Firmware
 missing** with the active profile. On desktop, **Download missing ROMs** opens
 ROM Status and starts the existing downloader; that panel provides progress,
-cancellation and errors. When the download ends, the machine starts by itself
-(a machine already running is left alone). You can also drop your own ROM onto
-the window: **Reload ROM** then searches the profile's ROM folders again and
+cancellation and errors. When the download ends, the machine starts by itself,
+with the disk you opened before it, if any (a machine already running is left
+alone). You can also drop your own ROM onto the window: the machine starts the
+same way. **Reload ROM** searches the profile's ROM folders again and
 resets the machine on success. Failed reloads leave the guidance visible.
 
 In kiosk mode, **Open firmware setup** returns to the interface and opens
@@ -2533,7 +2534,7 @@ and `package_windows_release.bat` on Windows.
 |---|---|
 | Linux `build_dist.sh` | Configures a Release build in `build-dist/` and writes the relocatable tarball to `DIST/`. `--tests` runs CTest before packaging; `--clean` removes that build directory first. `.deb` and AppImage creation are best-effort when `dpkg-deb` and `linuxdeploy` are available; success does not guarantee all formats were produced. |
 | macOS `package_macos_release.sh` | Builds in `build-macos/`, then creates `dist/POM2.app` and `dist/POM2-macOS-v<version>.dmg`. The default is Universal 2 (`arm64;x86_64`); `POM2_MACOS_ARCHS` overrides it. Supply a matching GLFW through `CMAKE_PREFIX_PATH`. The app is ad-hoc signed, not notarized. |
-| Windows `package_windows_release.bat` | Stages an existing `build/Release/POM2.exe`, falling back to `build/POM2.exe`, into `dist/POM2-Windows/` and creates the versioned ZIP in `dist/`. Build the static-runtime executable first; the script does not compile or collect dependency DLLs. Git Bash, Python and PowerShell are used during packaging. |
+| Windows `package_windows_release.bat` | Stages an existing `build/Release/POM2.exe`, falling back to `build/POM2.exe`, into `dist/POM2-Windows/` and creates the versioned ZIP in `dist/`. Build the static-runtime executable first; the script does not compile or collect dependency DLLs. Git Bash, Python, CMake and PowerShell are used during packaging. |
 
 Linux and macOS build parallelism can be overridden with `POM2_JOBS`.
 The scripts also stage hash-checked FujiNet-PC downloads on supported desktop

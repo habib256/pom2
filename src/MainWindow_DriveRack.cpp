@@ -6,6 +6,7 @@
 #include "DriveRackMount.h"
 #include "EmulationController.h"
 #include "IconsFontAwesome6.h"
+#include "JoystickInput.h"
 #include "MediaSource.h"
 #include "Memory.h"
 #include "MountableMediaCard.h"
@@ -227,6 +228,9 @@ void MainWindow::renderDiskRefusal()
     if (ImGui::IsWindowAppearing()) diskRefusalShownAt_ = ImGui::GetTime();
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, /*repeat=*/false) &&
                        ImGui::GetTime() - diskRefusalShownAt_ > 0.5;
+    // A kiosk may have a gamepad and nothing else.
+    const bool padClose = kioskMode() && joystick && ImGui::GetTime() - diskRefusalShownAt_ > 0.5 &&
+                          (joystick->uiNav().confirm || joystick->uiNav().cancel);
     if (diskRefusalAlternative_) {
         const std::string label = ICON_FA_ARROW_RIGHT "  Insert into " + diskRefusalAlternative_->label;
         if (ImGui::Button(label.c_str()) || enter) insertElsewhere = true;
@@ -234,7 +238,7 @@ void MainWindow::renderDiskRefusal()
     }
     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - w - ImGui::GetStyle().WindowPadding.x);
     if (insertElsewhere || ImGui::Button(diskRefusalAlternative_ ? "Cancel" : "OK", ImVec2(w, 0)) ||
-        ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape) || padClose ||
         (!diskRefusalAlternative_ && enter))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
@@ -277,7 +281,7 @@ void MainWindow::processDriveRackFileDrop() {
         }
     }
     if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
-        tapeStatusMessage = "Close the dialog before dropping a disk onto a drive.";
+        tapeStatusMessage = "Close the dialog first, then drop the file again.";
         tapeStatusUntil = lastFrameTime + 4.0;
         return;
     }

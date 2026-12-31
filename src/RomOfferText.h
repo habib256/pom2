@@ -56,6 +56,27 @@ inline RomDownloadEnd romDownloadEnd(bool machineRuns, int saved, bool complete,
     return end;
 }
 
+/// The disk asked for while the machine had no ROM: a new user double-clicks
+/// an image, is offered the ROMs, and the machine used to start without the
+/// disk (seen on the v1.3.5 Windows package, 2026-12-31). The last one asked
+/// for wins. Polled every frame (MainWindow::bootDiskThatWaited), so it boots
+/// however the ROM arrives: download, import, Reload ROM, Machine > Profile.
+class DiskWaitingForRom {
+public:
+    void hold(const std::string& source) { source_ = source; }
+    void forget() { source_.clear(); }
+    const std::string& source() const { return source_; }
+    /// The disk to boot now, once; empty while there is no ROM.
+    std::string take(bool romLoaded)
+    {
+        std::string out;
+        if (romLoaded) out.swap(source_);
+        return out;
+    }
+private:
+    std::string source_;
+};
+
 } // namespace pom2
 
 #endif // POM2_ROM_OFFER_TEXT_H

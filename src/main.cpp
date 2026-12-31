@@ -1536,6 +1536,7 @@ int main(int argc, char* argv[])
                 pom2::log().info("CLI", "booted disk: " + c.bootDiskPath);
             } else {
                 pom2::log().warn("CLI", "disk boot failed: " + err);
+                c.mainWindow->reportLaunchDiskRefusal(c.bootDiskPath, err);
             }
             err.clear();
             if (folderAfter &&

@@ -74,6 +74,8 @@ public:
     /// Show the outcome of a ROM import (drop on the window, or the Import
     /// button) in the summary line, then rescan so the rows turn green.
     void noteImport(const std::string& summary);
+    /// True once after an import (MainWindow starts a machine that had no ROM).
+    bool takeImported() { return std::exchange(imported_, false); }
 
     /// Called at the end of every rescan() — an import, a finished
     /// download, the Rescan button: whatever may have put a dump in roms/.
@@ -128,6 +130,7 @@ private:
     std::string        fetchLine_;
     std::string        fetchSummary_;
     DownloadOutcome    fetchOutcome_;          ///< written by the worker, read after its join
+    bool imported_ = false;   ///< takeImported()
     bool               outcomeReady_ = false;  ///< joined, not taken yet (UI thread)
 
     void   startRetroBiosFetch();
