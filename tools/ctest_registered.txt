@@ -325,7 +325,7 @@ klaus_65c02_extended
 language_card_smoke
 le_chat_mauve_smoke
 libretro_archive_content
-libretro_batocera_install
+libretro_batocera_install linux
 libretro_disk_storage
 libretro_pad_profiles
 libretro_content_vfs
