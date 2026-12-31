@@ -237,8 +237,16 @@ int main()
         const std::string offer = source("MainWindow_RomOffer.cpp");
         expect(ordered(offer, {"void MainWindow::finishRomDownload()\n{\n    bootDiskThatWaited();"}),
                "polled every frame, before any early return");
-        expect(ordered(offer, {"void MainWindow::bootDiskThatWaited()", "take(romLoaded_)", "insertAndBootImage(disk"}),
-               "the disk that waited boots");
+        expect(ordered(offer, {"void MainWindow::bootDiskThatWaited()", "take(romLoaded_)", "insertAndBootImage(disk",
+                                "show(pom2::PanelId::Welcome) = false"}),
+               "the disk that waited boots, and Welcome leaves the screen to it");
+        expect(ordered(offer, {"if (!romOfferPending_) {", "CloseCurrentPopup()",
+                                "void MainWindow::startMachineAfterRomImport()", "if (!romLoaded_) return;",
+                                "romOfferPending_ = false;", "void MainWindow::bootDiskThatWaited()"}),
+               "the user's own ROM withdraws the download offer");
+        expect(ordered(offer, {"void MainWindow::renderMissingFirmwareNotice()", "Do not start this disk",
+                                "diskWaitingForRom_.forget()"}),
+               "the empty screen can give up the disk that waits");
         expect(ordered(offer, {"takeImported()", "startMachineAfterRomImport()", "takeFinishedDownload()"}),
                "an imported ROM starts a machine that had none");
         expect(ordered(offer, {"void MainWindow::reportLaunchDiskRefusal(", "source().empty()", "showDiskRefusal("}),
