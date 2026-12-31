@@ -127,6 +127,9 @@ def main():
         shaders = ROOT / "libretro/shaders"
         for shader in sorted(p for p in shaders.rglob("*") if p.is_file()):
             files[f"shaders/{shader.relative_to(shaders).as_posix()}"] = shader
+        # Batocera is Linux; its script declares the core and its shader sets.
+        if module.suffix == ".so" and "android" not in module.name:
+            files["batocera/boot-custom.sh"] = ROOT / "libretro/batocera/boot-custom.sh"
         args.output.parent.mkdir(exist_ok=True, parents=True)
         checksums = []
         def member(name):

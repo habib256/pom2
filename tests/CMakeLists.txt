@@ -73,6 +73,11 @@ if(TARGET pom2_libretro)
             "${CMAKE_SOURCE_DIR}/roms" "${scenario}" ${media})
         set_tests_properties(pom2_libretro_${scenario} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     endforeach()
+    # The Batocera boot script (bash and GNU sed, as on Batocera).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME libretro_batocera_install COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/libretro_batocera_test.py")
+    endif()
     # The per-game RetroPad profiles: the line, titles, the table's rules.
     add_executable(test_libretro_pad_profiles libretro_pad_profiles_test.cpp
         "${CMAKE_SOURCE_DIR}/libretro/pad_profiles.cpp")
