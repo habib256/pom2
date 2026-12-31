@@ -71,6 +71,7 @@ void Debugger_ImGui::captureSnapshot(EmulationController& ctrl, Snapshot& snap)
         snap.beforeWrite = mem.peekCpuWriteTarget(target);
     }
     for (unsigned a=0; a<0x10000; ++a) snap.banks[a]=mem.debugBank(static_cast<uint16_t>(a));
+    snap.memoryRow  = readMemoryRow(mem);
     snap.cycles     = mem.getCycleCounter();
     snap.videoCycle = mem.videoNow();
     snap.standard   = mem.videoStandard();

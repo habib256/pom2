@@ -542,8 +542,87 @@ void testRomRegression()
         check(pom2::disasmPrevious(view, 0xC207) == 0xC205, "//e ROM $C207: back to $C205's LDA, not into it");
 }
 
+// Grouik's report (2026-12-31): Go to $0C00, the operand of $0BFF's STA $58,
+// drew two `.BYTE` lines that neither the wheel nor an STA $59 assembled at
+// $0BFF ever turned back into an instruction.
+void testDisassembleFromHere()
+{
+    std::vector<uint8_t> mem(0x10000, 0xEA);
+    const uint8_t code[] = {0x85,0x55, 0xC8, 0x84,0x8B, 0xBD,0x10,0x12, 0x85,0x5A, 0xBD,0x14,0x12,
+                            0x85,0x5B, 0xA0,0x00, 0xB1,0x5A, 0x85,0x58, 0xC8, 0xB1,0x5A, 0x85,0x59,
+                            0xC8, 0x84,0x8C, 0xBD,0xE0,0x13, 0x85,0x5E};
+    std::copy(std::begin(code), std::end(code), mem.begin() + 0x0BEC);
+    const DisasmView view{mem.data(), Cpu6502Set::Nmos6502, nullptr};
+    std::vector<DisasmLine> lines;
+    const auto at = [&](uint16_t addr) {
+        for (const DisasmLine& l : lines) if (l.addr == addr) return l;
+        return DisasmLine{addr, 0, false};
+    };
+    const auto misread = [&] {
+        DisasmWalk walk;
+        walk.anchorAt(view, 0x0C00);
+        walk.layout(view, 9, 20, lines);
+        check(at(0x0BFF).data && at(0x0BFF).length == 1, "Go to an operand: the byte above is data");
+        return walk;
+    };
+    const auto healed = [&](const char* what) {
+        check(at(0x0BFF).length == 2 && !at(0x0BFF).data && at(0x0C00).length == 0 &&
+              at(0x0C01).length == 1 && at(0x0C02).length == 2 &&
+              contiguous(mem, Cpu6502Set::Nmos6502, lines), what);
+    };
+    {   // "Disassemble from here" on the .BYTE line: the anchor it swallows moves up.
+        DisasmWalk walk = misread();
+        const auto first = lines.front().addr;
+        walk.disassembleAt(view, 0x0BFF);
+        check(walk.anchor() == 0x0BFF, "from here: the anchor is the line that holds it");
+        walk.layout(view, 8, 20, lines);
+        healed("from here: STA zp is back, INY follows");
+        check(lines.front().addr == first, "from here: the lines above are untouched");
+        std::vector<DisasmLine> back;
+        walk.scroll(view, 30); walk.scroll(view, -30);
+        walk.layout(view, 8, 20, back);
+        check(sameLines(lines, back), "from here: kept through a scroll");
+    }
+    {   // An instruction assembled there, or Go to it.
+        DisasmWalk walk = misread();
+        mem[0x0C00] = 0x59;
+        walk.anchorAt(view, 0x0BFF);
+        walk.layout(view, 8, 20, lines);
+        healed("the anchor put on a .BYTE line reads it again");
+    }
+    {   // A Known start inside: Go to respects it, the user's word does not.
+        const pom2::DisasmEvidence known = [](uint16_t a) {
+            return a == 0x0C00 ? pom2::StartEvidence::Known : pom2::StartEvidence::None;
+        };
+        const DisasmView marked{mem.data(), Cpu6502Set::Nmos6502, &known};
+        DisasmWalk walk;
+        walk.anchorAt(marked, 0x0C00);
+        walk.layout(marked, 9, 20, lines);
+        walk.anchorAt(marked, 0x0BFF);
+        walk.layout(marked, 8, 20, lines);
+        check(at(0x0BFF).data && at(0x0C00).length != 0, "Go to: a Known start still cuts the line");
+        walk.disassembleAt(marked, 0x0BFF);
+        walk.layout(marked, 8, 20, lines);
+        healed("from here wins over a Known start");
+    }
+    {   // A longer instruction swallows kept lines and rejoins them; an
+        // address outside the walk starts a new one.
+        DisasmWalk walk;
+        walk.anchorAt(view, 0x3000);
+        walk.layout(view, 3, 12, lines);
+        mem[0x3002] = 0x20;                              // NOPs, then JSR $EAEA
+        walk.disassembleAt(view, 0x3002);
+        walk.layout(view, 3, 12, lines);
+        check(walk.anchor() == 0x3000 && at(0x3002).length == 3 && at(0x3005).length == 1 &&
+              contiguous(mem, Cpu6502Set::Nmos6502, lines), "from here: below the anchor, rejoined");
+        walk.disassembleAt(view, 0x5000);
+        check(walk.anchor() == 0x5000, "from here outside the walk: a new one");
+    }
+}
+
 int main()
 {
+    testDisassembleFromHere();
     testWalk();
     testBeam();
     testFollowTarget();

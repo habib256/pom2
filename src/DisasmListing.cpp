@@ -154,7 +154,7 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
                 mnem += byte;
             }
         }
-        const bool isPc = (addr == f.pc);
+        const bool isPc = addr == f.pc && !f.pcElsewhere;
         const DebugAddress location{addr, f.banks[addr]};
         const std::vector<DebugAddress>& bps = *f.breakpoints;
         const bool wildcard = std::binary_search(bps.begin(), bps.end(), DebugAddress{addr, {}});
@@ -297,6 +297,10 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
             // Hold the listing still under the menu: following a running PC
             // would take this line, and the menu with it, off the list.
             c.lookingAround = true;
+            // For a line that starts at the wrong byte: a Go to landed on an
+            // operand, or data was read as code (Grouik, 2026-12-31).
+            if (ImGui::MenuItem("Disassemble from here")) c.disassembleAt(view, addr);
+            ImGui::Separator();
             if (hooks.lineMenu) hooks.lineMenu(addr, len, mnem, isBp, wildcard);
             ImGui::EndPopup();
         }

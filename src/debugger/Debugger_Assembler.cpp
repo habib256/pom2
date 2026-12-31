@@ -65,6 +65,8 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
         if ((ImGui::Button("Assemble into the target") || enter) && !snap.running && fits) {
             if (debugger::writeInstruction(ctrl, snap.isa, chosen, bytes, snap.banks, false)) {
                 assemblyStatus_ = "Written to " + chosen.text() + ".";
+                // Listed as an instruction when that bank is the one listed.
+                if (physicalCell(chosen) == physicalCell({chosen.addr, snap.banks[address]})) assembledAt_ = int(address);
                 std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X", unsigned(address + bytes.size()) & 0xFFFFu);
             } else assemblyStatus_ = "Write refused: " + chosen.bank.text() + " is not in this machine here.";
         }
@@ -103,8 +105,7 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
         if (debugger::writeInstruction(ctrl, snap.isa, chosen, bytes, snap.banks, allowRomPatch_)) {
             // (Suspends the following, as a scroll does; the box is the user's.)
             if (local) ImGui::CloseCurrentPopup();
-            listing_.lookingAround = true;
-            listing_.viewAddr = static_cast<uint16_t>(address);
+            assembledAt_ = static_cast<int>(address);
             assemblyStatus_ = rom ? "ROM patched in memory." : "Instruction written.";
             std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X", unsigned(address + bytes.size()) & 0xFFFFu);
         } else assemblyStatus_ = "Write refused. Check CPU state and firmware or RAM mapping.";

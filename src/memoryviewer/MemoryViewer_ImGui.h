@@ -28,7 +28,10 @@
 //     forward; a byte is typed over in place (the CPU's view only).
 //   * CODE — the Debugger's own listing (DisasmListing.h), the same lines,
 //     gutter and menu, but it stays where it was put while the Debugger's
-//     follows the PC: look at a routine here while stepping there.
+//     follows the PC: look at a routine here while stepping there. With a
+//     physical bank chosen, that bank's bytes stand over the CPU's view
+//     (`composeCode`): code sitting in aux or in the other $D000 bank is read
+//     without switching it in, and every line names its bank.
 //
 // ── Locking ──────────────────────────────────────────────────────────────
 // The window never touches the machine. DebugCoordinator copies what every
@@ -167,7 +170,7 @@ public:
     void setSettings(const pom2::memview::ViewerSettings& s);
     void setMode(pom2::memview::Mode mode);
     /// The source the coordinator must capture for this viewer.
-    pom2::DebugBank source() const { return wantsCode() ? pom2::DebugBank{} : set_.source; }
+    pom2::DebugBank source() const { return set_.source; }
     bool wantsCode() const { return set_.mode == pom2::memview::Mode::Code; }
 
 private:
@@ -212,8 +215,16 @@ private:
     pom2::ListingLabel evidenceLabel_;
     const pom2::DebugBank* evidenceBanks_ = nullptr;
     pom2::DisasmEvidence evidence_;
+    /// What the code view decodes: the CPU's view, or the chosen bank over it.
+    std::vector<uint8_t> codeBytes_;
+    std::vector<pom2::DebugBank> codeBanks_;
+    bool pcElsewhere_ = false;         ///< the PC's bank is not the one listed there
+    /// Fill the two above; false until the bank chosen has been captured.
+    bool composeCode(const MemoryViewerFrame& f);
     void noteKnownStarts(const MemoryViewerFrame& f, const Context& ctx);
-    pom2::DisasmView codeView(const MemoryViewerFrame& f) const { return {f.cpu.data(), f.isa, &evidence_}; }
+    pom2::DisasmView codeView(const MemoryViewerFrame& f) const { return {codeBytes_.data(), f.isa, &evidence_}; }
+    /// Where the view was below $C000 and above, for chooseSource().
+    uint16_t lowPlace_ = 0x0000, highPlace_ = 0xD000;
 
     void drawToolbar(const MemoryViewerFrame& f, const Context& ctx);
     void drawComparison(const MemoryViewerFrame& f);
@@ -226,6 +237,7 @@ private:
     void go(uint16_t addr);            ///< move there, keeping where it was
     void goTo(pom2::DebugAddress location);
     void applyLocation(pom2::DebugAddress location);
+    void chooseSource(pom2::DebugBank source);   ///< another bank, at a place it has
     void back();
     void forward();
     uint16_t here() const;             ///< the place the history records

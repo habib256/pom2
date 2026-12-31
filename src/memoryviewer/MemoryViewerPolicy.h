@@ -183,6 +183,17 @@ private:
 bool validSource(const DebugBank& source);
 /// Whether `source` has a byte at `addr` at all.
 bool sourceCovers(const DebugBank& source, uint16_t addr);
+/// The toolbar's quick choices (Grouik, 2026-12-31): one click for the banks a
+/// //e program pages, the list beside them for the rest.
+enum class QuickBank : uint8_t { Cpu, Main, Aux, Lc1, Lc2 };
+/// The source a quick choice gives from `current`: Lc1 / Lc2 stay on the side
+/// (`altzp`: the aux language card, as ALTZP selects) and on the RamWorks bank
+/// `current` has.
+DebugBank quickSource(QuickBank pick, bool altzp, const DebugBank& current);
+/// Whether `source` is what that choice shows (its button is lit).
+bool quickShows(QuickBank pick, const DebugBank& source);
+/// The first address `source` has a byte at (its own ROM page for a slot).
+uint16_t sourceFirst(const DebugBank& source);
 /// Whether the snapshot contains a readable byte. `known` is the optional
 /// per-address mask for a physical source. The CPU's I/O page is unreadable.
 bool readable(const DebugBank& source, const uint8_t* known, uint16_t addr);

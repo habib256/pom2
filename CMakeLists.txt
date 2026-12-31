@@ -1103,6 +1103,7 @@ set(POM2_FRONTEND_HEADERS
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
     src/debugger/SymbolStops.h
+    src/debugger/DebuggerMemoryRow.h
     src/debugger/DebuggerWatchFrame.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
@@ -1905,6 +1906,7 @@ set(HEADERS
     src/debugger/Debugger_ImGui.h
     src/debugger/DebuggerCommands.h
     src/debugger/SymbolStops.h
+    src/debugger/DebuggerMemoryRow.h
     src/debugger/DebuggerWatchFrame.h
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h

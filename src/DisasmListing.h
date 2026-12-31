@@ -63,6 +63,9 @@ struct ListingFrame {
     bool iieClass = false;
     bool iicClass = false;
     bool debugger = false;
+    /// The PC runs another bank than the one listed at its address (a Memory
+    /// Viewer's code view of a bank the CPU does not see): no line is the PC's.
+    bool pcElsewhere = false;
     int colourProfile = 0;
     uint8_t x = 0, y = 0, p = 0;
     /// The PC line's instruction WRITES its operand (a store, a read-modify-
@@ -133,6 +136,15 @@ struct ListingCursor {
         walk.anchorAt(view, viewAddr);
         walk.scroll(view, lines);
         viewAddr = walk.anchor();
+    }
+    /// "Disassemble from here": an instruction starts at `addr`
+    /// (DisasmWalk::disassembleAt).
+    void disassembleAt(const DisasmView& view, uint16_t addr)
+    {
+        walk.anchorAt(view, viewAddr);
+        walk.disassembleAt(view, addr);
+        viewAddr = walk.anchor();
+        lookingAround = true;
     }
     /// The line `dir` lines from `addr` (the cursor keys).
     uint16_t neighbour(const DisasmView& view, uint16_t addr, int dir)

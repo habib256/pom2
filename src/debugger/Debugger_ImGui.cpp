@@ -191,6 +191,14 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     }
 
     noteKnownStarts(snap);
+    if (assembledAt_ >= 0 && snap.memory.size() >= 0x10000) {
+        // The instruction just written, even where the listing had drawn
+        // `.BYTE`. The scroll suspends the following; the box is the user's.
+        const auto at = static_cast<uint16_t>(assembledAt_);
+        listing_.disassembleAt(listingView(snap), at);
+        listing_.viewAddr = at;
+    }
+    assembledAt_ = -1;
     handleKeys(ctrl, snap);
 
     // One command row (run state, the verbs, Rec, Run To Cursor, Follow PC,
@@ -1103,22 +1111,10 @@ void Debugger_ImGui::drawRegisters(const Snapshot& snap)
     token(v.altChar ? kOn : kDimColour, "ALTCHAR");
     endRow();
 
-    // What the CPU reads where: the bank mapped at each region. Anything
-    // but plain main RAM or ROM is paging at work, and stands out.
+    // The bank the CPU reads and the one it writes, region by region.
+    // Anything but plain main RAM or ROM is paging at work, and stands out.
     rowLabel("Memory");
-    const auto region = [&](const char* name, uint16_t at) {
-        const DebugBank bank = snap.banks[at];
-        const bool plain = bank.kind == DebugBank::Main || bank.kind == DebugBank::Rom ||
-                           bank.kind == DebugBank::Io;
-        token(plain ? kDimColour : kNote, "%s %-5s", name, bank.text().c_str());
-    };
-    region("ZP", 0x0000);
-    region("$0200", 0x0200);
-    region("$0400", 0x0400);
-    region("$2000", 0x2000);
-    region("$C300", 0xC300);
-    region("$D000", 0xD000);
-    region("$E000", 0xE000);
+    for (const auto& t : memoryRowTokens(snap.memoryRow)) token(t.paged ? kNote : kDimColour, "%s", t.text.c_str());
     endRow();
 }
 
@@ -1172,19 +1168,23 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
     ImGui::EndGroup();
     if (ImGui::IsItemHovered()) {
         const Memory::DisplayState& v = snap.video;
-        const auto bank = [&](uint16_t at) { return snap.banks[at].text(); };
+        std::string memoryRow;
+        for (const auto& t : memoryRowTokens(snap.memoryRow)) memoryRow += t.text;
         char last[40];
         if (haveLastRun_) std::snprintf(last, sizeof last, "%llu", static_cast<unsigned long long>(lastRunCycles_));
         else              std::snprintf(last, sizeof last, "--");
         ImGui::SetTooltip(
             "CPU     P $%02X  %s\n"
             "Video   %s %s %s%s%s%s%s%s\n"
-            "Memory  ZP %s  $0200 %s  $0400 %s  $2000 %s  $C300 %s  $D000 %s  $E000 %s\n"
+            "Memory  %s\n"
             "Beam    V %d ($%03X)  H %d ($%02X)  %s  cycle %u of the %s frame\n"
             "Cycles  last run or step %s  total %llu\n\n"
             "V = line in the frame, H = cycle in the 65-cycle line (0-24 horizontal\n"
             "blanking), numbered like AppleWin's v: and h:. Green while the beam\n"
-            "draws, yellow in blanking. \"more\" shows these rows above the listing.",
+            "draws, yellow in blanking. \"more\" shows these rows above the listing.\n"
+            "RAM = $0200-$BFFF. R = the bank the CPU reads, W = the one it writes\n"
+            "(-- : the write is dropped). $0400 and $2000 are named when 80STORE\n"
+            "sends the display pages to another bank than the rest.",
             snap.p,
             snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
             snap.isa == Cpu6502Set::Rockwell65C02 ? "65C02 (Rockwell)" :
@@ -1192,8 +1192,7 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
             v.textMode ? "TEXT" : "GRAPHICS", v.hiRes ? "HIRES" : "LORES", v.page2 ? "PAGE2" : "PAGE1",
             v.mixedMode ? " MIXED" : "", v.eightyCol ? " 80COL" : "", v.dhgr ? " DHGR" : "",
             v.eightyStore ? " 80STORE" : "", v.altChar ? " ALTCHAR" : "",
-            bank(0x0000).c_str(), bank(0x0200).c_str(), bank(0x0400).c_str(), bank(0x2000).c_str(),
-            bank(0xC300).c_str(), bank(0xD000).c_str(), bank(0xE000).c_str(),
+            memoryRow.c_str(),
             b.line, b.line, b.h, b.h,
             b.vbl ? "vertical blanking" : b.hbl ? "horizontal blanking" : "drawing",
             b.frameCycle, snap.standard == VideoStandard::PAL ? "PAL" : "NTSC",

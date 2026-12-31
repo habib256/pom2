@@ -281,9 +281,9 @@ int main()
     assert(writeCalls == 6 && "typing into Find never edits memory");
 
     viewer.setMode(pom2::memview::Mode::Code);
-    assert(viewer.source().kind == pom2::DebugBank::Any && "Code uses the CPU view");
+    assert(viewer.source().kind == pom2::DebugBank::Main && "Code keeps the bank chosen");
     viewer.setMode(pom2::memview::Mode::Hex);
-    assert(viewer.source().kind == pom2::DebugBank::Main && "Hex gets its bank back");
+    assert(viewer.source().kind == pom2::DebugBank::Main && "and so does Hex");
 
     ImGui::ClosePopupToLevel(0, true);
     frame();
@@ -359,6 +359,56 @@ int main()
     io.AddMouseWheelEvent(0.0f, -1.0f); frame();
     assert(otherViewer.settings().addr == callee + 3 && viewer.settings().addr == caller);
     assert(!viewer.takeRequest(req) && writeCalls == 6);
+
+    // Code in a bank the CPU does not see: the aux bank's bytes, named aux0,
+    // over the CPU's view (Grouik, 2026-12-31).
+    otherOpen = false;
+    memory.setIIEMode(true);
+    memory.memWrite(0xC005, 0);                       // RAMWRT: stores go to aux
+    memory.memWrite(0x3100, 0x4C);                    // JMP $3200 there...
+    memory.memWrite(0x3101, 0x00);
+    memory.memWrite(0x3102, 0x32);
+    memory.memWrite(0xC004, 0);
+    memory.memWrite(0x3100, 0x60);                    // ...RTS in main
+    std::string lineBank;
+    context.label = [&](uint16_t addr, pom2::DebugBank bank) -> std::string {
+        if (addr == 0x3100) lineBank = bank.text();
+        return {};
+    };
+    context.resolve = [](std::string_view, pom2::DebugAddress& to) {
+        to = {0x3100, {pom2::DebugBank::Aux, 0}};
+        return true;
+    };
+    width = kWinW;
+    frame();
+    ImGui::SetWindowFocus("Memory viewer");           // the second viewer had it
+    frame();
+    chord(shortcut, ImGuiKey_G);
+    assert(gotoFocused);
+    io.AddInputCharactersUTF8("aux0:$3100"); frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true); frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false); frame(); frame();
+    assert(viewer.wantsCode() && viewer.source().text() == "aux0" && lineBank == "aux0");
+    ImGui::SetWindowFocus("Memory viewer");
+    frame();
+    ImGui::ClearActiveID();
+    io.AddKeyEvent(ImGuiKey_RightArrow, true); frame();
+    io.AddKeyEvent(ImGuiKey_RightArrow, false); frame();
+    assert(viewer.settings().addr == 0x3200 && "the aux bank's JMP is followed, not main's RTS");
+    // LC1 from a RAM address shows $D000, and Main comes back to where it was.
+    const auto pick = [&](const char* button) {
+        ImGui::ActivateItemByID(ImGui::FindWindowByName("Memory viewer")->GetID(button));
+        frame(); frame();
+    };
+    pick("LC1");
+    assert(viewer.source().text() == "lc1" && viewer.settings().addr == 0xD000);
+    pick("ALTZP");
+    assert(viewer.source().text() == "aux0lc1");
+    pick("Main");
+    assert(viewer.source().text() == "main" && viewer.settings().addr == 0x3200);
+    pick("CPU");
+    assert(viewer.source().kind == pom2::DebugBank::Any);
+    memory.setIIEMode(false);
 
     // The debugger uses the same listing but centres the PC and draws
     // individual syntax spans. Exercise real draw commands at both widths.

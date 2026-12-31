@@ -192,6 +192,47 @@ bool sourceCovers(const DebugBank& s, uint16_t a)
     }
 }
 
+DebugBank quickSource(QuickBank pick, bool altzp, const DebugBank& current)
+{
+    const bool onAux = current.kind == DebugBank::Aux || current.kind == DebugBank::AuxLanguage;
+    const uint8_t index = onAux ? current.index : uint8_t{0};
+    switch (pick) {
+        case QuickBank::Main: return {DebugBank::Main};
+        case QuickBank::Aux:  return {DebugBank::Aux, index};
+        case QuickBank::Lc1:
+        case QuickBank::Lc2: {
+            const uint8_t segment = pick == QuickBank::Lc1 ? 1 : 2;
+            return altzp ? DebugBank{DebugBank::AuxLanguage, index, segment}
+                         : DebugBank{DebugBank::Language, 0, segment};
+        }
+        default: return {};
+    }
+}
+
+bool quickShows(QuickBank pick, const DebugBank& s)
+{
+    const bool lc = s.kind == DebugBank::Language || s.kind == DebugBank::AuxLanguage;
+    switch (pick) {
+        case QuickBank::Cpu:  return s.kind == DebugBank::Any;
+        case QuickBank::Main: return s.kind == DebugBank::Main;
+        case QuickBank::Aux:  return s.kind == DebugBank::Aux;
+        case QuickBank::Lc1:  return lc && s.segment == 1;
+        case QuickBank::Lc2:  return lc && s.segment == 2;
+    }
+    return false;
+}
+
+uint16_t sourceFirst(const DebugBank& s)
+{
+    switch (s.kind) {
+        case DebugBank::Language:
+        case DebugBank::AuxLanguage: return 0xD000;
+        case DebugBank::Rom:         return 0xD000;   // a ][ has none below
+        case DebugBank::Slot:        return static_cast<uint16_t>(0xC000 | (s.index << 8));
+        default:                     return 0x0000;
+    }
+}
+
 DebugBank sourceBankAt(const DebugBank& s, uint16_t a)
 {
     DebugBank b = s;

@@ -47,6 +47,14 @@
 // walk is redone from the first line that no longer ends where the next one
 // begins, outward from the anchor, which never moves.
 //
+// A line kept as data is read again in two cases. The owner puts the anchor
+// on it (Go to, the PC, a followed operand): it is an instruction unless it
+// covers a Known start. Or the user says so ("Disassemble from here", an
+// instruction just assembled there): it is one, whatever is Known. Only the
+// lines up to the next one that still fits change (disassembleAt). Before
+// 2026-12-31 a `.BYTE` drawn above a Go to landing on an operand stayed one
+// until the walk was left, even once an instruction was assembled there.
+//
 // Measured on the three ROMs a fresh tree fetches, with a recursive descent
 // from each ROM's entry points as the truth (`disasm_navigation`; the
 // 2026-12-16 report "the listing shifts by one byte while scrolling", no
@@ -138,8 +146,14 @@ struct DisasmLine {
 class DisasmWalk {
 public:
     /// Put the anchor on `addr`: the lines already walked are kept when
-    /// `addr` is one of them, else the walk starts again from `addr`.
+    /// `addr` is one of them, else the walk starts again from `addr`. A line
+    /// kept as data the anchor is newly put on is read again (header).
     void anchorAt(const DisasmView& view, uint16_t addr);
+    /// An instruction starts at `addr`, the user says: its line is that whole
+    /// instruction, and the lines after it are walked again up to the next
+    /// one already kept. An anchor inside the new lines moves up to the line
+    /// that holds it.
+    void disassembleAt(const DisasmView& view, uint16_t addr);
     uint16_t anchor() const { return starts_.empty() ? 0 : starts_[anchor_]; }
     /// Move the anchor `count` lines (negative = up), through the lines
     /// already walked first.
@@ -153,6 +167,7 @@ public:
 
 private:
     void rebuild(uint16_t addr);
+    void rewalkFrom(const DisasmView& view, std::size_t i, bool whole);
     void extend(const DisasmView& view, int before, int after);
     bool holds(const DisasmView& view, std::size_t i) const;
     int  find(uint16_t addr) const;

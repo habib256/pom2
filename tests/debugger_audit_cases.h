@@ -300,8 +300,44 @@ void testLanguageCardHighRamUnderABankName()
 
 }  // namespace
 
+// The Memory row: the banks read AND written, the display pages only when
+// 80STORE sends them elsewhere (Grouik, 2026-12-31).
+void testMemoryRow()
+{
+    const auto text = [](const Memory& mem) {
+        std::string all;
+        for (const auto& t : pom2::memoryRowTokens(pom2::readMemoryRow(mem))) all += t.text;
+        return all;
+    };
+    const auto has = [](const std::string& s, const char* what) { return s.find(what) != std::string::npos; };
+    Memory mem;
+    mem.setIIEMode(true);
+    std::string row = text(mem);
+    assert(has(row, "RAM R main W main") && has(row, "ZP main") && !has(row, "$0400") && !has(row, "$2000"));
+    mem.memWrite(0xC005, 0);                             // RAMWRT alone
+    row = text(mem);
+    assert(has(row, "RAM R main W aux0") && !has(row, "$0400"));
+    mem.memWrite(0xC003, 0);                             // RAMRD
+    mem.memWrite(0xC004, 0);
+    assert(has(text(mem), "RAM R aux0 W main"));
+    mem.memWrite(0xC002, 0);
+    mem.memWrite(0xC001, 0);                             // 80STORE, PAGE2, LORES
+    (void)mem.memRead(0xC056);
+    (void)mem.memRead(0xC055);
+    row = text(mem);
+    assert(has(row, "RAM R main W main") && has(row, "$0400 R aux0 W aux0") && !has(row, "$2000"));
+    (void)mem.memRead(0xC057);                           // HIRES
+    assert(has(text(mem), "$2000 R aux0 W aux0"));
+    mem.memWrite(0xC009, 0);                             // ALTZP
+    assert(has(text(mem), "ZP aux0"));
+    (void)mem.memRead(0xC08A);                           // read ROM, writes dropped
+    assert(has(text(mem), "$D000 R rom0 W --"));
+    std::printf("[ OK ] Memory row: read and write banks, display pages under 80STORE\n");
+}
+
 static void runAuditCases()
 {
+    testMemoryRow();
     testPauseFocusesOnlyAnOpenDebugger();
     testBreakOnBrk();
     testWriteNoteNamesTheWrittenCell();

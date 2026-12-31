@@ -160,6 +160,31 @@ void testSources()
     check(!mv::editable(main, 0x0300), "a physical bank is read-only here");
 }
 
+// The toolbar's CPU / Main / Aux / LC1 / LC2 and its ALTZP box.
+void testQuickBanks()
+{
+    using Q = mv::QuickBank;
+    const DebugBank cpu{}, aux3{DebugBank::Aux, 3};
+    check(mv::quickSource(Q::Cpu, false, aux3) == cpu && mv::quickSource(Q::Main, false, aux3).text() == "main",
+          "quick: CPU, Main");
+    check(mv::quickSource(Q::Aux, false, cpu).text() == "aux0", "quick: Aux is bank 0 at first");
+    check(mv::quickSource(Q::Aux, false, DebugBank{DebugBank::AuxLanguage, 3, 1}) == aux3,
+          "quick: Aux keeps the RamWorks bank");
+    check(mv::quickSource(Q::Lc2, false, aux3).text() == "lc2" &&
+          mv::quickSource(Q::Lc1, true, aux3).text() == "aux3lc1", "quick: LC, ALTZP takes the aux one");
+    for (Q pick : {Q::Cpu, Q::Main, Q::Aux, Q::Lc1, Q::Lc2})
+        for (bool altzp : {false, true}) {
+            const DebugBank source = mv::quickSource(pick, altzp, cpu);
+            check(mv::validSource(source), "quick: a source the viewer has");
+            check(mv::sourceCovers(source, mv::sourceFirst(source)), "quick: its first byte exists");
+            int lit = 0;
+            for (Q other : {Q::Cpu, Q::Main, Q::Aux, Q::Lc1, Q::Lc2}) lit += mv::quickShows(other, source);
+            check(lit == 1 && mv::quickShows(pick, source), "quick: one button lit");
+        }
+    const DebugBank slot6{DebugBank::Slot, 6}, rom{DebugBank::Rom, 0};
+    check(mv::sourceFirst(slot6) == 0xC600 && mv::sourceCovers(rom, mv::sourceFirst(rom)), "first: slot 6, ROM");
+}
+
 void testText()
 {
     using S = mv::TextStyle;
@@ -284,6 +309,7 @@ int main()
     testSelectionAndHistory();
     testFind();
     testSources();
+    testQuickBanks();
     testText();
     testChanges();
     testComparison();

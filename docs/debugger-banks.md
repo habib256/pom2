@@ -165,6 +165,16 @@ line of a store or read-modify-write it names the cell the instruction will
 reads main, `lc2:D000:4C` when `$C081` reads ROM and writes Language Card
 RAM, `D000:4C no write` when the card is write-protected.
 
+When the listing starts at the wrong byte (a **Go to** that lands on an
+operand draws `.BYTE` lines), right-click the line where the instruction
+starts and choose **Disassemble from here**.
+
+The **Memory** row (**more**, or the pointer on the state row) names the bank
+the CPU reads (**R**) and the one it writes (**W**): `RAM R main W aux0` is
+RAMWRT on with RAMRD off, `$D000 R rom0 W --` a write-protected language
+card. `$0400` and `$2000` appear only when 80STORE sends the display pages to
+another bank than the rest of the RAM.
+
 A breakpoint stops before its instruction executes. Resuming with **Run**, the
 toolbar or another run control lets that instruction execute once before the
 same breakpoint can fire again. A memory breakpoint stops after the access
@@ -183,11 +193,17 @@ an idle hook work there as on an ordinary slice. Step Over and Step Out track
 
 The memory viewer shows the current 64 KiB CPU read mapping, or one physical
 bank chosen in its bank list. **Go to** takes a hexadecimal address, a symbol or
-`bank:$address`, which selects that bank in the Hex view. **Search** accepts
+`bank:$address`, which selects that bank. **Search** accepts
 hex bytes such as `A9 FF 48`, or an ASCII string. ASCII matching also accepts
 characters with their high bit set. Searches continue after the previous
 match, or from the selected byte, and wrap round the 64 KiB; a match never spans
 `$FFFF`.
+
+**CPU**, **Main**, **Aux**, **LC1** and **LC2** switch the bank shown in one
+click, in Hex and in Code; the list has the others (RamWorks banks, ROM,
+slots). **ALTZP**, with LC1 or LC2, shows the auxiliary language card instead
+of the main one. In Code the chosen bank stands over the CPU view: where it
+has no byte, the line shows, and names, what the CPU reads.
 
 Click a byte and type two hex digits to change it (the CPU view only, never in
 `$C000-$CFFF`); Escape cancels. A double-click follows the 16-bit address stored

@@ -44,6 +44,7 @@
 #include "DebugAddressMenu.h"
 #include "DisasmListing.h"
 #include "Memory.h"
+#include "DebuggerMemoryRow.h"
 #include "DebuggerSymbols.h"
 #include "DebuggerSourceMap.h"
 #include "DebuggerWatchFrame.h"
@@ -204,6 +205,7 @@ private:
         std::vector<DebugAddress> breakpoints;
         std::vector<DebugBank> banks;
         DebugBank pcBank;
+        MemoryRow memoryRow;       ///< the Memory row: banks read and written
         DebugAddress destination;
         uint8_t beforeWrite = 0;
         bool pcWrites = false;     ///< the PC's instruction writes `destination`
@@ -444,6 +446,9 @@ private:
     int  assemblyTarget_ = 0;      ///< 0 as mapped, 1 main, 2 aux, 3 LC bank 1, 4 LC bank 2
     bool focusInstruction_ = false, openLineAssembly_ = false;
     char assemblyAddress_[8] = {"0300"};
+    /// Just assembled there (-1: nothing): the next frame, which has the new
+    /// bytes, puts the listing on that instruction.
+    int  assembledAt_ = -1;
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;
 };

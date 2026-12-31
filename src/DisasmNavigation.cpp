@@ -252,11 +252,61 @@ void DisasmWalk::rebuild(uint16_t addr)
     anchor_ = 0;
 }
 
-void DisasmWalk::anchorAt(const DisasmView&, uint16_t addr)
+void DisasmWalk::anchorAt(const DisasmView& view, uint16_t addr)
 {
-    const int i = find(addr);
-    if (i >= 0) anchor_ = static_cast<std::size_t>(i);
-    else        rebuild(addr);
+    const int found = find(addr);
+    if (found < 0) { rebuild(addr); return; }
+    const auto i = static_cast<std::size_t>(found);
+    // Where the anchor already is: a scroll left it there (its cut lines
+    // stay, or the way back would differ), or nothing changed.
+    if (i == anchor_) return;
+    anchor_ = i;
+    if (data_[i]) rewalkFrom(view, i, /*whole=*/false);
+}
+
+void DisasmWalk::disassembleAt(const DisasmView& view, uint16_t addr)
+{
+    int i = find(addr);
+    if (i < 0) { rebuild(addr); i = 0; }
+    rewalkFrom(view, static_cast<std::size_t>(i), /*whole=*/true);
+}
+
+// Line i decoded again (`whole`: over a Known start too), then the lines
+// after it, until one ends where a kept line begins: the rest is untouched.
+void DisasmWalk::rewalkFrom(const DisasmView& view, std::size_t i, bool whole)
+{
+    const uint16_t base = starts_[i];
+    const auto offset = [&](std::size_t n) { return static_cast<uint16_t>(starts_[n] - base); };
+    const uint16_t anchorOffset = anchor_ > i ? offset(anchor_) : uint16_t{0};
+    bool cut = false;
+    int at = whole ? disasmOpcodeLength(view.mem, base, view.set)
+                   : disasmLineLength(view, base, &cut);
+    data_[i] = cut;
+    std::vector<uint16_t> starts;      // the new lines after line i
+    std::vector<bool> data;
+    std::size_t j = i + 1;
+    for (;;) {
+        while (j < starts_.size() && offset(j) < at) ++j;
+        if (j == starts_.size() || offset(j) == at) break;
+        const auto addr = static_cast<uint16_t>(base + at);
+        bool lineCut = false;
+        at += disasmWalkLength(view, addr, &lineCut);
+        starts.push_back(addr);
+        data.push_back(lineCut);
+    }
+    if (j == starts_.size()) {         // past the kept lines: the end of the last
+        starts.push_back(static_cast<uint16_t>(base + at));
+        data.push_back(false);
+    }
+    const auto from = static_cast<std::ptrdiff_t>(i) + 1, to = static_cast<std::ptrdiff_t>(j);
+    starts_.erase(starts_.begin() + from, starts_.begin() + to);
+    data_.erase(data_.begin() + from, data_.begin() + to);
+    starts_.insert(starts_.begin() + from, starts.begin(), starts.end());
+    data_.insert(data_.begin() + from, data.begin(), data.end());
+    if (anchor_ > i) {
+        anchor_ = i;
+        while (anchor_ + 1 < starts_.size() && offset(anchor_ + 1) <= anchorOffset) ++anchor_;
+    }
 }
 
 // At least `before` lines before the anchor and `after` lines after it, plus

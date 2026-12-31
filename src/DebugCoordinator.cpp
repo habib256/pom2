@@ -202,7 +202,8 @@ void DebugCoordinator::renderMemoryViewers(Debugger_ImGui& debugger)
         // changes (imgui.ini, the dock, a personal layout find it by it).
         const char* id = memview::windowId(i);
         const DebugBank bank = v.source();
-        const std::string view = v.wantsCode() ? "Code" : bank.kind == DebugBank::Any ? "Hex" : bank.text();
+        const std::string view = bank.kind == DebugBank::Any ? (v.wantsCode() ? "Code" : "Hex")
+                               : v.wantsCode() ? "Code " + bank.text() : bank.text();
         const std::string title = std::string(id) + " · " + view + "###" + id;
         ImGui::SetNextWindowSize(ImVec2(720, 520), ImGuiCond_FirstUseEver);
         // A viewer opened from a layout that never knew it: beside viewer 1.

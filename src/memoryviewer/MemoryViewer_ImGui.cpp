@@ -159,6 +159,8 @@ void MemoryViewer_ImGui::goTo(DebugAddress location)
 void MemoryViewer_ImGui::applyLocation(DebugAddress location)
 {
     const uint16_t addr = location.addr;
+    // Another bank: the lines walked in the old one mean nothing here.
+    if (set_.source != location.bank) listing_.walk = {};
     set_.source = location.bank;
     userMoved_ = true;
     editAddr_ = -1;
@@ -172,6 +174,21 @@ void MemoryViewer_ImGui::applyLocation(DebugAddress location)
     top_ = mv::alignRow(addr, bprShown_);
     sel_ = {true, addr, addr};
     set_.addr = set_.mode == mv::Mode::Code ? addr : top_;
+}
+
+// Another bank at the same address; at the last place seen in its half of the
+// map when it has no byte there (LC1 picked from $0800 shows $D000).
+void MemoryViewer_ImGui::chooseSource(DebugBank source)
+{
+    uint16_t at = here();
+    if (at < 0xC000) lowPlace_ = at;
+    else if (at >= 0xD000) highPlace_ = at;
+    if (!mv::sourceCovers(source, at)) {
+        at = mv::sourceFirst(source);
+        const uint16_t place = at < 0xC000 ? lowPlace_ : highPlace_;
+        if (mv::sourceCovers(source, place)) at = place;
+    }
+    goTo({at, source});
 }
 
 void MemoryViewer_ImGui::back()
@@ -291,38 +308,70 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
                           "Shift+double-click opens it in a new Code window.\n"
                           "Left goes back. Tab goes to the PC.");
 
-    // The bank: what the CPU sees now, or one physical bank.
-    if (!code) {
-        const std::string current = mv::sourceLabel(set_.source);
-        sameLineOrWrap(ImGui::GetFontSize() * 9.0f);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-        if (ImGui::BeginCombo("##bank", current.c_str())) {
-            std::vector<DebugBank> choices{DebugBank{}, DebugBank{DebugBank::Main}};
-            if (f.iie)
-                for (uint32_t i = 0; i < f.auxBanks && i < 128; ++i)
-                    choices.push_back(DebugBank{DebugBank::Aux, static_cast<uint8_t>(i)});
-            choices.push_back(DebugBank{DebugBank::Language, 0, 1});
-            choices.push_back(DebugBank{DebugBank::Language, 0, 2});
-            if (f.iie)
-                for (uint32_t i = 0; i < f.auxBanks && i < 128; ++i)
-                    for (uint8_t seg = 1; seg <= 2; ++seg)
-                        choices.push_back(DebugBank{DebugBank::AuxLanguage, static_cast<uint8_t>(i), seg});
-            choices.push_back(DebugBank{DebugBank::Rom, 0});
-            for (int slot = 1; slot <= 7; ++slot)
-                if (f.slotHasCard[static_cast<std::size_t>(slot)])
-                    choices.push_back(DebugBank{DebugBank::Slot, static_cast<uint8_t>(slot)});
-            for (const DebugBank& b : choices) {
-                const std::string label = mv::sourceLabel(b) + "##" + b.text();
-                if (ImGui::Selectable(label.c_str(), b == set_.source)) goTo({here(), b});
-            }
-            ImGui::EndCombo();
+    // The bank: what the CPU sees now, or one physical bank. The usual ones
+    // are one click away (Grouik, 2026-12-31), the list has them all.
+    {
+        struct Quick { const char* label; mv::QuickBank pick; bool iie; const char* tip; };
+        static const Quick kQuick[] = {
+            {"CPU", mv::QuickBank::Cpu, false, "What the CPU reads now, as the switches stand"},
+            {"Main", mv::QuickBank::Main, false, "Main RAM, $0000-$BFFF"},
+            {"Aux", mv::QuickBank::Aux, true, "Auxiliary RAM, $0000-$BFFF, its page zero and stack included"},
+            {"LC1", mv::QuickBank::Lc1, false, "Language card RAM, $D000 bank 1 and $E000-$FFFF"},
+            {"LC2", mv::QuickBank::Lc2, false, "Language card RAM, $D000 bank 2 and $E000-$FFFF"},
+        };
+        const bool lc = set_.source.kind == DebugBank::Language || set_.source.kind == DebugBank::AuxLanguage;
+        bool altzp = set_.source.kind == DebugBank::AuxLanguage;
+        for (const Quick& q : kQuick) {
+            if (q.iie && !f.iie) continue;
+            sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize(q.label).x + 8.0f);
+            if (ImGui::RadioButton(q.label, mv::quickShows(q.pick, set_.source)))
+                chooseSource(mv::quickSource(q.pick, altzp, set_.source));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", q.tip);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("CPU view: what the CPU fetches at each address now (aux,\n"
-                              "language card and ROM as the switches select them).\n"
-                              "A physical bank: that memory, whatever is mapped. Bytes\n"
-                              "are typed over in the CPU view only.");
+        if (f.iie) {
+            sameLineOrWrap(ImGui::GetFrameHeight() + ImGui::CalcTextSize("ALTZP").x + 8.0f);
+            ImGui::BeginDisabled(!lc);
+            if (ImGui::Checkbox("ALTZP", &altzp))
+                chooseSource(mv::quickSource(set_.source.segment == 2 ? mv::QuickBank::Lc2 : mv::QuickBank::Lc1,
+                                             altzp, set_.source));
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("With LC1 or LC2: the auxiliary language card, the one ALTZP selects.\n"
+                                  "(The auxiliary page zero and stack are in Aux.)");
+        }
+    }
+    const std::string current = mv::sourceLabel(set_.source);
+    sameLineOrWrap(ImGui::GetFontSize() * 9.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+    if (ImGui::BeginCombo("##bank", current.c_str())) {
+        std::vector<DebugBank> choices{DebugBank{}, DebugBank{DebugBank::Main}};
+        if (f.iie)
+            for (uint32_t i = 0; i < f.auxBanks && i < 128; ++i)
+                choices.push_back(DebugBank{DebugBank::Aux, static_cast<uint8_t>(i)});
+        choices.push_back(DebugBank{DebugBank::Language, 0, 1});
+        choices.push_back(DebugBank{DebugBank::Language, 0, 2});
+        if (f.iie)
+            for (uint32_t i = 0; i < f.auxBanks && i < 128; ++i)
+                for (uint8_t seg = 1; seg <= 2; ++seg)
+                    choices.push_back(DebugBank{DebugBank::AuxLanguage, static_cast<uint8_t>(i), seg});
+        choices.push_back(DebugBank{DebugBank::Rom, 0});
+        for (int slot = 1; slot <= 7; ++slot)
+            if (f.slotHasCard[static_cast<std::size_t>(slot)])
+                choices.push_back(DebugBank{DebugBank::Slot, static_cast<uint8_t>(slot)});
+        for (const DebugBank& b : choices) {
+            const std::string label = mv::sourceLabel(b) + "##" + b.text();
+            if (ImGui::Selectable(label.c_str(), b == set_.source)) chooseSource(b);
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("CPU view: what the CPU fetches at each address now (aux,\n"
+                          "language card and ROM as the switches select them).\n"
+                          "A physical bank: that memory, whatever is mapped; in\n"
+                          "Code, over the CPU view. Bytes are typed over in the\n"
+                          "CPU view only.");
 
+    if (!code) {
         static const char* kWidths[] = {"fit", "8", "16", "32"};
         int w = set_.width == 8 ? 1 : set_.width == 16 ? 2 : set_.width == 32 ? 3 : 0;
         sameLineOrWrap(ImGui::GetFontSize() * 4.0f);
@@ -379,7 +428,7 @@ void MemoryViewer_ImGui::drawToolbar(const MemoryViewerFrame& f, const Context& 
         if (!gotoFailed_) {
             if (at.bank.kind == DebugBank::Language || at.bank.kind == DebugBank::AuxLanguage)
                 if (at.bank.segment == 0) at.bank.segment = 1;
-            goTo({at.addr, !code && at.bank.kind != DebugBank::Any && mv::validSource(at.bank)
+            goTo({at.addr, at.bank.kind != DebugBank::Any && mv::validSource(at.bank)
                                ? at.bank : set_.source});
         }
     }
@@ -813,8 +862,8 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
     const float statusH = ImGui::GetTextLineHeightWithSpacing();
     ImGui::BeginChild("##code", ImVec2(0, std::max(4.0f * statusH, ImGui::GetContentRegionAvail().y - statusH)),
                       ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_HorizontalScrollbar);
-    if (f.banks.size() < 0x10000) {
-        ImGui::TextDisabled("reading...");          // the frame after switching to Code
+    if (!composeCode(f)) {
+        ImGui::TextDisabled("reading...");   // the frame after switching to Code or to a bank
         ImGui::EndChild();
         return;
     }
@@ -823,11 +872,12 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
     {
         pom2::ToolFont mono(ctx.mono);
         pom2::ListingFrame lf;
-        lf.memory = f.cpu.data();
-        lf.banks = f.banks.data();
+        lf.memory = codeBytes_.data();
+        lf.banks = codeBanks_.data();
         lf.isa = f.isa;
         lf.pc = f.pc;
         lf.running = f.running;
+        lf.pcElsewhere = pcElsewhere_;
         lf.breakpoints = &f.breakpoints;
         lf.slotKind = f.slotKind;
         lf.iieClass = f.iie;
@@ -855,32 +905,37 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
         };
         hooks.lineMenu = [&](uint16_t addr, int len, const std::string&, bool isBp, bool wildcard) {
             char item[96];
+            // The PC and the Debugger's listing go through the CPU's mapping:
+            // from a bank it does not see they would name another byte.
+            const bool mapped = pom2::physicalCell({addr, codeBanks_[addr]}) ==
+                                pom2::physicalCell({addr, f.banks[addr]});
             std::snprintf(item, sizeof item, isBp ? "Remove the breakpoint at $%04X" : "Break at $%04X  (BP)", addr);
             if (ImGui::MenuItem(item)) {
                 Request r;
                 r.kind = Request::Kind::ToggleBreakpoint;
-                r.addr = addr; r.bank = f.banks[addr]; r.isBp = isBp; r.wildcard = wildcard;
+                r.addr = addr; r.bank = codeBanks_[addr]; r.isBp = isBp; r.wildcard = wildcard;
                 requests_.push_back(r);
             }
             if (ImGui::MenuItem("Run to here")) {
-                Request r; r.kind = Request::Kind::RunToHere; r.addr = addr; r.bank = f.banks[addr];
+                Request r; r.kind = Request::Kind::RunToHere; r.addr = addr; r.bank = codeBanks_[addr];
                 requests_.push_back(r);
             }
-            if (ImGui::MenuItem("Set the PC here", nullptr, false, !f.running)) {
+            if (ImGui::MenuItem("Set the PC here", nullptr, false, !f.running && mapped)) {
                 Request r; r.kind = Request::Kind::SetPc; r.addr = addr;
                 requests_.push_back(r);
             }
             std::snprintf(item, sizeof item, "Show $%04X in the Debugger's listing", addr);
-            if (ImGui::MenuItem(item)) address(DebugAddressAction::ShowInListing, addr);
+            if (ImGui::MenuItem(item, nullptr, false, mapped)) address(DebugAddressAction::ShowInListing, addr);
             uint16_t target = 0;
-            if (len < 2 || !pom2::disasmFollowTarget(f.cpu.data(), addr, f.isa, target)) return;
+            if (len < 2 || !pom2::disasmFollowTarget(codeBytes_.data(), addr, f.isa, target)) return;
             ImGui::Separator();
-            const std::string name = ctx.label ? ctx.label(target, f.banks[target]) : std::string();
+            const std::string name = ctx.label ? ctx.label(target, codeBanks_[target]) : std::string();
             std::snprintf(item, sizeof item, "Follow $%04X %.40s  (Right)", target, name.c_str());
             if (ImGui::MenuItem(item)) go(target);
             std::snprintf(item, sizeof item, "Operand $%04X", target);
             if (ImGui::BeginMenu(item)) {
-                address(pom2::debugAddressMenuItems(target), target);
+                address(pom2::debugAddressMenuItems(target), target,
+                        set_.source.kind == DebugBank::Any ? DebugBank{} : codeBanks_[target]);
                 std::snprintf(item, sizeof item, "Show $%04X in a new Memory Viewer", target);
                 if (ImGui::MenuItem(item)) requestNewViewer(target);
                 ImGui::EndMenu();
@@ -891,17 +946,35 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
     ImGui::EndChild();
 }
 
+bool MemoryViewer_ImGui::composeCode(const MemoryViewerFrame& f)
+{
+    if (f.banks.size() < 0x10000) return false;
+    const uint8_t* known = nullptr;
+    const uint8_t* bank = f.bytesFor(set_.source, &known);
+    if (!bank) return false;
+    codeBytes_.assign(f.cpu.begin(), f.cpu.end());
+    codeBanks_.assign(f.banks.begin(), f.banks.end());
+    if (set_.source.kind != DebugBank::Any)
+        for (uint32_t a = 0; a < 0x10000; ++a) {
+            const auto at = static_cast<uint16_t>(a);
+            if (!mv::readable(set_.source, known, at)) continue;
+            codeBytes_[a] = bank[a];
+            codeBanks_[a] = mv::sourceBankAt(set_.source, at);
+        }
+    pcElsewhere_ = pom2::physicalCell({f.pc, codeBanks_[f.pc]}) != pom2::physicalCell({f.pc, f.banks[f.pc]});
+    return true;
+}
+
 void MemoryViewer_ImGui::noteKnownStarts(const MemoryViewerFrame& f, const Context& ctx)
 {
     knownStarts_.clear();
-    evidenceBanks_ = f.banks.size() >= 0x10000 ? f.banks.data() : nullptr;
+    evidenceBanks_ = codeBanks_.data();
     evidenceLabel_ = ctx.label;
-    if (!evidenceBanks_) return;
     const auto mappedNow = [&](const pom2::DebugAddress& at) {
         return at.bank.kind == pom2::DebugBank::Any ||
-               pom2::physicalCell(at) == pom2::physicalCell({at.addr, f.banks[at.addr]});
+               pom2::physicalCell(at) == pom2::physicalCell({at.addr, codeBanks_[at.addr]});
     };
-    knownStarts_.push_back(f.pc);
+    if (!pcElsewhere_) knownStarts_.push_back(f.pc);
     for (const auto& bp : f.breakpoints) if (mappedNow(bp)) knownStarts_.push_back(bp.addr);
     std::sort(knownStarts_.begin(), knownStarts_.end());
     knownStarts_.erase(std::unique(knownStarts_.begin(), knownStarts_.end()), knownStarts_.end());
@@ -921,10 +994,10 @@ void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
     ImGui::SetNextFrameWantCaptureKeyboard(true);
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;
-    const uint8_t* mem = f.cpu.data();
+    const uint8_t* mem = codeBytes_.data();
     const uint16_t cursor = listing_.cursorValid ? listing_.cursorAddr : listing_.viewAddr;
     const auto moveCursor = [&](uint16_t to) {
-        listing_.cursorAddr = to; listing_.cursorBank = f.banks[to]; listing_.cursorValid = true;
+        listing_.cursorAddr = to; listing_.cursorBank = codeBanks_[to]; listing_.cursorValid = true;
     };
     if (io.KeyAlt || io.KeyCtrl || io.KeySuper) return;
     const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow), down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
@@ -945,7 +1018,7 @@ void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
         if (pom2::disasmFollowTarget(mem, cursor, f.isa, to)) go(to);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) back();
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) go(f.pc);
+    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) goTo({f.pc, pcElsewhere_ ? DebugBank{} : set_.source});
 }
 
 // ── The status line ─────────────────────────────────────────────────────
@@ -955,7 +1028,7 @@ void MemoryViewer_ImGui::drawStatus(const MemoryViewerFrame& f)
     std::string line;
     if (set_.mode == mv::Mode::Code) {
         const uint16_t at = here();
-        line = DebugAddress{at, f.banks.size() == 0x10000 ? f.banks[at] : DebugBank{}}.text();
+        line = DebugAddress{at, codeBanks_.size() == 0x10000 ? codeBanks_[at] : DebugBank{}}.text();
         line += f.running ? "  |  Running" : "  |  Stopped";
     } else if (sel_.active && sel_.length() > 1) {
         line = mv::selectionText(sel_) + "  |  " + regionName(sel_.first());

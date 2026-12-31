@@ -22415,7 +22415,14 @@ additions, asked for by Grouik while writing his own demos in POM2:
   drawn, or removed from where it cut one, shows once those lines are
   walked anew (the anchor taken outside them, or their bytes changed) —
   `DisasmWalk::holds` checks lengths only. Shift+Up / Down
-  still nudges the anchor by one byte, by hand.
+  still nudges the anchor by one byte, by hand. A line kept as data is read
+  again when the anchor is newly put on it (Go to, the PC, a followed
+  operand), a Known start inside it still cutting it; **Disassemble from
+  here** (the line menu, both windows) and an instruction just assembled
+  (`assembledAt_`, applied on the next frame's bytes) make it a whole
+  instruction whatever is Known. Only the lines up to the next kept one that
+  fits change (`DisasmWalk::disassembleAt`). A Go to elsewhere starts a new
+  walk, and the guess with it.
   The Debugger centres its anchor; Memory Viewers keep three lines above it.
 - **Beam H/V.** `BeamPosition.h` reads the beam clock (`Memory::videoNow`)
   through the SAME arithmetic `pushVideoEventLocked` stamps soft switches
@@ -23044,6 +23051,11 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   stopped, different from the stop before this one; running, changed since
   the previous UI frame and kept marked 45 UI frames (host time, display
   only). A viewer that was hidden starts over.
+- **Banks in one click.** CPU, Main, Aux, LC1, LC2 (`memview::quickSource`) and
+  ALTZP, which with LC1 / LC2 takes the aux language card; the list beside
+  them has every bank. One bank at a time: Aux shows its own page zero, so
+  ALTZP is off there. A bank with no byte at the address goes to the last
+  place seen in its half of the map (`chooseSource`).
 - **Code view.** The Debugger's listing, unchanged — moved out of
   `Debugger_ImGui::drawDisassembly` into `DisasmListing.h/.cpp`
   (`drawListing`, `listingOperandNote`, `ListingFrame`, `ListingCursor`,
@@ -23051,8 +23063,12 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   menu through the hooks; "follow the operand" became
   `disasmFollowTarget` (`DisasmNavigation.h`), used by both. In a viewer the
   listing never follows the PC unless its Follow box says so: look at a
-  routine here while stepping in the Debugger. The CPU view only (the
-  listing decodes what the CPU fetches, in the machine's instruction set).
+  routine here while stepping in the Debugger. It decodes the CPU's view, or
+  a chosen bank's bytes laid over it (`composeCode`): aux code calling the ROM
+  reads through, and each line names its bank. No line is the PC's when the
+  CPU runs another bank there (`ListingFrame::pcElsewhere`); "Set the PC
+  here" and "Show in the Debugger's listing" are off on a line the CPU does
+  not see, and Tab goes back to the CPU view.
   Its line menu: break here / remove, run to here, set PC (stopped), show in
   the Debugger, follow the operand, the operand's own menu.
 - **Keys and mouse.** Hex: wheel 3 rows a notch (`memview::wheelSteps`, the
@@ -23069,8 +23085,8 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
   mouse's back / forward buttons through the history (`memview::History`,
   64 bank-qualified addresses), Go to (an address, a label, `bank:$addr`),
   Places, and Find next / previous (hex bytes or Apple II text). Ctrl+G
-  focuses Go to and Ctrl+F opens Find, with Command on macOS. Code searches
-  the CPU view and Hex searches its selected bank. Fixed-width hex rows
+  focuses Go to and Ctrl+F opens Find, with Command on macOS. Find searches
+  the selected bank, in Hex and in Code. Fixed-width hex rows
   can scroll horizontally. Follow PC / SP / `($zp)` is suspended by
   a scroll until the machine next stops or runs. The Debugger's stepping
   keys never fire from a viewer: a focused viewer captures the keyboard, and
