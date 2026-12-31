@@ -187,6 +187,25 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         for (int i = 0; i < count; ++i) if (paths[i]) driveRackPendingDrop_.emplace_back(paths[i]);
         return; // Resolve against this frame's visible drive images, after rendering.
     }
+    const auto importRoms = [&] {
+        std::vector<std::filesystem::path> roms;
+        for (int i = 0; i < count; ++i)
+            if (paths[i] && pom2::romImportCandidate(pom2::fsPath(paths[i]))) roms.push_back(pom2::fsPath(paths[i]));
+        if (roms.empty()) return false;
+        const pom2::RomImportResult r = pom2::importRoms(roms, pom2::writableRomsDir());
+        if (r.items.empty()) return false;
+        pom2::markPersistentStateDirty();
+        tapeStatusMessage = r.summary;
+        tapeStatusUntil   = lastFrameTime + 8.0;
+        // Built if it never was: its rescan calls romsMayHaveChanged.
+        ensureRomStatusPanel().noteImport(r.summary);
+        return true;
+    };
+    // With no ROM loaded a disk only waits for one: take the ROMs dropped
+    // beside it first, or they would be skipped with the rest.
+    const bool romsTried = !romLoaded_;
+    const bool romsImported = romsTried && importRoms();
+    if (romsImported) startMachineAfterRomImport();   // the disk below then boots at once
     // Boot the first image whose extension/size we recognise; skip the
     // rest (a single Apple II has one boot path). insertAndBootImage takes
     // the state lock itself and must run on the UI thread — the GLFW drop
@@ -228,25 +247,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // romset .zip: identify it by content and install it under the name
     // POM2 probes (RomImport.h) — a file that matches no catalogued dump is
     // left alone and falls through to the refusal below.
-    {
-        std::vector<std::filesystem::path> roms;
-        for (int i = 0; i < count; ++i)
-            if (paths[i] && pom2::romImportCandidate(pom2::fsPath(paths[i]))) roms.push_back(pom2::fsPath(paths[i]));
-        if (!roms.empty()) {
-            const pom2::RomImportResult r =
-                pom2::importRoms(roms, pom2::writableRomsDir());
-            if (!r.items.empty()) {
-                pom2::markPersistentStateDirty();
-                tapeStatusMessage = r.summary;
-                tapeStatusUntil   = lastFrameTime + 8.0;
-                // The panel's rescan calls romsMayHaveChanged too; with the
-                // panel never opened, nothing else would.
-                if (romStatusPanel) romStatusPanel->noteImport(r.summary);
-                else                romsMayHaveChanged();
-                return;
-            }
-        }
-    }
+    if (romsImported || (!romsTried && importRoms())) return;
     // Nothing usable in the drop — tell the user rather than silently
     // ignoring it, and say why in the dialog every refusal uses.
     tapeStatusMessage =

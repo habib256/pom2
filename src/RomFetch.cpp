@@ -826,7 +826,7 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
 // winning findResource, the dump would be saved where the machine never
 // looks, and the run reported "saved 0, failed 1" for ever (seen 2026-11-25:
 // a stale apple2p.rom in the user data directory, the download going to the
-// work tree's roms/). When that root is writable the dump is replaced THERE
+// work tree's roms/). When that root takes downloads the dump is replaced THERE
 // (the previous file kept as a backup). One rule for the download and the
 // import: the import used to write to destRoot and then report "refused".
 std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot)
@@ -835,13 +835,9 @@ std::filesystem::path romInstallTarget(const char* destRel, const std::filesyste
     fs::path dest = destRoot / pom2::fsPath(destRel).filename();
     const std::string shadow = findResource(destRel);
     std::error_code ec;
-    if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, ec)) {
-        const fs::path probe = pom2::fsPath(shadow).parent_path() / ".pom2-write-probe";
-        bool writable = false;
-        { std::ofstream probed(probe, std::ios::binary | std::ios::trunc); writable = probed.good(); }
-        fs::remove(probe, ec);
-        if (writable) dest = pom2::fsPath(shadow);
-    }
+    if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, ec) &&
+        romsDirTakesDownloads(pom2::fsPath(shadow).parent_path()))
+        dest = pom2::fsPath(shadow);
     return dest;
 }
 
@@ -857,6 +853,15 @@ bool romsDirTakesDownloads(const std::filesystem::path& romsDir)
         const std::string s = pom2::utf8(part);
         if (s.size() > 4 && s.compare(s.size() - 4, 4, ".app") == 0) return false;
     }
+    // Nor in a folder Scoop installed: each version gets its own and an
+    // uninstall deletes it, ROMs included (seen on a Windows runner,
+    // 2026-12-31). Scoop leaves its manifest beside the program; the name
+    // was install.json before it was scoop-install.json.
+    std::error_code ec;
+    const fs::path package = fs::absolute(romsDir, ec).lexically_normal().parent_path();
+    if (fs::exists(package / "scoop-install.json", ec) ||
+        (fs::exists(package / "install.json", ec) && fs::exists(package / "manifest.json", ec)))
+        return false;
     return dirIsWritable(romsDir);
 }
 

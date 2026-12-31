@@ -284,7 +284,7 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
         if (r.failed)         r.summary += ", " + std::to_string(r.failed) + " refused";
         if (!r.unrecognised.empty())
             r.summary += ", " + std::to_string(r.unrecognised.size()) + " unrecognised";
-        r.summary += r.installed ? " — loaded at the next profile switch or restart."
+        r.summary += r.installed ? " — a running machine takes it at the next profile switch or restart."
                                  : ".";
     }
     return r;

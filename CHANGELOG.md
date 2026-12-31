@@ -19,6 +19,27 @@ marker and the previous one.
   shader sets, `pom2-crt` the Apple II default, declared by `libretro/batocera/boot-custom.sh`, which the Linux ZIPs carry.
   Pinned by `libretro_batocera_install`. Pitfall: a set chosen in EmulationStation still wins over that default.
 
+## 2026-12-31 — Windows: the first launch keeps the disk, the ZIP's paths
+
+The published v1.3.5 ZIP, driven on GitHub's Windows runners.
+
+- **A disk opened before the ROMs are installed now boots once they are.** A new user who double-clicked a disk was
+  offered the ROMs, and the machine then started without it: only the log said so. The last disk asked for waits
+  (`DiskWaitingForRom`, `RomOfferText.h`), is named on the empty screen, and boots however the ROM arrives: download,
+  import, Reload ROM, Machine ▸ Profile. The Disk Library's insert + boot waits too. A session loaded meanwhile
+  drops it. The holder and its wiring are pinned by `rom_fetch`; the boot itself was seen on the real window.
+- **A ROM dropped or imported starts a machine that had none**, as a download did. Dropped together with a disk, it is
+  installed first; it used to be skipped.
+- **A disk named at launch that does not boot says why in a dialog**, not only in the log.
+- **The Windows ZIP stores `/`, not `\`** ([B] PKWARE APPNOTE 6.3.10 § 4.4.17.1): PowerShell 5.1's `Compress-Archive`
+  wrote 220 of its 226 names with backslashes. CMake's archiver makes it now, and the release refuses a malformed one
+  (`tools/check_zip_paths.py`). [F] winget's archive scan refuses the v1.3.5 ZIP and Microsoft Defender finds nothing
+  in it; whether the backslashes are the reason is not known. A winget install of a new ZIP would settle it.
+- **`package_windows_release.bat` works from its own folder**: run from another, it deleted that folder's
+  `dist\POM2-Windows`.
+- **ROMs downloaded by a Scoop install go to the per-user folder**: an uninstall deletes Scoop's own.
+  Pinned by `rom_fetch`.
+
 ## 2026-12-31 — Debugger: disassemble from here, the banks written, code in any bank
 
 - **A line stuck as `.BYTE`.** Go to an address inside an instruction drew the byte above it as data, and the listing

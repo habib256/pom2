@@ -84,7 +84,8 @@ firmware dump in a desktop tree. `--self-test` runs in CI as
 the `bundle_manifest` ctest, with negative controls. **Payload file names are ASCII**: a Finder copy rewrites an accented name
 (NFC → NFD), which breaks the macOS seal and turns Gatekeeper's dialog into "POM2
 is damaged", with no Open Anyway (2026-11-02). Adding an asset means
-editing the manifest, nothing else. **A package carries `README.md`, `THIRD-PARTY.md` and `LICENSE`, no other
+editing the manifest, nothing else. The Windows ZIP is made by CMake's archiver, and the release runs
+`tools/check_zip_paths.py` on it (relative names, `/` only). **A package carries `README.md`, `THIRD-PARTY.md` and `LICENSE`, no other
 documentation** (no `CHANGELOG.md`, `DEV.md`, `TODO.md`, no `docs/`; owner,
 2026-12-05: the README links to GitHub for the rest, the two others are the
 licences' notices — the web zip has only those two, the libretro zip its own

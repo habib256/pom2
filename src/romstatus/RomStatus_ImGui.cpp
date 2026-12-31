@@ -162,6 +162,7 @@ void RomStatus_ImGui::noteImport(const std::string& summary)
         std::lock_guard<std::mutex> lk(fetchMutex_);
         fetchSummary_ = summary;
     }
+    imported_ = true;
     rescan();
 }
 

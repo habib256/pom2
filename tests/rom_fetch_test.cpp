@@ -47,6 +47,7 @@
 #include "Dan2Card.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <iterator>
 #include <filesystem>
 #include <cstdlib>
@@ -197,6 +198,60 @@ int main()
         expect(!running.startMachine && !running.closePanel,
                "a running machine is never interrupted");
     }
+    // The disk asked for before the ROM: kept, and handed out once.
+    {
+        pom2::DiskWaitingForRom waiting;
+        expect(waiting.take(true).empty(), "no disk asked for: none boots");
+        waiting.hold("a.po");
+        waiting.hold("b.po");
+        expect(waiting.take(false).empty() && waiting.source() == "b.po", "no ROM: the last disk keeps waiting");
+        expect(waiting.take(true) == "b.po", "a ROM: it boots");
+        expect(waiting.take(true).empty(), "once");
+        waiting.hold("c.po");
+        waiting.forget();
+        expect(waiting.take(true).empty(), "a forgotten disk does not boot");
+    }
+    // The wiring, read from the source: no test opens a MainWindow. It proves
+    // the calls are there, not that a disk boots (checked on the real window).
+    {
+        const auto source = [](const char* rel) {
+            std::ifstream f(std::string("src/") + rel, std::ios::binary);
+            std::string s(std::istreambuf_iterator<char>(f), {});
+            s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+            return s;
+        };
+        const auto ordered = [](const std::string& s, std::initializer_list<const char*> parts) {
+            std::size_t at = 0;
+            for (const char* part : parts) {
+                at = s.find(part, at);
+                if (at == std::string::npos) return false;
+                ++at;
+            }
+            return true;
+        };
+        expect(ordered(source("MainWindow_Media.cpp"),
+                       {"bool MainWindow::insertAndBootImage(", "classifyDiskForSlot(path)", "if (!romLoaded_) {",
+                        "diskWaitingForRom_.hold(source)", "return false;", "diskWaitingForRom_.forget()",
+                        "prepareBoot("}),
+               "with no ROM a real disk is held; a boot forgets the one that waited");
+        const std::string offer = source("MainWindow_RomOffer.cpp");
+        expect(ordered(offer, {"void MainWindow::finishRomDownload()\n{\n    bootDiskThatWaited();"}),
+               "polled every frame, before any early return");
+        expect(ordered(offer, {"void MainWindow::bootDiskThatWaited()", "take(romLoaded_)", "insertAndBootImage(disk"}),
+               "the disk that waited boots");
+        expect(ordered(offer, {"takeImported()", "startMachineAfterRomImport()", "takeFinishedDownload()"}),
+               "an imported ROM starts a machine that had none");
+        expect(ordered(offer, {"void MainWindow::reportLaunchDiskRefusal(", "source().empty()", "showDiskRefusal("}),
+               "a launch disk neither booted nor held is reported");
+        expect(ordered(source("MainWindow_FileInput.cpp"),
+                       {"romsTried && importRoms()", "startMachineAfterRomImport()", "insertAndBootImage(path"}),
+               "ROMs dropped with a disk go first");
+        expect(ordered(source("MainWindow_SessionFiles.cpp"), {"diskWaitingForRom_.forget()", "romLoaded_ = true"}),
+               "a session drops the disk that waited");
+        expect(ordered(source("MainWindow_DiskLibrary.cpp"),
+                       {"if (!romLoaded_)", "insertAndBootImage(*wanted", "wanted->clear()", "mountDiskII("}),
+               "the library's insert + boot waits too");
+    }
     // Everything this test writes under the per-user data dir — the
     // roms-replaced backups below — must land in a scratch tree, not in the
     // user's real one. userDataDir() follows these, so point them away
@@ -239,7 +294,27 @@ int main()
         const fs::path plain = pom2::userDataDir() / "portable" / "roms";
         fs::create_directories(plain, dec);
         expect(pom2::romsDirTakesDownloads(plain), "a portable roms/ takes downloads");
+        std::ofstream(plain.parent_path() / "scoop-install.json") << "{}";
+        expect(!pom2::romsDirTakesDownloads(plain), "a Scoop install's roms/ takes no download");
+        fs::remove(plain.parent_path() / "scoop-install.json", dec);
+        std::ofstream(plain.parent_path() / "manifest.json") << "{}";
+        expect(pom2::romsDirTakesDownloads(plain), "a manifest.json alone is not Scoop's");
+        std::ofstream(plain.parent_path() / "install.json") << "{}";
+        expect(!pom2::romsDirTakesDownloads(plain), "an older Scoop's roms/ takes no download");
         fs::remove_all(pom2::userDataDir() / "POM2.app", dec);
+        // Run from there: downloads fall through to the per-user folder, and a
+        // wrong dump in Scoop's roms/ does not pull its replacement in.
+        const fs::path cwd = fs::current_path();
+        std::ofstream(plain / "scoop-shadow.rom") << "wrong";
+        fs::current_path(plain.parent_path());
+        const fs::path to = pom2::writableRomsDir();
+        const fs::path target = pom2::romInstallTarget("roms/scoop-shadow.rom", perUser);
+        fs::remove(plain.parent_path() / "install.json", dec);
+        const fs::path portable = pom2::romInstallTarget("roms/scoop-shadow.rom", perUser);
+        fs::current_path(cwd);   // before the removal: Windows holds the folder
+        expect(to == perUser, "Scoop: downloads go per-user (got " + to.string() + ")");
+        expect(target == perUser / "scoop-shadow.rom", "Scoop: a wrong dump is replaced per-user");
+        expect(portable.parent_path() != perUser, "not Scoop: a wrong dump is replaced in place");
         fs::remove_all(pom2::userDataDir() / "portable", dec);
 
         const char* envHome = std::getenv("HOME");

@@ -895,6 +895,9 @@ jobs:
         shell: pwsh
         run: |
           Move-Item dist/POM2-Windows "$env:RUNNER_TEMP/staged-windows"
+          # Expand-Archive accepts the backslashes that unzip warns about.
+          python tools/check_zip_paths.py (Get-Item dist/POM2-Windows-v*.zip).FullName
+          if ($LASTEXITCODE -ne 0) { throw 'the ZIP is malformed' }
           Expand-Archive -Path dist/POM2-Windows-v*.zip -DestinationPath dist/POM2-Windows
           python tools/check_shipped_disks.py dist/POM2-Windows/bundled_disks
 

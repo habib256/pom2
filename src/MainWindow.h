@@ -32,6 +32,7 @@
 #include "FloppyBrowserCache.h"
 #include "MediaDirectoryCache.h"
 #include "MediaRequest.h"
+#include "RomOfferText.h"   // pom2::DiskWaitingForRom member
 #include "EditorMemorySnapshot.h"
 #include "diskinspector/DiskInspector_ImGui.h"
 #include "BrowserSessionStore.h"
@@ -263,6 +264,9 @@ public:
     /// command line): its session, then its inputs (InputRecording.h).
     bool playInputRecordingFile(const std::string& path);
     bool insertAndBootImage(const std::string& path, std::string& errOut);
+    /// A disk named on the command line (or double-clicked) did not boot: say
+    /// so in the window. One that waits for a ROM is named on the empty screen instead.
+    void reportLaunchDiskRefusal(const std::string& path, const std::string& why);
     /// Explicit //c+ Sony mount used by --35-disk1/2; never the external
     /// SmartPort chain. UI thread only, with normal duplicate/write guards.
     bool mountOnboard35(int drive, const std::string& path, std::string& errOut);
@@ -1114,6 +1118,7 @@ private:
     // "NO ROM" screen. `romLoaded_` mirrors the last ROM-load result so
     // the screen and Welcome panel can show firmware recovery actions.
     bool romLoaded_       = false;
+    pom2::DiskWaitingForRom diskWaitingForRom_;   ///< asked for with no ROM (RomOfferText.h)
     // Apple ][+ photo shown in the About dialog. Loaded lazily on first
     // open via stb_image; texture freed in ~MainWindow. `tried_` blocks
     // repeated reload attempts if the file is missing.
@@ -1490,8 +1495,10 @@ private:
     void renderRomDownloadOffer();
     void renderMissingFirmwareNotice();
     void reloadMissingFirmware();
+    void startMachineAfterRomImport();   ///< only if it had no ROM
+    void bootDiskThatWaited();   ///< every frame: diskWaitingForRom_, once a ROM is loaded
     void openRomSetup(bool download);
-    void finishRomDownload();   ///< every frame: pom2::romDownloadEnd once one ended
+    void finishRomDownload();   ///< every frame: pom2::romDownloadEnd once one ended, an import's start
     /// Built on first use, with its rescan listener (romsMayHaveChanged).
     pom2::RomStatus_ImGui& ensureRomStatusPanel();
     /// A dump may have arrived (import, drop, download, Rescan): re-read what

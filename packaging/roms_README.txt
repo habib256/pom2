@@ -16,8 +16,8 @@ installs it under the right name, whatever it is called.
 
 Downloads and imports go into this folder when POM2 can write to it (the
 Windows zip, a portable tarball). Otherwise — the AppImage, a .deb install,
-and always on macOS, so that the .app stays intact and an update keeps your
-ROMs — they go to the per-user data directory, which POM2 searches first
+a Scoop install, and always on macOS, so that the .app stays intact and an
+update or an uninstall keeps your ROMs — they go to the per-user data directory, which POM2 searches first
 (and where your own overrides belong):
 
   Linux                   ~/.local/share/POM2/roms/

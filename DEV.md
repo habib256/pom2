@@ -8721,7 +8721,7 @@ session-local and never persisted — and it **honours `bootFromSlot`'s
 `bool`**: that call degrades to a plain cold boot when the card carries no
 `$Cn01/03/05` JSR-dispatch trio, so reporting "booted" without checking it
 was a lie the user saw as a BASIC prompt. A drop with no main ROM loaded is
-refused up front for the same reason.
+refused up front for the same reason, and held until there is one (`DiskWaitingForRom`).
 
 ### 13-sector (5-and-3, pre-DOS-3.3)
 
@@ -20652,7 +20652,8 @@ the binary,
 `./roms` in a checkout) — when `romsDirTakesDownloads` accepts it: writable
 and **not inside a macOS `.app`** (a file added under `Contents/` breaks a
 notarized bundle's seal, and updating a Mac app replaces the bundle, ROMs
-included). Otherwise (AppImage, `/usr/share`, any `.app`): the per-user
+included) **nor in a folder Scoop installed** (its manifest lies beside the
+program; an uninstall deletes the folder). Otherwise (AppImage, `/usr/share`, any `.app`, Scoop): the per-user
 `roms/`, the FIRST search root, so the download is still what the machine
 loads — on macOS `~/Library/Application Support/POM2/roms`. It creates nothing; the fetch
 does. Messages print the folder with `displayPath` (`~` for the home). After each save the fetch checks that `findResource` now
@@ -20750,8 +20751,8 @@ the unenhanced //e's two 8 KB chips). Each match goes through
 `roms-replaced/` — into `writableRomsDir()`; bytes the machine already
 resolves are reported "already present" and not rewritten; an unidentified
 file is never installed. Wired to `MainWindow::onFileDrop` (after the
-disk-image classifier declines) and to the panel's **Import ROM file...**
-button. The machine picks the file up at the next profile switch or
+disk-image classifier declines; before it while no ROM is loaded) and to the panel's **Import ROM file...**
+button. A machine with no ROM starts at once (`startMachineAfterRomImport`); a running one picks the file up at the next profile switch or
 restart. Pinned by `rom_import`.
 
 **`RomFetchEntry::altPresentSize`** *(2026-09-08, bug hunt #10)*: a local
@@ -23844,7 +23845,14 @@ Enhanced PAL first — and ROM Status is closed if the offer or the empty screen
 button had opened it and nothing failed. A machine that runs is never touched.
 The rule is `pom2::romDownloadEnd` (`RomOfferText.h`, pinned in `rom_fetch`);
 until 2026-12-18 the new user was left on an empty screen with 61 ROMs and a
-sentence about the Profile menu. `MainWindow`'s
+sentence about the Profile menu.
+A ROM the user drops or imports starts it the same way (`startMachineAfterRomImport`).
+**A disk asked for while no ROM was loaded** (command line, Explorer, a drop, a URL, Recent disks, the Disk Library's
+insert + boot) waits in `DiskWaitingForRom` (`RomOfferText.h`); `bootDiskThatWaited`, polled every frame, boots it as
+soon as a ROM is loaded, whoever loaded it. Until 2026-12-31 it was lost with one log line. The last one asked for
+wins; a session loaded meanwhile drops it. It lives in memory only: a restart forgets it. `--prodos-folder` and
+SmartPort `--mount`s given beside it do not survive the switch to the new machine.
+`MainWindow`'s
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only
 the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.

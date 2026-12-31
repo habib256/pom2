@@ -164,8 +164,8 @@ ROMs that run the disks POM2 ships.
 - **You already have a dump,** under any name or as a MAME romset `.zip`: drop
   it onto the window, or use **Import ROM file...** in ROM Status. POM2
   recognises it by its SHA-256, installs it under the name it looks for and
-  loads it at the next machine switch or restart. A file it cannot identify is
-  left alone.
+  starts the machine if none runs; a running one takes it at the next machine
+  switch or restart. A file it cannot identify is left alone.
 
 ## What's inside
 

@@ -193,7 +193,7 @@ void MainWindow::renderDiskLibraryWindow()
     lists.recents      = libraryRecents_;
 
     if (floppyEmu) diskLibrary->setFloppyEmuRoot(floppyEmu->sdRoot());
-    const auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
+    auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
                                        mounted, lists);
     if (!r.viewContentsPath.empty()) diskCommander_->open(r.viewContentsPath);
 
@@ -240,6 +240,18 @@ void MainWindow::renderDiskLibraryWindow()
         }
         tapeStatusUntil = lastFrameTime + 6.0;
     }
+
+    // Insert + boot with no ROM: nothing can start, so the disk waits for one
+    // like a dropped image, and replaces the one already waiting. The slot or
+    // drive picked is not kept: the ROM brings another machine, other cards.
+    if (!romLoaded_)
+        for (std::string* wanted : { &r.request525InsertAndBoot, &r.request35MountAndBoot,
+                                     &r.requestHdvMountAndBoot }) {
+            if (wanted->empty()) continue;
+            std::string err;
+            if (!insertAndBootImage(*wanted, err)) showDiskRefusal(*wanted, err);
+            wanted->clear();
+        }
 
     // ── 5.25" actions → the DiskII card/drive the right-click menu picked ──
     // request525Slot = -1 means "primary card" (left-click default); a real
