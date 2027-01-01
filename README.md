@@ -161,6 +161,8 @@ ROMs that run the disks POM2 ships.
   [ROM archive](https://archive.org/details/pom2_firm_202612), with the
   [RetroBIOS](https://github.com/Abdess/retrobios) collection as a fallback.
   POM2 checks every file's size and SHA-256 before installing it.
+- **Updating the Windows zip or a tarball:** the ROMs are in the old copy's
+  `roms/` folder. Move them to the new one, or download them again.
 - **You already have a dump,** under any name or as a MAME romset `.zip`: drop
   it onto the window, or use **Import ROM file...** in ROM Status. POM2
   recognises it by its SHA-256, installs it under the name it looks for and

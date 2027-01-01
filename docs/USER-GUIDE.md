@@ -43,16 +43,19 @@ destination directly; cancellation writes nothing. Without a native chooser,
 those exports use their existing generated filenames in the printout folder.
 
 
-If the selected machine has no system ROM, its screen shows **Firmware
-missing** with the active profile. On desktop, **Download missing ROMs** opens
+If POM2 starts with no system ROM it can use, the screen shows **Firmware
+missing** and the machine it waits for: the one you asked for, else the enhanced
+PAL //e. Choosing a machine whose ROM is missing later is refused, and the
+current one keeps running. On desktop, **Download missing ROMs** opens
 ROM Status and starts the existing downloader; that panel provides progress,
 cancellation and errors. When the download ends, the machine starts by itself,
 with the disk you opened before it, if any (a machine already running is left
-alone). You can also drop your own ROM onto the window: the machine starts the
-same way. **Reload ROM** searches the profile's ROM folders again and
+alone). You can also drop your own ROM onto the window, the download offer
+included: the machine that ROM belongs to starts the same way. **Reload ROM** searches the profile's ROM folders again and
 resets the machine on success. Failed reloads leave the guidance visible.
 
-In kiosk mode, **Open firmware setup** returns to the interface and opens
+In kiosk mode, **Enter** or the gamepad's A button downloads the missing ROMs
+without leaving it; **Open firmware setup** returns to the interface and opens
 ROM Status. In the browser, the notice directs you to a machine with bundled
 firmware or a supported saved session; it offers no download button.
 
@@ -1486,7 +1489,7 @@ profile comes with a Mockingboard 4c on its internal connector, silent until a
 program uses it. Slot Configuration removes it, and the removal is kept.
 The //c family's built-in devices are locked to their hardware
 positions. Profile changes reset the machine and remount disks where possible.
-An absent or unreadable main ROM refuses a profile change and keeps the
+When no main ROM of its list loads, a profile change is refused and keeps the
 current machine and its configuration.
 
 On an Apple ][ or ][+, select **Videx Videoterm** in slot 3. Set **Primary
@@ -1672,7 +1675,10 @@ with a button that shows its folder; mount a copy to check it, then rename it
 over the image to keep it. The command-line runner and the libretro core write
 the same copy and report it in their log.
 
-You can organise your own collection with these folders:
+You can organise your own collection with these folders, in the folder POM2
+starts from (on Windows, beside `POM2.exe`). On macOS and with an AppImage the
+Disk Library lists only `disks_5.4/`, in the user data folder; open other disks
+by dropping them or with **File → Insert disk and boot**.
 
 ```text
 bundled_disks/  The ten disks shipped in release packages
@@ -1827,7 +1833,7 @@ beside the executable or in a checkout.
 That directory order applies to each filename separately. Profile switching
 tries its filenames in the following order, all under `roms/`:
 
-| Profile | Main ROM filenames, first existing match |
+| Profile | Main ROM filenames, first one that loads |
 |---|---|
 | `ii` | `apple2o.rom`, `apple2.rom` |
 | `ii+` | `apple2p.rom`, `apple2.rom` |
@@ -1838,8 +1844,8 @@ tries its filenames in the following order, all under `roms/`:
 
 For example, a per-user `apple2.rom` does not override an
 `apple2p.rom` found elsewhere for `ii+`; use the preferred filename for an explicit override.
-An existing but unreadable/invalid main ROM refuses the profile change;
-the resolver does not continue through later filenames after that failure.
+A main ROM that is unreadable or invalid is skipped, with a line in the log,
+and the next filename is tried. The change is refused only when none loads.
 Character-ROM selection has its own profile order, overridden by a selected
 character set. Without its own file, an Unenhanced //e uses the Enhanced //e's
 set less MouseText, which is the same; a machine with none draws POM2's
@@ -2429,8 +2435,9 @@ links can use a relative path such as `?s7d1=./bundled_disks/…`.
 Reusing it within the page preserves
 guest writes; save a session or enable Automatic resume to keep those writes
 across reloads.
-For an II+ without a boot image, use `?preset=ii%2B&nodisk=1` (`%2B` encodes
-the plus sign in the profile name).
+For a //e without a boot image, use `?preset=iie&nodisk=1`. The browser
+version carries only the //e and //c ROMs: `ii` and `ii+` are not available
+there, and such a link keeps the machine already on screen.
 
 `?url=` boots an image from another site: the page downloads it, then
 starts the machine on it. The server must allow cross-origin downloads —
@@ -2438,7 +2445,7 @@ starts the machine on it. The server must allow cross-origin downloads —
 disks:
 
 ```text
-https://habib256.github.io/pom2/wasm/?preset=ii%2B&url=https://raw.githubusercontent.com/habib256/pom2games/main/dist/SNAKE.dsk
+https://habib256.github.io/pom2/wasm/?preset=iie&url=https://raw.githubusercontent.com/habib256/pom2games/main/dist/SNAKE.dsk
 ```
 
 The address must be http(s), its file name must carry one of the disk

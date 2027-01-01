@@ -14,7 +14,7 @@ REM floppy and printer sound samples and README.txt, and
 REM packaging/stage_data.sh --verify refuses a tree with a ROM dump in it. The
 REM first launch offers to download the dumps; POM2 also probes
 REM %%LOCALAPPDATA%%\POM2 for them.
-setlocal EnableDelayedExpansion
+setlocal
 REM Every path below is relative to the source tree, the rmdir included.
 cd /d "%~dp0" || goto :fail
 
@@ -88,11 +88,12 @@ REM --- zip ------------------------------------------------------------------
 set ZIP=dist\POM2-Windows-v%POM2_VERSION%.zip
 if exist "%ZIP%" del /q "%ZIP%"
 powershell -NoProfile -Command ^
-  "$ErrorActionPreference='Stop'; $zip=Join-Path (Get-Location) '%ZIP%'; Set-Location '%STAGE%'; $names=@(Get-ChildItem -Name); cmake -E tar cf $zip --format=zip -- $names; exit $LASTEXITCODE" || goto :fail
+  "$ErrorActionPreference='Stop'; $zip=Join-Path (Get-Location) '%ZIP%'; Set-Location '%STAGE%'; $names=@(Get-ChildItem -Name); cmake -E tar cf $zip --format=zip -- $names; exit $LASTEXITCODE" || goto :badzip
 if not exist "%ZIP%" (
     echo ERROR: cmake did not produce %ZIP%
     exit /b 1
 )
+python tools/check_zip_paths.py "%ZIP%" || goto :badzip
 
 echo === Wrote %ZIP% ===
 dir "%ZIP%"
@@ -101,6 +102,12 @@ exit /b 0
 
 :fail
 echo ERROR: Windows release packaging command failed with errorlevel %ERRORLEVEL%
+exit /b 1
+
+:badzip
+REM Never leave a wrong archive under the release's name.
+del /q "%ZIP%"
+echo ERROR: %ZIP% was refused by tools/check_zip_paths.py and deleted
 exit /b 1
 
 :nobash

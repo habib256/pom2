@@ -6026,8 +6026,8 @@ the machine; the protocol is the same code for all three.
   `9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941` (the first
   512 bytes are the table, the rest zero). It holds the chip's own data: not in the
   repository, catalogued in `RomCatalog.h` (Degraded when absent) and in the
-  fetch catalogue as **archive-only** (POM2's archive holds it since 2026-12-17;
-  import-only before), refused unless the SHA-256 matches. So "Download missing
+  fetch catalogue (POM2's archive since 2026-12-17, RetroBIOS too since
+  2027-01-01), refused unless the SHA-256 matches. So "Download missing
   ROMs" turns the `auto` voice native. **Looked for again on every ROM refresh** *(2026-11-29)*:
   start-up, an import (ROM Status ▸ Import, a drop on the window), a finished
   download, Rescan — `MainWindow::romsMayHaveChanged` →
@@ -17986,7 +17986,8 @@ Sibling translation units own the individual panels and UI operations.
 | `MainWindow_HgrEditors.cpp` | Paint, Sprite Editor, selection transfers and font drops |
 | `EditorMemorySnapshot` | main RAM and video auxiliary RAM, refreshed before each visible editor, including Text Editor and Page Monitor |
 | `MainWindow_Keyboard.cpp` | machine-specific keyboard image, hotspots and Apple key latches |
-| `MainWindow_Welcome.cpp` | first launch, firmware recovery and About |
+| `MainWindow_Welcome.cpp` | Welcome panel and About |
+| `MainWindow_RomOffer.cpp` | first-launch ROM offer, Firmware missing screen, Reload ROM, the disk that waits for a ROM |
 | `PanelTexture.cpp` | shared image loading for keyboard, About, credits and retro artwork |
 | `MainWindow_SettingsPanels.cpp` | host bindings for the clock, voxel settings, mouse inspector and mouse button menu |
 | `noslotclock/NoSlotClock_ImGui.cpp` | clock settings and serial counters captured together under the CPU lock |
@@ -20631,9 +20632,11 @@ the pinned commit (`bios/Apple/Apple II` plus the MAME card zips under
 2026-11-06**, from `f71b0061` — the last commit before RetroBIOS dropped 26
 of the dumps, and from 2026-10-20 the only place 22 of them existed — to
 `441d4129`, the merge of RetroBIOS PR #86, which restored them once POM2
-1.1.0 shipped no firmware. That is a commit of RetroBIOS's `main` line, and
+1.1.0 shipped no firmware. **It moved again on 2027-01-01** to `af046aa5`, the
+merge of RetroBIOS PR #90: the corrected ][+ dump (RELEASE-012), `ssi263a.bin`
+and `unidisk.bin`; the 16-sector Disk II PROM is `disk2-16boot.rom` there. Each pin is a commit of RetroBIOS's `main` line, and
 `main` served the whole catalogue of that day (48 distinct paths, all answered at
-the pin and on `main` the same day; since 2026-12-17 two dumps are POM2's archive's alone, below). Two card romsets had moved meanwhile
+the pin and on `main` the same day). Two card romsets had moved meanwhile
 (`a2mouse.zip`, `a2ssc.zip`: `bios/Arcade/MAME` → `bios/Arcade/Arcade`) and
 their URLs followed. When the archive is down (2026-10-31: the item is dark,
 403 + an HTML page, which curl 8 reports as exit 56) the run says so in its
@@ -20642,7 +20645,7 @@ was used instead" — and a page served as the zip is deleted with the run's
 scratch dir, never reused (pinned by `rom_fetch_archive_down`, whose
 `RomFetchSources::download` plays the servers). `fetchMissingRoms(...,
 RomFetchSources)` can restrict a run to one source; `rom_fetch_live_probe` downloads the whole catalogue
-from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked; with the archive down each fails as "only POM2's ROM archive has it", and the summary's last sentence gives the archive's error). **Two since 2026-12-17**: `ssi263a.bin` and `unidisk.bin` (the CCS 7710 PROMs and the DAN ][ EPROM were too, until RetroBIOS PR #86). An entry with a null `url` is **import-only** (`romDownloadable` false; none today): identified by RomImport, listed in ROM
+from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each; 2027-01-01: 61/61 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked; with the archive down each fails as "only POM2's ROM archive has it", and the summary's last sentence gives the archive's error). **None today**: `ssi263a.bin` and `unidisk.bin` were until RetroBIOS PR #90, the CCS 7710 PROMs and the DAN ][ EPROM until PR #86. An entry with a null `url` is **import-only** (`romDownloadable` false; none today): identified by RomImport, listed in ROM
 Status, never planned by `romsToFetch()`. The mapping lives in `romFetchCatalog()` — every
 `destRel` is a path `SystemProfile` / `RomCatalog` / `CharRomCatalog`
 already looks for (pinned by `rom_fetch`). Existing files that pass the gate are skipped
@@ -20753,7 +20756,7 @@ resolves are reported "already present" and not rewritten; an unidentified
 file is never installed. Wired to `MainWindow::onFileDrop` (after the
 disk-image classifier declines; before it while no ROM is loaded) and to the panel's **Import ROM file...**
 button. A machine with no ROM starts at once (`startMachineAfterRomImport`); a running one picks the file up at the next profile switch or
-restart. Pinned by `rom_import`.
+restart. Identification and installation are pinned by `rom_import`; `rom_fetch` checks in the source that the start is wired.
 
 **`RomFetchEntry::altPresentSize`** *(2026-09-08, bug hunt #10)*: a local
 file of that size counts as present even though a download must match
@@ -21575,7 +21578,7 @@ on the set of flags (`POM2_TEST_SOURCE_DIR`).
 port with `parseIntPositive` like every other numeric flag: `atoi` armed
 8080 for `8080junk` and wrapped `4294967376` to a valid 80 (pinned in
 `cli_kiosk`). `profileUsesLowerRomHalf()` (SystemProfile.h) is the one
-spelling of the //c-vs-//e 32 KB slicing; File > Reload ROM and the Welcome
+spelling of the //c-vs-//e 32 KB slicing; the then File > Reload ROM and the Welcome
 panel's reload used the //e slicing on a //c and rebooted into bank 1 with
 `$C028` dead (`iic_rom_bank_slice`, whose source scan refuses a
 `loadAppleIIRom(` call that leaves the half unsaid).
@@ -22658,7 +22661,7 @@ itself is UI and has no test.
   "Z80 / CP/M cards" (the four Z80 slot cards and the //e's aux-slot
   Premium SoftCard, 2026-11-28), and last "Accelerators": the Zip Chip and
   the FASTChip, hardware that is in no slot and used to sit in Machine. File ▸ Reload ROM is gone: the
-  ROM Status panel and the welcome page keep their own Reload ROM button.
+  Firmware missing screen and the Welcome panel keep a Reload ROM button; ROM Status has Rescan.
   File ▸ Boot HDV is gone too: it duplicated the Disk Library's Boot.
 - **Help.** *Welcome* is three steps (put a disk in, the keys that are
   not obvious, where things are) instead of an inventory. *About* states
@@ -23847,9 +23850,9 @@ The rule is `pom2::romDownloadEnd` (`RomOfferText.h`, pinned in `rom_fetch`);
 until 2026-12-18 the new user was left on an empty screen with 61 ROMs and a
 sentence about the Profile menu.
 A ROM the user drops or imports starts it the same way (`startMachineAfterRomImport`),
-and withdraws the download offer if it is open: the next launch offers what is still missing.
-**A disk asked for while no ROM was loaded** (command line, Explorer, a drop, a URL, Recent disks, the Disk Library's
-insert + boot) waits in `DiskWaitingForRom` (`RomOfferText.h`); `bootDiskThatWaited`, polled every frame, boots it as
+and withdraws the download offer if it is open (a drop goes through it, `romOfferFrame_`): the next launch offers what is still missing.
+**A disk asked for while no ROM was loaded** (every path through `insertAndBootImage`: command line, Explorer, Finder, a drop, a URL,
+File ▸ Insert disk and boot, Recent disks, the Disk Library) waits in `DiskWaitingForRom` (`RomOfferText.h`); `bootDiskThatWaited`, polled every frame, boots it as
 soon as a ROM is loaded, whoever loaded it. Until 2026-12-31 it was lost with one log line. The last one asked for
 wins; a session loaded meanwhile drops it, and so does **Do not start this disk** on the empty screen. Inserting another
 disk without booting does not. Once it boots, the Welcome panel closes: it covered the screen. It lives in memory only: a restart forgets it. `--prodos-folder` and

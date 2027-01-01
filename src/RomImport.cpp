@@ -278,6 +278,10 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
                     (inputs.size() == 1 ? pom2::utf8(inputs.front().filename())
                                         : std::to_string(inputs.size()) + " files") +
                     " — POM2 only installs dumps it can identify.";
+        // Why, when it could not be read at all.
+        if (inputs.size() == 1 && !r.unrecognised.empty() &&
+            r.unrecognised.front().find(" (") != std::string::npos)
+            r.summary = "Not imported: " + r.unrecognised.front() + ".";
     } else {
         r.summary = "ROM import: " + std::to_string(r.installed) + " installed";
         if (r.alreadyPresent) r.summary += ", " + std::to_string(r.alreadyPresent) + " already present";
@@ -286,6 +290,10 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
             r.summary += ", " + std::to_string(r.unrecognised.size()) + " unrecognised";
         r.summary += r.installed ? " — a running machine takes it at the next profile switch or restart."
                                  : ".";
+        const auto kept = std::count_if(r.items.begin(), r.items.end(),
+                                        [](const RomImportItem& i) { return !i.backup.empty(); });
+        if (kept) r.summary += " " + std::to_string(kept) + " replaced a different file, kept in " +
+                               displayPath(replacedRomsDir()) + ".";
     }
     return r;
 }

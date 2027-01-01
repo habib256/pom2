@@ -399,7 +399,7 @@ notes open with the first-launch warning. v1.1.2 gets the "Apple could not verif
 
 ### RELEASE-012 — Fix the ][+ dump's IRQ vector at the source
 
-**Priority:** 🟡 · **State:** POM2's sources fixed 2026-11-19 (`pom2_firm_202611`, `pom2_media_20261119_1827`); the RetroBIOS report is deferred by the owner.
+**Priority:** 🟡 · **State:** POM2's sources fixed 2026-11-19 (`pom2_firm_202611`, `pom2_media_20261119_1827`), RetroBIOS's 2026-12-30 (PR #90). Done; to archive.
 
 `roms/apple2p.rom` (sha256 `92c4bef6…`, from RetroBIOS and `pom2_firm.zip`)
 carries `$FF59` at `$FFFE/$FFFF` where Apple's Autostart Monitor
@@ -418,9 +418,8 @@ that takes it from the same places. To fix it at the source:
       `a0598e89…`), the other 62 members unchanged; uploaded 2026-11-19 as the
       new item `pom2_firm_202611`. The test media carry the same file (new
       item `pom2_media_20261119_1827`).
-- [ ] Report it upstream to RetroBIOS (`bios/Apple/Apple II/apple2p.rom`),
-      with the evidence above. No tool attribution line on that PR or issue.
-      **Deferred by the owner (2026-11-19).**
+- [x] Corrected upstream: RetroBIOS PR #90, merged 2026-12-30. POM2's pin
+      moved to that merge on 2027-01-01, so the fallback serves it too.
 - [x] Digests moved in ONE commit (2026-11-19): `src/RomFetch.cpp`,
       `kPom2RomArchiveUrl` / `Page` (`RomFetch.h`), `tools/test_media.sha256`
       and `fetch_test_media.py`'s URL. Measured first: with the corrected
@@ -428,9 +427,8 @@ that takes it from the same places. To fix it at the source:
       moved and the OLD file in the test tree, `rom_fetch`,
       `rom_fetch_archive_down` and `rom_import` fail — hence both archives in
       the same step. The emulation is unchanged (bench identity, corpus,
-      `rom_errata`). **Accepted cost:** RetroBIOS still serves the old dump,
-      so that fallback now fails the gate for this one entry; it is only
-      used when archive.org is unreachable.
+      `rom_errata`). The cost accepted then, a RetroBIOS fallback that failed
+      the gate for this one entry, ended with PR #90.
 - [x] `RomErrata.h` kept: a tree with the old file keeps working (ROM Status
       shows it red and "Download missing" replaces it, with a backup).
 
@@ -463,6 +461,18 @@ winget (1.11.510) refuses the ZIP: "Archive scan detected malware", while
 Microsoft Defender finds no threat. [F] The cause is not known; the ZIP had
 backslashes in its names, corrected since. Submit nothing to winget before
 an install of a corrected ZIP passes that scan as it is.
+
+**First launch, left open (2027-01-01).**
+
+- On a runner with no GPU (Mesa llvmpipe) the window stops answering for 8 to
+  15 s when the first machine starts, v1.3.5 included. Four shaders are built
+  and the CRT glass drawn in that one frame. [F] Which costs the time is not
+  known, nor whether a real PC shows it. To settle it: time each build and the
+  first draw (`glFinish`), then launch with `crt_effects_enabled` off.
+- A MAME `apple2p.zip` (six chips) is not recognised by the ROM import: the
+  catalogue has a recipe for the unenhanced //e only.
+- `--load`, `--run`, `--paste`, `--prodos-folder` and SmartPort `--mount` given
+  with no ROM are lost when it arrives; the log says so.
 
 **Acceptance criterion:** each manifest installs the current release on a
 clean machine of its platform; the release checklist updates their versions.
@@ -657,9 +667,8 @@ the arm's-length host, which is the whole point of using it.
 
 - [ ] Release rehearsal green within the last 7 days (attach a current run URL)
 - [ ] emsdk pinned; debian:bookworm pinned by digest; actions/* pinned by SHA (tools/check_workflow_pins.sh)
-- [ ] `packaging/bundle.manifest --verify` run against a real `.app`, `.zip` and AppImage from
-      the candidate's release jobs, not only against a staged tree (never done as of 2026-10-05;
-      [archive](../archive/todo-2026-10-05.md))
+- [ ] `packaging/stage_data.sh --verify` green on the extracted DMG, ZIP, AppImages, tarball and
+      .deb in the candidate's release jobs (`release.yml` runs it on each)
 - [ ] ghcr.io/habib256/pom2-bionic-builder (pom2's own mirror) pulled by the rehearsal
 - [ ] ./build_dist.sh (.deb + tarball) builds on the release candidate
 - [ ] packaging/stage_data.sh --self-test passes

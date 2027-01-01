@@ -97,8 +97,8 @@ void MainWindow::renderWelcomePanelWindow()
         ImGui::Spacing();
 
         if (ImGui::Button("Open ROM Status")) show(pom2::PanelId::RomStatus) = true;
-        // Which file the *active* profile wants, and where POM2 looks.
-        const auto& cfg = pom2::profileConfig(activeProfile);
+        // Which file the machine that will start wants, and where POM2 looks.
+        const auto& cfg = pom2::profileConfig(profileAwaitingRom());
         if (!cfg.romProbeOrder.empty()) {
             ImGui::Text("Expected ROM for %.*s:",
                         static_cast<int>(cfg.displayName.size()),

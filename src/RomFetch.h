@@ -28,8 +28,9 @@
 // install provides" — POM2 0.9.9 did bundle them) and took them back with
 // PR #86 (merged 2026-11-05) once POM2 1.1.0 shipped no firmware at all;
 // that PR also added the DAN ][ EPROM, so from then until 2026-12-17 RetroBIOS
-// served the whole catalogue, on its `main` as at the pin; the SSI-263A and
-// UniDisk 3.5 dumps added that day are in POM2's archive only (romArchiveOnly).
+// served the whole catalogue, on its `main` as at the pin. It does again since
+// its PR #90 (merged 2026-12-30), which brought the SSI-263A and UniDisk 3.5
+// dumps added that day.
 // What it still cannot
 // serve is alternate SPELLINGS of names
 // that are served (`342-0135-b.64.rom` and `342-0133-a.chr.rom` behind
@@ -132,14 +133,18 @@ constexpr const char* kRetroBiosSourceUrl =
 /// The pin, and why it moved:
 ///   f71b0061  2026-09 → 2026-11-06. The last commit before the removal;
 ///             from 2026-10-20 it was the only place 22 of the dumps existed.
-///   441d4129  since 2026-11-06. The merge of PR #86, which restored them:
+///   441d4129  2026-11-06 → 2027-01-01. The merge of PR #86, which restored them:
 ///             a commit of RetroBIOS's `main` line, so the catalogue no
 ///             longer hangs on history `main` had left behind. Two card
 ///             romsets had moved meanwhile (a2mouse.zip and a2ssc.zip, from
 ///             bios/Arcade/MAME to bios/Arcade/Arcade) and their URLs
 ///             followed; the CCS 7710 PROMs and the DAN ][ EPROM gained a
 ///             RetroBIOS source (romArchiveOnly).
-#define POM2_RETROBIOS_COMMIT "441d41294bf85357a512df0c7880e9e22eda0ee2"
+///   af046aa5  since 2027-01-01. The merge of PR #90: apple2p.rom with its
+///             IRQ vector corrected (RELEASE-012), ssi263a.bin and
+///             unidisk.bin. The 16-sector Disk II PROM is disk2-16boot.rom
+///             there: RetroBIOS dropped the identical DiskII/boot-16.rom.
+#define POM2_RETROBIOS_COMMIT "af046aa564ce9e4b34fb433605958f0639abd205"
 #define POM2_RETROBIOS_RAW \
     "https://raw.githubusercontent.com/Abdess/retrobios/" POM2_RETROBIOS_COMMIT "/"
 
@@ -216,9 +221,12 @@ std::filesystem::path writableRomsDir();
 /// seal, and an app update replaces the whole bundle), nor in a folder Scoop
 /// installed (an uninstall deletes it, an update moves to another).
 bool romsDirTakesDownloads(const std::filesystem::path& romsDir);
-/// Where an install of `destRel` goes: `destRoot`, or a writable earlier
-/// search root whose wrong dump would otherwise shadow it (RomFetch.cpp).
+/// Where an install of `destRel` goes: `destRoot`, or an earlier search
+/// root that takes downloads, whose wrong dump would otherwise shadow it (RomFetch.cpp).
 std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot);
+
+/// Where a dump that an install replaces is kept.
+std::filesystem::path replacedRomsDir();
 
 /// `p` with the home directory written `~`, for the messages that name a
 /// folder (the panel summary, the first-launch offer).

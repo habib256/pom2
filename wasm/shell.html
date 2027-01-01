@@ -163,12 +163,12 @@
   // disks_3.5/ is bundled only when built with --with-data
   // (-DPOM2_WASM_BUNDLE_DISKS=ON):
   //   ?preset=iie&disk=disks_3.5/A2DeskTop-1.5-en_800k.2mg   (needs --with-data)
-  //   ?preset=ii%2B&nodisk=1  (II+ without a boot image; encode + as %2B)
+  //   ?preset=iie&nodisk=1  (//e without a boot image; the bundle has no ][+ ROM)
   //   ?nodisk=1          (keep the preset, skip the disk arg)
   // ?url= boots an image from anywhere the browser may fetch it (the host
   // must send CORS headers — raw.githubusercontent.com does), so a game
   // repository can link "play in the browser" without POM2 shipping its disk:
-  //   ?preset=ii%2B&url=https://raw.githubusercontent.com/habib256/pom2games/main/dist/SNAKE.dsk
+  //   ?preset=iie&url=https://raw.githubusercontent.com/habib256/pom2games/main/dist/SNAKE.dsk
   // It wins over ?disk= and ?nodisk=, and preRun below holds main() until it
   // lands in MEMFS.
   // Per-drive parameters (WASM-004, wasm/setup_link.js): ?s6d1= ?s6d2=

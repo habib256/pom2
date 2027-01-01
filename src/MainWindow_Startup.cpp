@@ -123,7 +123,9 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
         !forceIIPlus);
     const bool iiePresent    = probed == pom2::SystemProfile::AppleIIePAL;
     const bool iiPlusPresent = probed == pom2::SystemProfile::AppleIIPlus;
-    const bool iicOnly       = probed == pom2::SystemProfile::AppleIIcPAL;
+    // Another machine's ROM alone: the saved-profile catch-up installs it.
+    const bool otherOnly     = probed && !iiePresent && !iiPlusPresent;
+    const bool iieClass      = iiePresent || (otherOnly && probed != pom2::SystemProfile::AppleII);
     if (iiePresent || iiPlusPresent) romPath = probedRom;
     charRomPath.clear();
     // Restore user-selected character ROM locale (toolbar dropdown).
@@ -138,7 +140,7 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
     // …when it is a set for this machine (the switch hook's rule).
     if (charRomLocale != pom2::CharRomLocale::ProfileDefault &&
         pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale),
-            iiePresent || iicOnly ? pom2::SystemProfile::AppleIIe : pom2::SystemProfile::AppleIIPlus)) {
+            iieClass ? pom2::SystemProfile::AppleIIe : pom2::SystemProfile::AppleIIPlus)) {
         // resolveCharRomPath probes roms/X, ../roms/X, ../../roms/X —
         // same prefix sweep as the legacy IIe probe, so the override
         // works whether POM2 is launched from the repo root or from
@@ -153,7 +155,7 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
             charRomLocale = pom2::CharRomLocale::ProfileDefault;
         }
     }
-    if (charRomPath.empty() && (iiePresent || iicOnly)) {
+    if (charRomPath.empty() && iieClass) {
         for (const char* p : charRomIIeCandidates) {
             std::string r = pom2::findResource(p);
             if (!r.empty()) { charRomPath = r; break; }
@@ -176,9 +178,9 @@ std::optional<pom2::SystemProfile> MainWindow::loadStartupFirmware(bool forceIIP
         display->setAuxMemory(controller->memory().auxData());
     }
 
-    if (iicOnly) {
-        // Loaded by applyProfile(iic-pal) below, with the //c bank layout.
-        romStatus  = "//c firmware only";
+    if (otherOnly) {
+        // Loaded by applyProfile(*probed) below, with that machine's bank layout.
+        romStatus  = std::string(pom2::profileConfig(*probed).displayName) + " firmware only";
         romLoaded_ = false;
     } else if (controller->memory().loadAppleIIRom(romPath.c_str(), /*pickLower16KFor32K=*/false)) {
         romStatus = std::string(iiePresent ? "IIe (128K): " : "loaded: ") + romPath;
@@ -371,7 +373,7 @@ void MainWindow::initializeControlServer()
 void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed, bool forceIIPlus)
 {
     const bool iiePresent = probed == pom2::SystemProfile::AppleIIePAL;
-    const bool iicOnly = probed == pom2::SystemProfile::AppleIIcPAL;
+    const bool otherOnly = probed && !iiePresent && probed != pom2::SystemProfile::AppleIIPlus;
     // Determine the active profile from what the legacy boot path
     // resolved. If a `system_profile` setting was persisted from a
     // previous launch AND it disagrees with the auto-detected one, the
@@ -395,7 +397,7 @@ void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed
     // //e ROM was found (a PAL //e with no //e ROM would just fail to boot).
     const std::string defaultProfile =
         iiePresent ? std::string("iie-pal")
-                   : iicOnly ? std::string("iic-pal") : std::string();
+                   : otherOnly ? std::string(pom2::profileConfig(*probed).key) : std::string();
     const std::string savedProfile =
         forceIIPlus ? std::string()
                     : settings->getString("system_profile", defaultProfile);
@@ -433,13 +435,13 @@ void MainWindow::restoreStartupProfile(std::optional<pom2::SystemProfile> probed
     }
     // The saved profile may want firmware this tree does not have (a //e
     // chosen before the ROMs went away): its switch is refused and nothing
-    // is loaded. Land on the //c firmware this tree does carry, as a restore.
-    if (iicOnly && !romLoaded_ && activeProfile != pom2::SystemProfile::AppleIIcPAL) {
+    // is loaded. Land on the firmware this tree does carry, as a restore.
+    if (otherOnly && !romLoaded_ && activeProfile != *probed) {
         restoringSavedProfile_ = true;
-        applyProfile(pom2::SystemProfile::AppleIIcPAL);
+        applyProfile(*probed);
         restoringSavedProfile_ = false;
     }
-    if (iicOnly && !romLoaded_) show(pom2::PanelId::Welcome) = true;
+    if (otherOnly && !romLoaded_) show(pom2::PanelId::Welcome) = true;
 }
 
 void MainWindow::applyStartupMachineSettings()

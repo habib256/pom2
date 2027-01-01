@@ -1,0 +1,6 @@
+# Files leave git as they were committed, on every system. A Windows checkout
+# with core.autocrlf rewrote the text files, and the Windows ZIP shipped a
+# SHA256SUMS.txt no checksum tool could read (found in v1.3.5, 2027-01-01).
+* -text
+# cmd.exe can miss a label in a file with bare line feeds.
+*.bat text eol=crlf

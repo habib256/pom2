@@ -88,6 +88,8 @@ public:
     /// and in the browser build.
     void startDownload();
     bool downloadRunning() const { return fetchRunning_.load(); }
+    /// What the running download fetches, else how the last one ended.
+    std::string downloadLine();
 
     /// A download that has ended: its outcome, once. The window polls it every
     /// frame, so a run ends the same way with this panel shut.

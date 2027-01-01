@@ -238,7 +238,7 @@ verify() {
     # NFD. The signature no longer matched the bundle, so Gatekeeper called the
     # app "damaged" and offered no Open Anyway.
     local non_ascii
-    non_ascii=$(find "$dest" | LC_ALL=C grep '[^ -~]' | head -5 || true)
+    non_ascii=$(cd "$dest" && find . | LC_ALL=C grep '[^ -~]' | head -5 || true)
     if [ -n "$non_ascii" ]; then
         printf 'NON-ASCII names (a Finder copy breaks the macOS signature):\n%s\n' "$non_ascii" >&2
         failed=1

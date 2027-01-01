@@ -166,6 +166,12 @@ void RomStatus_ImGui::noteImport(const std::string& summary)
     rescan();
 }
 
+std::string RomStatus_ImGui::downloadLine()
+{
+    const std::lock_guard<std::mutex> lock(fetchMutex_);
+    return fetchRunning_.load() ? fetchLine_ : fetchSummary_;
+}
+
 void RomStatus_ImGui::startDownload()
 {
 #if !defined(__EMSCRIPTEN__)

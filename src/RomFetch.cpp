@@ -34,6 +34,8 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -70,7 +72,7 @@ const char* kApple2eUnenhChips[] = {
 // or `tar` on the host: zips are read in-process, see unpackZipMember).
 // Those loose copies were dropped from RetroBIOS's `main` on 2026-10-20, so
 // every URL below goes through POM2_RETROBIOS_RAW, a pinned commit
-// (since 2026-11-06 the merge that restored them; RomFetch.h says how to move it).
+// (RomFetch.h lists the pins and says how to move one).
 const std::vector<RomFetchEntry>& catalogStorage()
 {
     static const std::vector<RomFetchEntry> k = {
@@ -98,9 +100,9 @@ const std::vector<RomFetchEntry>& catalogStorage()
           "a0598e897da1497d0da39e3296953ebc173de80490900734f12742195636d145",
           // ↑ the CORRECTED dump since 2026-11-19 (RELEASE-012): $FFFE/$FFFF
           // = $40 $FA, F8 page CRC 079589c4, as served by pom2_firm_202611.
-          // RetroBIOS still serves the $FF59 one (92c4bef6…): that fallback
-          // fails this gate until it is corrected there too, and a tree that
-          // holds the old file keeps working through RomErrata.h.
+          // RetroBIOS serves it too since its PR #90 (merged 2026-12-30). A
+          // tree that holds the old $FF59 file (92c4bef6…) keeps working
+          // through RomErrata.h.
           // …and a tree that already holds the 12 KB six-chip image POM2
           // used to assemble from that zip still counts as complete: it is
           // a legitimate II+ firmware, so do not overwrite it.
@@ -222,7 +224,7 @@ const std::vector<RomFetchEntry>& catalogStorage()
         // ── Disk II ───────────────────────────────────────────────────
         // [D] MAME a2diskiing.cpp:42 @ mame0289 (341-0027-a.p5).
         { "roms/disk2.rom", "Disk II boot PROM 16-sector", 256,
-          POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/DiskII/boot-16.rom",
+          POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/disk2-16boot.rom",
           nullptr, nullptr, 0xCE7144F6u, "MAME a2diskiing (341-0027-a.p5)",
           "de1e3e035878bab43d0af8fe38f5839c527e9548647036598ee6fe7ec74d2a7d", 0u },
         { "roms/diskii_p6.rom", "Disk II P6 sequencer 16-sector", 256,
@@ -365,20 +367,20 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/votrax.zip",
           "sc01a.bin", nullptr, 0xFC416227u, "MAME votrax",
           "854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4", 0u },
-        // ARCHIVE-ONLY (url = POM2's archive, no fallback) since 2026-12-17,
-        // the day the dumps went into it: RetroBIOS has neither this one nor
-        // the UniDisk's (its unidisk.zip holds three 4 KB dumps, another
-        // revision).
-        // Import-only (url null) until then. Size, CRC and digest of the
+        // Import-only until 2026-12-17, archive-only until RetroBIOS's PR #90
+        // (merged 2026-12-30) gave this one and the UniDisk's a second source
+        // (its unidisk.zip holds three 4 KB dumps, another revision). Size, CRC and digest of the
         // SSI-263A ROM: Ssi263NativeVoice::kImage* (not included here: a
         // runtime header may not pull a card's).
         { "roms/ssi263a.bin", "SSI-263A speech chip parameter ROM", 2048,
-          kPom2RomArchiveUrl, "roms/ssi263a.bin", nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
+          POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/ssi263a.bin",
+          nullptr, nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
           "9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941", 0u },
-        // The UniDisk 3.5's own ROM (archive-only), and the SCSI card's, also
+        // The UniDisk 3.5's own ROM, and the SCSI card's, also
         // in RetroBIOS's a2scsi romset.
         { "roms/unidisk.bin", "UniDisk 3.5 drive processor (8 KB)", 8192,
-          kPom2RomArchiveUrl, "roms/unidisk.bin", nullptr, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
+          POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/unidisk.bin",
+          nullptr, nullptr, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
           "9f9f9160938f0b69c6f532f9acf194e3b48de8b195b6b47faad8423d6c1e3cce", 0u },
         { "roms/341-0437-a.bin", "Apple II SCSI Card Rev C (341-0437-A)", 16384,
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2scsi.zip",
@@ -409,12 +411,20 @@ bool dirIsWritable(const fs::path& dir)
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return false;
 #if defined(_WIN32)
+    // Asked every frame by a dialog that names the folder: one success is
+    // kept, or a virus scanner holding the probe could send a single call, the
+    // one that starts the download, to another folder.
+    static std::mutex mutex;
+    static std::set<fs::path> writable;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (writable.count(dir)) return true;
     const fs::path probe = dir / ".pom2_write_probe";
     {
         std::ofstream f(probe, std::ios::binary | std::ios::trunc);
         if (!f) return false;
     }
     fs::remove(probe, ec);
+    writable.insert(dir);
     return true;
 #else
     return ::access(pom2::utf8(dir).c_str(), W_OK) == 0;
@@ -464,6 +474,9 @@ bool runHostTool(const std::string& exe,
 #endif
 }
 
+/// curl exit 23: this computer's fault, not the server's.
+constexpr const char* kCannotWrite = "could not write the file (disk full, or a protected folder)";
+
 bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
                  const RomFetchCancel& cancelled = {})
 {
@@ -503,6 +516,7 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
             const char* why =
                 code == 6  ? "the host name did not resolve" :
                 code == 7  ? "the server could not be reached" :
+                code == 23 ? kCannotWrite :
                 code == 22 || code == 56 ? "the server refused the download (an HTTP error such as 403 or 404) or broke it off" :
                 code == 28 ? "the download timed out" :
                 code == 35 || code == 60 ? "the secure connection failed" :
@@ -621,10 +635,12 @@ std::uint32_t crc32Bytes(const std::vector<std::uint8_t>& bytes)
 /// Where a replaced dump goes. OUTSIDE roms/ on purpose: the packaging
 /// manifest ships that directory's working tree as-is, and a user's old ROM
 /// has no business in a release package.
-fs::path replacedRomsDir()
+}  // namespace
+std::filesystem::path replacedRomsDir()
 {
     return userDataDir() / "roms-replaced";
 }
+namespace {
 
 /// Copy `dest` aside before it is replaced. The planner re-verifies present
 /// files and replaces the ones that are not the dump the catalogue names —
@@ -832,13 +848,24 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
 std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot)
 {
     namespace fs = std::filesystem;
-    fs::path dest = destRoot / pom2::fsPath(destRel).filename();
+    const fs::path dest = destRoot / pom2::fsPath(destRel).filename();
     const std::string shadow = findResource(destRel);
+    if (shadow.empty()) return dest;
     std::error_code ec;
-    if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, ec) &&
-        romsDirTakesDownloads(pom2::fsPath(shadow).parent_path()))
-        dest = pom2::fsPath(shadow);
-    return dest;
+    const auto canonical = [&ec](const fs::path& p) {
+        const fs::path c = fs::weakly_canonical(fs::absolute(p, ec), ec);
+        return ec ? p : c;
+    };
+    const fs::path ours = canonical(destRoot), theirs = canonical(pom2::fsPath(shadow).parent_path());
+    // BEFORE, in the search order: a file found after `destRoot` loses to the
+    // new dump by itself, and may be another program's. Until 2027-01-01 it
+    // was replaced there, and `destRoot` got nothing.
+    for (const auto& base : resourceSearchDirs()) {
+        const fs::path roms = canonical(base.empty() ? fs::path("roms") : base / "roms");
+        if (roms == ours) return dest;
+        if (roms == theirs) break;
+    }
+    return romsDirTakesDownloads(pom2::fsPath(shadow).parent_path()) ? pom2::fsPath(shadow) : dest;
 }
 
 bool romsDirTakesDownloads(const std::filesystem::path& romsDir)
@@ -882,7 +909,7 @@ std::filesystem::path writableRomsDir()
         const fs::path roms = base.empty() ? fs::path("roms") : base / "roms";
         if (!fs::is_directory(roms, ec)) continue;
         // The first roms/ found is the one the machine loads from. If it
-        // cannot take files — an AppImage, /usr/share, a macOS .app — the
+        // cannot take files — an AppImage, /usr/share, a macOS .app, Scoop — the
         // per-user folder can, and it is searched first, so what lands there
         // is still what the machine loads.
         if (!romsDirTakesDownloads(roms)) break;
@@ -1061,7 +1088,13 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         return sources.download(url, dest, err);
     };
 
-    const auto missing = romsToFetch();
+    auto missing = romsToFetch();
+    // The default machine first: a run cut short then starts that one, not
+    // the ][+ the catalogue lists before it.
+    std::stable_partition(missing.begin(), missing.end(), [](const RomFetchEntry* e) {
+        return std::strcmp(e->destRel, "roms/apple2e.rom") == 0 ||
+               std::strcmp(e->destRel, "roms/apple2e_char.rom") == 0;
+    });
     int downloadable = 0;
     for (const auto& e : catalogStorage()) downloadable += romDownloadable(e) ? 1 : 0;
     r.skipped = downloadable - static_cast<int>(missing.size());
@@ -1086,6 +1119,12 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
     sweepStaleFetchDirs(destRoot);
     const fs::path scratch = uniqueFetchDir(destRoot);
     fs::create_directories(scratch, ec);
+    if (!fs::is_directory(scratch, ec)) {
+        r.error   = "cannot write to " + displayPath(destRoot);
+        r.summary = r.error + ".";
+        return r;
+    }
+    const auto stopped = [&] { return cancelled && cancelled(); };
 
     std::unordered_map<std::string, fs::path> zipCache;
     // A romset that failed is not asked for again in this run: each of its
@@ -1138,7 +1177,13 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         tick("POM2 ROM archive (archive.org)");
         std::string err;
         archiveZip = fetchZip(kPom2RomArchiveUrl, err);
-        if (archiveZip.empty()) {
+        if (archiveZip.empty() && err.rfind(kCannotWrite, 0) == 0) {
+            fs::remove_all(scratch, ec);
+            r.error   = err;
+            r.summary = "Nothing saved to " + displayPath(destRoot) + ": " + kCannotWrite + ".";
+            return r;
+        }
+        if (archiveZip.empty() && !stopped()) {
             // A page served in place of the zip (HTTP 200 + HTML) fails the
             // central-directory read in fetchZip and is deleted there; the
             // scratch dir goes at the end of the run, so nothing is reused.
@@ -1147,11 +1192,13 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         }
     }
 
+    bool abandoned = false;
+    // RetroBIOS unreachable twice in a row: the rest would each wait out the
+    // same timeouts, forty minutes in all on a network that drops packets.
+    int unreachable = 0;
+    std::string unreachableWhy;
     for (const RomFetchEntry* e : missing) {
-        if (cancelled && cancelled()) {
-            if (r.error.empty()) r.error = "cancelled";
-            break;
-        }
+        if (stopped()) { abandoned = true; break; }
         tick(e->label);
         std::string err;
         std::string backup;
@@ -1177,7 +1224,9 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
                 log().warn("ROM", std::string("POM2 archive: ") + e->destRel +
                            ": " + err + " — trying RetroBIOS");
         }
-        if (!ok && sources.retroBios && !archiveOnly) {
+        if (!ok && unreachable >= 2 && !archiveOnly) {
+            err = unreachableWhy;
+        } else if (!ok && sources.retroBios && !archiveOnly) {
             from = "RetroBIOS";
             err.clear();
             backup.clear();
@@ -1208,7 +1257,13 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
                         ok = commitBytes(dest, *e, bytes, err, backup);
                 }
             }
+            const bool noAnswer = !ok && (err.find("(curl exit 6)") != std::string::npos ||
+                                          err.find("(curl exit 7)") != std::string::npos ||
+                                          err.find("(curl exit 28)") != std::string::npos);
+            unreachable = noAnswer ? unreachable + 1 : 0;
+            if (noAnswer) unreachableWhy = err;
         }
+        if (!ok && stopped()) { abandoned = true; break; }   // cut short, not failed
 
         if (!ok && err.empty()) err = "no source could supply it";
         if (ok) {
@@ -1247,6 +1302,12 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
     }
 
     fs::remove_all(scratch, ec);
+    if (abandoned) {
+        r.error   = "cancelled";
+        r.summary = "Cancelled: saved " + std::to_string(r.saved) + (r.saved == 1 ? " ROM" : " ROMs") +
+                    " to " + displayPath(destRoot) + ". Download missing ROMs fetches the rest.";
+        return r;
+    }
 
     // Strings, not a fixed buffer: a 192-byte one cut the first error in
     // its URL, dropping the dump's name — the part that says which file

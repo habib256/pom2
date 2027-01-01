@@ -14,10 +14,9 @@
 // Down, RetroBIOS answers 404 to everything, so nothing installs. Checked:
 // every downloadable entry is attempted on its own (the fallback runs per
 // entry), the summary names the archive as unavailable — not only the first
-// entry's error — no page is kept as a zip to be reused by the next run, and
-// an archive-only entry (the CCS 7710 PROMs, the DAN ][ EPROM) does not ask
-// the archive again as its own "fallback". Up, every entry installs from the
-// archive, the archive-only ones included, and RetroBIOS is never asked.
+// entry's error — and no page is kept as a zip to be reused by the next run.
+// Up, every entry installs from the archive and RetroBIOS is never asked.
+// Then: a cancel, a full disk and a dead network each say what they are.
 
 #include "TestTempPath.h"
 #include "RomFetch.h"
@@ -114,13 +113,10 @@ int main()
 {
     // The archive's zip, from the tree the test runs in (ctest: the source
     // dir), before the sandbox moves away from it. Missing dumps leave the
-    // "up" shape out, with a line saying so. CI's tree does NOT hold them
-    // all: the dumps absent from tools/test_media.sha256 (SC-01A, SSI-263A,
-    // UniDisk 3.5, SCSI Rev C as of 2026-12-23) are not fetched, so the
-    // "up" shape does not run on CI — the members cannot be synthesised,
-    // installFetchedRom gates each one on its SHA-256. Fix: add those four
-    // dumps to the test media and the archive item (owner), then this runs
-    // everywhere (q10, 2026-12-23).
+    // "up" shape out, with a line saying so: the members cannot be
+    // synthesised, installFetchedRom gates each one on its SHA-256.
+    // fetch_test_media.py brings them all since 2026-12-23
+    // (tools/test_firmware.sha256).
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
     std::vector<std::string> absent;
     for (const auto& e : pom2::romFetchCatalog()) {
@@ -228,8 +224,8 @@ int main()
                    std::string("up: archive-only dump installed: ") + e.destRel);
         }
 
-        // The archive down, RetroBIOS up (bug hunt pass 9, 2026-12-17): the
-        // two archive-only dumps fail, and the summary NAMES one of them
+        // The archive down, RetroBIOS up but for one dump (bug hunt pass 9,
+        // 2026-12-17): it fails, and the summary NAMES it
         // instead of repeating the archive's sentence as the error — it read
         // "Saved 59, failed 2, skipped 0 — POM2's ROM archive on archive.org
         // is unavailable (…) POM2's ROM archive on archive.org is unavailable
@@ -265,16 +261,15 @@ int main()
                 err = "the server refused the download (HTTP 503): " + url;
                 return false;
             }
+            if (url.find("ssi263a.bin") != std::string::npos) { err = "HTTP 404 (curl exit 22): " + url; return false; }
             return retroBios(url, d, err);
         };
         {
             const fs::path rbDest = root / "roms-retrobios";
             const auto rb = pom2::fetchMissingRoms(rbDest, {}, {}, down);
             std::printf("[retrobios] %s\n", rb.summary.c_str());
-            int archiveOnly = 0;
-            for (const auto& e : pom2::romFetchCatalog()) archiveOnly += pom2::romArchiveOnly(e) ? 1 : 0;
-            expect(rb.failed == archiveOnly && rb.saved == static_cast<int>(downloadable) - archiveOnly,
-                   "retrobios: all but the archive-only dumps installed (" + std::to_string(rb.saved) +
+            expect(rb.failed == 1 && rb.saved == static_cast<int>(downloadable) - 1,
+                   "retrobios: all but the dump it lacks installed (" + std::to_string(rb.saved) +
                        " saved, " + std::to_string(rb.failed) + " failed)");
             const std::string sentence = "archive.org is unavailable";
             const auto first = rb.summary.find(sentence);
@@ -286,6 +281,54 @@ int main()
     } else {
         std::printf("rom_fetch_archive_down: 'up' shape left out, %zu dump(s) absent from the tree (first: %s)\n",
                     absent.size(), absent.front().c_str());
+    }
+
+    // Cut short, disk full, no network: each says what happened.
+    {
+        bool cancel = false;
+        int calls = 0;
+        pom2::RomFetchSources s;
+        s.download = [&](const std::string& url, const fs::path&, std::string& err) {
+            ++calls;
+            cancel = true;
+            err = "/usr/bin/curl cancelled: " + url;
+            return false;
+        };
+        const auto stop = [&] { return cancel; };
+        const auto a = pom2::fetchMissingRoms(root / "roms-cancel", {}, stop, s);
+        expect(a.failed == 0 && a.error == "cancelled" && calls == 1 &&
+                   a.summary.find("Cancelled") == 0 && a.summary.find("unavailable") == std::string::npos,
+               "cancel during the archive: no outage reported: " + a.summary);
+        cancel = false;
+        s.archive = false;
+        const auto b = pom2::fetchMissingRoms(root / "roms-cancel", {}, stop, s);
+        expect(b.failed == 0 && b.summary.find("Cancelled") == 0, "cancel during a file: not a failure: " + b.summary);
+
+        calls = 0;
+        std::string first;
+        pom2::RomFetchSources full;
+        full.download = [&](const std::string& url, const fs::path&, std::string& err) {
+            ++calls;
+            err = "could not write the file (disk full, or a protected folder) (curl exit 23): " + url;
+            return false;
+        };
+        const auto c = pom2::fetchMissingRoms(root / "roms-full", {}, {}, full);
+        expect(calls == 1 && c.summary.find("disk full") != std::string::npos &&
+                   c.summary.find("unavailable") == std::string::npos,
+               "disk full: said so, not blamed on the archive: " + c.summary);
+
+        calls = 0;
+        pom2::RomFetchSources dead;
+        dead.archive = false;
+        dead.download = [&](const std::string& url, const fs::path&, std::string& err) {
+            if (!calls++) first = url;
+            err = "the download timed out (curl exit 28): " + url;
+            return false;
+        };
+        const auto d = pom2::fetchMissingRoms(root / "roms-dead", {}, {}, dead);
+        expect(calls == 2 && d.failed == static_cast<int>(downloadable),
+               "no network: RetroBIOS given up after two timeouts (" + std::to_string(calls) + " asked)");
+        expect(first.find("/apple2e.rom") != std::string::npos, "the default machine's ROM is asked for first: " + first);
     }
 
     fs::current_path(fs::temp_directory_path(), ec);

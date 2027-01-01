@@ -107,6 +107,8 @@ DESTDIR="$(pwd)/${STAGE}" cmake --install "$BUILD_DIR" --prefix /usr >/dev/null
 # Flatten /usr → bundle root so the layout is <root>/bin + <root>/share.
 mv "${STAGE}/usr/"* "$STAGE/"
 rmdir "${STAGE}/usr"
+# The install rules skip a manifest entry that is not there: refuse that here.
+packaging/stage_data.sh --verify "${STAGE}/share/POM2"
 # Convenience launcher at the bundle root (the binary also works directly:
 # ResourcePaths finds share/POM2 relative to bin/POM2).
 cat > "${STAGE}/POM2" <<'LAUNCH'
@@ -131,6 +133,7 @@ tar -C "${BUILD_DIR}/stage" -czf "$TARBALL" "POM2-v${VERSION}-linux-${ARCH}"
 # ─── 2. Debian package (best-effort; needs dpkg tooling) ────────────────────
 if command -v dpkg-deb >/dev/null; then
     log "Building .deb via CPack"
+    rm -f "$BUILD_DIR"/*.deb   # another version's would be copied along
     if ( cd "$BUILD_DIR" && cpack -G DEB >/dev/null 2>cpack-deb.log ); then
         find "$BUILD_DIR" -maxdepth 1 -name '*.deb' -exec cp {} "$DIST_DIR/" \;
     else

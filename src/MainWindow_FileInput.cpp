@@ -187,6 +187,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         for (int i = 0; i < count; ++i) if (paths[i]) driveRackPendingDrop_.emplace_back(paths[i]);
         return; // Resolve against this frame's visible drive images, after rendering.
     }
+    std::vector<std::string> notRoms;   // files of the drop no import recognised
     const auto importRoms = [&] {
         std::vector<std::filesystem::path> roms;
         for (int i = 0; i < count; ++i)
@@ -199,6 +200,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         tapeStatusUntil   = lastFrameTime + 8.0;
         // Built if it never was: its rescan calls romsMayHaveChanged.
         ensureRomStatusPanel().noteImport(r.summary);
+        notRoms = r.unrecognised;
         return true;
     };
     // With no ROM loaded a disk only waits for one: take the ROMs dropped
@@ -234,7 +236,12 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         if (insertAndBootImage(path, err)) {
             tapeStatusMessage = "Dropped + booted: " +
                 pom2::utf8(pom2::fsPath(path).filename());
+            if (romsImported) show(pom2::PanelId::Welcome) = false;   // as bootDiskThatWaited
             pom2::log().info("Drop", "booted dropped image: " + path);
+        } else if (!romLoaded_ && diskWaitingForRom_.source() == path) {
+            // Held, not refused: the empty screen and the offer name it.
+            tapeStatusMessage = pom2::mediaDisplayName(path) + " starts once the ROM is installed.";
+            pom2::log().info("Drop", "dropped image waits for a ROM: " + path);
         } else {
             tapeStatusMessage = "Drop failed: " + err;
             pom2::log().warn("Drop", "dropped image rejected: " + err);
@@ -247,7 +254,17 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // romset .zip: identify it by content and install it under the name
     // POM2 probes (RomImport.h) — a file that matches no catalogued dump is
     // left alone and falls through to the refusal below.
-    if (romsImported || (!romsTried && importRoms())) return;
+    if (romsImported || (!romsTried && importRoms())) {
+        // A damaged archive beside the ROMs is a disk the user wanted; one
+        // the import read is a romset.
+        const std::string bad = pom2::utf8(pom2::fsPath(archivePath).filename());
+        for (const std::string& n : notRoms)
+            if (!bad.empty() && n.rfind(bad, 0) == 0) {
+                showDiskRefusal(archivePath, pom2::explainMediaSourceRefusal(archivePath, archiveError));
+                break;
+            }
+        return;
+    }
     // Nothing usable in the drop — tell the user rather than silently
     // ignoring it, and say why in the dialog every refusal uses.
     tapeStatusMessage =
