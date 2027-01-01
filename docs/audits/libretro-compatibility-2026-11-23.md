@@ -95,28 +95,15 @@ For a control comparison, both POM2 profiles produced ChromaBreak paddle centers
 | Enhanced //e character ROM | `52c3b87900ac939f6525402cab1ccfd8f8259290fc6df54da48fb4c98ae3ed0f` |
 | Disk II boot PROM | `de1e3e035878bab43d0af8fe38f5839c527e9548647036598ee6fe7ec74d2a7d` |
 
-## After the options rework
+## Through the core options
 
-Rerun the same day on the core that adds the machine, display and card
-options. The benchmark now selects its profile through the new options
+The benchmark selects its profile through the core options
 (`pom2_machine=iie-enhanced`, `pom2_video_standard=ntsc`,
 `pom2_dix_preset=disabled`, `pom2_mockingboard=disabled`,
-`pom2_display=composite`), the same machine as before: an Enhanced //e with no
-card in slots 3, 4, 5 or 7, matching the AppleWin profile.
-
-**POM2 original 12/12, POM2 accelerated 12/12, AppleWin 11/12**, all three
-in one run: AppleWin rebuilt from `6e6df2cb7503af105422a01cfa08a0ebc48486a3`
-as above, the protected fixtures fetched by the recipe above (their SHA-256s
-checked by the benchmark) and deleted afterwards. AppleWin again showed no
-BASIC prompt within 720 frames. Over the 11 common scenarios the medians are
-21.68 s original, 11.82 s accelerated and 17.03 s AppleWin (P90 34.17 s,
-25.24 s, 34.87 s), the figures of the table above.
-
-Every final frame count is identical to the table above in both POM2 modes
-(for example Dirtbike 1,692 / 844, ChromaBreak 1,302 / 710, A2FILECMD
-1,908 / 716, Monster Splash 1,408 / 1,104): the rework changed no timing.
-Captain Goodnight's disk turn reached the helicopter at 2,052 / 1,516 and
-Prisoner II's resignation code at 4,522 / 3,458, as before. Over the ten
+`pom2_display=composite`): an Enhanced //e with no card in slots 3, 4, 5 or 7,
+matching the AppleWin profile. Rerun the same day on the core that added them,
+all three profiles in one run: the same 12/12, 12/12 and 11/12, and every final
+frame count identical to the table above in both POM2 modes. Over the ten
 unprotected scenarios the medians are 13.24 s original and 8.49 s
 accelerated (P90 28.17 s and 14.05 s).
 
@@ -128,9 +115,8 @@ save, process restart and resumed Dirtbike title, PASS. RetroArch saved all
 RetroArch sessions showed the DIX menu on the RGB monitor (PAL, Mockingboard
 slot 2), Dirtbike on the green monitor with drive sounds, Apple II DeskTop
 booted from a 32 MiB HDV on a //c with the AppleWin TV display, and the
-Apple ][+ BASIC prompt. Its first HDV session mounted the image read-only:
-private disk copies were capped at 16 MiB, now 33 MiB (the largest ProDOS
-volume and a 2IMG header), after which the copy was made and writable.
+Apple ][+ BASIC prompt. A private disk copy is capped at 33 MiB, the largest
+ProDOS volume and a 2IMG header (`kMaxDiskBytes`, `libretro/disk_storage.cpp`).
 
 ### Achievements through rcheevos
 
@@ -154,11 +140,11 @@ RetroAchievements account.
 
 ## A real power-on, and the wide corpus
 
-The core now boots a Disk II by powering the machine on and letting the //e
+The core boots a Disk II by powering the machine on and letting the //e
 ROM's reset and slot scan find the drive, as the hardware and AppleWin do,
-instead of the SDK's `bootDisk()` shortcut to `$C600`. The shortcut skips the
-reset's set-up, and two titles drew nothing after it (below). The ROM's
-start costs about one sample (8 frames): most Disk II scenarios end 8 frames
+not by the SDK's `bootDisk()` shortcut to `$C600`: the shortcut skips the
+reset's set-up, and two titles drew nothing after it (below). The times above
+were measured with the shortcut. The ROM's start costs about one sample (8 frames): most Disk II scenarios end 8 frames
 later (Dirtbike 1,692 → 1,700 original; Captain Goodnight 2,052 → 2,060 and
 1,516 → 1,524; Prisoner II 4,522 → 4,530 and 3,458 → 3,466), Dirtbike
 accelerated (844) and Hectic original (612) do not move, and Monster Splash
@@ -186,9 +172,8 @@ AppleWin's nine: the 13-sector `DOS32STD.d13` it rejects, and the six
 image (`second_d1.dsk`, Second Reality's first disk) and the error
 (`prodos-drivers-a2stuff-v1.8.po`, "UNABLE TO" on a //e with no clock card)
 are the same on both cores. Every 5.25-inch image AppleWin boots, POM2 boots.
-Before the power-on change POM2 showed black on DIGIDREAM (`DD.dsk`) and
-`fastloader.woz`, which AppleWin drew: that difference is what found the
-`bootDisk()` problem.
+Booted by the `bootDisk()` shortcut, DIGIDREAM (`DD.dsk`) and
+`fastloader.woz` stay black.
 
 ### The same corpus on a //c and in PAL
 

@@ -9,10 +9,8 @@ To launch a hunt:
 
 > Read `docs/audits/BRIEF-bug-hunt.md` and hunt in **<scope>**.
 
-It was written on 2026-12-03, after a hunt on the core where the brief given
-to the reviewers had to be completed four times while they were running. A
-reviewer told late does the work twice, or reports before the message arrives.
-Everything below is therefore in the brief from the first line.
+Give a reviewer the whole brief from the first line: one told late does the
+work twice, or reports before the message arrives.
 
 ---
 
@@ -102,8 +100,8 @@ has the known hosts and the bitsavers layout.
 A comment or a doc that describes code that is no longer there is a defect of
 its own, and often the next bug's cause: the next reader — a person or a
 reviewer — trusts the sentence instead of reading the function, and builds
-on it. The hunt of 2026-12-03 found about thirty such sentences in the core,
-and several had already misled someone:
+on it. Sentences of that kind, found in the core on 2026-12-03, that had
+already misled someone:
 
 - "one block's worth of file I/O under the lock" beside a commit that
   rewrites the whole 800 KB image — the freeze it hid was a finding;

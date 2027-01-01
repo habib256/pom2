@@ -55,8 +55,7 @@ levels. Figure 2 shows the two adjacent zeros where a falling ramp
 turns upward. Figure 3 shows how to isolate the envelope by disabling
 both sound sources.
 
-The earlier check compared internal state against [D] MAME `ay8910.cpp`
-at `a2b6ba2d`. The new `giEnvelopeCurves` test uses literal sequences
+`giEnvelopeCurves` uses literal sequences
 derived from the figures. Each ramp visits all sixteen levels, including
 both endpoints. The table gives four successive cycles. Codes are hex.
 
@@ -103,8 +102,7 @@ would establish its DAC curve. These checks cannot calibrate that voltage.
 The 1984 board traced by [Mark Aikens](https://markadev.github.io/AppleII-RevEng/)
 has a C part. These checks use the [TI TMS5220C manual](https://www.sprow.co.uk/bbc/hardware/speech/tms5220c84.pdf)
 [B]. Page numbers below count PDF pages. TS means Talk Status, BL means
-Buffer Low and BE means Buffer Empty. The first six rows failed against
-`ab5bd8a5`. The last four preserve existing behaviour with focused tests.
+Buffer Low and BE means Buffer Empty.
 
 | Pass | Evidence [B] | Decision and regression |
 | --- | --- | --- |
@@ -134,11 +132,7 @@ bits 69–72 of a nine-byte stream at all four fixed rates, both live and
 after restore. It checks immediate `$60` status and command acceptance.
 This records the model choice only.
 
-On `ab5bd8a5`, `$60` followed by `$0F` and 15 zeros left the chip reporting
-`$00` with 16 bytes still counted. Nine zero bytes instead gave `$E0`
-at sample 3826 and `$60` at 4001. That extra wait of 175 samples is
-21.875 ms at nominal 8 kHz. These are emulator observations.
-Both exits now give `$60`. In `echoplus_tms5220`, `checkExternalTermination`
+Both exits give `$60`. In `echoplus_tms5220`, `checkExternalTermination`
 reads the port twice per poll, as [C] Street SOUND2 `$5BD5–$5BE7` does.
 The card returns `$7F` on the second read, then `$5F` after eight new
 bytes and `$9F` after nine.
@@ -177,15 +171,15 @@ ctest --test-dir build -R '^(echoplus_tms5220|tms5220)$' --output-on-failure
 [B] Apple [699-0321, sheet 21](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/699-0321_800K_Double-Sided_ERS_Aug85.pdf#page=19)
 and [699-0452-A, sheet 20, §3.2.4.11](https://www.bitsavers.org/pdf/apple/disk/sony/MP-F51_specs/669-0452-A_800K_Double-Sided_ERS_Sep86.pdf#page=20)
 specify 60 pulses per revolution and a period accuracy of ±0.2% (STD).
-Rounding each period down left one irregular interval at the turn boundary.
-`Sony35Drive::senseValue` now derives the 120 half-periods from the same
+Rounding each period down would leave one irregular interval at the turn boundary.
+`Sony35Drive::senseValue` therefore derives the 120 half-periods from the same
 angular position as the GCR data, including after a change of speed zone.
 
 `smartport_35_smoke` moves the head to tracks 0, 16, 32, 48 and 64 and samples
 two turns per zone. Each turn must have 60 rising edges. Each gap must be
 the floor or ceiling of one sixtieth of a turn in CPU cycles. This is a
 deterministic simulation check, independent of the drive's period statistics.
-It failed with the old division. The test also covers a negative origin and
+The test also covers a negative origin and
 reading an older snapshot without a saved angle.
 
 [A] The [M2 log](https://github.com/robertrico/a2m2053_controller/blob/9eb1d0f7f3fa81f7418cafdcce978ecabcb5c81c/docs/build_log/m2.md)
@@ -243,8 +237,7 @@ give separate fields for interface selection and link integrity.
 | Automatic with an active 10BASE-T partner, normal polarity | `$1294` |
 | Forced 10BASE-T without a partner, RX or TX enabled | `$0214` |
 
-These are emulator results. Previously auto mode with no partner returned
-`$0014`. The test unplugs the backend between byte reads and checks that
+These are emulator results. The test unplugs the backend between byte reads and checks that
 the old high byte completes the word. The next word reports AUI.
 
 [F] The reset value leaves both interface bits clear. POM2 sets 10BT in
@@ -294,8 +287,7 @@ A different pair now present produces a second interrupt. A round trip to
 the captured levels produces none. CTS continues to control TDRE live.
 The existing IRD and DTR rules for each machine stay in force.
 
-`ssc_acia_smoke` used to lose the first pair when the cable changed twice.
-It now checks independent inputs, a short connection, a return to the
+`ssc_acia_smoke` checks independent inputs, a short connection, a return to the
 sampled levels and rewind. `session_cards_net` saves before the guest reads
 the connection IRQ. It sees the connection, then the session's simulated
 hang-up, then idle. See the [SSC1 format](../../session-format.md#the-cable-is-unplugged-kinds-42-44-serial-kind-7).
@@ -338,8 +330,8 @@ defines two separate bits. Hashed is bit 9. On a good hashed frame the
 six high bits give the index into the logical address filter (LAF).
 IAHash, bit 6, also needs IAHashA. The chip queues received frames
 ([p. 85](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=85)).
-POM2 now keeps that enable with the frame. Changing the filter before
-reading the queue used to change the reported result retroactively.
+POM2 keeps that enable with the frame, so changing the filter before
+reading the queue does not change the reported result.
 
 `testHashFilteredRxEventFormat` queues `04:00:5e:00:00:01`, hash index 34,
 then stops the receiver to change RxCTL. Both RxEvent (`$0124`) and
@@ -365,9 +357,7 @@ The [Zilog technical manual](https://www.ardent-tool.com/datasheets/Zilog_Z8030_
 in the December collection matches the SHA-256 entry for `z8530.pdf`.
 The table cites PDF pages. [B] refers to the documented register or
 protocol rule. Each row has a separate test in
-[the SCC test suite](../../../tests/scc8530_manual.inl). The first five
-checks failed on the previous implementation. The last five passed before
-and after the changes.
+[the SCC test suite](../../../tests/scc8530_manual.inl).
 
 | Pass | Question and primary evidence [B] | Result in POM2 |
 |---|---|---|
@@ -399,7 +389,7 @@ run in `scc8530_smoke`.
 | 5. Stop length | `checkSampledFrames` tests one, one and a half and two stops at ×16. Only the first sample counts. |
 | 6. Simultaneous errors | `$001` sets RR1 D6 and D4. Only parity stays latched after the character leaves the FIFO. |
 | 7. Interrupt modes | With parity special, all four WR1 modes distinguish interrupt requests from FIFO locking. |
-| 8. Error behind good data | The special-only interrupt appears once the character is read (corrected 2026-12-30: Zilog 1986 p. 4-5), and clears on Error Reset with another good byte waiting. |
+| 8. Error behind good data | The special-only interrupt appears once the character is read (Zilog 1986 p. 4-5), and clears on Error Reset with another good byte waiting. |
 | 9. Disabled transmitter | `checkDisabledEom` tests WR1, WR9 and WR15 masks on both channels. The EOM latch stays set while the interrupt copy shows D6 clear. |
 | 10. Pending status | A pending CTS report survives `$C0`. Combined `$D0` releases it and presents the disabled-transmitter report. |
 
@@ -417,8 +407,8 @@ shifter finishes, without asserting bit packing across a frame.
 requires a final clock selection before enabling the circuits. A live
 switch can produce arbitrarily narrow pulses. [F] Their effect on the
 current character is unknown. `checkClockAfterSwitch` covers the next
-word only. A pending BRG divider write used to override WR11 even after
-the previous word finished. The next 8N1 word now takes 3,840 clocks at
+word only. A pending BRG divider write must not override WR11 once the
+previous word has finished. The next 8N1 word takes 3,840 clocks at
 9,600 bit/s on /RTxC. Selecting the BRG again while idle gives 38,400.
 
 ## CS8900A loopback check sequence
@@ -429,11 +419,10 @@ leave padding independent of automatic CRC generation.
 [RxCFG, RxEvent and RxCTL](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=54)
 specify CRC buffering, error status, admission and the eight-byte minimum.
 
-`testLoopbackFcs` failed with an invalid check sequence accepted as
-good. It uses the 60-byte reference frame from `testReceiveBufferCrc`
+`testLoopbackFcs` uses the 60-byte reference frame from `testReceiveBufferCrc`
 and changes the last check byte from `$7B` to `$7A`.
 
-| Test in `uthernet_cs8900_smoke` | Observed after correction |
+| Test in `uthernet_cs8900_smoke` | Expected result |
 |---|---|
 | Good FCS, individual address | RxEvent and RxStatus `$0504`. |
 | Bad FCS, CRCerrorA clear | No frame queued, TxEvent `$0108`. |
@@ -454,8 +443,7 @@ and [Table 37, p. 107](https://www.bitsavers.org/components/crystalSemiconductor
 allow a collision test inside the chip. Select 10BASE-T and write `$0219`
 to TestCTL. With TxCMD `$02C9`, Onecoll stops after one collision. With
 `$00C9`, the chip stops on the sixteenth. [TxCFG and TxEvent, pp. 57–58](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=57)
-place the count at bits B–E and 16coll at F. The old model returned
-`$8008` in both cases and left the total at zero. The test now reads
+place the count at bits B–E and 16coll at F. The test reads
 `$0808` then `$8008`. AnycolliE covers either result.
 
 [B] [BufCFG and the counters, pp. 60–62](https://www.bitsavers.org/components/crystalSemiconductor/_dataSheets/CS8900A-ds_200401.pdf#page=60)
@@ -480,8 +468,7 @@ They establish no physical slot interrupt or reliable 8-bit interrupt mode.
 defines Device/Head bit 6 and the [CHS calculation](https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF#page=38).
 POM2 supports 1–16 heads and 1–255 sectors per track. A zero count
 specifies 256 sectors for a transfer (§6.2.10). There is no sector
-256 in CHS. Until this change, `$91` with zero kept the old track
-length while changing the head count.
+256 in CHS.
 
 [B] [§7.18, PDF p. 61](https://arxv.wirehaze.ovh/ATA-2_X3T10_0948D_R4C.PDF#page=61)
 requires ABRT on unsupported geometry, then IDNF on media accesses
@@ -506,9 +493,8 @@ and wrap at 16 bits. [F] Neither settles the conflicting initial
 values of Sn_RX_RD. POM2 uses zero. The internal write pointer stays
 private. The register map reserves `$042A`, which the DNS extension uses.
 
-`testFullReceiveRing` in `w5100_socket_seam` failed on the first
-exact fill. POM2 reserved a byte and stopped polling with 32 bytes
-of payload room left. The checks now cover all four allocations
+An exact fill is legal: no byte is reserved and polling continues to the last
+byte of room. `testFullReceiveRing` in `w5100_socket_seam` covers all four allocations
 from 1 to 8 KiB in TCP and UDP, including these boundaries.
 
 - A whole turn can be pending with equal physical offsets. RECV with
@@ -531,8 +517,7 @@ at `$0029` (reset `$00`). The example programs 200 for about five seconds.
 POM2 models register access only. It does not negotiate PPPoE.
 
 The virtual DNS extension uses a read-only zero at PTIMER to announce
-itself. A rewind used to write the reset value over the guest's timer
-even with the extension off throughout. The saved DNS flag distinguishes
+itself. The saved DNS flag distinguishes
 a marker from a guest write of zero. It never changes the current host
 preference. `uthernet2_w5100_smoke` checks 200 and zero, both directions
 of a preference change, the reset bytes and the replay comparison.
@@ -573,8 +558,7 @@ other and the sample output. POM2 follows D7. [Volume 2, App. B](https://files.s
 names the FX and RX-100. The [command matrix](https://files.support.epson.com/pdf/general/escp2ref.pdf#page=371)
 also leaves the 1983 RX-80 entry empty.
 
-On `0710f6fe`, `ESC ^` consumed the whole image without entering
-graphics mode. `imagewriter_escape` now exercises these ten cases.
+`imagewriter_escape` exercises these ten cases.
 
 | Pass | Observable result |
 |---|---|
@@ -586,7 +570,7 @@ graphics mode. `imagewriter_escape` now exercises these ten cases.
 | 6. Adjacent columns | The 256-column run fires every upper pin consecutively, including at 120 dpi. |
 | 7. Spacing | `ESC 0` after a zero-width run sets the next feed to 9/72 inch. |
 | 8. Travel | In draft simulation a 240-column run takes the same time as `ESC *` mode 0 or 1 within 20 ms. |
-| 9. Margin | Reassigning K leaves `^` independent. A two-column pica margin permits twelve 60 dpi columns. Extra control bytes stay data. A rounding error previously printed column thirteen. |
+| 9. Margin | Reassigning K leaves `^` independent. A two-column pica margin permits twelve 60 dpi columns. Extra control bytes stay data. |
 | 10. Recovery | Hard reset abandons half a pair. The RX-80 and both MX models skip the body and resume at the next text byte. |
 
 [F] Skipping an unsupported body is a parser choice. The timing check
@@ -606,7 +590,7 @@ and 24-hour formats. No host clock changes are involved.
 | Pass | Evidence | Result in `testFirmwareInterface` |
 | --- | --- | --- |
 | 1 | [B] IV pp. 4-1–2 | `#` returns six two-digit fields, including weekday 06 and day 09. |
-| 2 | [B] IV p. 4-1, [C] U9 | X is the character count before CR. The fallback used to restore incoming X (`$57` in this test). It now returns 17. |
+| 2 | [B] IV p. 4-1, [C] U9 | X is the character count before CR. The result is 17, not the incoming X (`$57` in this test). |
 | 3 | [C] U9 | The manual transcription gives `$80` for CR. The EPROM writes `$8D` after the digits and returns that byte in A. The caller's Y survives. |
 | 4 | [B] V p. 5-4, [C] U9 | Comma selects 64 Hz after 2,048 Hz. |
 | 5 | [B] V p. 5-4, [C] U9 | Period selects 256 Hz after 64 Hz. |
@@ -616,7 +600,7 @@ and 24-hour formats. No host clock changes are involved.
 | 9 | [B] IV p. 4-1, [C] U9 | The EPROM prefixes `%` and `&` with a quote and `<` and `>` with a space. Verify 12/24 hour formats and lengths. |
 | 10 | [B] IV p. 4-2 and V p. 5-4, [C] U9 | The EPROM's `!` time-setting sequence returns TP to 64 Hz. This is firmware behaviour. The bare chip's TIME_SET command leaves a normal TP setting alone. |
 
-The old fallback ignored every write. It now generates a low-high-low
+The fallback generates a low-high-low
 strobe for the three rate selectors. Checks 1–8 run against the fallback
 in slots 1, 4 and 7. The EPROM path requires the full dump and Monitor.
 The fallback still implements numeric reads only. POM2 assumes SET on
@@ -653,10 +637,9 @@ Printed page 2-11 corresponds to PDF page 20.
 A above B on the left and C above D on the right. The tests isolate
 bit zero of byte `$1F` in both the picture and the collision detector.
 
-`testTiFifthSprite` covers 9–10. On `8d694e99` a call crossing the end
-of the picture reset scan progress and returned before processing the
-elapsed lines in the new picture. Splitting at rollover returned `$45`.
-POM2 now finishes the current frame and processes the remainder before
+`testTiFifthSprite` covers 9–10. A call crossing the end of the
+picture must still process the elapsed lines in the new one.
+POM2 finishes the current frame and processes the remainder before
 returning. Without intervening writes a whole additional frame settles
 the raster and sticky flags. The test also compares seven frames plus
 a quarter with separate calls.
@@ -737,16 +720,14 @@ the next preset. The counter is the live value a program can read.
 Passes 1–3 run in `testPtmTransfers`, 4–7 in `testPtmInterruptSequence`,
 8–9 in `testPtmModeWrites` and 10 in `testPtmPrescaleContinuation`.
 
-Two failures reproduced on `220f8aa5`. The [measurement table](https://www.limpulsion.fr/upload/docs/6840.PDF#page=11)
-puts W in the enable reset column. The old code used CRX4 alone to decide
-whether to reload. In frequency mode that changed the counter from `$0105`
-to `$0207` on W. The new latch reads internally as `$0207` while the
+The [measurement table](https://www.limpulsion.fr/upload/docs/6840.PDF#page=11)
+puts W in the enable reset column. CRX4 alone does not decide the
+reload. In frequency mode the new latch reads internally as `$0207` while the
 counter stays at `$0105` until reset in the fixed-gate model. The test
 covers 96 combinations of timer, mode, width and output enable.
 
-The second failure was arithmetic. Adding a nonzero phase to a skip
-of `UINT64_MAX` clocks wrapped before division by eight and lost timeouts.
-Combining the remainders now gives the same register values, interrupt
+Adding a nonzero phase to a skip of `UINT64_MAX` clocks would wrap before
+division by eight and lose timeouts. Combining the remainders gives the same register values, interrupt
 and next deadline as splitting the advance eight clocks before the end.
 This extreme value tests the emulator API.
 
@@ -790,7 +771,7 @@ The local copies of `mc6850.pdf` and `mc6840.pdf` match the
 specifies zero on D7 for a seven-bit receive word. CR4 selects seven or
 eight data bits across the eight CR4–2 combinations. A received `$C1`
 therefore reads as `$41` in the first four formats and `$C1` in the last
-four. The CCS path previously returned `$C1` in both cases.
+four.
 `ccs7710_card` checks all eight formats at reset release, on direct
 arrival and when an RDR read admits the next queued character. POM2
 samples the format when a queued byte enters the register. [F] The host
@@ -816,7 +797,7 @@ with RDRF still set. A further data read acknowledges the error. With
 no more bytes, status becomes `$02`. Reading status alone consumes nothing.
 The test also restores the register on both sides of the first data read.
 
-`PassportMidiCard::receiveMidi` now takes one completed frame. The slot
+`PassportMidiCard::receiveMidi` takes one completed frame. The slot
 test delivers `$56` and `$57` 320 ticks apart without a data read. It
 gets `$56`, an error and no second character. The slot IRQ stays asserted
 through the first data read. The separate `Mc6850Acia::receive` helper
@@ -832,8 +813,7 @@ defines BREAK and transmit interrupt selection. [F] With a byte waiting
 in an idle transmitter, POM2 starts shifting on release of BREAK, using
 the same edge as an idle data write. At `$35`, 8N1 and two bus ticks per
 clock, the expected duration in this model is 320 ticks. Advancing by
-1, 10, 100, 320 or 500 ticks formerly produced 321, 330, 420, 640 or
-820 ticks. All five now give 320. Probe TxD against the control write
+1, 10, 100, 320 or 500 ticks must not change it: all five give 320. Probe TxD against the control write
 to determine the physical start edge.
 
 ### Passport receive parity and framing
@@ -857,7 +837,6 @@ Bit 0 arrives first. The oracle counts ones including the parity sample.
 
 9. Slot readback in 7E1 with RX IRQ enabled. Isolated MIDI `$81` and
    `$01` both yield data `$01`. Status must distinguish `$83` and `$C3`.
-   The second assertion failed before this change.
 10. State continuity. In 8E1 with RX IRQ disabled, data `$01` with a low
     parity bit and low stop produces `$53`. Switching to 8N1 with RX IRQ
     enabled and losing another character leaves `$D3` across save/load.
@@ -885,7 +864,7 @@ keeps timing out every clock at zero even when the output stays low.
 are bundled with [attribution](../../../roms/printer_samples/README.txt).
 The following results describe the decoded files. The 900–1000 Hz band
 accounts for less than 0.1% of their power. It cannot be the dominant
-band of these passes. The earlier estimate came from web-a2e [D]
+band of these passes. The estimate that it is came from web-a2e [D]
 (`printer-sound.js` at `345455a292`), citing work on an Epson LQ-300+II.
 
 | Pass | Peak bin (Hz) | 900 ≤ Hz < 1000 | ≥ 5000 Hz | 90% of power below (Hz) |
@@ -917,8 +896,8 @@ The low byte rolls from zero to `$FF` and decrements the high byte.
 On the next clock it reloads from T2L. Only an underflow of the high
 byte sets IFR5, once per T2CH write. For an unchanged latch, internal
 clock and starting bytes H and L, that takes `(H + 1) × (L + 2)` cycles.
-The old full-width countdown took `256 × H + L + 2`. For `$0114`, the
-flag now appears after 44 cycles instead of 278. The IRQ pin follows one
+A full-width countdown would take `256 × H + L + 2`. For `$0114`, the
+flag appears after 44 cycles, not 278. The IRQ pin follows one
 cycle later when enabled. Ordinary timed mode keeps the full-width count.
 
 `via_t2_timing` replays the bus accesses of six
@@ -935,7 +914,7 @@ flag and pin to the equation above. They add no hardware samples.
 | Programs | Published reference | POM2 comparison |
 |---|---|---|
 | via10–13 | [A] gpz reports checking these against a VIC-20 in the [test notes](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/readme.txt) | 4 × 8 × 256 port B reads, 14 cycles apart, vary DDRB7, ORB7, T1 and ACR. All agree. |
-| via20–21 | [D] [via20](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via20.asm) and [via21](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via21.asm) with their reference dumps. The VIC-20 hardware note stops at via13. See also [VICE 6dab92f1](https://github.com/VICE-Team/svn-mirror/blob/6dab92f1876372341766a205a01423cefd4ae2b5/vice/src/core/viacore.c#L1552). | 2 × 12 × 256 IFR reads at 6 + 18n cycles after T2CH, acknowledged four cycles later. All agree after correcting T2. |
+| via20–21 | [D] [via20](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via20.asm) and [via21](https://svn.code.sf.net/p/vice-emu/code/!svn/bc/46553/testprogs/VIC20/viavarious/via21.asm) with their reference dumps. The VIC-20 hardware note stops at via13. See also [VICE 6dab92f1](https://github.com/VICE-Team/svn-mirror/blob/6dab92f1876372341766a205a01423cefd4ae2b5/vice/src/core/viacore.c#L1552). | 2 × 12 × 256 IFR reads at 6 + 18n cycles after T2CH, acknowledged four cycles later. All agree. |
 
 [F] Probe IFR5 on individual Rockwell and WDC parts for all three
 shift modes, especially after changing ACR during a borrow. For the
@@ -964,12 +943,11 @@ build/tests/test_via_t2_timing .cache/pom2-evidence
 ```
 
 The extended tests also run CP/M under `softcard_ssc_bterm`. Its Apple II+
-fixture now selects the Disk II controller with the 556 timer, as
-`SlotCardFactory` does for a slotted machine. The standalone constructor
-had selected the IIc's IWM. The two-second deadline for returning to CP/M
-after a keypress stays unchanged.
+fixture must select the Disk II controller with the 556 timer, as
+`SlotCardFactory` does for a slotted machine: the standalone constructor
+selects the IIc's IWM. The deadline for returning to CP/M after a keypress is
+two seconds.
 
 The two Le Chat Mauve screen tests also use a slotted IIe. With the
-IIc timer, the Arlequin interpreter page fell out of the list of screens
-stable for two seconds. Selecting the IIe controller restores all seven
-screens. The Féline and Eve reference hashes and time limits are unchanged.
+IIc timer, the Arlequin interpreter page falls out of the list of screens
+stable for two seconds; the IIe controller gives all seven screens.

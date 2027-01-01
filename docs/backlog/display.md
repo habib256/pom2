@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -32,10 +25,10 @@ an explicit request before scheduling.
 
 ## DISPLAY-001 — VidHD on Apple IIe — SHR display support.
 
-**Priority:** 🟡 · **State:** Partial, needs a hardware oracle ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): IIgs text/border colours landed 2026-10-21; a real VidHD capture is the remaining evidence.
+**Priority:** 🟡 · **State:** Partial, needs a hardware oracle ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): IIgs text/border colours landed 2026-10-21; a real VidHD capture is the remaining evidence.
 
 **2026-12-05 — the card rebuilt from its manual and firmware 1.15**
-([DEV § VidHD](../../DEV.md#vidhd-vidhdcard) has the register table, a grade
+([DEV § VidHD](../dev/card-vidhd.md#vidhd-card-super-hi-res) has the register table, a grade
 per bit and the questions for a card owner): the firmware's colour tables
 (the IIgs sixteen + Green P31 + Amber P3, and their grey twin) replace TN
 #63's; `$C021 $C02B $C068 $C06E` latched (`VDHD` v3 carries them); the
@@ -54,23 +47,12 @@ font, Video Mode rules); the captures listed in DEV.md settle the [F]s here.
 
 **Acceptance criterion (after revalidation):** Render VidHD SHR on the IIe with documented register behavior and a reference image or hardware-derived test.
 
-**Status (2026-10-17).** Ported from AppleWin's partial model: the `$Cn00-02`
-signature, `$C022/$C029/$C034/$C035` latched off motherboard writes, SHR
-(NEWVIDEO `$C0`) painted 640×400 from the CPU's aux bank in 320, 320 + fill
-and 640 modes through the display's `CardVideoSource` seam; //e-class slotted
-profiles only. Register behaviour is documented in
-[DEV § VidHD](../../DEV.md#vidhd-vidhdcard) and pinned by `vidhd_card`
-against hand-computed pixels — not yet against a real VidHD capture. Still
-open: the VidHD's extended text modes (the IIgs text/border colours landed
-2026-10-21), the ][+ aux
-mirror, mid-frame SCB/palette changes.
+**Pinned** by `vidhd_card` against hand-computed pixels, not yet against a real VidHD
+capture: the SHR painter, all seven slot signatures in the slot ROM window `$CnXX` (as
+AppleWin's `InitializeIO` registers it, not `$C0nX`), the floating-bus fallback and the
+absence of a C800 claim. //e-class slotted profiles only.
 
-The 2026-10-17 card audit corrected the detection window from `$C0nX` to
-the slot ROM `$CnXX`, following AppleWin's actual `InitializeIO` handler
-registration. `vidhd_card` pins all seven slot signatures, floating-bus
-fallback and the absence of a C800 claim, as well as the SHR painter.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1072). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1072).
 
 - [ ] **VidHD on Apple IIe — SHR display support.** Model the VidHD card's
   display registers and video-memory observation so IIe software can display
@@ -96,16 +78,15 @@ fallback and the absence of a C800 claim, as well as the SHR painter.
 
 ## DISPLAY-011 — Le Chat Mauve — what is left after P0-P2
 
-**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): one actionable golden left; the other residuals are frozen until an oracle exists.
+**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): one actionable golden left; the other residuals are frozen until an oracle exists.
 
 **Acceptance criterion:** A third Eve golden from Eve Leonard joins `purplesoft_eve_screens` / `chatmauve_feline_screens`; the Féline and Eve suites stay green unchanged.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1126); [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md).
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1126); [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md).
 
 **Féline and Eve are core** — dot-exact against AppleWin's hardware-validated
 oracles, with golden suites (`purplesoft_eve_screens`, `chatmauve_dot_rules`,
-`chatmauve_feline_screens`, `chatmauve_latch_split`). Done since the original
-entry, confirmed on `aad2fee5`:
+`chatmauve_feline_screens`, `chatmauve_latch_split`). Done:
 
 - **Video-7 AppleColor RGB** — 160×192 chunky mode, F/B HGR, colour text
   (`LeChatMauveCard.h`: `Variant::Video7`, `Chunky160`, `FgBg`).
@@ -139,13 +120,11 @@ monitor (or another emulator with a stated source) to compare against.
 MAME's `is_80_column` term would apply; there is no colour oracle, and the
 term is per-frame on a beam-raced split.
 
-**Closed 2026-10-24, no change:** the II/II+ FLASH phase. Bug hunt #15
-noted it blinks in antiphase with MAME's model::II. On those machines the
+**No change wanted:** the II/II+ FLASH phase blinks in antiphase with MAME's model::II. The
 blink comes from a free-running 555 (MAME `apple2video.cpp:1172-1176 @ mame0289`,
-"approximate 555 flash timer"), unsynchronised with video, so its phase at
-power-on is not defined on the hardware or in MAME; POM2's rate is the
-555's own, 2.18 Hz by its parts (`kFlash555HalfPeriod`). The Videx marker documentation was corrected
-on 2026-10-19 (`normaliseCharRom` handles the marked dump).
+"approximate 555 flash timer"), unsynchronised with video, so its phase at power-on is
+not defined on the hardware or in MAME; POM2's rate is the 555's own, 2.18 Hz by its
+parts (`kFlash555HalfPeriod`).
 
 <a id="display-002"></a>
 
@@ -157,11 +136,11 @@ on 2026-10-19 (`normaliseCharRom` handles the marked dump).
 
 ## DISPLAY-008 — "Smooth" interpolated sub-pixel mode
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). Cosmetic, no oracle, no named need. Reopen on a user request naming the scaling it should fix.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). Cosmetic, no oracle, no named need. Reopen on a user request naming the scaling it should fix.
 
 **Acceptance criterion (after revalidation):** Provide an interpolation toggle and compare HGR/DHGR output at representative scales.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1110). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1110).
 
 - 🟢 **"Smooth" interpolated sub-pixel mode** — bilinear/Lanczos on
   HGR/DHGR, UI toggle. Inspired by microM8. *2 d.*
@@ -170,11 +149,11 @@ on 2026-10-19 (`normaliseCharRom` handles the marked dump).
 
 ## DISPLAY-010 — CRT parity refinements vs OpenEmulator
 
-**Priority:** 🟢 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): F4 is deliberate and F2 a phase-only difference; F6 (luminance-neutral row dim) is fix-on-report.
+**Priority:** 🟢 · **State:** Partial ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): F4 is deliberate and F2 a phase-only difference; F6 (luminance-neutral row dim) is fix-on-report.
 
 **Acceptance criterion (after revalidation):** Compare CRT defaults and mono rendering with the documented OpenEmulator reference; document deliberate visual choices.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1114). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1114).
 
 - 🟢 **CRT parity refinements vs OpenEmulator** — low-priority residuals from
   the 2026-05-30 video audit (detailed implementation notes →
@@ -187,9 +166,8 @@ on 2026-10-19 (`normaliseCharRom` handles the marked dump).
   - *(Non-items, documented: F1 clamp double > AppleWin float; F8/F9 amber/green
     tints assumed — optional "AppleWin-faithful" preset.)*
 
-F7 was reproduced and fixed on 2026-10-12: HGR and GR monochrome now
-retain all 560 signal dots, preserving orange/blue stripes and phosphor
-decay. See [CHANGELOG](../../CHANGELOG.md) and `hgr_render_smoke`.
+F7 is done: HGR and GR monochrome retain all 560 signal dots, orange/blue stripes and
+phosphor decay included (`hgr_render_smoke`).
 
 <a id="display-003"></a>
 
@@ -197,9 +175,7 @@ decay. See [CHANGELOG](../../CHANGELOG.md) and `hgr_render_smoke`.
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1087). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1087).
 
 - 🧊 **Pure-analog signal-level composite pipeline** *(deferred, academic)* —
   IIR on the signal itself before demod, against today's 1-bit signal + FIR.
@@ -250,8 +226,7 @@ cells are ever read.
 
 ## DISPLAY-015 — Colour burst per scanline: the F constants
 
-**Priority:** 🟡 · **State:** implemented 2026-11-28 (DEV.md § Colour burst per
-scanline); every constant below is in one place and graded there.
+**Priority:** 🟡 · **State:** implemented 2026-11-28 (docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines); every constant below is in one place and graded there.
 
 **Scheduling condition:** any of the measurements listed — each one retunes a
 named constant, nothing structural.
@@ -260,7 +235,7 @@ named constant, nothing structural.
 |---|---|---|---|
 | `kBurstTextLag = 1` (access → first gate state that sees TEXT) | `ColourBurst.h` | [B] reading of Sather p. 7-3 / 8-16, [A] bounded on both sides by photos (hpos 13 normal, 14 killed, 15 inverted) | a scope on IOU pin 37 (CLRGATE') against a `BIT $C050` |
 | `kVSwitchTauStates = 1.2` (TCA650 R-Y reversal) | `ColourBurst.h` | [F] fitted to two photos | a scope on TCA650 pin 11 across a CLRGATE' fall; the circuit values of Sather Fig. 8.6 |
-| `PalDecoder` detector (4.9 lines), Schmitt identification (−0.074 / +0.20, recharge 0.135 a line, colour muted meanwhile), killer (on 0.064, off 0.060), saturation (8.4 lines up, 0.77 floor) and the fade of the cut (6.5 lines, 2026-12-05) — the 2026-12-04 mechanism; before it 6 / flip 0.06 / 0.05 / 0.04 / 10 / 0.70 (2026-12-02) and 9 / 0.03 / 0.02 / 12 / 0.75 | `BurstMonitor.h` | [B] mechanism by analogy (two Matsushita patents for the identification, JP H06-083456 and US 4,300,155; TDA3560 for the rest — the monitor's own IC is an AN5625N, found 2026-12-04, whose data sheet describes none of it), [F] values fitted to all the photos (DEV.md § Colour burst per scanline: the kill at 16 lines exact, the four transitions within half a line since the fade of 2026-12-05) | the AN5625N's internal schematic or a scope on its pin 13 (the service manual, found 2026-12-04, gives the IC and its external RCs — 159 lines on the killer filter — but not the internal currents that set the rates); photos of isolated and consecutive burst-less lines to bound the JVC recovery window (see proposed disk below) |
+| `PalDecoder` detector (4.9 lines), Schmitt identification (−0.074 / +0.20, recharge 0.135 a line, colour muted meanwhile), killer (on 0.064, off 0.060), saturation (8.4 lines up, 0.77 floor) and the fade of the cut (6.5 lines, 2026-12-05) — the 2026-12-04 mechanism; before it 6 / flip 0.06 / 0.05 / 0.04 / 10 / 0.70 (2026-12-02) and 9 / 0.03 / 0.02 / 12 / 0.75 | `BurstMonitor.h` | [B] mechanism by analogy (two Matsushita patents for the identification, JP H06-083456 and US 4,300,155; TDA3560 for the rest — the monitor's own IC is an AN5625N, found 2026-12-04, whose data sheet describes none of it), [F] values fitted to all the photos (docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines: the kill at 16 lines exact, the four transitions within half a line since the fade of 2026-12-05) | the AN5625N's internal schematic or a scope on its pin 13 (the service manual, found 2026-12-04, gives the IC and its external RCs — 159 lines on the killer filter — but not the internal currents that set the rates); photos of isolated and consecutive burst-less lines to bound the JVC recovery window (see proposed disk below) |
 | A.C.C. — modelled since 2026-12-02 (row below); before, left at gain 1 | `BurstMonitor.h` | [B] TDA3560 pin 5, by analogy (the AN5625N has an ACC filter on pin 10, undescribed), [F] for this monitor | the 2026-11-28 note that the 1-state picture looked brighter and LESS saturated (HSV saturation 26/44 vs 49/55) is a camera measure dominated by brightness; the 2026-12-02 photographs, read in Y'UV line by line, show the chroma rising down the picture |
 | PAL trap clock edge (hpos 9) and the untrapped luminance kernel (`kTrapOutStripeContrast`, 0.6) | `ColourBurst.h`, `Apple2Display_OeDemod.cpp` | [B] the gating (Sather Fig. 8.6), [A] the photos (texture exactly on the lines whose sync saw text), [F] edge and response | a scope on UC15 pin 9; a capture of the monitor's response to a 3.56 MHz pattern |
 | PAL encoder: `kVOverU = 1.70`, `kTtlSwingVolts`, `kMonitorSaturation`, the latch alignment | `PalColourEncoder.h` | [B] circuit and data sheet, [F] values for this board (`kVOverU`, `kTtlSwingVolts`); `kMonitorSaturation` = 0.75 since 2026-12-05, [A, weak] (the bars' reflection in the bezel: least error at 0.72-0.80, 0.4-1.1 within 1.5 times it) + [A, by eye]; [A] alignment | the TCA650's carrier levels at pins 9/11 and the colour swing at pins 6/7 on a scope (the data sheet expects limiting there, the photographs say linear); a vectorscope of the 16 colour words. The alignment is [B] + [A] since 2026-12-25 |
@@ -323,10 +298,10 @@ Not modelled: a TEXT segment on a line that also shows graphics keeps its
 colour fringes on NTSC in the LUT/MAME pipelines (text is crisp there by
 design); the saturation and brightness of the PAL V-inverted picture (its hues
 follow the encoder + the R-Y flip within 4-18 degrees since 2026-12-02; its
-chroma does not — DEV.md § PAL colour encoder).
+chroma does not — docs/dev/display-pal-encoder.md § PAL //e colour encoder).
 
 The PAL picture's colours (open gap of 2026-11-28) now come from a model of
-the //e's PAL encoder, `PalColourEncoder.h` (DEV.md § PAL colour encoder,
+the //e's PAL encoder, `PalColourEncoder.h` (docs/dev/display-pal-encoder.md § PAL //e colour encoder,
 2026-12-02): Fig. 8.6's resistor nets with the TCA650 data sheet's pin
 functions — the net Apple names "B-Y" (pin 7) modulates the phase-alternated
 carrier, so it is V (R-Y), not the B-Y that Sather's text and the gap's first
@@ -337,7 +312,7 @@ inverted-lock chroma (cross-colour from an untrapped luminance), and the //c PAL
 (owners report its composite monochrome on a PAL monitor, colour coming from
 Apple's A2M4023 adapter; POM2 gives it the NTSC rules except its line count,
 and the owner decides between that, a PAL monitor's monochrome, or the
-adapter's colours — DEV.md § PAL colour encoder). A vectorscope of the 16
+adapter's colours — docs/dev/display-pal-encoder.md § PAL //e colour encoder). A vectorscope of the 16
 colour words would settle all the encoder's numbers at once. The inverted
 lock's chroma is now the monitor's A.C.C. (row above); its cross-colour
 texture is drawn since 2026-12-04 (`palCrossColour`, amount [F]).

@@ -43,7 +43,7 @@ it describes POM2's own code, or a bracket beside it already covers it.
 | SCC, read of the empty receive FIFO | [B] Zilog SCC User's Manual 1992 p. 8-3: "You read the last character in the buffer" | **Fixed.** POM2 and MAME returned 0. `scc8530_smoke` |
 | SCC, parity in SDLC | [B] same manual p. 4-20: WR4 D0 appends a bit to every character | **Fixed**, nine bit times. No Apple II program known to use it. `scc8530_smoke` |
 | Super Serial Card, which byte an overrun loses | [B] SSC manual 1981 p. 116 (page image): "subsequent characters are lost" | **Fixed.** The 4 KB queue now keeps the old bytes. `ssc_acia_smoke` |
-| SCC, overrun on the fourth or the fifth character | [B] Zilog 1992 p. 8-3 says the fifth; [B] Zilog Z80-SIO Technical Manual (OCR): "the fourth character assembled replaces the third"; [B] Zilog 00-2057-03 p. 2-2 and AMD 1992 p. 4-6 (page images): "a 3-byte delay time" | **Kept**, the fourth, now [B]. The readings are in `DEV.md` |
+| SCC, overrun on the fourth or the fifth character | [B] Zilog 1992 p. 8-3 says the fifth; [B] Zilog Z80-SIO Technical Manual (OCR): "the fourth character assembled replaces the third"; [B] Zilog 00-2057-03 p. 2-2 and AMD 1992 p. 4-6 (page images): "a 3-byte delay time" | **Kept**, the fourth, now [B]. The readings are in docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`) |
 | NCR 5380 (SCSI card), the last byte of a send | [B] Design Manual § 10.5.2 p. 25 and § 11.4 p. 28 (page images): ACK stays up, and DRQ too, until DACK cycles again or DMA mode ends; the phase cannot change before | **Fixed.** ACK fell at once. Apple's Rev C ROM reads and writes as before. `apple_scsi_firmware` |
 | NCR 5380, a byte received | [B] § 11.6 p. 30 (page image), T9: ACK follows REQ, before DACK | **Fixed.** ACK waited for DACK: a transfer stopped half-way gave its last byte twice. `apple_scsi_firmware` |
 | NCR 5380, a DMA send without ASSERT DATA BUS | [B] p. 14 (page image): the bit "must be true (1) for all DMA send operations" | **Fixed.** The bus was driven anyway; that the target then reads zeros is inferred. `apple_scsi_firmware` |
@@ -80,6 +80,15 @@ New or restated [F]:
 - An empty 3.5" Sony drive: what its read line carries. *RDDATA, no disk in.*
 - uPD1990AC: the TP rate at power-on. *A scope, just after the battery is connected.*
 - Workstation Card `$7200`: what drives it. *The board traced.*
+
+Carried over from two closed 2026-11 audits, now in the archive:
+
+- VidHD, SHR colour scale: POM2 multiplies a 4-bit component by 17 (`$F` = 255,
+  `VidHDShrRow.h`); [D] AppleWin `VidHD.cpp:120-128` @ 3e8054b4 by 16 (`$F` = 240, a
+  grey white). Do not align on it: full scale is the natural reading of a linear
+  DAC, but no document or measurement was found. *A VidHD capture of white `$FFF`.*
+- CFFA 2.0: POM2 models Run 6 (CPLD v2.1). [B] CFFA Manual 2.11 p. 13 and Table 1
+  (JP2): the v2.0 CPLD of runs 4-5 has no software EEPROM unlock.
 
 Without a letter, for lack of the document: `Pom2Core.cpp:140`, `:662` (a trace
 of the //c Plus ROM); `ImageWriter_Diablo.cpp:35`, `:223` (a LaserWriter

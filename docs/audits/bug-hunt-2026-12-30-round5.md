@@ -57,7 +57,6 @@ read. Every defect below was checked in the code before it was changed.
 
 - Whether a program can count its own pulses on PB6 of a Mockingboard; ten lines on a real card would tell.
 - What a deselected Sony drive does with the lines on the SuperDrive card, and what clears an 800K drive's eject latch.
-- Which jumper the Applicard shipped with: inferred in the [sixth round](bug-hunt-2026-12-30-round6.md).
 - The Videoterm blanks the picture while the Apple writes to its memory (manual p. 6-3, OCR): for how long. Not modelled.
 - The UltraTerm's logic chips; the HD6845S with a cursor that starts below its end.
 

@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -24,7 +17,7 @@ an explicit request before scheduling.
 ## CPU-001 — Optional cycle-stepped 6502 core
 
 **Priority:** 🟡 · **State:** In progress — design only, no second core in
-`src/` yet ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md); listed
+`src/` yet ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md); listed
 under "Core — in progress" in TODO.md).
 
 **Acceptance criterion:** A second core, selected per profile or by a setting,
@@ -53,8 +46,8 @@ until the picture looks right.
 The present state is exactly that tuning, device by device, and each shim is
 a place where a DIX effect could be a cycle out:
 `getCurrentInstructionCycles()` for the Disk II, `syncToCpuCycle()+1` for the
-Mockingboard T1 IRQ phase (bug hunt 2026-09-02 — OLDSKOOL's free-running
-T1 handler read `$C404` one too high and wrapped the phase), and the 6522 T1
+Mockingboard T1 IRQ phase (without it OLDSKOOL's free-running T1 handler reads
+`$C404` one too high and wraps the phase), and the 6522 T1
 read-back bias of −1 chosen over MAME's because TRIBU's release-tuned re-arm
 chain was the oracle. Three independent fudge factors, three different
 oracles, no common cycle model underneath them.
@@ -72,11 +65,8 @@ is the only honest way to claim an improvement. Until then the correct
 statement in any report is "POM2 is instruction-accurate with per-device
 compensation", not "cycle exact".
 
-**Evidence:** DEV.md § CPU: `step()` charges an instruction's cycles in one
-lump, so the penultimate-cycle IRQ sample cannot be modelled and the Harte
-gate checks final state only. The gap is papered over per device —
-`getCurrentInstructionCycles()` for the Disk II, `syncToCpuCycle()+1` for the
-Mockingboard T1 IRQ phase, the 6522 T1 read-back bias tuned on TRIBU.
+**Evidence:** docs/dev/cpu-6502.md § 6502 / 65C02 core. The penultimate-cycle IRQ sample cannot be modelled and the
+Harte gate checks final state only.
 
 **A known case, a taken branch:** [A] blargg, *cpu_interrupts_v2*, expected
 results from a real NES (2A03, an NMOS 6502 core): "A taken non-page-crossing
@@ -99,15 +89,15 @@ line, only once the instruction's cycles are all counted.
   corpus regression — and record the DIX differential (same corpus, both
   cores) in `docs/audits/`, since that differential is the only evidence that
   the new core actually buys demo accuracy rather than just cycle purity.
-- Sequence note: **VALIDATION-006 came first** and is done (2026-11-06).
-  Without a recorded per-frame expectation for DIX there was no way to tell
-  an improvement from a regression, and a cycle-stepped core will move timings everywhere at once.
+- VALIDATION-006 (done 2026-11-06) is the prerequisite: a cycle-stepped core moves
+  timings everywhere at once, and without its per-frame DIX expectation an improvement
+  cannot be told from a regression.
 
 <a id="memory-002"></a>
 
 ## MEMORY-002 — `Memory::memRead` hot path
 
-**Priority:** 🟡 · **State:** Confirmed open; revalidated 2026-11-07 ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md), [measured revalidation](../PERFORMANCE.md#memread-2026-11-07)).
+**Priority:** 🟡 · **State:** Confirmed open; revalidated 2026-11-07 ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md), [measured revalidation](../PERFORMANCE.md#memread-2026-11-07)).
 
 **Acceptance criterion (after revalidation):** Show a measured memRead improvement with bus_fastpath differential checks and bench_identity unchanged.
 
@@ -121,7 +111,7 @@ below remains historical. Next: isolate the current guard share before a page
 table; require ≥10 % attributable share, then a repeatable ≥3 % workload gain
 without >1 % repeatable cross-workload regressions, plus the correctness gates.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1056). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1056).
 
 - 🟡 **`Memory::memRead` hot path** — the multi-level `if` cascade is
   `Memory::memReadSlow`; `memRead` itself is the inline fast path (RAM, ROM
@@ -161,4 +151,4 @@ as AppleWin issue #700 measured on hardware. One point remains, the second below
 
 ## MEMORY-001 — Saturn 128K LC
 
-**State:** Done 2026-10-31 (`f7bcc8fb`) → [DEV § Saturn 128K](../../DEV.md#saturn-128k-saturncard).
+**State:** Done 2026-10-31 (`f7bcc8fb`) → [DEV § Saturn 128K](../dev/card-saturn.md#saturn-128k).

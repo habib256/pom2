@@ -1,35 +1,40 @@
 # POM2 core performance — profile, optimisations, build recipe
 
-This document records an optimisation campaign run under **callgrind**, with
-its before/after measurements and the reasoning behind each change. It serves
-two purposes: give the **recipe to redo the profile**, and stop anyone from
-"re-optimising" by guesswork code that has already been dealt with — or from
-undoing an optimisation without knowing what it paid for.
-Timings, host throughput and suite counts below belong to their recorded
-campaigns. They are not measurements of every subsequent checkout. Use the
-documented `pom2_bench` commands and identity checks to measure a new change;
-current functional contracts live in [DEV.md](../DEV.md).
+What was optimised, what each change paid for, and how to measure a new one.
+Read it before touching a hot path, so that nobody re-optimises by guesswork
+or undoes a change without knowing what it bought.
 
-The method: a deterministic headless subject, a profile before any change,
-identical output after it, then the PGO/LTO recipe. POM2's hot spots are the
-6502 bus and the Disk II flux walker.
+| § | For |
+|---|---|
+| [1](#1-the-measurement-subject-pom2_bench) | The bench, the identity rule, the profiling recipe |
+| 2–4 | First campaign (x86-64): flux lookup, inline bus reads |
+| [5](#5-the-build-recipe-pgo--lto) | PGO + LTO, and two silent traps |
+| 6, 7.4 | What was left alone, and why |
+| 7 | Second campaign (Apple M1): //e ROM reads, writes, `advanceCycles`, HGR cache |
+| 8 | Debugger hooks: what a branch on the bus path costs (7–16 %) |
+| 9 | A second CPU on a foreign bus |
+| 10 | One epilogue in `M6502::step()` |
+| [11](#memread-2026-11-07) | `memRead` alternatives, measured and rejected |
+| 12 | Heap-backed disk tracks |
 
-**Non-negotiable constraint for everything below**: POM2's output is
-deterministic, cycle count included. None of these optimisations changes a single value it produces. Each
-was validated by the full test suite (`ctest`, 241 tests at the time; the
-suite has grown since) *and* by
-`pom2_bench`'s output hashes — RAM and framebuffer, byte-identical before and
-after, on every workload measured here.
+Timings, host throughput and suite counts belong to their recorded campaign,
+not to the current checkout. Current functional contracts live in
+[DEV.md](../DEV.md).
+
+**Non-negotiable**: POM2's output is deterministic, cycle count included, and
+no optimisation here changes a single value it produces. Each was validated by
+the full `ctest` suite *and* by `pom2_bench`'s output hashes — RAM and
+framebuffer, byte-identical before and after on every workload measured here.
 
 ---
 
 ## 1. The measurement subject: `pom2_bench`
 
-Use `pom2_bench` for reproducible core profiling. `pom2_headless` also has a
-finite `--frames`/`--screenshot` capture mode that runs without its CPU worker,
-TCP listener or wall-clock pacing; its interactive mode starts the worker and
-listens for input. `pom2_bench` (`src/pom2_bench.cpp`) isolates the CPU/bus/video
-workload without an audio device, network setup or controller worker:
+Use `pom2_bench` (`src/pom2_bench.cpp`) for reproducible core profiling: the
+CPU/bus/video workload alone, with no audio device, network setup or controller
+worker. (`pom2_headless --frames`/`--screenshot` is also finite and runs without
+its CPU worker, TCP listener or wall-clock pacing; its interactive mode starts
+the worker and listens for input.)
 
     one invocation → N frames, each executing at least its requested cycle budget
 
@@ -44,11 +49,12 @@ use host floating point and print `fb=<fp-dependent>` unless `--hash-frame`
 forces a hash. Treat these hashes as workload checks, not a complete machine
 state comparison.
 
-Since 2026-09-17 the RAM half of that rule is a ctest, `bench_identity`
+The RAM half of this identity check is a ctest, `bench_identity`
 (`tools/check_bench_identity.sh`, golden in `tests/bench_golden.txt`): four
 workloads, cycle count and main-RAM hash. The framebuffer hash stays outside
-that gate; floating-point pipelines require comparisons on a matching host/toolchain. A change that is meant to move
-emulation regenerates the golden with `--update` and says so in its commit.
+that gate; floating-point pipelines need a comparison on a matching
+host/toolchain. A change that is meant to move emulation regenerates the golden
+with `--update` and says so in its commit.
 
 ```sh
 # Run from the repository root; protect the bundled benchmark media.
@@ -60,14 +66,19 @@ cmake --build build --target pom2_bench --parallel 3
 ./build/pom2_bench --rom roms/apple2e.rom --iie --frames 3000 --quiet
 ```
 
-These are runnable sample workloads using a curated disk, not a recreation
-of every historical measurement below. Substitute the same disk and firmware
-used in a recorded campaign when comparing its figures.
+These are sample workloads on a curated disk, not the historical measurements
+below: to compare with a recorded campaign, use its disk and firmware.
 
-⚠ `--hash-all` accumulates a hash over every rendered frame instead of the last. It is for identity
-checks only: hashing 560×192×4 bytes per frame costs **more than the emulation
-does** (it was 17 % of the very first profile taken here). Never combine it
-with callgrind or with PGO training.
+⚠ `--hash-all` accumulates a hash over every rendered frame instead of the last.
+It is for identity checks only: hashing 560×192×4 bytes per frame costs more than
+the emulation does (17 % of the very first profile taken here). Never combine it
+with callgrind or PGO training.
+
+⚠ Run a workload once with `--dump-text` (text page 1 and the PC after the run)
+before profiling it, to see that it does what you think (§ 7.0).
+
+⚠ Rebuild `pom2_bench` before believing it: a binary older than its sources
+compares the wrong tree, and the answer looks like noise.
 
 ### Redoing the profile
 
@@ -126,54 +137,43 @@ cabinet) has it spinning most of the time.
 ### 3.1 Flux lookup — resume the search instead of redoing it
 
 `DiskImage::getNextTransition` answers "next flux transition at or after this
-angular position" with `std::lower_bound` over the quarter-track's event
-array. A 5.25" track holds tens of thousands of events, so every call paid
-~16 probes — and `DiskIICard::lssSync` calls it once per flux event, forever,
-while the motor turns.
+angular position" over the quarter-track's event array, tens of thousands of
+events. `DiskIICard::lssSync` calls it once per flux event while the motor
+turns; a full `std::lower_bound` paid ~16 probes per call.
 
-But the LSS walks a revolution **strictly sequentially**: the answer is nearly
-always the index the previous call returned, or the one after it. So the class
-now remembers that index (`lbHintQt_` / `lbHintIdx_`) and the search resumes
-from it: a bounded forward walk first, full binary search only on a genuine
-jump (revolution wrap, track step, seek).
+The LSS walks a revolution **strictly sequentially**, so the image remembers the
+last index (`lbHintQt_` / `lbHintIdx_`) and resumes from it: a bounded forward
+walk first, full binary search only on a genuine jump (revolution wrap, track
+step, seek).
 
-The hint is **verified, never trusted**. Before use, the fast path re-checks
-that the remembered index really *is* the lower bound (`flux[i-1] < pos <=
-flux[i]`, two comparisons). A stale hint — a write splice that rebuilt the
-array, an eject, a snapshot restore — simply fails that test and falls back.
-Nothing has to invalidate it, and that is the design point: an invalidation
-you can forget to place at one of its call sites is a latent correctness bug;
-a self-verifying hint cannot be.
+The hint is **verified, never trusted**: the fast path re-checks that the index
+really *is* the lower bound (`flux[i-1] < pos <= flux[i]`). A stale hint — a
+write splice that rebuilt the array, an eject, a snapshot restore — fails that
+test and falls back. Nothing has to invalidate it, and that is the design point:
+an invalidation you can forget at one call site is a latent correctness bug.
 
 **−33 % wall time on every disk-active workload**, output hash unchanged.
 
 ### 3.2 Bus reads — decide the hot cases in the header
 
-`Memory::memRead` lived entirely in `Memory.cpp`. It is the most-executed
-function in the emulator (once or twice per emulated cycle), and callgrind put
-it plus the `languageCardRead` it tail-calls at **35 % of the banner profile**
-— most of that being the out-of-line call itself, wrapped around one array
-index.
-
-`memRead` is now an inline function in `Memory.h` that decides the two hot
-cases and delegates everything else to `memReadSlow` (the original body,
-untouched):
+`Memory::memRead` is the most-executed function in the emulator (once or twice
+per emulated cycle). Out of line, it and the `languageCardRead` it tail-calls
+were **35 % of the banner profile**, mostly the call itself around one array
+index. It is now inline in `Memory.h`, decides the hot cases and delegates the
+rest to `memReadSlow`:
 
 * `$0000-$BFFF` → main RAM (on a //e, the shared `iieReadFromAux` helper
   picks aux vs main inline);
 * `$D000-$FFFF` with the language card mapped to ROM → ROM.
 
-> **The trap.** The first instinct is to fast-path RAM only. That misses
-> where the code runs: with no LC RAM mapped, every
-> opcode fetch of Applesoft and the Monitor goes through the language-card
-> path. The ROM window is not an extra case, it is half the traffic.
+> **The trap.** The first instinct is to fast-path RAM only. That misses where
+> the code runs: with no LC RAM mapped, every opcode fetch of Applesoft and the
+> Monitor is a ROM read. The ROM window is half the traffic, not an extra case.
 
-The fast path's conditions are the exact negation of `memReadSlow`'s own
-guards (`!lcReadRam && !iicProfile_` and the precise NoSlotClock window), so
-behaviour is identical by construction. The //e aux-vs-main decision moved
-into one shared inline helper, `Memory::iieReadFromAux`, used by both the fast
-path and `iieMemRead` — two copies of that table would be a divergence waiting
-to happen.
+The fast path's conditions are the exact negation of `memReadSlow`'s own guards
+(the precise NoSlotClock window included), so behaviour is identical by
+construction. `Memory::iieReadFromAux` is the one aux-vs-main table, shared with
+`iieMemRead`: two copies would be a divergence waiting to happen.
 
 **−18 % on the banner workload**, output hashes unchanged.
 
@@ -196,17 +196,16 @@ Same compile flags before and after (`-O3` + LTO), same machine
 
 ## 5. The build recipe: PGO (+ LTO)
 
-This is the **largest single gain of the whole campaign**, and it touches no
-emulation code at all.
+The **largest single gain of the first campaign**, and it touches no emulation
+code.
 
-POM2's hot loop is the 6502 interpreter — an indirect branch on the opcode
-followed by a great many rarely-taken conditionals — plus the Disk II LSS,
-which steps a state machine per bit-cell. With no profile, GCC assumes both
-sides of every branch are equally likely. With one, it orders the blocks so
-the frequent case falls through: fewer taken jumps, less predictor pressure,
-and above all a far better-used instruction cache. That counts double on a
-**Cortex-A72** (32 KB L1i and a modest predictor next to a desktop x86 core),
-which is why this lives in `packaging/raspberry/`.
+The hot loop is the 6502 interpreter (an indirect branch on the opcode, then a
+great many rarely-taken conditionals) plus the Disk II LSS, which steps a state
+machine per bit-cell. With no profile, GCC assumes both sides of every branch
+are equally likely; with one, the frequent case falls through: fewer taken
+jumps, less predictor pressure, and above all a better-used instruction cache.
+That counts double on a **Cortex-A72** (32 KB L1i and a modest predictor next to
+a desktop x86 core), which is why this lives in `packaging/raspberry/`.
 
 | Variant | Banner, 3000 fr. | 5.25" boot, 900 fr. |
 |---------|------------------|---------------------|
@@ -216,10 +215,9 @@ which is why this lives in `packaging/raspberry/`.
 Output hashes identical across all variants — that is the check that says the
 faster binary is still the same emulator.
 
-> **LTO on its own now measures ~0 %** on these workloads. That is not a
-> reason to drop it (it still guards against future cross-TU calls appearing
-> on the hot path), but it *is* worth knowing: §3.2 hand-inlined by hand
-> precisely the cross-TU call LTO used to be recovering.
+> **LTO on its own measures ~0 %** on these workloads: § 3.2 inlined by hand
+> the cross-TU call LTO used to recover. Keep it anyway; it guards against
+> future cross-TU calls on the hot path.
 
 **Nothing about this requires compiling on the Pi.** The
 `Raspberry Pi packages` workflow (`.github/workflows/pi400.yml`) runs both
@@ -239,9 +237,8 @@ sudo packaging/raspberry/build_native_pi.sh --pgo --install  # + /opt/POM2 (hard
 ```
 
 The two scripts (`build_native_pi.sh` on the Pi, `build_in_bookworm_pi.sh` in
-the container) close the same two traps below, deliberately in duplicate:
-each has to be correct on its own, and a shared helper would make the CI job
-depend on a script whose failure mode is silent.
+the container) close the same two traps below, deliberately in duplicate: each
+has to be correct on its own, and the failure mode of a shared helper is silent.
 
 The training run is `packaging/raspberry/pgo_train.sh`. It deliberately covers
 several families of load — ][+ and //e banners, PAL and NTSC, every video
@@ -284,44 +281,32 @@ In order of weight in the final profile, with the reason it was left alone:
 | `Memory::advanceCycles` | 14 % (banner) | already incremental (the `% scanlinesPerFrame` division was removed in 2026-07); the rest is the per-instruction VBL edge, which is the model |
 | `SlotBus::advanceCycles` | 5 % | already dispatches through a cached active-card array; the cost is the virtual calls themselves |
 
-Two of these have since moved — see § 7 for `Memory::advanceCycles`; the
-`lssSync` / `getNextTransition` entries stand.
-
-One lead listed here has since been **taken** (2026-07-30 callgrind pass):
-`Memory::advanceCycles` used to call `cassette->advanceCycles`
-unconditionally, even with no tape loaded — measured at 4.1 % of the core.
-It is now gated (`if (cassette)`, in `Memory::advanceCycles`,
-the hop itself `Memory::cassetteAdvanceCycles`) and the call
-is an inline fast path (`CassetteDevice::advanceCycles`, rationale in the comment above it)
-that only takes the out-of-line playback
-route when the deck is actually moving.
+§ 7 has since reshaped `Memory::advanceCycles`; the `lssSync` /
+`getNextTransition` entries stand. The cassette hop is gated too (2026-07-30
+callgrind pass: 4.1 % of the core even with no tape loaded): `if (cassette)` in
+`Memory::advanceCycles`, then an inline fast path
+(`CassetteDevice::advanceCycles`) that goes out of line only while the deck
+moves.
 
 ---
 
 ## 7. Second campaign — 2026-08-20, Apple M1, `sample`
 
-Same discipline as §§ 1-5, different host: no valgrind on macOS/arm64, so the
-profiles are `sample <pid> 5 1 -mayDie` over a long `pom2_bench` run of the
-profiling build (`build-prof`, § 1 recipe), and the comparisons are wall time
-(best of 5) on the release build. The subject is unchanged, and so is the
-rule: **every change below leaves both `pom2_bench` hashes byte-identical on
-every workload, and `ctest` green (186 tests at the time)**. A new test,
-`bus_fastpath`, is part of that — see 7.2.
+No valgrind on macOS/arm64, so the profiles are `sample <pid> 5 1 -mayDie` over
+a long `pom2_bench` run of the profiling build (`build-prof`, § 1 recipe), and
+the comparisons are wall time (best of 5) on the release build. Every change
+below left both `pom2_bench` hashes byte-identical on every workload, and
+`ctest` green.
 
 ### 7.0 The bench's //e workload was a BRK loop
 
-Before any optimisation: `pom2_bench --iie` called `loadAppleIIRom()` *before*
-`setIIEMode(true)`. The loader only splits a 16/32 KB //e dump into the
-internal `$C100-$CFFF` I/O ROM when `iieMode` is already on
-(`pom2::switchProfile` sets it first, `ProfileSwitch.cpp`), so the //e
-booted into an empty `$C300`, executed `BRK` (`$00`) forever, and every "//e"
-number this file ever quoted — and **three of the PGO training runs in
-`pgo_train.sh`** — measured a BRK loop. `M6502::BRK` at 13 % of a banner
-profile was the tell. The order is fixed, and `pom2_bench --dump-text`
-prints text page 1 + the PC after the run so the next person can *see* what a
-workload is doing before profiling it. The corrected //e banner is ~2×
-slower than the BRK loop was, which is why the //e row below starts from
-0.403 s and not the 0.187 s a stale note might show.
+**Trap: call `setIIEMode(true)` before `loadAppleIIRom()`.** The loader only
+splits a 16/32 KB //e dump into the internal `$C100-$CFFF` I/O ROM when
+`iieMode` is already on (`pom2::switchProfile` sets it first,
+`ProfileSwitch.cpp`). In the other order the //e boots into an empty `$C300` and
+executes `BRK` forever, which is what every "//e" figure before this campaign
+measured, three PGO training runs included. The tell was `M6502::BRK` at 13 % of
+a banner profile; the real //e banner is ~2× slower than the BRK loop.
 
 ### 7.1 What the profiles said
 
@@ -335,99 +320,79 @@ slower than the BRK loop was, which is why the //e row below starts from
 
 ### 7.2 The changes, and what each pays for
 
-**//e internal-ROM read fast path** (`Memory.h`, `memRead`). The inline
-function now returns `internalIORom[addr - 0xC000]` directly in exactly the
-cases where `memReadSlow()` would have done so *with no side effect*: no
-//c-class profile, no NoSlotClock, not `$CFFF`, and either INTCXROM on
-(except a `$C3xx` read that would still latch INTC8ROM) or INTCXROM off with
-the latch already set. The latch edge itself, `$CFFF`, and everything
-//c-shaped still take the slow path, so the side effects keep living in one
-place. **−33 % on the //e banner.**
+**//e internal-ROM read fast path** (`Memory.h`, `memRead`). Returns
+`internalIORom[addr - 0xC000]` inline in exactly the cases where `memReadSlow()`
+would do so *with no side effect*: no //c-class profile, no NoSlotClock, no
+TransWarp, not `$CFFF`, and either INTCXROM on (except a `$C3xx` read that would still latch
+INTC8ROM) or INTCXROM off with the latch already set. The latch edge, `$CFFF`
+and everything //c-shaped still take the slow path, so the side effects live in
+one place. **−33 % on the //e banner.**
 
-> **The bug this shipped with, and the test that now pins it.** The first
-> version had no `addr < 0xD000` bound. Everything above `$C000` that is not
-> the ROM window falls through to this block — which includes a `$D000+`
-> read with the language card mapping RAM. CP/M maps LC RAM; the //e banner
-> does not; `pom2_bench`'s hashes were identical and `softcard_cpm_boot_iie`
-> failed. A hash check only covers the states the bench visits.
-> `tests/bus_fastpath_test.cpp` is the differential answer: over **every
-> address × every paging state** that feeds the fast-path conditions
-> (INTCXROM / SLOTC3ROM / INTC8ROM / LC RAM / RAMRD / RAMWRT / ALTZP /
-> 80STORE / PAGE2 / HIRES, 1024 states), `memRead(a)` must equal
-> `memReadSlow(a)` and must not leave a side effect for the slow call to
-> perform; `memWrite` must land in the same bank as `memWriteSlow`. Its own
-> first version also let the bug through — all banks were zero, so the wrong
-> bank read the same bytes — so it now seeds main, aux and both LC banks with
-> distinct patterns, and was checked to FAIL on the bug before being kept.
-> That is the habit worth keeping: a pin test that has never been seen to
-> fail has not been shown to pin anything.
+> **The trap: bound it with `addr < 0xD000`.** Everything above `$C000` that is
+> not the ROM window falls through to this block, including a `$D000+` read with
+> the language card mapping RAM. CP/M maps LC RAM and the //e banner does not, so
+> without the bound the bench hashes are identical and `softcard_cpm_boot_iie`
+> fails: a hash check only covers the states the bench visits.
+> `tests/bus_fastpath_test.cpp` is the differential answer: over **every address
+> × every paging state** that feeds the fast-path conditions (INTCXROM /
+> SLOTC3ROM / INTC8ROM / LC RAM / RAMRD / RAMWRT / ALTZP / 80STORE / PAGE2 /
+> HIRES, 1024 states), `memRead(a)` must equal `memReadSlow(a)` and leave no side
+> effect for the slow call to perform; `memWrite` must land in the same bank as
+> `memWriteSlow`. It seeds main, aux and both LC banks with **distinct patterns**:
+> with all banks zero, the wrong bank reads the same bytes. A pin test never seen
+> to fail has not been shown to pin anything.
 
 **Inline `memWrite` fast path** (`Memory.h`). Mirrors `memRead`: writable RAM
-below `$C000` is handled inline, on the //e through `iieWriteToAux()`, the
-write-side twin of `iieReadFromAux()` (`iieMemWrite()` uses the same helper —
-one routing table, not two). Everything else — and writes to `$0400-$0427`,
-which carry an opt-in trace hook — goes to `memWriteSlow()`, the old body.
+below `$C000` is handled inline, on the //e through `iieWriteToAux()`, which
+`iieMemWrite()` shares — one routing table, not two. Everything else, and writes
+to `$0400-$0427`, which carry an opt-in trace hook, goes to `memWriteSlow()`.
 
-**`advanceCycles` split** (`Memory.h` / `Memory.cpp`). The per-instruction
-part is now inline and does only what genuinely happens per instruction:
-`cycleCounter += cycles`, the cassette and slot fan-outs (the latter skipped
-on an empty bus via `SlotBus::hasActiveCards()`). The video-timing body —
-VBL edge, frame rollover, per-video-frame event publication — is
-`advanceCyclesVideo()`, unchanged, and runs only when `cycleCounter` reaches
+**`advanceCycles` split** (`Memory.h` / `Memory.cpp`). The inline part does only
+what happens per instruction: `cycleCounter += cycles`, the cassette and slot
+fan-outs (the latter skipped on an empty bus via `SlotBus::hasActiveCards()`).
+The video-timing body — VBL edge, frame rollover, per-video-frame event
+publication — is `advanceCyclesVideo()` and runs only when `cycleCounter` reaches
 `vblNextEventCycle_`: the VBL edge of the current frame, then its end. It
-recomputes that threshold every time it runs. The per-instruction division
-is gone too: the frame boundary is "`vblFrameBase_` moved", which the
-incremental scheme already knows, so the publication compares that instead
-of dividing. **Anyone moving `cycleCounter` or the frame period behind its
-back must zero the threshold** — `setCycleCounter()`, `setVideoStandard()`
-and the snapshot restore do; the slow path already self-heals from any jump,
-the gate just has to let it run.
+recomputes that threshold every time it runs, and finds the frame boundary as
+"`vblFrameBase_` moved", without a division. **Anyone moving `cycleCounter` or
+the frame period behind its back must zero the threshold** —
+`setCycleCounter()`, `setVideoStandard()` and the snapshot restore do; the slow
+path self-heals from any jump, the gate just has to let it run.
 
-**Keyboard latch mirror** (now `pom2::Keyboard` in `Keyboard.h`, `mirror_`;
-at the time `Memory.h`, `kbLatchMirror_`). `lastKey |
-keyReady << 7` is republished — under the keyboard mutex (`mtx_`, formerly
-`kbMutex`), by every writer, through `publish()` (formerly
-`publishKbLatch()`) — into one `std::atomic<uint8_t>`, and the `$C000-$C01F`
-read takes a relaxed load (`Memory` calls `keyboard_.latchMirror()`)
-instead of the lock. Non-keyboard soft switches
-never touch it at all. A reader that lands between a writer's member stores
-and its publish sees the previous pair, which is what it would have seen had
-it taken the lock a moment earlier.
+**Keyboard latch mirror** (`pom2::Keyboard`, `Keyboard.h`, `mirror_`). `lastKey |
+keyReady << 7` is republished into one `std::atomic<uint8_t>` by every writer,
+through `publish()`, under the keyboard mutex (`mtx_`); the `$C000-$C01F` read
+takes a relaxed load (`keyboard_.latchMirror()`) instead of the lock, and
+non-keyboard soft switches never touch it. A reader that lands between a
+writer's member stores and its publish sees the previous pair, as it would have
+had it taken the lock a moment earlier.
 
 **`renderHiRes` tables + row cache** (`Apple2Display.cpp`/`.h`). The NTSC-LUT
 branch folds artifact LUT + `rotl4b` phase select + palette into
-`phaseIdx[row][w & 0x7F][absX & 3]`, and `avgRgb` of two palette entries
-into `pairAvg[16][16]` — both tables computed once *with the original
-functions*, which is why the framebuffer hash does not move. On top of that,
-`hgrRowCache_[192]` remembers each row's 40 doubled words, the decode flavour
-and its 280 output pixels: a row whose words have not changed costs an
-80-byte compare and a 1 KB `memcpy`. The cache maps *input → output* (never
-"the framebuffer already holds this"), so it stays correct whatever else
-painted the row since — mixed-mode text, a beam-raced column split, a
-capture demod. Partial-column writes decode the full row, as before, and
-clip only the write-back.
+`phaseIdx[row][w & 0x7F][absX & 3]`, and `avgRgb` of two palette entries into
+`pairAvg` — both tables computed once *with the original functions*, which is why
+the framebuffer hash does not move. `hgrRowCache_[192]` remembers each row's 40
+doubled words, the decode flavour and its 280 output pixels: an unchanged row
+costs an 80-byte compare and a 1 KB `memcpy`. The cache maps *input → output*
+(never "the framebuffer already holds this"), so it stays correct whatever else
+painted the row since — mixed-mode text, a beam-raced column split, a capture
+demod. Partial-column writes decode the full row and clip only the write-back.
 
-**Diagnostic statics hoisted** (`M6502.cpp`, `DiskIICard.cpp`). The opt-in
-trace switches (`POM2_TRACE_HANG`, `POM2_TRACE_ILLEGAL`, `POM2_TRACE_PC`,
-`POM2_DEBUG_DISK`, `POM2_TRACE_LSS`) were function-local statics inside
-`step()`, `executeOpcode()` and `lssSync()`. A function-local static costs an
-initialisation-guard check — an acquire load and a branch — on *every* call,
-and those three functions run per instruction / per LSS sync: ~3 % of a
-banner profile for switches that are off. They are namespace-scope constants
-now, resolved at load. Same behaviour, plain loads.
+**Diagnostic switches are namespace-scope constants** (`M6502.cpp`,
+`DiskIICard.cpp`: `POM2_TRACE_HANG`, `POM2_TRACE_ILLEGAL`, `POM2_TRACE_PC`,
+`POM2_DEBUG_DISK`, `POM2_TRACE_LSS`), resolved at load. As function-local statics
+each cost an initialisation-guard check (an acquire load and a branch) per
+instruction or per LSS sync: ~3 % of a banner profile for switches that are off.
 
-**Idle Disk II early-out** (`DiskIICard::advanceCycles`). With the motor off
-and the spin-down elapsed the function did nothing but reach `lssSync()` and
-return; it is called once per instruction through the slot fan-out for as
-long as a Disk II is plugged, which is always. It now returns right after
-bumping `cpuCycleTotal`. **−6 % on the disk shapes.**
+**Idle Disk II early-out** (`DiskIICard::advanceCycles`). With the motor off and
+the spin-down elapsed it returns right after bumping `cpuCycleTotal`; it is
+called once per instruction for as long as a Disk II is plugged. **−6 % on the
+disk shapes.**
 
 > **A negative result worth keeping.** Caching `memRead()`'s ROM-window
-> condition (`!lcReadRam && !iicProfile_ && !noSlotClock_`) in one bool
-> measured **4 % slower** on the M1, reproducibly, and was removed. The three
-> members are adjacent loads the compiler already schedules well; the extra
-> bool added a line and an update obligation for nothing. Measure, do not
-> assume — the § 1 rule, applied to one's own change.
+> condition (`!lcReadRam && !iicProfile_ && !noSlotClock_`) in one bool measured
+> **4 % slower** on the M1, reproducibly, and was removed: the three members are
+> adjacent loads the compiler already schedules well. Measure, do not assume.
 
 ### 7.3 Results (release build, `-O3` + LTO, Apple M1, best of 5)
 
@@ -458,19 +423,15 @@ RAM and framebuffer hashes identical on all six, before and after each step.
 
 ## 8. Debugger hooks — 2026-08-22
 
-The run-control debugger (`Debugger.h`, DEV § Debugger) needs two things from
-the hot paths: a per-instruction hook so a breakpoint can stop the CPU, and a
-per-access hook so a watchpoint can see memory traffic. Both were measured
-before they were kept, and only one of them survived.
+The run-control debugger (`Debugger.h`, DEV § Debugger) needs a per-instruction
+hook (breakpoints) and a per-access hook (watchpoints). The first is free
+(§ 8.1). The naive form of the second cost 13-16 % and was thrown away (§ 8.2);
+watchpoints exist in two shapes that add nothing to the hot path: writes § 8.3,
+reads § 8.5.
 
-Method: `pom2_bench`, best of seven per workload, three series, RAM hash
-checked identical on every run. Baseline taken on the unmodified tree
-immediately before the change, on the same host and the same build flags.
-
-Both hooks exist today, but only after the second one was rewritten: the
-per-instruction hook was free from the start (§ 8.1), the per-access hook cost
-13-16 % and was thrown away (§ 8.2), and write watchpoints came back a day
-later in a shape that adds nothing to the hot path at all (§ 8.3).
+Method: `pom2_bench`, best of seven per workload, three series, RAM hash checked
+identical on every run, baseline taken on the unmodified tree immediately before
+the change, same host and build flags.
 
 | Workload | Baseline | With the CPU hook | With the memory tap too |
 |---|---|---|---|
@@ -488,53 +449,38 @@ if (debugHook_) { /* loop with the per-instruction check */ }
 while (running && cyclesExecuted < maxCycles) { step(); ... }   // unchanged
 ```
 
-The chunk is 4096 cycles, so the un-armed cost is one predictable branch per
-few thousand instructions — below the noise floor of the measurement, which is
-what the table shows. The fast loop is byte-for-byte the code that was there
-before, which is the property that makes that claim safe to keep making.
+The chunk is 4096 cycles, so the un-armed cost is one predictable branch per few
+thousand instructions, below the noise floor. The fast loop is byte-for-byte the
+code without a debugger, which is what makes that claim safe.
 
-`EmulationController::syncDebugHook()` is what holds it: the hook is attached
-only while `Debugger::armed()`, and clearing the last breakpoint detaches it
-again. Pinned by the `debugger` test, which asserts on
-`M6502::getDebugHook() == nullptr` for exactly this reason.
+`EmulationController::syncDebugHook()` holds it: the hook is attached only while
+`Debugger::armed()`, and clearing the last breakpoint detaches it. Pinned by the
+`debugger` test, which asserts on `M6502::getDebugHook() == nullptr`.
 
 ### 8.2 The naive watchpoint tap costs 13–16 %, so it was reverted
 
-The obvious shape — wrap `memRead`/`memWrite`, test one pointer, call a sink
-when it is set — measured **+13.4 %**, **+16.5 %** and **+9.2 %** on the three
-workloads. That is not payable for a feature that is off by default, and it is
-an order of magnitude above the budget every other item in this document is
-held to.
+The obvious shape — wrap `memRead`/`memWrite`, test one pointer, call a sink when
+it is set — measured **+13.4 %**, **+16.5 %** and **+9.2 %** on the three
+workloads: an order of magnitude above the budget every other item here is held
+to, for a feature that is off by default.
 
 Forcing the wrapped body inline with `always_inline` made it **worse** (2.416 s
-on the ][+ banner, against 2.231 s for the plain wrapper), which locates the
-cost: it is the extra branch and the code growth around the hottest function in
-the emulator, not an inlining regression that could be argued away.
-
-So watchpoints were **not implemented** at the time, and `Debugger` carried the
-API for them unhooked rather than pretending. The design that would pay for
-itself was recorded instead: `memWrite`'s fast path already consults a
-per-address `writable[]` byte, so a watched address can be made to *fail* that
-test and fall to `memWriteSlow`, which notices the watch and performs the write
-itself — **zero new branches on the fast path**, write watchpoints only. Reads
-have no equivalent per-address table in their fast path, and that is the honest
-reason read watchpoints would cost something. § 8.3 is that design, measured.
+on the ][+ banner, against 2.231 s for the plain wrapper). The cost is the extra
+branch and the code growth around the hottest function in the emulator, not an
+inlining regression.
 
 ### 8.3 The free design, shipped — 2026-08-23
 
-Write watchpoints now work, and the fast path is **byte-for-byte the code that
-was there before**. Nothing tests for a watchpoint on the hot path because
-nothing needs to: arming one CLEARS the address's `writable[]` byte, so
-`memWrite`'s existing test fails for that address and the write falls into
-`memWriteSlow` by itself. The slow path reports the access and performs the
-write from a shadowed copy of the real permission. The table
-(`Memory::writeWatch_`) is empty and unallocated until the first watch is
-armed.
+Nothing tests for a watchpoint on the hot path. `memWrite`'s fast path already
+consults a per-address `writable[]` byte; arming a watch CLEARS that byte, so the
+existing test fails for the address and the write falls into `memWriteSlow`. The
+slow path reports the access and performs the write from a shadowed copy of the
+real permission. The table (`Memory::writeWatch_`) is empty and unallocated until
+the first watch is armed.
 
 Host: Intel i7-10700F, Linux, the ordinary `build/` release configuration. The
-two binaries were kept side by side and run **interleaved**, best of 9 each,
-pinned to one core with `taskset`. RAM hash identical on every workload — the
-same discipline §§ 1-7 are held to.
+two binaries were run **interleaved**, best of 9 each, pinned to one core with
+`taskset`. RAM hash identical on every workload.
 
 | Workload | Before | With write watchpoints (none armed) | Δ |
 |---|---|---|---|
@@ -542,46 +488,30 @@ same discipline §§ 1-7 are held to.
 | `--rom apple2e.rom --iie --frames 30000` | 2.283 s | 2.266 s | −0.7 % |
 | `--disk … --frames 6000` (Disk II LSS) | 0.702 s | 0.701 s | −0.1 % |
 
-An unpinned best-of-7 series taken first agrees (1.999 → 1.991, 2.314 → 2.295,
-0.711 → 0.706). A second unpinned series was **discarded, and it is worth
-saying why**: it read −23 % on the //e workload, from a baseline that had drifted
-to 3.086 s against 2.283 s for the same binary minutes earlier. That is a loaded
-host, not a speedup, and a number that flattering is a measurement to throw away
-rather than a result to quote.
+The honest reading is **no measurable cost**, not "faster": the only code added
+near the write path is one `writeWatch_.empty()` test inside `memWriteSlow`, and
+the spread is this host's noise floor plus code-layout luck. An unpinned
+best-of-7 series agrees (1.999 → 1.991, 2.314 → 2.295, 0.711 → 0.706). Another
+was discarded: it read −23 % on the //e workload from a baseline drifted to
+3.086 s. That is a loaded host, not a speedup; throw such a number away.
 
-The honest reading of the table is not "faster". It is **no measurable cost**,
-which is what the design predicted: the only code added anywhere near the write
-path is one `writeWatch_.empty()` test inside `memWriteSlow`, and the sub-1 %
-spread is this host's noise floor plus code-layout luck.
-
-What it costs while a watch IS armed is a different question, deliberately not
-folded into the table: the CPU switches to the debug loop (a virtual call per
-instruction, § 8.1's other branch), and the watched address's writes take the
-slow path. Both are paid only by the session that armed the watch, which is the
-whole point of the arrangement.
+While a watch IS armed, the CPU uses the debug loop (a virtual call per
+instruction, § 8.1's other branch) and the watched address's writes take the slow
+path. Only the session that armed it pays.
 
 ### 8.4 What this section is really for
 
-The measurement that mattered here was the one that killed a feature — for a
-day. A debugger with watchpoints is better than one without, and the obvious
-implementation would have made every session that never opens the debugger
-13 % slower. Keeping the number instead of the feature is what left the problem
-stated precisely enough to solve: the fast path already touches a per-address
-byte, so the watch could hide *inside a test that was already being paid for*
-rather than adding one beside it (§ 8.3).
-
-That is the pattern worth taking from this section. A hot-path feature that
-measures badly is usually not too expensive — it is in the wrong shape, and the
-measurement is what tells you the budget it has to fit into. Read watchpoints
-had no per-address shape available; § 8.5 is the coarser shape that fit.
+A hot-path feature that measures badly is usually not too expensive but in the
+wrong shape, and the measurement gives the budget it has to fit into. Hide the
+new test *inside one that is already being paid for*, rather than adding one
+beside it.
 
 ### 8.5 Read watchpoints — the flag that is not tested, 2026-08-23
 
-`memRead`'s fast path has no per-address table, so a read watch cannot hide
-the way a write watch does. The design is one level coarser: one flag,
-`readDivert_`, true while ANY read watch is armed, sends every read through
-`memReadSlow`, which reports the watched ones after performing the read. The
-question was only what the flag costs when it is false.
+`memRead`'s fast path has no per-address table, so the design is one level
+coarser: one flag, `readDivert_`, true while ANY read watch is armed, sends every
+read through `memReadSlow`, which reports the watched ones after performing the
+read.
 
 **First shape, rejected: test the flag.** One byte load and one predictable
 branch at the top of each of `memRead`'s two halves. Apple M1, the ordinary
@@ -593,18 +523,18 @@ hash identical:
 | `--frames 30000` (][+ banner) | 2.139 s | 2.294 s | **+7.2 %** |
 | `--rom apple2e.rom --iie --frames 30000` | 2.595 s | 2.704 s | **+4.2 %** |
 
-Half the cost of the naive tap in § 8.2, for a *predictable* branch. The
-lesson of § 8.2 stands: it is the instruction count and code growth around
-the hottest function that costs, not the misprediction.
+Half the cost of the naive tap in § 8.2, for a *predictable* branch: what costs
+is the instruction count and code growth around the hottest function, not the
+misprediction.
 
-**Second shape, shipped: fold the flag into tests already being made.** The
-fast path decided three things already — `!iieMode || testMode` on the ][+
-path, `!bankTrace_` on the //e path, `!iicProfile_` on the ROM window and the
-//e internal I/O ROM. Each became a derived byte with `readDivert_` folded in
+**Second shape, shipped: fold the flag into tests already being made.** The fast
+path already decided three things: `!iieMode || testMode` on the ][+ path,
+`!bankTrace_` on the //e path, `!iicProfile_` on the ROM window and the //e
+internal I/O ROM. Each is now a derived byte with `readDivert_` folded in
 (`plainRead_`, `iieFastRead_`, `romFastRead_`; `refreshReadFastFlags()`
-recomputes them at every writer of a source flag). Arming a read watch closes
-all three gates and the reads fall into `memReadSlow` on branches that were
-already there. The ][+ path went from two tests to one in the process.
+recomputes them at every writer of a source flag). Arming a read watch closes all
+three gates, and the reads fall into `memReadSlow` on branches that were already
+there.
 
 | Workload | Before | Folded (none armed) | Δ |
 |---|---|---|---|
@@ -612,11 +542,10 @@ already there. The ][+ path went from two tests to one in the process.
 | `--rom apple2e.rom --iie --frames 30000` | 2.593 s | 2.514 s | −3.0 % |
 | `--disk … --frames 6000` (Disk II LSS) | 0.863 s | 0.859 s | −0.5 % |
 
-One trap on the way, caught by the same measurement: the report wraps the
-original slow-path body (`memReadSlowBody`), and the compiler kept that large
-body out of line, which cost the ][+ banner a reproducible **+1.0 %** across
-three best-of-15 series — its keyboard poll lives on the slow path. Forcing the
-body inline (`always_inline`) is what took the table above to +0.0 %.
+One trap: the report wraps the original slow-path body (`memReadSlowBody`), and
+the compiler kept that large body out of line, which cost the ][+ banner a
+reproducible **+1.0 %** across three best-of-15 series — its keyboard poll lives
+on the slow path. `always_inline` on the body gives the +0.0 % above.
 
 **What it costs while a read watch IS armed**, measured with
 `pom2_bench --read-watch 00FF` (the diversion with no sink, so nothing stops),
@@ -628,41 +557,35 @@ best of 5:
 | //e banner | 2.563 s | 3.978 s | +55.2 % |
 | Disk II LSS | 0.864 s | 0.962 s | +11.3 % |
 
-That is the pre-§ 3.2 profile coming back — every bus read out of line — and
-it is paid only by the session that armed a read watch, only while it is
-armed. The machine still runs at well over 100× real time under the bench, so
-a debugging session does not notice; the panel's tooltip says so, and defaults
-to a write watch, which stays free in both states.
+That is every bus read out of line again (the pre-§ 3.2 profile), paid only while
+a read watch is armed. The machine still runs at well over 100× real time under
+the bench. The panel's tooltip says so, and defaults to a write watch, which
+stays free in both states.
 
 ## 9. A second CPU on a foreign bus — 2026-08-31
 
-The Apple II Workstation Card is a coprocessor: its own 65C02, its own RAM,
-its own I/O, its own banked ROM. POM2 has exactly one 6502 core and `M6502`
-reaches memory through `Memory`, so the card needed that core over a
-completely different map.
+The Apple II Workstation Card is a coprocessor: its own 65C02, RAM, I/O and
+banked ROM. POM2 has one 6502 core and `M6502` reaches memory through `Memory`,
+so the card needed that core over a completely different map.
 
-**§ 8 decided this before it was attempted.** A branch on the bus path costs
-+13-16 % (§ 8.2); merely *testing a flag* there costs +7.2 % (§ 8.5). So the
-two obvious shapes were both out: `if (bus_)` inside `M6502`'s memory helpers,
-and a flag tested at the top of `memRead`. The third — templating `M6502` on
-the bus type with explicit instantiation — is genuinely zero-cost for the
-Apple II path, but it duplicates a 2159-line core in the binary next to the
-hottest function in the emulator, which is the same code-growth risk § 8.2
-located. It was not needed.
+§ 8 ruled out the obvious shapes: `if (bus_)` inside `M6502`'s memory helpers
+(+13-16 %, § 8.2) and a flag tested at the top of `memRead` (+7.2 %, § 8.5).
+Templating `M6502` on the bus type is zero-cost for the Apple II path, but
+duplicates the whole core (2159 lines then) next to the hottest function in the
+emulator — the code-growth risk § 8.2 located.
 
-**The shipped shape adds nothing, by folding into tests already made.** Both
-slow paths (`memReadSlowBody`, `memWriteSlow`) and `memWrite`'s fast path
-already began with a `testMode` test. That test became `flatBus_`
-(`testMode || foreignBus_ != nullptr`) — **one byte load for another** — and
-`foreignBus_` folds into `plainRead_` / `iieFastRead_` / `romFastRead_`
-exactly the way `readDivert_` does, so `memRead` is not touched at all. A
-Memory with a foreign bus fails every fast-path gate and takes the slow path
-for everything, which is free: nothing else in POM2 shares that instance.
+**The shipped shape folds into tests already made.** Both slow paths
+(`memReadSlowBody`, `memWriteSlow`) and `memWrite`'s fast path began with a
+`testMode` test. That test became `flatBus_` (`testMode || foreignBus_ !=
+nullptr`) — **one byte load for another** — and `foreignBus_` folds into
+`plainRead_` / `iieFastRead_` / `romFastRead_` the way `readDivert_` does, so
+`memRead` is not touched. A Memory with a foreign bus fails every fast-path gate
+and takes the slow path for everything, which is free: nothing else in POM2
+shares that instance.
 
-Host: Apple M1, the ordinary `build/` release configuration, the two binaries
-side by side and run interleaved, best of 5 each, two passes. **RAM and
-framebuffer hashes byte-identical on every run** — the same identity check
-§§ 1-8 are held to.
+Host: Apple M1, the ordinary `build/` release configuration, the two binaries run
+interleaved, best of 5 each, two passes. **RAM and framebuffer hashes
+byte-identical on every run.**
 
 | Workload | Before | With the foreign bus (none attached) | Δ |
 |---|---|---|---|
@@ -671,41 +594,33 @@ framebuffer hashes byte-identical on every run** — the same identity check
 | `--rom apple2e.rom --iie --frames 30000`, pass 1 | 2.510 s | 2.460 s | −2.0 % |
 | `--rom apple2e.rom --iie --frames 30000`, pass 2 | 2.520 s | 2.490 s | −1.2 % |
 
-The honest reading is **no measurable cost**, not "faster". Nothing was
-removed from either path; the sub-2 % is this host's layout luck, and a number
-that flatters the change is one to distrust — § 8.3 threw one away for the
-same reason.
+Again **no measurable cost**, not "faster": nothing was removed from either path,
+and the sub-2 % is this host's layout luck.
 
-**What it costs while a card IS attached** is a different question and is not
-folded into the table: the card runs a second 6502 at the Apple II's own rate,
-so plugging it roughly doubles the emulation work. That is what a coprocessor
-board is, and it is paid only by the session that plugs one.
+**While a card IS attached** it runs a second 6502 at the Apple II's own rate,
+which roughly doubles the emulation work. Only the session that plugs one pays.
 
-**One trap, caught by reading rather than measuring.** `Memory::advanceCycles`
-runs the Apple II's scanline bookkeeping once the cycle counter passes
-`vblNextEventCycle_`. A card's Memory has no beam and no display, so
-`setForeignBus` parks that threshold at the end of time — otherwise every
-emulated instruction of the card would have paid for video events nobody
-reads.
+**One trap.** `Memory::advanceCycles` runs the Apple II's scanline bookkeeping
+once the cycle counter passes `vblNextEventCycle_`. A card's Memory has no beam
+and no display, so `setForeignBus` parks that threshold at the end of time;
+otherwise every emulated instruction of the card would pay for video events
+nobody reads.
 
 ## 10. One epilogue in `M6502::step()` — 2026-09-07
 
-A bug-fix put +2.46 % into the hottest function in the emulator, and nobody
-noticed for a round, because a correctness fix is not where anyone looks for a
-regression. This section is here so the next one is caught by measurement
-rather than by a paired bisect after the fact.
+**Rule: a correctness commit is a performance commit when it lands in `step()`,
+`memRead`, `advanceCycles` or `lssSync`.** Run the bench on any diff that touches
+those four: a branch on the bus path costs 13-16 % and a flag *test* there 7.2 %
+(§ 8), and the same order of magnitude applies inside the interpreter loop.
 
-**What the fix did.** Bug hunt #2 split interrupt entry in `step()` so an
-*idle* debug hook could no longer perturb the sub-instruction phase every
-lazily-synced peripheral derives from (`CHANGELOG`, 2026-09-07 round 2). The
-shape it took added three things to the per-instruction path: a **second
-inlined `advanceCycles`**, a **second function exit**, and a
-**per-instruction load of `debugHook_`** — a pointer that is null in every
-session that is not debugging.
-
-**The measurement.** `pom2_bench`, Apple M1, release build, the two binaries
-run interleaved, paired runs rather than best-of-N (the paired form is what
-makes a 2 % claim survive this host's layout noise):
+**What was measured.** An interrupt-entry fix (`CHANGELOG`, 2026-09-07 round 2: an
+*idle* debug hook must not perturb the sub-instruction phase every lazily-synced
+peripheral derives from) first added three things to the per-instruction path: a
+**second inlined `advanceCycles`**, a **second function exit**, and a
+**per-instruction load of `debugHook_`**, null in every session that is not
+debugging. `pom2_bench`, Apple M1, release build, two binaries interleaved,
+paired runs rather than best-of-N (the paired form is what makes a 2 % claim
+survive this host's layout noise):
 
 | | |
 |---|---|
@@ -713,11 +628,12 @@ makes a 2 % claim survive this host's layout noise):
 | Evidence | 32 of 33 paired runs slower; p = 0.00003 |
 | Control | two variants **without** the hunk land at baseline, hashes identical |
 
-`--no-render` regressed as much as the rendering workloads, which is what
-identifies the CPU loop rather than the display changes of the same round.
+`--no-render` regressed as much as the rendering workloads, which identifies the
+CPU loop rather than the display.
 
-**The shape that keeps both.** One epilogue, and `interruptCycles` tested
-*first* so `debugHook_` is never loaded on the common path. As shipped:
+**The shape that keeps both.** One epilogue, and `interruptCycles` tested *first*
+so `debugHook_` is never loaded on the common path. As measured, back at baseline
+with RAM + framebuffer hashes byte-identical:
 
 ```cpp
 if (POM2_UNLIKELY(interruptCycles != 0 && debugHook_ != nullptr)) {
@@ -729,81 +645,43 @@ cycles += interruptCycles;
 if (memory != nullptr) memory->advanceCycles(cycles);
 ```
 
-The same day a later fix (`5b8d1f9`, "Publish the interrupt entry's seven
-cycles before the handler runs") reshaped it: the interrupt's cycles are now
-published *before* the handler's first opcode, and `cycles += interruptCycles`
-moved after the epilogue's `advanceCycles`. The properties this section is
-about survive — one exit, one `advanceCycles` on the common path, `debugHook_`
-loaded only inside the `interruptCycles != 0` branch (the end of
-`M6502::step`, whose comment cites §§ 8-9). The +2.46 % figure and the baseline claim
-below were measured on the shape above; the current shape has not been
-re-benched here (unverified).
-
-Back at baseline, with the round-2 fix intact and **RAM + framebuffer hashes
-byte-identical** — the same contract §§ 1-9 are held to.
-
-**Two process notes, both cheap and both were paid for.**
-
-- **Rebuild `pom2_bench` before believing it.** The binary in `build/` was
-  older than its own sources during this campaign; a stale bench compares the
-  wrong tree against the right one and the answer looks like noise.
-- **A correctness commit is a performance commit when it lands in `step()`,
-  `memRead`, `advanceCycles` or `lssSync`.** § 8 already prices a branch on
-  the bus path at 13-16 % and a flag *test* there at 7.2 %; the same order of
-  magnitude applies inside the interpreter loop. Run the bench on any diff
-  that touches those four.
+Since `5b8d1f9` the interrupt's seven cycles are published *before* the handler's
+first opcode, inside the `interruptCycles != 0` branch, and `cycles +=
+interruptCycles` comes after the epilogue's `advanceCycles` (the end of
+`M6502::step`). The properties above survive: one exit, one `advanceCycles` on
+the common path, `debugHook_` loaded only inside that branch. The current shape
+has not been re-benched here (unverified).
 
 <a id="memread-2026-11-07"></a>
 
 ## 11. memRead revalidation, 2026-11-07
 
-**Result: two smaller alternatives to a page table were measured and rejected;
-the bus code stays unchanged.** MEMORY-002 remains open. The August ~15 %
-figure in § 7.4 is historical, not a current measurement of the ROM guards.
+**Two smaller alternatives to a page table were measured and rejected; the bus
+code stays unchanged.** MEMORY-002 remains open. The August ~15 % figure in § 7.4
+is historical, not a current measurement of the ROM guards.
 
-A five-second macOS `sample <pid> 5 1 -mayDie` of the existing release
-`pom2_bench --frames 300000 --quiet` found 972 / 4226 main-thread samples
-(23.0 %) with **the whole `Memory::memRead` at the top of the stack**;
-`memReadSlow` had 276 (6.5 %) self samples. This establishes a current hotspot,
-not the fraction attributable to the ROM condition chain. The ARM64 LTO build
-retains a named `memRead`; instruction offsets identify both its entry and ROM
-guards, without source-line attribution. Sampling required permission outside
-the sandbox. No percentage of removable work is inferred from this profile.
+A five-second macOS `sample <pid> 5 1 -mayDie` of the release `pom2_bench
+--frames 300000 --quiet` found 972 / 4226 main-thread samples (23.0 %) with **the
+whole `Memory::memRead` at the top of the stack**; `memReadSlow` had 276 (6.5 %)
+self samples. That establishes a hotspot, not the share of the ROM condition
+chain: instruction offsets in the named `memRead` of the ARM64 LTO build identify
+its entry and its ROM guards, but there was no source-line attribution, and no
+percentage of removable work is inferred.
 
-The subsequent A/B builds were fresh, isolated copies of source at `826bbba0`,
-using Apple Clang 17.0.0, macOS 15.8.1, ARM64, Release `-O3 -DNDEBUG` and thin
-LTO, without PGO. No shared build was changed. First build the unchanged
-baseline, save its executable, then apply **one** variant and rebuild in the
-same tree. These are the exact functional changes (comments move with the
-corresponding block):
+The A/B builds were isolated copies of the source at `826bbba0`: Apple Clang
+17.0.0, macOS 15.8.1, ARM64, Release `-O3 -DNDEBUG` and thin LTO, no PGO, one
+variant at a time in `Memory::memRead`:
 
-**Variant 1: put the existing ROM shortcut first**, before the RAM branch:
-
-```diff
-@@ Memory::memRead(uint16_t addr)
-+        if (addr >= 0xD000 && !lcReadRam && romFastRead_
-+            && !(noSlotClock_ && !iieMode && addr >= 0xF800))
-+            return mem[addr];
-         if (addr < 0xC000) {
-@@ after the RAM branch and the flat-test shortcut
--        if (addr >= 0xD000 && !lcReadRam && romFastRead_
--            && !(noSlotClock_ && !iieMode && addr >= 0xF800))
--            return mem[addr];
-```
-
-**Variant 2: retain RAM first, move only the flat-test shortcut after ROM:**
-
-```diff
-@@ after the RAM branch
--        if (testMode && plainRead_) return mem[addr];
-@@ immediately after the ROM shortcut's return mem[addr]
-+        if (testMode && plainRead_) return mem[addr];
-```
+- **Variant 1**: the existing ROM shortcut (`addr >= 0xD000 && !lcReadRam &&
+  romFastRead_ && !(noSlotClock_ && !iieMode && addr >= 0xF800)` → `mem[addr]`)
+  moved first, before the RAM branch.
+- **Variant 2**: RAM stays first; only the flat-test shortcut (`testMode &&
+  plainRead_` → `mem[addr]`) moved after the ROM shortcut.
 
 Both keep every guard, add no state and avoid the page-table invalidation
-problem. `otool -tvV` confirmed the changed instruction order. Neither was
-promoted into the working tree. Reproduction, starting in the original repo
-(the worktree needs the existing, untracked ImGui dependency):
+problem; `otool -tvV` confirmed the changed instruction order.
+
+To repeat it, from the repository root (the worktree needs the untracked `imgui/`):
 
 ```sh
 git worktree add --detach /tmp/pom2-memread-roi 826bbba0
@@ -812,18 +690,16 @@ cmake -S /tmp/pom2-memread-roi -B /tmp/pom2-memread-roi/build \
     -DCMAKE_BUILD_TYPE=Release -DPOM2_ENABLE_TESTS=OFF
 cmake --build /tmp/pom2-memread-roi/build --target pom2_bench --parallel 2
 cp /tmp/pom2-memread-roi/build/pom2_bench /tmp/pom2-memread-baseline
-# Apply one functional change above to the worktree's src/Memory.h.
+# Apply ONE variant to the worktree's src/Memory.h, then build again:
 cmake --build /tmp/pom2-memread-roi/build --target pom2_bench --parallel 2
 ```
 
-Run from the **original repository root**, so firmware and media resolve to
-the same files. Every invocation sets `POM2_MEDIA_WRITE_DEFAULT=protected`.
-For each variant independently, run five pairs per row, alternating A/B then
-B/A order; A is `/tmp/pom2-memread-baseline`, B is the worktree's rebuilt
-`build/pom2_bench`. Append `--frames 30000 --quiet` to each row's arguments.
-No builds or other test workloads ran during either timing series. Both
-banners use the bench's simple NTSC reset configuration, not a saved user
-profile. The default ROM is `roms/apple2p.rom`, with rendering enabled.
+Run both binaries from the original repository root so firmware and media resolve to the same files, with
+`POM2_MEDIA_WRITE_DEFAULT=protected`. For each variant, five pairs per row,
+alternating A/B then B/A order (A = baseline), `--frames 30000 --quiet` appended
+to the row's arguments, with no other build or test running. Both banners use the
+bench's simple NTSC reset configuration, not a saved user profile; the default
+ROM is `roms/apple2p.rom`, rendering enabled.
 
 | Arguments | Variant 1 paired median Δ | Variant 2 paired median Δ |
 |---|---:|---:|
@@ -832,33 +708,29 @@ profile. The default ROM is `roms/apple2p.rom`, with rendering enabled.
 | `--disk packaging/disks/MICRO-SOKOBAN.dsk` | **+1.95 %** | +0.30 % |
 | `--no-render` (][+ CPU/bus) | −6.40 % | −4.56 % |
 
-Δ is `median(100 × (B_i / A_i − 1))` over the five adjacent pairs, not a
-ratio of independent best runs. Negative means faster. Variant 2's //e pairs
-all regressed 1.46–1.72 %: A took 2.738–2.742 s, B 2.782–2.785 s. Its disk
-pairs ranged −0.47 to +0.85 %, which is treated as noise. Variant 1 also
-regressed //e and disk in all five pairs. The first series' baseline drifted
-(][+ 2.512 down to 2.391 s), so its exact gain is less portable than its
-cross-workload rejection. There is no claim about other hosts or compilers.
+Δ is `median(100 × (B_i / A_i − 1))` over the five adjacent pairs, not a ratio of
+independent best runs; negative means faster. Variant 2's //e pairs all regressed
+1.46–1.72 % (A 2.738–2.742 s, B 2.782–2.785 s); its disk pairs ranged −0.47 to
++0.85 %, treated as noise. Variant 1 regressed //e and disk in all five pairs; its
+baseline drifted (][+ 2.512 down to 2.391 s), so its exact gain is less portable
+than its rejection. There is no claim about other hosts or compilers.
 
 All 80 measured invocations matched their paired cycle totals and main-RAM
-hashes, and framebuffer hashes when rendered. Variant 2 additionally passed
-all four `tools/check_bench_identity.sh` workloads. These checks do not cover
-aux/LC RAM or every side effect (§ 1); no full correctness qualification of a
-rejected prototype is claimed. No runtime optimization shipped, so no new
-goldens or bus-test expectations were needed.
+hashes, and framebuffer hashes when rendered; variant 2 also passed the four
+`tools/check_bench_identity.sh` workloads. These checks do not cover aux/LC RAM
+or every side effect (§ 1), and no full correctness qualification of a rejected
+prototype is claimed.
 
-The preselected retention threshold was at least a repeatable 3 % gain on a
-target workload with no repeatable regression above 1 % on the other shapes,
-followed by `bus_fastpath`, `bench_identity` and relevant device gates. Both
-prototypes fail the regression condition. A page table is still only a
-hypothesis: it must preserve read-watch diversion, bank tracing, foreign bus,
-INH, aux-card and NoSlotClock hooks, plus invalidate on paging writes,
-PAGE2/HIRES reads, LC switches, INTC8ROM latch edges and snapshot restore.
-The next experiment should isolate the guard share with a symbol-rich
-optimized profile (§ 1) before paying that implementation cost; the ≥10 %
-guard-share floor from § 7.4 still applies. This revalidation supports keeping
-the task open, not scheduling a broad table implementation from the 23 %
-whole-function sample alone.
+The retention threshold, chosen beforehand: a repeatable gain of at least 3 % on
+a target workload with no repeatable regression above 1 % on the other shapes,
+then `bus_fastpath`, `bench_identity` and relevant device gates. Both prototypes
+fail the regression condition. A page table is still only a hypothesis: it must
+preserve read-watch diversion, bank tracing, foreign bus, INH, aux-card and
+NoSlotClock hooks, plus invalidate on paging writes, PAGE2/HIRES reads, LC
+switches, INTC8ROM latch edges and snapshot restore. The next experiment should
+isolate the guard share with a symbol-rich optimized profile (§ 1) first; the
+≥10 % guard-share floor from § 7.4 still applies, and the 23 % whole-function
+sample alone does not justify a broad table implementation.
 
 
 ## 12. Heap-backed DiskImage tracks, 2026-11-09
@@ -868,7 +740,7 @@ On this ARM64 build `sizeof(DiskImage)` falls from 253624 to 20688 bytes;
 copy remains deep and move transfers the buffers. The motivation is stack
 safety and avoiding a 228 KiB track-buffer copy during media installation.
 
-[The consolidation audit](audits/core-consolidation-2026-11-09.md) records
+[The consolidation audit](archive/core-consolidation-2026-11-09.md) records
 nine paired runs over three workloads, followed by five longer ABBA/BAAB
 disk blocks. All 74 timed runs preserve the compared cycle/RAM/frame
 identities. Host load caused large drift; an initial apparent disk slowdown

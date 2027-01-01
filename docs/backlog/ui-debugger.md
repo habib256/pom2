@@ -50,8 +50,8 @@ Desktop session open/save also uses the native chooser, with overwrite
 confirmation and a manual-path fallback when the backend is unavailable.
 Cancellation is distinguished from backend unavailability.
 
-**2026-11-17:** SmartPort, Disk II/HDV/Sony dialogs, Media panel bays,
-cassette load/save, VSDrive, paste-from-file and text-printer paths now offer
+SmartPort, Disk II/HDV/Sony dialogs, Media panel bays,
+cassette load/save, VSDrive, paste-from-file and text-printer paths offer
 native browsing through `FilePathPicker.h`. ImageWriter single-sheet PNG and
 PDF exports offer a save chooser; batch sheets retain their generated names.
 Cancelled or unavailable browsing preserves manual input. Fixed buffers reject
@@ -59,26 +59,14 @@ oversize selections instead of truncating; string fields retain long UTF-8
 paths. The shared chooser interaction is exercised with fake backend results
 in `file_path_picker`.
 
-**Local validation 2026-11-17:** full macOS ARM64 Release build passed.
-The 492-test registered suite yielded 491 passes and one optional-media skip
-(`arekkusu_disks`), after rerunning the 20 network/GL cases blocked by the
-sandbox with local sockets/graphics permitted. `file_path_picker` passed; a
-fault injection that replaced the remembered path on cancellation failed its
-assertion. File-size, version, settings-key, documentation-reference, workflow,
-coordinator-lock and include guards passed. No native OS-dialog interaction or
-Windows execution is established by those fake-backend tests.
-
 Remaining: obtain interactive cancel/open/save evidence on every OS. Windows
-is not validated by a macOS build.
-
-UI-001 (inline-argument step-over) was corrected on 2026-10-17; see CHANGELOG
-and the expanded `debugger` regression suite.
+is not validated by a macOS build, nor a native dialog by the fake-backend tests.
 
 <a id="ui-004"></a>
 
 ## UI-004 — Deeper guided tutorials
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). Reopen when one or two tutorials are named with an acceptance walk-through.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). Reopen when one or two tutorials are named with an acceptance walk-through.
 
 **Acceptance criterion (after revalidation):** Provide and walk through the chosen tutorials from a fresh profile.
 
@@ -91,7 +79,7 @@ and the expanded `debugger` regression suite.
 
 ## UI-006 — Airier default layout
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). "Airier" has no measurable criterion. Reopen with a concrete window size and the panel that misbehaves there.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). "Airier" has no measurable criterion. Reopen with a concrete window size and the panel that misbehaves there.
 
 **Acceptance criterion (after revalidation):** Check the proposed default layout at supported window sizes while preserving user-saved layouts.
 
@@ -114,9 +102,8 @@ preserving saved layouts. It is not a request to introduce docking.
 
 - 🧊 **MicroM8-style 3D voxel view ("Voxel Cube")** — screen **stood up**
   (monitor, XY plane) as a 4:3 slab of **uniform-depth** cubes + per-color "pop"
-  relief, orbital camera. NB: the initial luminance extrusion gave flat
-  stalactites — fixed after scraping MicroM8 (cf. `CHANGELOG.md` + `DEV.md` § 3D
-  voxel view). **Phases 0→3 done** (2026-05-31, `CHANGELOG.md`): `Mat4.h`
+  relief, orbital camera. NB: a luminance extrusion gives flat
+  stalactites. **Phases 0→3 done** (2026-05-31, `CHANGELOG.md`): `Mat4.h`
   (Vec3+Mat4+OrbitCamera, pinned `voxel3d_math`), `Voxel3DRenderer` (instanced
   cubes, FBO+depth, per-vertex color texture-fetch, derivative shading,
   **anti-moiré supersampling** + contiguous `cubeFill=1`), **native resolution**
@@ -130,7 +117,7 @@ preserving saved layouts. It is not a request to introduce docking.
   **Remaining**: *(P5, deferred on request)* rewind tie-in "freeze + orbit a
   rewound frame" — already works for free (the view samples the live framebuffer
   that rewind restore updates), so doc + polish rather than plumbing; *(option)*
-  alternative heightfield-mesh mode. Detail → `DEV.md` § 3D voxel view. *P5≈0.5 d.*
+  alternative heightfield-mesh mode. Detail → docs/dev/display-voxel3d.md § 3D voxel view. *P5≈0.5 d.*
 
 <a id="ui-008"></a>
 
@@ -189,52 +176,25 @@ Linux; no interactive Explorer validation is claimed from a macOS build.
 
 ## UI-011 — Screen text capture integrations (completed 2026-11-06)
 
-File → Copy screen text, GET `/screen/text` and headless `--screen-text`
-now share the RAM decoder. Decoder and HTTP regressions pass, desktop/headless
-builds pass, and local DOS 3.3 BASIC runs validate 40/80 columns, mixed-mode
-text and empty output in pure graphics. `--text-dump` remains an alias.
-See [CHANGELOG](../../CHANGELOG.md) and the
-[usage and limitations](../USER-GUIDE.md#copy-and-inspect-screen-text).
+**State:** Done → CHANGELOG 2026-11-06, [usage and limits](../USER-GUIDE.md#copy-and-inspect-screen-text).
 
 <a id="ui-012"></a>
 
 ## UI-012 — PNG screenshots with capture metadata (completed 2026-11-06)
 
-F9, the toolbar and command palette now export native RGB PNG with machine,
-monitor and resolved CRT metadata, explicitly labelled before GL post-effects.
-Numbering includes legacy PPMs. Encoding and atomic file writes run outside
-machine locks. Pixel/UTF-8/CRC/numbering/error tests pass, macOS ImageIO decodes
-identical pixels, and the desktop build passes. Interactive F9 and browser
-execution were not exercised. See [CHANGELOG](../../CHANGELOG.md) and the
-[screenshot guide](../USER-GUIDE.md#screenshots-and-settings).
+**State:** Done → CHANGELOG 2026-11-06, [screenshot guide](../USER-GUIDE.md#screenshots-and-settings). **Not tested:** interactive F9 and browser execution.
 
 <a id="ui-013"></a>
 
 ## UI-013 — Missing firmware guidance on the machine screen (completed 2026-11-06)
 
-The screen shows the active profile and recovery actions while its system
-ROM is absent. Desktop buttons open the existing downloader/status panel and
-reload the system ROM after re-probing paths. Welcome shares that reload path:
-file reads occur outside the controller lock, installation uses staged bytes.
-Kiosk offers an exit to setup; the browser explains bundled profiles/sessions
-without offering a download. Loaded firmware/session state removes the notice.
-Guest mouse ownership is cleared while the notice is shown.
-
-Desktop build and the five existing ROM/profile/kiosk/input regressions pass.
-Interactive screen/kiosk/browser behavior was not exercised. See
-[CHANGELOG](../../CHANGELOG.md) and the [user guide](../USER-GUIDE.md).
+**State:** Done → CHANGELOG 2026-11-06, [user guide](../USER-GUIDE.md). **Not tested:** interactive screen, kiosk and browser behaviour.
 
 <a id="ui-014"></a>
 
 ## UI-014 — See the picture while adjusting CRT sliders (completed 2026-11-06)
 
-Floating CRT panels use 25% alpha during a mouse slider drag, preserving the
-active label/slider row. The draw list is rebuilt on release, so no transient
-opacity can be saved or left behind. Docked panels and numeric text input
-are excluded; global style and popups are unaffected. Desktop build and diff
-checks pass; visual mouse/keyboard/browser interaction was not exercised.
-See [CHANGELOG](../../CHANGELOG.md) and the
-[display guide](../USER-GUIDE.md#the-glow-of-the-screen).
+**State:** Done → CHANGELOG 2026-11-06, [display guide](../USER-GUIDE.md#the-glow-of-the-screen). Docked panels and numeric text input are excluded by design. **Not tested:** mouse, keyboard and browser interaction by eye.
 
 <a id="ui-015"></a>
 
@@ -242,7 +202,7 @@ See [CHANGELOG](../../CHANGELOG.md) and the
 
 **State:** Implemented.
 
-The [MCP workflow](../../DEV.md#mcp-debugger-workflow) uses the existing loopback worker. `ai_control_server_smoke` exercises the endpoint, a bank-qualified stop, stepping, cc65 lookup, a generated boot disk, memory and screen text.
+The [MCP workflow](../dev/debugger-mcp.md#mcp-debugger-workflow) uses the existing loopback worker. `ai_control_server_smoke` exercises the endpoint, a bank-qualified stop, stepping, cc65 lookup, a generated boot disk, memory and screen text.
 
 <a id="ui-016"></a>
 
@@ -317,57 +277,15 @@ speaks the new lines once, not the whole screen every frame; off by default.
 
 ## UI-022 — Memory heatmap
 
-**Priority:** first (owner, 2026-11-27) · **State:** DONE 2026-11-28 —
-phases 1 and 2 (`MemoryHeatmap`, `MemoryHeatmapView`, `MemoryHeatmap_ImGui`,
-DEV § Memory heatmap, CHANGELOG 2026-11-28, test `memory_heatmap`, probe
-`heatmap_ui_probe`), then finished the same day on the owner's second pass
-("exhaustive against FT, easier, calm, one byte findable"): FT's Monitoring
-Card protocol ($C066-$C069, `CycleMonitor.h`) and its two bars, every other
-FT item re-read at commit 52ddd021 with the differences tabled in DEV, FT's
-exact palette as an option, a max-pooled alias-free map with a glow, one
-toolbar row + a View popup, a status line with the screen position of a
-byte, Go to / hottest jumps that zoom to readable with Back / Forward, the
-debugger's labels on the map, a minimap, F / C keys. Frame scrubbing now restores
-the map within a 32 MiB delta history (2026-12-15, rewind_transport). FT's split-view page pane is
-not here: the Page Inspector (Tools, since 2026-11-29; the Paint editor's Monitor box before it) does that job. Built from the source itself: github.com/Fr3nchT0uch/AppleWin,
-branch `extended_debugger`, `source/Debugger/Debugger_Heatmap.cpp` and
-`source/CPU/cpu_heatmap.inl` (Cyril Lambin / fenarinarsa, 2020) — upstream
-AppleWin carries only the empty stubs of `cpu_heatmap.inl`, not the tool.
-Requested by GROUiK (French Touch) on 2026-11-27. The bank of an access is
-`Memory::debugBank`'s, asked on every access while the window is open (not
-precomputed per page: the open window's cost is measured in DEV and stays
-~49x real time).
+**State:** Done 2026-11-28 → docs/dev/debugger-heatmap.md § Memory heatmap: recording, cost, and the French Touch original (design, differences
+from AppleWin FT @ 52ddd021, cost of the open window), test `memory_heatmap`,
+probe `heatmap_ui_probe`. Frame scrubbing restores the map within a 32 MiB
+delta history (`rewind_transport`). FT's split-view page pane is not here:
+the Page Inspector (Tools) does that job. Requested by GROUiK (French Touch)
+on 2026-11-27.
 
-A live map of every address: one pixel per byte, 256 x 256 per bank, red
-for a write, blue for a read, green for an execution, fading with the age
-of the access; the byte's value as a faint background. It answers "what
-does this program touch, right now" and "does my code write where it must
-not". AppleWin FT draws it only in its debugger mode, for MAIN and AUX,
-fades on executed instructions, and files language-card bank 1 under
-`$C000-$CFFF`.
-
-POM2's design: a Tools ▸ Memory Heatmap window, live while the machine
-runs. **No cost while closed** — the accesses are diverted the way a read
-watchpoint diverts them (`Memory::readDivert_`, folded into the fast-read
-gates; `docs/PERFORMANCE.md` §§ 8.2/8.5), never a new test on the bus path.
-Recorded per PHYSICAL byte (`Memory::debugBank`, precomputed per page on
-each paging change), with the age in emulated frames so it reads the same
-at 0.1 % and at x4. A card processor's DMA accesses in their own colour;
-the debugger's own writes not counted.
-
-Phase 1: the recording, the window for MAIN and AUX, fade, hover (address,
-bank, last access of each kind, the instruction that made it), click → the
-listing / Memory viewer, the usual right-click (BP, BPMR, BPMW, Watch).
-Phase 2: language card banks, ROM, the I/O page, RamWorks banks; a region
-selected on the map becomes a write breakpoint (the "writes where it must
-not" case stops at the first faulty write); PNG export; freeze, and the map
-across the rewind history.
-
-**Acceptance criterion:** with the window closed, `pom2_bench` is unchanged
-(hashes identical, time within noise); open, a program that clears HGR page
-1 lights exactly `$2000-$3FFF` red in the bank `80STORE`/`RAMWRT` selects,
-and the cost of the open window is measured and written in DEV.md.
-
+**Invariant:** with the window closed, `pom2_bench` is unchanged (hashes
+identical, time within noise).
 
 <a id="ui-023"></a>
 

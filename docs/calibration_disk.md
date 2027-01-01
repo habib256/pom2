@@ -1,9 +1,6 @@
 # The calibration disk — real monitors against POM2's models
 
-*(Built 2026-12-16; group G and the quick test 2026-12-17 — version 2 of
-the disk, its quick test reworded the same day after a first run on a real
-PAL //e. Every picture and every prediction below is POM2's, or MAME's where
-said.)*
+*(Every picture and every prediction below is POM2's, or MAME's where said.)*
 
 A bootable 5.25" disk for an Apple //e on a composite monitor — PAL first,
 NTSC as well — that shows 85 numbered test screens in seven groups (A-G),
@@ -28,7 +25,7 @@ disk, not built.
 
 | Path | What |
 |---|---|
-| `tools/calibration/patterns.py` | THE pattern table: every screen, its picture commands and every soft-switch access, in one place; writes `patterns.inc` (ca65 data) and `patterns.md` (the table below) |
+| `tools/calibration/patterns.py` | THE pattern table: every screen, its picture commands and every soft-switch access, in one place; writes `patterns.inc` (ca65 data) and `patterns.md` (§ The table) |
 | `tools/calibration/calib_iie.s` | the //e build: includes the modules below in one assembly |
 | `tools/calibration/engine.inc` | memory map, zero page, the status block the ctest reads, macros |
 | `tools/calibration/machine_iie.s` | the only machine-specific file: //e identification, `$C019` frame measurement, the beam lock. Another machine (a //c) supplies its own with the same three promises written at its top |
@@ -92,9 +89,8 @@ as anywhere.)
 2. Keys, anywhere: **SPACE** or **→** next screen, **←** previous, a
    **letter** A-G the first screen of that group, then **digits** (B, 1, 4 =
    B14: after a letter, and after a digit a second one may follow, the disk
-   waits about 0.7 s for the next key before it draws — typed at a normal
-   pace, B14 landed on B4 before, its "1" overwritten in the keyboard latch
-   by the "4" while B1 was drawn), **ESC** the contents page, **RETURN** the help overlay on or off
+   waits about 0.7 s for the next key before it draws, or the "4" would
+   overwrite the "1" in the keyboard latch while B1 is drawn), **ESC** the contents page, **RETURN** the help overlay on or off
    (the header's three lines become: what to do — PHOTO / FILM / LOOK with
    the exposure for this standard — and two lines of instruction; it stays
    on from screen to screen until RETURN again).
@@ -112,8 +108,8 @@ as anywhere.)
 then `$0800`, reads both, and does it again with other values — the method of
 [B] Apple's Misc. Technical Note #2, needed because a 1K 80-column card reads
 back any address and repeats every `$400` ([B] Sather, *Understanding the
-Apple IIe* p. 5-38, read from OCR). Until 2026-12-17 one address was tested
-and a 1K card passed for 64K. Since 2026-12-20, a failed comparison
+Apple IIe* p. 5-38, read from OCR): with one address a 1K card passes for
+64K. A failed comparison
 with main memory intact triggers up to two complete repetitions. Both
 must pass before the disk enables double modes. A failed check of main
 memory stops the test immediately. A recovered machine shows the first
@@ -160,7 +156,7 @@ clipped whites carry no colour and no line structure. So:
 burst states 13-16 ([B] Sather, *Understanding the Apple IIe*, Fig. 8.5 and
 Table 3.2; `ColourBurst.h`), the first visible byte is fetched at hpos 25.
 Lines 0-191 are visible, 192 to 311 (PAL) / 261 (NTSC) are vertical
-blanking. Where a switch shows on screen is `DEV.md` § Beam-racing's table
+blanking. Where a switch shows on screen is docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes's table
 (PAGE2 / HIRES / 80COL column = hpos − 24, TEXT / MIXED hpos − 23, …).
 
 **The lock.** `$C019` is polled until the display, then until VBL; from that
@@ -168,7 +164,7 @@ read (0-6 cycles after the edge) each further read is placed exactly F − 1
 cycles after the last (F = 20280 or 17030), so it slides one cycle earlier
 per frame until it sees the display again — at hpos 63 of line 191, one
 cycle before the first read that reports VBL (POM2's `$C019` edge, [A]
-arekkusu42's BEAMPOS, DEV.md § Beam-racing). At boot the same code proves F:
+arekkusu42's BEAMPOS, docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes). At boot the same code proves F:
 a read at E + F − 1 must see the display and one at E + 2F the blanking.
 
 **The frame.** Then the kernel never looks at `$C019` again: every line of
@@ -217,7 +213,7 @@ the files named.
 | A4 geometry | `CpuClock.h` PAL picture aspect; overscan per monitor | the width of the 280 dots against the height of the 192 lines (grid cells are 28 dots x 24 lines); how many dots and lines the bezel hides on each side; the centre cross against the bezel |
 | A5 luminance / bandwidth | the PAL //e's 3.56 MHz trap (`kTrapOutStripeContrast`), the monitor's luminance bandwidth and traps | ALT A / ALT B (alternating dots) flat or striped; 1DOT visible as dots or smeared; the finest of 2/3/4-dot bars still resolved; CHECK 1/2 (phase flipped each line) |
 | A6 / A7 white windows | beam limiting and blooming (no POM2 constant: [F] behaviour) | size and black level of the small window against the large one at the same exposure; width of A7's 1-line and 7-dot black gaps |
-| A8 / A9 MIXED text, 40 / 80 columns (A9 aux) | NTSC: the MIXED band's coloured text (DEV.md § Colour burst per scanline, "NTSC"); PAL: no chroma under text (GR+2 clears the latch) and the monitor's cross-colour (`palCrossColour`, [F]) | NTSC: coloured fringes expected; PAL: any colour in the text rows is the monitor's cross-colour |
+| A8 / A9 MIXED text, 40 / 80 columns (A9 aux) | NTSC: the MIXED band's coloured text (docs/dev/video-colour-burst.md § Colour burst per scanline: the Apple's side and the pipelines, "NTSC"); PAL: no chroma under text (GR+2 clears the latch) and the monitor's cross-colour (`palCrossColour`, [F]) | NTSC: coloured fringes expected; PAL: any colour in the text rows is the monitor's cross-colour |
 
 ### B — burst lost after a stable lock (photo)
 
@@ -305,9 +301,9 @@ dot shows as a sliver.
 Settles: `Apple2Display_Beam.cpp` `beamColForEvent` (the column offset per
 kind: already [A] on the //e for PAGE2, HIRES, TEXT and AN3 from DIX, AppleWin
 GH#656 and a logic analyser) on a monitor; the seam's dots, which POM2
-decodes from the dots actually sent (DEV.md § Beam-racing, "A switch's seam
+decodes from the dots actually sent (docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes, "A switch's seam
 is decoded from the dots actually sent", colours [F]); and the column in
-flight at a change of shift rate (DEV.md § Beam-racing, 2026-12-16).
+flight at a change of shift rate (docs/dev/display-beam-racing.md § Beam racing: replaying mid-frame soft switches and RAM writes, 2026-12-16).
 
 POM2's prediction: the staircase moves one byte per band in every screen
 (MAME's apple2ee gives the same column for D3's first band); **D1, D2, D7
@@ -692,97 +688,18 @@ and `calibration_burst_decode`.
 
 ## The table — every access, as the kernel makes it
 
-Generated by `patterns.py` (`build/calibration/patterns.md`); the ctest
-checks every line of it against the frames POM2 runs, and the burst column
-with POM2's own gate (`ColourBurst.h`, lag 1).
+Not copied here: `tools/calibration/patterns.py` is its source and prints it
+without a build (python3 alone):
 
-| ID | Do | Title | o | Switch accesses (line: hpos switch) | Burst states per line (POM2 rule) |
-|---|---|---|---|---|---|
-| A1 | photo | HGR COLOURS | -3 | 192: base | all 4 |
-| A2 | photo | LORES 16 COLOURS | -3 | 40: 20 HIRES OFF; 176: 20 HIRES ON; 192: base | all 4 |
-| A3 | photo | DOUBLE HI-RES 16 | -3 | 40: 20 AN3 OFF (DHIRES ON); 176: 20 AN3 ON (DHIRES OFF); 192: base but 26 80COL ON | all 4 |
-| A4 | photo | GEOMETRY | -3 | 192: base | all 4 |
-| A5 | photo | LUMINANCE, BANDWIDTH | -3 | 192: base | all 4 |
-| A6 | photo | WHITE WINDOW, SMALL | -3 | 192: base | all 4 |
-| A7 | photo | WHITE WINDOW, LARGE | -3 | 192: base | all 4 |
-| A8 | photo | MIXED, 40-COLUMN TEXT | -3 | 192: base but 10 MIXED ON | all 4 |
-| A9 | photo | MIXED, 80-COLUMN TEXT | -3 | 192: base but 10 MIXED ON, 26 80COL ON | all 4 |
-| B1 | photo | NO BURST, 1 LINE | -3 | 64: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64: 0; 65-191: 4 |
-| B2 | photo | NO BURST, 2 LINES | -3 | 64-65: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-65: 0; 66-191: 4 |
-| B3 | photo | NO BURST, 3 LINES | -3 | 64-66: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-66: 0; 67-191: 4 |
-| B4 | photo | NO BURST, 4 LINES | -3 | 64-67: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-67: 0; 68-191: 4 |
-| B5 | photo | NO BURST, 8 LINES | -3 | 64-71: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-71: 0; 72-191: 4 |
-| B6 | photo | NO BURST, 16 LINES | -3 | 64-79: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-79: 0; 80-191: 4 |
-| B7 | photo | NO BURST, 32 LINES | -3 | 64-95: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-95: 0; 96-191: 4 |
-| B8 | photo | NO BURST, 1 LINE | -3 | 65: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65: 0; 66-191: 4 |
-| B9 | photo | NO BURST, 2 LINES | -3 | 65-66: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-66: 0; 67-191: 4 |
-| B10 | photo | NO BURST, 3 LINES | -3 | 65-67: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-67: 0; 68-191: 4 |
-| B11 | photo | NO BURST, 4 LINES | -3 | 65-68: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-68: 0; 69-191: 4 |
-| B12 | photo | NO BURST, 8 LINES | -3 | 65-72: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-72: 0; 73-191: 4 |
-| B13 | photo | NO BURST, 16 LINES | -3 | 65-80: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-80: 0; 81-191: 4 |
-| B14 | photo | NO BURST, 32 LINES | -3 | 65-96: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-64: 4; 65-96: 0; 97-191: 4 |
-| B15 | photo | NO BURST TO THE BOTTOM | -3 | 64-191: 11 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-191: 0 |
-| B16 | photo | NO BURST IN VBL ONLY | -3 | 192: base but 11 TEXT ON, 15 MIXED OFF, 19 PAGE2 OFF, 23 HIRES ON, 27 AN3 ON (DHIRES OFF), 31 80COL OFF, 35 ALTCHAR OFF, 39 80STORE OFF; last VBL line: 30 TEXT OFF | all 4 |
-| B17 | photo | BURST BACK AT LINE 96 | -3 | 0: 18 TEXT OFF; 1-95: 11 TEXT ON, 18 TEXT OFF; 192: base but 11 TEXT ON, 15 MIXED OFF, 19 PAGE2 OFF, 23 HIRES ON, 27 AN3 ON (DHIRES OFF), 31 80COL OFF, 35 ALTCHAR OFF, 39 80STORE OFF | 0-95: 0; 96-191: 4 |
-| C1 | photo | 3-STATE BURST, 1 LINE | -3 | 64: 9 TEXT ON, 13 TEXT OFF; 192: base | 0-63: 4; 64: 3; 65-191: 4 |
-| C2 | photo | 2-STATE BURST, 1 LINE | -3 | 64: 10 TEXT ON, 14 TEXT OFF; 192: base | 0-63: 4; 64: 2; 65-191: 4 |
-| C3 | photo | 1-STATE BURST, 1 LINE | -3 | 64: 11 TEXT ON, 15 TEXT OFF; 192: base | 0-63: 4; 64: 1; 65-191: 4 |
-| C4 | photo | 3-STATE BURST TO END | -3 | 64-191: 9 TEXT ON, 13 TEXT OFF; 192: base | 0-63: 4; 64-191: 3 |
-| C5 | photo | 2-STATE BURST TO END | -3 | 64-191: 10 TEXT ON, 14 TEXT OFF; 192: base | 0-63: 4; 64-191: 2 |
-| C6 | photo | 1-STATE BURST TO END | -3 | 64-191: 11 TEXT ON, 15 TEXT OFF; 192: base | 0-63: 4; 64-191: 1 |
-| C7 | photo | NO BURST THEN 3 STATES | -3 | 64: 11 TEXT ON, 18 TEXT OFF; 65: 9 TEXT ON, 13 TEXT OFF; 192: base | 0-63: 4; 64: 0; 65: 3; 66-191: 4 |
-| C8 | photo | NO BURST THEN 2 STATES | -3 | 64: 11 TEXT ON, 18 TEXT OFF; 65: 10 TEXT ON, 14 TEXT OFF; 192: base | 0-63: 4; 64: 0; 65: 2; 66-191: 4 |
-| C9 | photo | NO BURST THEN 1 STATE | -3 | 64: 11 TEXT ON, 18 TEXT OFF; 65: 11 TEXT ON, 15 TEXT OFF; 192: base | 0-63: 4; 64: 0; 65: 1; 66-191: 4 |
-| C10 | photo | 1 STATE, END CUT | -3 | 64-191: 13 TEXT ON, 22 TEXT OFF; 192: base | 0-63: 4; 64-191: 1 |
-| C11 | photo | 2 STATES, END CUT | -3 | 64-191: 14 TEXT ON, 22 TEXT OFF; 192: base | 0-63: 4; 64-191: 2 |
-| C12 | photo | 3 STATES, END CUT | -3 | 64-191: 15 TEXT ON, 22 TEXT OFF; 192: base | 0-63: 4; 64-191: 3 |
-| C13 | photo | TEXT OFF SWEEP 10-18 | -3 | 44-47: 6 TEXT ON, 10 TEXT OFF; 60-63: 6 TEXT ON, 11 TEXT OFF; 76-79: 6 TEXT ON, 12 TEXT OFF; 92-95: 6 TEXT ON, 13 TEXT OFF; 108-111: 6 TEXT ON, 14 TEXT OFF; 124-127: 6 TEXT ON, 15 TEXT OFF; 140-143: 6 TEXT ON, 16 TEXT OFF; 156-159: 6 TEXT ON, 17 TEXT OFF; 172-175: 6 TEXT ON, 18 TEXT OFF; 192: base | 0-91: 4; 92-95: 3; 96-107: 4; 108-111: 2; 112-123: 4; 124-127: 1; 128-139: 4; 140-143: 0; 144-155: 4; 156-159: 0; 160-171: 4; 172-175: 0; 176-191: 4 |
-| C14 | photo | TEXT OFF AT HPOS 10 | -3 | 64-191: 6 TEXT ON, 10 TEXT OFF; 192: base | all 4 |
-| C15 | photo | TEXT OFF AT HPOS 11 | -3 | 64-191: 6 TEXT ON, 11 TEXT OFF; 192: base | all 4 |
-| C16 | photo | TEXT OFF AT HPOS 12 | -3 | 64-191: 6 TEXT ON, 12 TEXT OFF; 192: base | all 4 |
-| C17 | photo | TEXT OFF AT HPOS 13 | -3 | 64-191: 6 TEXT ON, 13 TEXT OFF; 192: base | 0-63: 4; 64-191: 3 |
-| C18 | photo | TEXT OFF AT HPOS 14 | -3 | 64-191: 6 TEXT ON, 14 TEXT OFF; 192: base | 0-63: 4; 64-191: 2 |
-| C19 | photo | TEXT OFF AT HPOS 15 | -3 | 64-191: 6 TEXT ON, 15 TEXT OFF; 192: base | 0-63: 4; 64-191: 1 |
-| C20 | photo | TEXT OFF AT HPOS 16 | -3 | 64-191: 6 TEXT ON, 16 TEXT OFF; 192: base | 0-63: 4; 64-191: 0 |
-| C21 | photo | TEXT OFF AT HPOS 17 | -3 | 64-191: 6 TEXT ON, 17 TEXT OFF; 192: base | 0-63: 4; 64-191: 0 |
-| C22 | photo | TEXT OFF AT HPOS 18 | -3 | 64-191: 6 TEXT ON, 18 TEXT OFF; 192: base | 0-63: 4; 64-191: 0 |
-| D1 | photo | HIRES ON > OFF | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 HIRES ON, 30+b HIRES OFF; 192: base | all 4 |
-| D2 | photo | HIRES OFF > ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 HIRES OFF, 30+b HIRES ON; 192: base | all 4 |
-| D3 | photo | PAGE2 OFF > ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 PAGE2 OFF, 30+b PAGE2 ON; 192: base | all 4 |
-| D4 | photo | PAGE2 ON > OFF | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 PAGE2 ON, 30+b PAGE2 OFF; 192: base | all 4 |
-| D5 | photo | TEXT OFF > ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 4 TEXT OFF, 30+b TEXT ON; 192: base | all 4 |
-| D6 | photo | TEXT ON > OFF | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 18 TEXT ON, 30+b TEXT OFF; 192: base | all 4 |
-| D7 | photo | LORES > TEXT ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 4 TEXT OFF, 8 HIRES OFF, 30+b TEXT ON; 192: base | all 4 |
-| D8 | photo | TEXT > LORES | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 8 HIRES OFF, 18 TEXT ON, 30+b TEXT OFF; 192: base | all 4 |
-| D9 | photo | AN3 ON > OFF | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 AN3 ON (DHIRES OFF), 30+b AN3 OFF (DHIRES ON); 192: base but 24 80COL ON | all 4 |
-| D10 | photo | AN3 OFF > ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 20 AN3 OFF (DHIRES ON), 30+b AN3 ON (DHIRES OFF); 192: base but 24 80COL ON | all 4 |
-| D11 | photo | 80COL OFF > ON | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 18 TEXT ON, 22 80COL OFF, 30+b 80COL ON; 192: base | 0-40: 4; 41-191: 0 |
-| D12 | photo | 80COL ON > OFF | -5 | band b = lines 40+8b to 47+8b, b = 0-18: 18 TEXT ON, 22 80COL ON, 30+b 80COL OFF; 192: base | 0-40: 4; 41-191: 0 |
-| E1 | film | 1 TEXT FRAME PER 100 | -3 | 192: base; (hook: line 192's TEXT access is ON in 1 frames of 100: those frames carry no burst on any line, VBL included) | all 4 |
-| E2 | film | 10 TEXT FRAMES PER 100 | -3 | 192: base; (hook: line 192's TEXT access is ON in 10 frames of 100: those frames carry no burst on any line, VBL included) | all 4 |
-| E3 | film | 50 TEXT FRAMES PER 100 | -3 | 192: base; (hook: line 192's TEXT access is ON in 50 frames of 100: those frames carry no burst on any line, VBL included) | all 4 |
-| E4 | film | PAGE 1/2 EVERY FRAME | -3 | 192: base; (hook: line 192's PAGE2 access alternates every frame) | all 4 |
-| E5 | film | WHITE BAR MOVING DOWN | -3 | 40-47: 20 PAGE2 ON; 48-191: 20 PAGE2 OFF; 192: base; (hook: the 8 page-2 lines move down 2 lines a frame, 40-191, wrapping) | all 4 |
-| F1 | look | FREE BENCH | h1-9 | live (see § F1) | live |
-| G1 | look | TEXT BAND LAB | min(g,e)-9 | live (see § G1); starts as n 13 FULL g 2 t 19 e 2 entry before | live, on screen |
-| G2 | photo | REFERENCE, NO BAND (colour) | -7 | 192: base from 2 | all 4 |
-| G3 | photo | FULL TEXT, 1 LINE (colour) | -7 | 95: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-94: 4; 95: 0; 96-191: 4 |
-| G4 | photo | FULL TEXT, 2 LINES (colour) | -7 | 94: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-93: 4; 94-95: 0; 96-191: 4 |
-| G5 | photo | FULL TEXT, 3 LINES (colour) | -7 | 93: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-92: 4; 93-95: 0; 96-191: 4 |
-| G6 | photo | FULL TEXT, 4 LINES (colour) | -7 | 92: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-91: 4; 92-95: 0; 96-191: 4 |
-| G7 | photo | FULL TEXT, 8 LINES (colour) | -7 | 88: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-87: 4; 88-95: 0; 96-191: 4 |
-| G8 | photo | FULL TEXT, 16 LINES (colour) | -7 | 80: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-79: 4; 80-95: 0; 96-191: 4 |
-| G9 | photo | FULL TEXT, 17 LINES (colour) | -7 | 79: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-78: 4; 79-95: 0; 96-191: 4 |
-| G10 | photo | SCHEDULE B, 40 LINES (colour) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G11 | photo | B, TEXT ON AT HPOS 15 (colour) | -7 | 56: 15 TEXT ON; 57-95: 10 TEXT OFF, 15 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-55: 4; 56-95: 3; 96-191: 4 |
-| G12 | photo | B, TEXT ON AT HPOS 16 (colour) | -7 | 56: 16 TEXT ON; 57-95: 10 TEXT OFF, 16 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G13 | photo | 17 LINES AT THE BOTTOM (colour) | -7 | 175: 2 TEXT ON; 192: base from 2 | 0-174: 4; 175-191: 0; 192: 4 |
-| G14 | photo | A: FRINGES ON TEXT? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 2 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G15 | photo | B: FRINGES ON TEXT? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G16 | photo | B, OFF AT 6: FRINGES? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 6 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G17 | photo | B, OFF AT 8: FRINGES? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 8 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
-| G18 | photo | A, 80 COLUMNS (fringes) | -7 | 56: 19 TEXT ON; 57-95: 2 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 with 80COL ON | all 4 |
-| G19 | photo | B, 80 COLUMNS (fringes) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 with 80COL ON | all 4 |
+```bash
+mkdir -p build/calibration && python3 tools/calibration/patterns.py build/calibration   # -> patterns.md
+grep '^| B5 ' build/calibration/patterns.md                                             # one screen
+```
+
+Columns: ID, Do (photo / film / look), Title, `o`, the switch accesses
+(line: hpos switch), the burst states per line (POM2 rule). The ctest checks
+every line of it against the frames POM2 runs, and the burst column with
+POM2's own gate (`ColourBurst.h`, lag 1).
 
 ## The result form
 
@@ -819,13 +736,13 @@ row).
   its pictures and gave a code that decodes. Its answers are NOT taken as
   measurements: the marker was then a six-line block and the tester could
   not say which edge to align, and "top" / "below" were read as the strip.
-  The wording and the marker were changed for that reason.
+  The present wording and one-scanline marker answer that.
 - **[A] PAL //e, tester report of 2026-12-18.** The full sequence ran
   without error on the same machine, including double lo-res and double
   hi-res. This confirms detection on that run. It does not establish
   calibrated colours or validate the revised quick-test marker.
 - **Intermittent `NO AUX` on that //e with a 64K card.** Not reproduced: the
-  test then (one address, `$0C00`) found the 64K card in POM2 and, in MAME
+  one-address test (`$0C00`) the disk had then found the 64K card in POM2 and, in MAME
   0.288 `apple2e`, the 64K card, the 1K card and a RamWorks III; no model of
   card is known that would fail it. The disk now shows what it read (§ The
   64K test). [F] To narrow this down, record those ten digits and any
@@ -858,7 +775,7 @@ row).
   exactly what the quick test exists to check. The marker line
   has not been seen on a real tube.
 - The //c, //c+ and ][ / ][+ are refused (§ What the volunteer does). The
-  //c has its own disk on this engine since 2026-12-16
+  //c has its own disk on this engine
   ([calibration_disk_iic.md](calibration_disk_iic.md)); its screens P3-P32
   and G1-G12 are this disk's B, C and D screens, unchanged, so the photos
   pair up (the //c's G is not this disk's group G, the text band).

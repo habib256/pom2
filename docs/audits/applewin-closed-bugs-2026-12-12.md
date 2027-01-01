@@ -115,7 +115,7 @@ tracks) were fixed the same day, from AppleWin's workarounds.
   written and sector 0. AppleWin closed it "won't fix".
 
 **Held by a test or a page that exists**: #1315, #1078, #938, #921, #745, #669, #668
-(the [three-way WOZ round](protected-woz-three-way-2026-11-23.md)), #392 (`a2audit`),
+(the [three-way WOZ round](../archive/protected-woz-three-way-2026-11-23.md)), #392 (`a2audit`),
 #303 (`diskii_drives_off`), #1113 (DEV § Uthernet II), #389 and #164 (first round).
 
 **About AppleWin's own code, nothing to ask of POM2**: #1469, #1319, #1308, #1157,

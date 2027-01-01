@@ -7,8 +7,7 @@ result, not certification of every protection check or a completed game.
 ## Inputs and machine
 
 Images were fetched from the [WOZ-a-day preservation mirror](https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/games/collections/woz-a-day/),
-extracted under `/tmp/pom2-protected-validation-20261012`, and not added to
-the repository or package. META identifies the collection as `wozaday`;
+and not added to the repository or package. META identifies the collection as `wozaday`;
 the creator is `Passport.py by 4am`, rather than a sector-image conversion
 performed for this test.
 
@@ -37,12 +36,9 @@ positions, and 46 distinct bit lengths. Both Prince of Persia images have
 35 populated positions, all on whole tracks. The selected PoP capture
 therefore does **not** validate quarter-track support merely by booting.
 
-The probe also records a misleading existing warning for Captain side A:
-`13-sector disk mounted ... it won't boot`, despite INFO specifying
-16-sector boot and the successful title/gameplay. `DiskImage::loadWoz`
-currently sniffs for a 13-sector prologue even when INFO declares format 1.
-This diagnostic/routing issue remains open; no ROM workaround was needed
-for the above runs.
+INFO declares a 16-sector boot for Captain side A, yet the 13-sector sniff
+matched its track 0. So the loader takes INFO's word, and sniffs track 0 only
+for a WOZ1 or when the field is 0 or above 3 (pinned `woz_load_smoke`).
 
 ## Reproduce
 
@@ -66,13 +62,11 @@ captures precede input or media changes at the corresponding timestamp.
 It is included in `make probes`, and deliberately has no automatic
 pass/fail test for commercial software. Exit 0 means the diagnostic ran.
 
-Local evidence from this session is in `/tmp/pom2-captain-boot-2` and
-`/tmp/pom2-prince-boot-1`; these temporary files are not permanent fixtures.
-
 Still unvalidated: PoP side B and later levels, anti-copy consequences
 late in gameplay, completion of either game, other editions/captures,
 and comparison against physical hardware. Synthetic flux/cadence tests
-remain the automated regression gates.
+remain the automated regression gates; the same media replay from
+[the protected corpus](../../tests/corpus/protected.md).
 
 ## Rerun 2026-10-27
 

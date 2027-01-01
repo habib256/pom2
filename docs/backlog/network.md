@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -29,11 +22,11 @@ an explicit request before scheduling.
 
 ## NETWORK-001 — [FujiNet] built-in FujiNet, native in POM2 — DECIDED 2026-08-21.
 
-**Priority:** 🟡 · **State:** Needs decision ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): phase 1 (`N:`, TNFS client) shipped; phases 2-4 are not started and have no named need.
+**Priority:** 🟡 · **State:** Needs decision ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): phase 1 (`N:`, TNFS client) shipped; phases 2-4 are not started and have no named need.
 
 **Acceptance criterion (after revalidation):** Define the next native FujiNet phase with CONFIG/slot-state acceptance tests while keeping the external relay functional.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1836). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1836).
 
 - 🔵 **[FujiNet] built-in FujiNet, native in POM2 — DECIDED 2026-08-21.**
   Chosen architecture: a **native `FujiNetDevice` in POM2's own C++ covering
@@ -45,10 +38,10 @@ an explicit request before scheduling.
   Abstraction Levels panel.
   Why this over the alternatives: hosting the vendor firmware (prebuilt or
   built from source) does **not** remove the class of bug that the CONFIG
-  breakage belonged to (fixed 2026-08-21, → `CHANGELOG.md`), because the guest
+  breakage belonged to (→ `CHANGELOG.md` 2026-08-21), because the guest
   still reaches the device through the relay's control plane; when POM2 *is*
   the device, that class of bug cannot exist. Building the firmware into POM2's
-  build was re-costed and re-rejected (`docs/fujinet_plan.md` § 8).
+  build was re-costed and re-rejected (`docs/archive/fujinet_plan.md` § 8).
   The `N:` network device is served natively since 2026-08-21
   (`FujiNetNetDevice`, phase 1); the modem and CP/M stay the relay's job.
   Phases: (1) TNFS client + tests — **done**, and since 2026-08-28 it has a
@@ -63,22 +56,20 @@ an explicit request before scheduling.
 
 ## NETWORK-004 — FujiNet delayed network-media calls
 
-**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): policy, UI and fake-peer tests are in; one live delayed-TNFS run against a named peer version remains, or close under the Supported rule.
+**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): policy, UI and fake-peer tests are in; one live delayed-TNFS run against a named peer version remains, or close under the Supported rule.
 
 **Acceptance criterion:** Run a delayed TNFS-backed mount/read/write against
 an identified peer version, record successful completion and bounded failure,
 and check UI responsiveness separately under [NETWORK-005](#network-005).
 
-**Historical evidence:** [original 250 ms finding](../archive/todo-2026-10-05.md#source-1875)
-and the 2026-10-06 recheck predate the current policy.
+**Evidence:** [original 250 ms finding](../archive/todo-2026-10-05.md#source-1875), which
+predates the current policy.
 
-**Code reconciliation 2026-10-20:** local calls default to 250 ms. Selected
-FujiNet host/directory operations and block I/O for images marked mounted use
-at least 5000 ms in `SpOverSlipLink::transact`; an explicit outer call budget
-can cap that. One deadline covers sending and receiving. The FujiNet panel
-has a **Timeout (ms)** slider from 50 to 5000, persisted per slot as
-`fujinet_timeout_ms_slot<N>`. The old claims of a uniform 250 ms budget and no
-UI are superseded.
+**Current policy:** local calls default to 250 ms. Selected FujiNet host/directory
+operations and block I/O for images marked mounted use at least 5000 ms in
+`SpOverSlipLink::transact`; an explicit outer call budget can cap that. One deadline
+covers sending and receiving. The FujiNet panel has a **Timeout (ms)** slider from 50 to
+5000, persisted per slot as `fujinet_timeout_ms_slot<N>`.
 
 `sp_over_slip_link` contains `testRemoteFujiDirectoryCanOutlastLocalIoBudget`
 and `testMountedFujiImageCanReadSlowNetworkBlocks` for delayed fake peers.
@@ -90,11 +81,11 @@ within five seconds. Keep the remaining validation task scoped to that evidence.
 
 ## NETWORK-005 — [FujiNet] a network-backed SmartPort call freezes the emulator
 
-**Priority:** 🟡 · **State:** Confirmed open ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): `transact()` still blocks under `stateMutex` up to 5 s with no in-flight indicator.
+**Priority:** 🟡 · **State:** Confirmed open ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): `transact()` still blocks under `stateMutex` up to 5 s with no in-flight indicator.
 
 **Acceptance criterion (after revalidation):** Run a delayed SmartPort network operation while checking UI responsiveness and safe guest completion.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1884). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1884).
 
 - 🟡 **[FujiNet] a network-backed SmartPort call freezes the emulator** —
   `transact()` blocks the CPU thread under `stateMutex` by design (see the
@@ -109,11 +100,11 @@ within five seconds. Keep the remaining validation task scoped to that evidence.
 
 ## NETWORK-007 — [FujiNet] //c-class support
 
-**Priority:** 🟡 · **State:** Needs decision ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): confirmed absent on //c-class profiles; schedule or freeze.
+**Priority:** 🟡 · **State:** Needs decision ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): confirmed absent on //c-class profiles; schedule or freeze.
 
 **Acceptance criterion (after revalidation):** Boot a //c-class profile with the proposed FujiNet path without displacing required motherboard firmware.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1905). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1905).
 
 - 🟡 **[FujiNet] //c-class support** — the card is II+ / //e only: a
   //c's forced INTCXROM masks all slot ROM. On real hardware the FujiNet
@@ -132,11 +123,11 @@ FujiNet would hang off.
 
 ## NETWORK-008 — [FujiNet] embedded firmware
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). Already rejected in `docs/fujinet_plan.md` § 8. Reopen if installing a second program is shown to be the real blocker.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). Already rejected in `docs/archive/fujinet_plan.md` § 8. Reopen if installing a second program is shown to be the real blocker.
 
 **Acceptance criterion (after revalidation):** Validate any approved embedded firmware build against CONFIG and relay compatibility; follow the existing architecture decision first.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1910). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1910).
 
 - 🟢 **[FujiNet] embedded firmware** — `fujinet-go-apple2-desktop` builds
   the FujiNet firmware as a shared library and `dlopen`s it, so the user
@@ -157,30 +148,24 @@ transport on every desktop build: POM2's own NAT (`BuiltinNatBackend`, over
 the host sockets the Uthernet II uses; CHANGELOG "A network without
 libslirp"), so libslirp on Windows is no longer needed. **What is left:** the
 built-in NAT has never been run on a Windows build. The libslirp analysis
-below is kept as history.
+below says why it was not ported.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1917).
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1917). Original dates and estimates are retained below.
-
-- 🧊 **Uthernet I has no host transport on Windows** — libslirp is the
-  only backend that moves raw frames, and CMake deliberately does not
-  look for it on WIN32. vcpkg *does* carry a libslirp port (4.9.1), so
-  the library is obtainable; what is missing is POM2's side —
-  `SlirpNetworkBackend`'s poll loop is POSIX `poll()` over the fds
-  libslirp returns, and porting it cannot be verified without a Windows
-  libslirp build to test against. Note the vcpkg port pulls **glib**,
-  which is a heavy addition to the Windows CI job. Uthernet II is
-  unaffected (hardware TCP/IP on host sockets). *1-2 d + CI budget.*
+- CMake deliberately does not look for libslirp on WIN32. vcpkg carries a port
+  (4.9.1), but `SlirpNetworkBackend`'s poll loop is POSIX `poll()` over the fds
+  libslirp returns, porting it cannot be verified without a Windows libslirp build,
+  and the vcpkg port pulls **glib**, a heavy addition to the Windows CI job.
+  Uthernet II is unaffected (hardware TCP/IP on host sockets).
 
 <a id="network-010"></a>
 
 ## NETWORK-010 — Uthernet II inbound (`LISTEN`)
 
-**Priority:** 🟡 · **State:** Confirmed open ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): local TCP `LISTEN` shipped; LAN mapping unscheduled until a named need.
+**Priority:** 🟡 · **State:** Confirmed open ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): local TCP `LISTEN` shipped; LAN mapping unscheduled until a named need.
 
 The user explicitly requested the remaining non-IIgs parity work. Desktop
-W5100 sockets now accept `LISTEN` on `127.0.0.1:Sn_PORT` when
+W5100 sockets accept `LISTEN` on `127.0.0.1:Sn_PORT` when
 `uthernet_allow_loopback` is enabled. INIT → LISTEN → ESTABLISHED publishes
 the peer IP/port and CON interrupt; receive/send use the existing TCP rings.
 Ports below 1024 and POM2's own listener ports (1985, 6502, 6503 and any port
@@ -198,9 +183,7 @@ Remaining: explicit LAN-interface/host-port configuration and libslirp forwardin
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-2050). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-2050).
 
 - 🧊 **Uthernet I on WASM** — the CS8900A model is browser-safe but has
   no transport there (no raw sockets, and libslirp isn't in the
@@ -212,7 +195,7 @@ Remaining: explicit LAN-interface/host-port configuration and libslirp forwardin
 ## NETWORK-014 — [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial
 
 **Priority:** 🟡 · **State:** Partial. Run against FujiNet-PC 1.5.2 on
-2026-12-04 ([audit § 4](../audits/bug-hunt-2026-12-04.md)): enumeration, boot,
+2026-12-04 ([audit § 4](../archive/bug-hunt-2026-12-04.md)): enumeration, boot,
 CONTROL, block writes, the printer and the peer's `N:` over TCP all work.
 
 Never run against a real peer:

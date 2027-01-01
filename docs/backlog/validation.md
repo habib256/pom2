@@ -26,20 +26,20 @@ an explicit request before scheduling.
 
 ## VALIDATION-006 — Headless compatibility corpus with a published pass rate
 
-**State:** Done 2026-11-06: `pom2_corpus` ([README](../../tests/corpus/README.md), [first pass rate](../audits/corpus-2026-11-07.md)). **Limits:** a change detector, each frame judged by eye when blessed; audio is not compared; `docs/test_corpus.md` titles with no media in the tree or the archive are not covered.
+**State:** Done 2026-11-06: `pom2_corpus` ([README](../../tests/corpus/README.md), [first pass rate](../archive/corpus-2026-11-07.md)). **Limits:** a change detector, each frame judged by eye when blessed; audio is not compared; `docs/test_corpus.md` titles with no media in the tree or the archive are not covered.
 
 <a id="validation-001"></a>
 
 ## VALIDATION-001 — Disk II opposing-magnet response on a real //c
 
-**Priority:** 🟡 · **State:** Needs a hardware oracle ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): a real //c, PH1→PH3 gaps of 4…512 cycles while the motor coasts.
+**Priority:** 🟡 · **State:** Needs a hardware oracle ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): a real //c, PH1→PH3 gaps of 4…512 cycles while the motor coasts.
 
 **Acceptance criterion (after revalidation):** Record whether a real //c head moves under the cited opposing-magnet sequence while the internal motor coasts.
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-131). Original dates and estimates are retained below.
 
-Closed the same day (CHANGELOG, "The hunt's leftovers"). One thing only real
-hardware can settle: POM2 now cancels a Disk II step whose opposing magnet
+One thing only real
+hardware can settle: POM2 cancels a Disk II step whose opposing magnet
 comes on within 256 CPU cycles, which is what keeps the //c's SmartPort
 addressing pattern (`$CA80`: PH1, then PH3 four cycles later) from moving the
 internal head. A real //c with the internal motor still coasting would show
@@ -62,7 +62,7 @@ real //c.
 
 ## VALIDATION-003 — Spiradisc / RWTS18
 
-**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): milestones reached on 2026-10-27; since 2026-11-09 `tests/corpus/protected.manifest` pins Captain, Prince and Bandits with their SHA-256s; later levels and a hardware comparison remain.
+**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): milestones reached on 2026-10-27; since 2026-11-09 `tests/corpus/protected.manifest` pins Captain, Prince and Bandits with their SHA-256s; later levels and a hardware comparison remain.
 
 **Acceptance criterion (after revalidation):** Run the named protected titles on real WOZ images and record weak-bit/spiral behavior against their expected boot result.
 
@@ -70,8 +70,8 @@ real //c.
 
 - 🟡 **Spiradisc / RWTS18** (*Captain Goodnight*, *Prince of Persia*) — spiral
   tracking + weak bits to validate on real WOZ images. → `Gap #9/#10`. The
-  **model** landed 2026-09-07: a flux gap past MAME's 16 µs
-  amplifier-freakout time now produces one hash-drawn blip per zone per
+  **model** is in: a flux gap past MAME's 16 µs
+  amplifier-freakout time produces one hash-drawn blip per zone per
   revolution, so a weak-bit protection is a coin toss instead of a constant,
   and a track with no flux at all answers read-amplifier noise instead of
   hanging the guest's `LDA $C08C,X / BPL`.
@@ -82,15 +82,14 @@ reaching its first dungeon room on WOZ captures. The Captain capture includes
 half-track positions; the selected PoP capture has whole tracks only, so its
 boot does not validate quarter-track behavior. Later levels/PoP side B,
 completion, other captures and physical-hardware comparison remain unverified.
-These are dated manual observations, not automated protection goldens.
-Rerun on 2026-10-27 after the Disk II stock-time change: the same
-milestones reproduced (audit, "Rerun 2026-10-27").
+These are manual observations of that report, reproduced on 2026-10-27
+(audit, "Rerun 2026-10-27"), not automated protection goldens.
 
 **2026-11-09:** [protected.manifest](../../tests/corpus/protected.manifest)
 records these media's SHA-256s and replay scripts, including Captain's side-B
 swap. Three titles / nine visually reviewed checks pass (Captain, Prince,
 and Bandits); Bandits adds a real INFO-v3 FLUX capture, with reads observed
-on all 19 FLUX positions during boot. [Evidence and scope](../audits/core-consolidation-2026-11-09.md).
+on all 19 FLUX positions during boot. [Evidence and scope](../archive/core-consolidation-2026-11-09.md).
 Later gameplay and hardware comparison remain outside these checks.
 
 
@@ -98,7 +97,7 @@ Later gameplay and hardware comparison remain outside these checks.
 
 ## VALIDATION-004 — DOS 3.1 / 3.1.1 `]` anomaly
 
-**Priority:** 🟢 · **State:** Needs an oracle ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): real ][+ hardware, or MAME once `apple2p` romsets are installed locally.
+**Priority:** 🟢 · **State:** Needs an oracle ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): real ][+ hardware, or MAME once `apple2p` romsets are installed locally.
 
 **Acceptance criterion:** Boot both masters on an oracle; record whether the `]` loop with the head swept to half-track 66 is the disk (an Integer-BASIC HELLO on an Applesoft ][+) or POM2.
 
@@ -117,7 +116,7 @@ Later gameplay and hardware comparison remain outside these checks.
 **Priority:** 🟠 · **State:** Boot survey complete (2026-12-15).
 
 The [200-title audit](../audits/woz-matrix-2026-12-15.md) extends the
-[37 protected disks](../audits/protected-woz-three-way-2026-11-23.md).
+[37 protected disks](../archive/protected-woz-three-way-2026-11-23.md).
 It covers 50 disks per profile and records text-page checks and screenshots
 at 30, 60 and 120 seconds. AppleWin lacks a //c profile. Across the other
 150 titles at 120 seconds, POM2 displayed a screen on 149, MAME on 148
@@ -134,7 +133,7 @@ use disk and frame hashes to compare the same software across builds.
 ## VALIDATION-008 — Disk II and Z80-card facts the 2026-12 hunts left at grade F
 
 **Priority:** 🟡 · **State:** Open. Each is marked `[F]` in the code with
-what would settle it ([audit § 5](../audits/bug-hunt-2026-12-04.md)).
+what would settle it ([audit § 5](../archive/bug-hunt-2026-12-04.md)).
 
 Needs a real machine:
 
@@ -153,7 +152,7 @@ six (sequencer state + read-pulse synchroniser), whose clear is the 556's
 MOTOR ON output, on page images of Apple's drawing 050-0005-01 and Sather's
 Fig. 9.8; the phase latches are not on that net ([A] AppleWin issue #926).
 Now [B] in `DiskIICard_Sequencer.cpp` (`clearSequencerFlipFlops`), pinned by
-`diskii_drives_off`; DEV.md § Flux-event view has it.
+`diskii_drives_off`; docs/dev/storage-disk2-surface.md § Flux events and the revolution anchor has it.
 
 The owner's decision it left: the card's data register **holds** its byte
 into the enable (Sather p. 9-13 item 4, the drawing's gated clock), and POM2

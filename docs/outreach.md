@@ -92,9 +92,9 @@ quote anyone without permission.
 
 ## Next steps
 
-1. Done 2026-12-18: the repository description and the first lines of the
-   v1.3.3 notes, rewritten for a stranger. The next notes open the same way
-   (CLAUDE.md, § Version string locations).
+1. Each release's notes open with lines written for a stranger, as the
+   repository description does
+   ([distribution](distribution.md#version-string-locations)).
 2. Add the row to the Emulation General Wiki.
 3. The system-cfg thread, if the owner chooses it.
 4. Record the traffic every two weeks (GitHub forgets it after 14 days):
@@ -163,7 +163,7 @@ Use the official POM2 icon in every branded video, thumbnail and screenshot.
 The master is [packaging/POM2.svg](../packaging/POM2.svg). For a 1080p
 frame, render it with `rsvg-convert -w 96 -h 96 packaging/POM2.svg > POM2.png`
 and composite it at (64, 32) with transparency. Keep the apple, lettering
-and badge together. The five coloured bars in the first draft were a mistake.
+and badge together.
 
 - [x] First cuts of DIX, a protected WOZ boot and a debugger walkthrough
 - [x] Two screenshots and two English introductions (50 and 150 words)
@@ -173,7 +173,6 @@ and badge together. The five coloured bars in the first draft were a mistake.
 ## First video series — 2026-12-12
 
 Seven drafts are on the production Mac in `~/Desktop/POM2 - YouTube/`.
-The three videos and `Bandits-Retro.png` now use the official icon.
 Nothing was uploaded to YouTube Studio or posted elsewhere. Keep the log
 below for actual posts.
 
@@ -218,8 +217,7 @@ Keep the French Touch credit, visible URL and QR code throughout. Include
    −16 LUFS with 2 dB of peak headroom and short fades at the cuts.
    Export 1080p50 H.264 with stereo AAC at 48 kHz, 256 kb/s and chapter
    markers. Verify the QR code and compare each excerpt with its recorded
-   mix. The temporary capture and editing scripts were
-   removed on 2026-12-12.
+   mix. The capture and editing scripts were not kept.
 
 #### On-screen copy
 
@@ -287,9 +285,7 @@ works. The last five seconds invite the viewer to try the same demo.
    FFmpeg encoded 1920 × 1080 H.264, CRF 15, yuv420p and AAC at 192 kb/s.
    We inspected sample frames, checked both streams with ffprobe, decoded
    each 20-second file end to end and compared the Desktop copies byte
-   for byte. The working scripts (`make.py`, `make2.py`, `render.py`,
-   `debug.py`, `music.py`) were temporary files in `/tmp/p2film/`.
-   The extracted frame sequences were removed to recover space.
+   for byte. The scripts and the extracted frame sequences were not kept.
 
 ### Priorities for the next cut
 

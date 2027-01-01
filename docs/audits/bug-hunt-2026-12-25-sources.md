@@ -56,12 +56,10 @@ of the cursor away, because the boot no longer ends at the same instant as on
 
 | Point | Why |
 |---|---|
-| Video-7, plain hi-res | A film of a real card shows POM2's rule was wrong: lone dots touch. MAME's table fits better, but the film cannot prove it dot by dot. Changed later the same day, on the owner's decision: MAME's rule [D] for this card only. Still [F]: a sharp photo of bytes 00-FF |
+| Video-7, plain hi-res | A film of a real card shows that lone dots touch. MAME's table [D] is used for this card only, on the owner's decision: it fits the film better, but the film cannot prove it dot by dot. Still [F]: a sharp photo of bytes 00-FF |
 | Slinky, carry on an address write | Documented for a clone, inferred for Apple's card. [F] |
 | AY-3-8910 after RESET | The netlist differs from POM2; no real chip was recorded, and the cards carry 8913s |
 | Eve, a read loading CPREG | Inferred from photos, two joints hidden |
-| Epson codes 160-254 in italics | True of the printers; it would put many Apple listings in italics. Settled in [round 7](bug-hunt-2026-12-25-round-7.md): the cards stop bit 7 |
-| DOS 3.3 files after the catalog's end mark | POM2 lists them, DOS does not. Settled in [round 7](bug-hunt-2026-12-25-round-7.md): POM2 follows DOS |
 
 ## Grade audit of the same day
 
@@ -71,11 +69,7 @@ imprecise, all corrected.
 
 ## Not reached
 
-SSI 263 and SC-01: the Phasor manual v1.1, the SC-01 application note. TMS5220
-coding tables, Philips TP101, the speaker circuit, drive sounds. Z80 flags and
+TMS5220 coding tables, the speaker circuit, drive sounds. Z80 flags and
 block instructions, SoftCard II, the ALS card. FujiNet and the Uthernet cards
 (skimmed), the CS8900A sheet. Clock and mouse cards, 6821, 6850, joysticks, the
 ImageWriter's heads. The CFFA schematic. No PAL //c schematic was found.
-
-Reached on 2026-12-30: the Phasor manual v1.1, the SC-01 application note, the
-TMS5220 patents, Philips TP101.

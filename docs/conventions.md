@@ -1,6 +1,6 @@
 # Conventions — the full text
 
-The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinning tests. CLAUDE.md states each one in short; this page decides when the two seem to differ. Moved out of it on 2026-12-24.
+The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinning tests. CLAUDE.md states each one in short; this page decides when the two seem to differ.
 
 - **One concern per file** — each `.cpp/.h` pair owns one subsystem.
 - **THE SILICON IS THE REFERENCE — and every claim about it is GRADED.**
@@ -34,12 +34,11 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
 
   Three rules follow. **A grade-D citation names its revision** (tag or
   commit) — upstream line numbers move on every commit, so `iwm.cpp:248-253`
-  alone designates nothing; the IWM audit found 48 of 55 citations wrong
-  because POM2's mix **at least three** upstream revisions with no pin. A pin
-  also **ages**, and a stale one is worse than none because it inspires
-  confidence: `z80scc`'s named a commit two months behind the code. So a
+  alone designates nothing: POM2's citations mix **at least three** upstream
+  revisions, and an audit found 48 of 55 unpinned IWM ones wrong. A pin also **ages**, and a stale one is worse than none
+  because it inspires confidence. So a
   subsystem's pin is a *table* — what is taken, and what is deliberately not,
-  upstream commit by upstream commit (model: `DEV.md` § Zilog Z8530 SCC).
+  upstream commit by upstream commit (model: docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)).
   **A higher grade is presumed right, not proved right** *(owner,
   2026-12-03)*: where POM2 diverges from MAME because a datasheet, a ROM or
   a measurement says otherwise, that is correct, and the comment says so —
@@ -61,9 +60,9 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   `docs/audits/BRIEF-provenance.md` (claims with no citation) and
   `docs/audits/BRIEF-bug-hunt.md` (defects: the reviewers' brief).
 - **`emuCycles` everywhere** — CPU → audio/UI events carry a CPU-cycle stamp, not wall-clock. Disk-turbo (~60× budget while a drive streams; invisible to the guest, never handed to the device clocks) collapses wall-clock gaps to zero across an audio-buffer tick. Example: `FloppySoundDevice::drainCommands` consumes the stamp from `DiskIICard::seekPhaseW`.
-- **Seen from inside the machine, nothing distinguishes a ×2 universe from a normal one** *(owner's ruling, 2026-11-30)*. **Host pacing** — the speed menu, `--speed`, slow motion, MAX / `--cpu-max`, pause — scales (or stops) the time of the whole emulated universe: the 6502, every card, timer and crystal, the drives, the beam, the printer, every sound in tempo AND pitch (a tape played fast); the same program reaches the same state after the same emulated cycles at any pacing, and nothing saved depends on it. An **accelerator** (Zip Chip, FASTChip, TransWarp, the //c Plus's 4×) is machine state and speeds the 6502 only; the two multiply (×4 inside ×2: a 6502 at ×8, everything else at ×2). Guest-visible timers count the MACHINE clock (`setMachineCpuClock`), never the paced one; a sound source renders emulated time and k enters only at the conversion to host samples, through `pom2::hostPacing(setCpuClock, setMachineCpuClock)` (`HostPacing.h`) and nowhere else. A host-side peripheral the guest can see runs on the machine's time too: the ImageWriter is a `MachineTimeDevice` (`PrinterMechanism.h`) the CPU thread advances by beam cycles, the keyboard repeats a held key itself on the beam's clock (`Keyboard.h`; never `GLFW_REPEAT`), VSDrive is a `SerialMachinePeer` paced by the SSC in machine cycles, the tape counts beam cycles; an accelerator's change of speed ends the CPU slice at the instruction that makes it (`Memory::requestSliceEnd`), so it takes effect there whatever the tick. A card's SESSION record holds no host-sample state (the Echo+'s PSG synthesis: `appendSessionState`). Host time only for what lies outside the machine (the real calendar date, a real network peer, a host synth's pitch, the hand) and host-side plumbing (DC blockers, ramps, backlog leads, autosave delays; under MAX — and past x16, `kHostPacingSoundCeiling` — k is 1.0 and the machine is silent (`AudioDevice::setMachineMuted`); the disk turbo never reaches k, and sound drops what it cannot play). Pinned by `host_pacing_law` and `pacing_invisible` (every card, the same program, the same cycles at every pacing: byte-identical). → [DEV § Clock & threading](../DEV.md#clock--threading)
+- **Seen from inside the machine, nothing distinguishes a ×2 universe from a normal one** *(owner's ruling, 2026-11-30)*. **Host pacing** — the speed menu, `--speed`, slow motion, MAX / `--cpu-max`, pause — scales (or stops) the time of the whole emulated universe: the 6502, every card, timer and crystal, the drives, the beam, the printer, every sound in tempo AND pitch (a tape played fast); the same program reaches the same state after the same emulated cycles at any pacing, and nothing saved depends on it. An **accelerator** (Zip Chip, FASTChip, TransWarp, the //c Plus's 4×) is machine state and speeds the 6502 only; the two multiply (×4 inside ×2: a 6502 at ×8, everything else at ×2). Guest-visible timers count the MACHINE clock (`setMachineCpuClock`), never the paced one; a sound source renders emulated time and k enters only at the conversion to host samples, through `pom2::hostPacing(setCpuClock, setMachineCpuClock)` (`HostPacing.h`) and nowhere else. A host-side peripheral the guest can see runs on the machine's time too: the ImageWriter is a `MachineTimeDevice` (`PrinterMechanism.h`) the CPU thread advances by beam cycles, the keyboard repeats a held key itself on the beam's clock (`Keyboard.h`; never `GLFW_REPEAT`), VSDrive is a `SerialMachinePeer` paced by the SSC in machine cycles, the tape counts beam cycles; an accelerator's change of speed ends the CPU slice at the instruction that makes it (`Memory::requestSliceEnd`), so it takes effect there whatever the tick. A card's SESSION record holds no host-sample state (the Echo+'s PSG synthesis: `appendSessionState`). Host time only for what lies outside the machine (the real calendar date, a real network peer, a host synth's pitch, the hand) and host-side plumbing (DC blockers, ramps, backlog leads, autosave delays; under MAX — and past x16, `kHostPacingSoundCeiling` — k is 1.0 and the machine is silent (`AudioDevice::setMachineMuted`); the disk turbo never reaches k, and sound drops what it cannot play). Pinned by `host_pacing_law` and `pacing_invisible` (every card, the same program, the same cycles at every pacing: byte-identical). → [DEV § Clock & threading](dev/clock-threading.md#clock-worker-thread-and-clock-sources)
 - **A path held as text is UTF-8, and crosses to the OS only through
-  `src/Utf8Path.h`** *(2026-11-29)* — `pom2::fsPath(text)`, `pom2::utf8(path)`
+  `src/Utf8Path.h`** — `pom2::fsPath(text)`, `pom2::utf8(path)`
   (never `path.string()`), `pom2::fopenUtf8`, `pom2::envPath`; every `main`
   starts with `pom2::Utf8Args` (`Utf8Args.h`). On Windows the narrow forms read
   the ANSI code page, which the libretro core (RetroArch's process), the host
@@ -71,7 +70,7 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   fix. Never call `u8path`/`u8string` yourself: on Windows they throw on text
   that is not UTF-8 or on a lone surrogate; the helpers never do. Guard
   `tools/check_utf8_paths.sh`; proof `utf8_paths` (Windows CI) and
-  `pom2_libretro_utf8`. → [DEV § Paths are UTF-8](../DEV.md#paths-are-utf-8-utf8pathh)
+  `pom2_libretro_utf8`. → [DEV § Paths are UTF-8](dev/host-utf8-paths.md#utf-8-paths-utf8pathh)
 - **Never hold `stateMutex` across file I/O** — the lock is taken by the CPU
   worker every 4096-cycle chunk *and* by the UI thread to paint every frame, so
   slow work inside it freezes the machine and the window together, cancel
@@ -99,7 +98,7 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   `EmulationController`'s `WriteBackQueue` and only retires the medium when the
   sink reports the file landed. `StorageCoordinator::ejectAllMedia`, the Liron
   `flushAll` and the host-folder mount all use it.
-  **A medium that dies dirty is rescued, not dropped** *(2026-12-03)*: when
+  **A medium that dies dirty is rescued, not dropped**: when
   the last save before a medium is destroyed fails (quit, headless end,
   libretro unload, SDK `Core`), its last owner calls `rescueUnsaved()` and the
   guest's whole disk goes to `<name>.guest-<timestamp><ext>` beside the image
@@ -107,8 +106,7 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   existing file, never into the image), and the next desktop launch says
   where (`UnsavedMediaNotice_ImGui.cpp`); a rebuild, profile switch or session
   load still refuses instead. Pinned by `media_rescue`.
-- **Media write by default; the write-protect is the notch ON THE DISK**
-  *(2026-09-08)*. Every disk image — 5.25", 3.5", HDV, CFFA, SmartPort unit
+- **Media write by default; the write-protect is the notch ON THE DISK**. Every disk image — 5.25", 3.5", HDV, CFFA, SmartPort unit
   — comes up writable. Write-protect is a property of the disk, as on the
   real thing (a sticker over the sleeve's notch, a 3.5" tab): POM2 models it
   as the image file's **host read-only bit** (`MediaNotch.h`), which every
@@ -134,17 +132,16 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   the disk it protected gets the notch and the flag reverts. The one opt-in
   left is the ProDOS host folder sync (a real directory, a different hazard).
   Pinned by `media_notch`, `media_write_default` and `storage_coordinator`.
-- **A file leaving a guest volume says its own type** *(2026-11-01)*. One
+- **A file leaving a guest volume says its own type**. One
   convention, `HostFileTag.h`: `NAME[#TTAAAA]` (CiderPress / SD-CARD-OS —
   `TT` the ProDOS type, `AAAA` the aux / load address), used only when an
   extension cannot carry the same pair back. It lives in its own file
   because three paths exchange files with the host and all three must spell
   a type the same way — the ProDOS host folder, `pom2_dos33` and the HGR
   Paint editor's `PIC#062000`. **The convention does not change**: files
-  already exported must keep importing faithfully. Drift is the hazard
-  `SettingRebuild.h` records, and it had already happened —
-  `pom2_dos33 get` dropped a B file's load address and `put` guessed
-  `$2000`, silently relocating a file that round-tripped. CP/M is the
+  already exported must keep importing faithfully. The hazard is drift between the three: a
+  path that drops a B file's load address on the way out and guesses `$2000`
+  on the way in silently relocates a file that round-trips. CP/M is the
   exception the convention names: a CP/M file carries NO type, so the
   extension decides and only the `.TXT` text marker appears
   (`CpmDiskFs.h`). One escape rides on it, CiderPress's own `%xx`: a
@@ -156,15 +153,14 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   the host folder maps it both ways, so a guest `LOCK` follows the file out
   of POM2. Pinned by `host_file_tag`, `cpm_disk_fs` and
   `prodos_volume_smoke`.
-- **HDV/CFFA/SmartPort block images autosave** *(2026-09-10)*. The controller
+- **HDV/CFFA/SmartPort block images autosave**. The controller
   injects `Block512Backing::WriteBackExecutor` (`pom2::blockWriteBackExecutor()`) and polls even when paused; media captures
   immutable batches, the runtime commits off `stateMutex`. Per-block versions
   and ordered commit tickets protect concurrent writes and ejects. Errors stay
   dirty and retry. `POST /disk/sync` waits outside the lock; `/status` reports
-  `block_storage`. Host-folder policy is separate. → DEV §
-  Background block-image persistence; tests `block_autosave`,
+  `block_storage`. Host-folder policy is separate. → docs/dev/storage-autosave.md § Block images; tests `block_autosave`,
   `ai_control_server_smoke`.
-- **Floppies autosave too** *(2026-09-19)* — every mounted 5.25" and 3.5"
+- **Floppies autosave too** — every mounted 5.25" and 3.5"
   image (Disk II, SmartPort/Liron 3.5", //c+ on-board) reaches its file ~1 s
   after the drive goes quiet, **without an eject**, so a check of an image's
   bytes may read the file directly (after `POST /disk/sync` for certainty).
@@ -172,10 +168,9 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   + `mediaCommitExecutor()` (runtime, one worker). Every floppy save goes
   through `takeWriteBack`/`commitWriteBack`, so an older capture can never
   overwrite a newer one. The capture bumps the rewind epoch; the poll pauses
-  during a scrub. `/status` adds `floppy_storage`. → DEV § Background floppy
-  persistence; test `floppy_autosave`.
+  during a scrub. `/status` adds `floppy_storage`. → docs/dev/storage-autosave.md § Floppies; test `floppy_autosave`.
 - **A commit never replaces a file it does not recognise, and never saves
-  half a track** *(2026-11-05)*. Before writing, `commitMediaInOrder` checks
+  half a track**. Before writing, `commitMediaInOrder` checks
   the image file against what the mount read or what this process last wrote
   there (`MediaFileStamp`: time and size, then the contents). Changed by
   another program → the file is left alone and the guest's whole disk goes to
@@ -198,19 +193,18 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   nibble writes deliberately do NOT bump — those *are* captured and a rewind is
   expected to undo them — but the floppy autosave's capture does. The cassette
   recording does not bump either: it follows the rewind, cut to each frame's
-  `sideMark` (CASSETTE-002, DEV § Rewind).
+  `sideMark` (CASSETTE-002, docs/dev/state-rewind.md § Rewind / time-travel: ring, transport, policy).
 - **A setting the MACHINE has to take leaves nothing behind on a refusal**
   — write it, ask for the rebuild, and put the key back EXACTLY as it was if
   the rebuild is refused: **absent stays absent** (`Settings::capture` /
   `restore`; `getString(key, "")` collapses the two cases `has()` exists to
-  tell apart, and a refused Apply on a fresh install wrote `slot_1_card=""` …
-  `slot_7_card=""`, so the next launch had no Disk II, no mouse and no sound
-  card). The rule lives in `SettingRebuild.h`
+  tell apart: writing `slot_1_card=""` … `slot_7_card=""` after a refused
+  Apply on a fresh install leaves the next launch with no Disk II, no mouse
+  and no sound card). The rule lives in `SettingRebuild.h`
   (`pom2::applySettingWithRebuild`), whose callers save only once the machine took
-  it — saving first left the next launch running a level the user was told
-  could not be applied. Same shape and same reason as `MouseGrab.h` /
-  `KeyChord.h`: it was policy inside an ImGui callback that no test could
-  reach, and two of the five call sites had drifted. A wrapper that takes the
+  it — saving first would leave the next launch running a level the user was
+  told could not be applied. Same reason as `MouseGrab.h` / `KeyChord.h`:
+  policy inside an ImGui callback is out of reach of every test. A wrapper that takes the
   key as an ARGUMENT must name its shape in `tools/check_settings_keys.sh`,
   which reads the writes statically. Pinned by `settings_roundtrip`.
 - **Every long-lived thread wears an exception barrier** — an exception
@@ -219,7 +213,7 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   diagnose. Spawn through `pom2::guardedThread(tag, fn)` or wrap the body in
   `pom2::runGuarded` (`ThreadGuard.h`). Pinned by `thread_guard`, which forks a
   child so the regression fails a test instead of killing the runner.
-- **A card CPU gets a `Memory::ForeignBus`, never a branch in `M6502`** — POM2 has one 6502 core and it reaches memory through `Memory`. A coprocessor card (`WorkstationCard`) runs that core over its own map by putting a private `Memory` in foreign-bus mode. The rule this obeys is `docs/PERFORMANCE.md` §§ 8.2/8.5: a branch on the bus path costs 13-16 %, testing a flag there 7.2 %. So nothing was added — `flatBus_` *replaces* the `testMode` test both slow paths already made, and `foreignBus_` folds into the derived read gates the way `readDivert_` does. Measured at no cost, hashes identical (§ 9). → [DEV § Foreign bus](../DEV.md#foreign-bus-memoryforeignbus)
+- **A card CPU gets a `Memory::ForeignBus`, never a branch in `M6502`** — POM2 has one 6502 core and it reaches memory through `Memory`. A coprocessor card (`WorkstationCard`) runs that core over its own map by putting a private `Memory` in foreign-bus mode. The rule this obeys is `docs/PERFORMANCE.md` §§ 8.2/8.5: a branch on the bus path costs 13-16 %, testing a flag there 7.2 %. So nothing was added — `flatBus_` *replaces* the `testMode` test both slow paths already made, and `foreignBus_` folds into the derived read gates the way `readDivert_` does. Measured at no cost, hashes identical (§ 9). → [DEV § Foreign bus](dev/card-workstation.md#foreign-bus-memoryforeignbus)
 - **Reach the emulated state through the lock** — `controller->lockState()` returns a `pom2::StateAccess` RAII handle that hands back `Memory` and the CPU, so `st.memory()` cannot be written without having taken `stateMutex`. Bare `stateMutex()` is reserved for mutual exclusion that touches neither (serialising a card pointer against a profile switch, say). It is **non-recursive** — a helper called from both locked and unlocked callers takes a `const pom2::StateAccess&` and lets the caller prove ownership (`MainWindow::plugSlotsFromSettings`). Only three things may reach `memory()`/`cpu()` unlocked: code running before the CPU worker starts, the keyboard latch / paste queue (own mutex, `Keyboard::mtx_`) and atomics, and UI-thread-confined SlotBus *topology* reads.
 - **The guest is inside the loopback perimeter** — an emulated program is not
   outside the machine's trust boundary just because it runs on a 6502. The
@@ -251,19 +245,17 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   the chain is unknown (no peer when the card looked, or one being
   enumerated) — every unit to OPEN/WRITE/CONTROL (`FujiNetCard`), while
   the peer's own `N:` (POM2's built-in `N:` off) and its TNFS host slots
-  stay an open exposure (DEV § FujiNet).
-  → [DEV § Uthernet II](../DEV.md#uthernet-ii-w5100)
+  stay an open exposure (docs/dev/card-fujinet.md § FujiNet card: the guest side).
+  → [DEV § Uthernet II](dev/card-uthernet2.md#uthernet-ii-w5100-the-chip-and-the-card)
 - **`--ai-control` honours the configured token** — `ai_control_token`, or
   `$POM2_AI_CONTROL_TOKEN`, which beats it wherever the server starts (the
   flag, the panel's Start, the launch that re-arms `ai_control_enable`:
-  `AiControlServer::environmentToken`, 2026-12-04 — it used to reach the flag
-  only); with neither set it runs the way the panel does,
+  `AiControlServer::environmentToken`); with neither set it runs the way the panel does,
   token-less on loopback behind the DNS-rebinding `Host` fence, and logs that
-  it did. The fence applies in **both** branches (setting a token used to
-  disable it), no CORS header is emitted anywhere, the compare is
+  it did. The fence applies in **both** branches, token or not; no CORS header is emitted anywhere, the compare is
   constant-time, five token guesses that fail within five seconds arm a 429
   (a refusal that carried no token is not a guess).
-  → [DEV § AI control server](../DEV.md#ai-control-server-aicontrolserver)
+  → [DEV § AI control server](dev/ai-control-server.md#ai-control-server-aicontrolserver-security-http-threading)
 - **A Disk II only grows IWM hooks on an IWM machine** — `$C0nE`/`$C0nF`
   (mode register) and the `$C0nC` write handshake exist because the //c and
   //c+ put an IWM behind those switches; a real Disk II controller has no mode
@@ -272,20 +264,17 @@ The rules of [CLAUDE.md](../CLAUDE.md) with their reasons, exceptions and pinnin
   `DiskIICard::setIwmHost(bool)` gates them and `SlotCardFactory`
   sets it from `profileConfig(...).noPhysicalSlots`. It **defaults to true**,
   so a hand-built card in a test keeps the old behaviour (`iicplus_boot35`
-  relies on that); only the factory path (and the SDK's `Core::attachDiskII`,
-  Pom2Core.cpp:288) narrows it.
+  relies on that); only the factory path (and the SDK's `Core::attachDiskII`) narrows it.
 - **`cmake --build build --target probes` builds the manual tools** deliberately excluded from
   ctest tests (`EXCLUDE_FROM_ALL`; they assert nothing reproducible and some
-  need untracked media). Run it before concluding a capability is missing —
-  the 2026-09-07 sweep said "no built binary can boot an HDV" while
-  `hdv_boot_dump` compiled fine. Probes write under `pom2test::probeOutDir()`
+  need untracked media). Run it before concluding a capability is missing
+  (`hdv_boot_dump` boots an HDV, for one). Probes write under `pom2test::probeOutDir()`
   (`tests/ProbeOutDir.h`: `--out` → `$POM2_PROBE_OUT` →
   `$TMPDIR/pom2_probes`), never the cwd.
 - **Docs in English** — English is the reference language for all Markdown docs (README, CLAUDE, DEV, TODO, CHANGELOG, `docs/`). Write new docs and edits in English; the historical snapshots under `docs/archive/` are unmaintained and may still be French.
 - `tools/coverage.sh` — line coverage over the code the tests link, with a
   floor that may rise and may not fall (`tools/coverage_floor.txt`). Run it
-  before claiming something is untested: the 2026-08-28 plan named three such
-  subsystems and all three had suites. **Two** ratchets: the
+  before claiming something is untested. **Two** ratchets: the
   percentage is blind to code no test binary links and goes *up* when you drop
   a source from a test's link line, so the set of linked `src/**.cpp` is
   recorded in `tools/coverage_linked_sources.txt` and may grow but not shrink.

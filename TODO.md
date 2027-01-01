@@ -1,7 +1,7 @@
 # POM2 — TODO
 
 Active queue reconciled **2026-12-11**. Current release **v1.3.5**.
-The [CHANGELOG](CHANGELOG.md) records completed work, including peripheral changes on main since that tag. Domain entries hold the acceptance criteria. Apple IIgs work belongs to [pom2gs](docs/decisions/project-scope.md#out-of-scope).
+The [CHANGELOG](CHANGELOG.md) records completed work. Domain entries hold the acceptance criteria. Apple IIgs work belongs to [pom2gs](docs/decisions/project-scope.md#out-of-scope).
 
 The [scope ruling](docs/decisions/project-scope.md#the-scope-ruling) still
 applies: core correctness is proactive; supported devices are fixed on report;
@@ -9,6 +9,16 @@ no new card without a named piece of software or an explicit request.
 How a task moves and what must not be scheduled again:
 [docs/backlog/README.md](docs/backlog/README.md). Ideas that are not tasks:
 [docs/backlog/possibilities.md](docs/backlog/possibilities.md).
+
+| § | Holds |
+|---|---|
+| 0 | The chosen direction and its gates |
+| 1 | What can be done now, alone |
+| 2 | What waits for the owner (uploads, decisions) |
+| 3 | What waits for a machine or a measurement |
+| 4 | What waits for a report or a named need |
+| 5 | Frozen |
+| [Backlog by domain](#backlog) | The domain files |
 
 ## 0. Chosen direction — stabilise POM2
 
@@ -21,50 +31,35 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 | 3 | Launch the v1.3.5 packages on their target platforms (§ 3). Windows: driven on GitHub's runners on 2026-12-31, software renderer; a PC with its own graphics driver remains. | Record boot and render per package, including Intel macOS and ARM/Pi. |
 | 4 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
-Desktop check, 2026-12-11, macOS 15.8.3 arm64, local build based on
-`356bcce2`, enhanced NTSC //e. CRT Settings opened and identified the
-AppleWin TV decoder. A numbered 80-column pattern displayed rows 01–24.
-With NTSC (MAME) in MIXED mode, the same bottom four rows showed colour
-fringes with `ntsc_mixed_text=coloured` and white text with `crisp`.
-In the slot 3 VidHD panel, clearing Wide Borders unchecked the box and
-saved `vidhd_wide_borders=false`. Dragging CRT brightness from 0.00 to
-+0.37 raised the mean grayscale level of the same text crop from 0.259 to
-0.625 (normalized 0–1). The headless `ssi263_voice_picker` test clicks
-Formant then Automatic in the mixer's ImGui control, checks the resolved
-voice both without a ROM and with a synthetic ROM, and reloads the saved
-preference. The desktop check with the ROM
-reached Formant; the return to Automatic remains open on that path.
+Row 2 so far, in the desktop window (2026-12-11, macOS 15.8.3 arm64, local build
+based on `356bcce2`, enhanced NTSC //e): CRT Settings names the AppleWin TV
+decoder and its brightness acts (0.00 to +0.37: mean grey of a text crop 0.259 to
+0.625); an 80-column pattern shows rows 01–24; in MIXED under NTSC (MAME) the
+bottom four rows have colour fringes with `ntsc_mixed_text=coloured` and are white
+with `crisp`; clearing VidHD's Wide Borders saves `vidhd_wide_borders=false`.
+**Left there:** the SSI-263 voice's return to Automatic with the ROM present
+(Formant was reached; the headless `ssi263_voice_picker` covers both directions
+without a ROM and with a synthetic one).
 
 **Post-release feature queue**, after the stabilisation gates above:
 
 **Silicon parity: POM2 runs everything the iron runs** (owner, 2026-11-23).
-On 37 protected disks POM2 now boots every title MAME and AppleWin boot. It is
-the only one of the three that boots both The Newsroom and the FLUX images,
-and Lady Tut on a ][.
+On [37 protected disks](docs/archive/protected-woz-three-way-2026-11-23.md) it boots
+every title MAME and AppleWin boot. On
+[200 titles over four profiles](docs/audits/woz-matrix-2026-12-15.md)
+([VALIDATION-007](docs/backlog/validation.md#validation-007)) it shows a screen on
+199 at 120 seconds; the last one needs its parent program. That survey measures
+screen presence only.
 
-[VALIDATION-007](docs/backlog/validation.md#validation-007) measured
-[200 titles on four profiles](docs/audits/woz-matrix-2026-12-15.md).
-POM2 displayed a screen on 199 at 120 seconds. The one remaining disk
-requires its parent program. The survey measures screen presence only.
-
+Implemented, limits in the domain entry:
 [AUDIO-015](docs/backlog/audio.md#audio-015) and
-[CARDS-017](docs/backlog/cards.md#cards-017) passed the
-[vendor media checks](tests/corpus/README.md#vendor-media) with Sweet Micro
-Sound/Speech Generator, Berzap! and ProTERM 3.1.
-
-[UI-015](docs/backlog/ui-debugger.md#ui-015) and
-[UI-018](docs/backlog/ui-debugger.md#ui-018) share the HTTP debugger.
-The [VS Code adapter](tools/vscode-pom2/README.md) passed the VS Code
-extension API checks in Cursor and the headless DAP tests.
-[UI-016](docs/backlog/ui-debugger.md#ui-016) adds breakpoint expressions,
-range watches and a code/data export. [UI-022](docs/backlog/ui-debugger.md#ui-022)
-restores counters and access marks while scrubbing recorded Rewind frames.
-
-## Editor and AY proposals — 2026-12-13
-
-- [ ] **AY hardware validation** — Compare the corrected Digidream replay
-  with a real 8913 recording. Check the first step following a shape
-  write, writes close to counter matches and retention at $0E/$0F.
+[CARDS-017](docs/backlog/cards.md#cards-017)
+([vendor media checks](tests/corpus/README.md#vendor-media)),
+[UI-015](docs/backlog/ui-debugger.md#ui-015),
+[UI-016](docs/backlog/ui-debugger.md#ui-016),
+[UI-018](docs/backlog/ui-debugger.md#ui-018) (the
+[VS Code adapter](tools/vscode-pom2/README.md), checked in Cursor and by the
+headless DAP tests) and [UI-022](docs/backlog/ui-debugger.md#ui-022).
 
 ## 1. Doable alone, now
 
@@ -83,14 +78,14 @@ correctness before cleanup):
 | 4 | [ARCH-010](docs/backlog/architecture-tooling.md#arch-010) | Env vars are in `--help` (2026-11-19); next: design one precedence chain. |
 | 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`DiskImage.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp` and `Memory.cpp` are under theirs; lowering one needs no decision; `W5100Device.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
 
-The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
-serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
-was addressed on 2026-11-30 by the host-pacing law (DEV § Clock & threading;
-CHANGELOG 2026-11-30); reproduce at normal/x2/x4 before closing it. The
-whole machine is under the law since (`pacing_invisible`): the ImageWriter's
-mechanism, the keyboard's auto-repeat, VSDrive and the cassette deck too. A
-card that `pacing_invisible` names is a leak left: fix it at its root, never
-by an allow-list (the outside-world exceptions are named in the test).
+Host pacing, to reproduce at normal/x2/x4 before closing: the non-stock `--speed`
+clock-domain residue (SSI263, hybrid speech/PCM, serial timing —
+[2026-11-09 follow-up](docs/archive/core-bug-hunt-2026-11-09.md)), addressed on
+2026-11-30 by the host-pacing law (DEV § Clock & threading; CHANGELOG
+2026-11-30). The law covers the whole machine, the ImageWriter's mechanism, the
+keyboard's auto-repeat, VSDrive and the cassette deck included. A card that
+`pacing_invisible` names is a leak left: fix it at its root, never by an
+allow-list (the outside-world exceptions are named in the test).
 
 **Gated on a measurement or on other work:**
 
@@ -104,7 +99,6 @@ by an allow-list (the outside-world exceptions are named in the test).
 | TransWarp on a real card | The stalls are modelled since 2027-01-01 and match the published timings of a real card (`TranswarpCard.h` § The 1 MHz cycles). Left for hardware, each a counted loop against the VBL: half speed (27/16 is derived [F]); `LDA $C000` with 0 to 3 NOPs between (does `$C000-$CFFF` wait for the Apple's cycle as screen writes do [F]); the same store loop run from RamWorks bank 3 (AAL: 1 MHz; manual p. 7: fast); whether a //e's internal ROM at `$C100-$C7FF` opens the slot window (only block 2 switch 2 OPEN, a long 40-column listing); the exact length of the slot window; whether the board has a paddle window at all. |
 
 **After the release — reach and users**, each small, independent:
-
 
 | Task | Concrete next action |
 |---|---|
@@ -139,9 +133,9 @@ entry of 2026-12-10. Doable alone:
 | AY-3-8910 die netlist | Simulating `ay_model.v` (lvd2 @ cf8d14db, third-party GPL) would settle the first envelope step after an R13 write for the 8910 — only an input to the owner's decision below, not to the 8913. |
 | Pascal area after a contract or Krunch | `verify` now requires the area to end on the last block, with a `PPM` header and its pseudo-volumes inside it (2026-12-22, from an area PPM expanded: `PPMEXAMP.ZIP`'s `PDUCSD12.PO`, Asimov). Unseen: an area PPM contracted or Krunched [F]. Settled by: boot the same zip's `BOOTPPM.DSK` with `PDUCSD12.PO` (README.TXT gives the AppleWin steps), Delete then Krunch a volume, and run `verify` on the result. |
 | Z8530, Auto Echo's pin | In Auto Echo TxD is wired to RxD (Zilog 1992 p. 2-39): the bytes received go back out. POM2 does not send them back to the host. No known program needs it. |
-| miniaudio 0.11.26 | Full update: device code on every platform, so listen on Linux and in the browser. `POM2 local patch` 1 and 2 are upstream there; keep 3. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| miniaudio 0.11.26 | Full update: device code on every platform, so listen on Linux and in the browser. `POM2 local patch` 1 and 2 are upstream there; keep 3. ([hunt](docs/archive/bug-hunt-2026-12-23-round2.md)) |
 | SCSI: does a utility scan LUNs? | [F] Units 1-7 now answer as absent; every number used to answer as the same disk. Settled by: the bus scan of an Apple II SCSI utility on this card. |
-| ALS CP/M Card, Z80 clock in bank 0 | [B] Sheet 2 of the schematic clocks U22 from the Apple's 7M gated by phase 1 in bank 0: 2 T-states per bus cycle by our count, card RAM included. POM2 runs card RAM at 6 MHz in both banks (`AlsCpmCard.cpp`, `busPerT_`). A change moves the speeds pinned by `als_cpm_card`. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| ALS CP/M Card, Z80 clock in bank 0 | [B] Sheet 2 of the schematic clocks U22 from the Apple's 7M gated by phase 1 in bank 0: 2 T-states per bus cycle by our count, card RAM included. POM2 runs card RAM at 6 MHz in both banks (`AlsCpmCard.cpp`, `busPerT_`). A change moves the speeds pinned by `als_cpm_card`. ([hunt](docs/archive/bug-hunt-2026-12-23-round3.md)) |
 
 ### Follow-up from the research of 2026-11-18
 
@@ -151,7 +145,7 @@ release candidate. Ideas that are not tasks are in
 
 | When | Task | Next action and completion gate |
 |---|---|---|
-| Next audio validation | [AUDIO-014](docs/backlog/audio.md#audio-014) | Compare the corrected Digidream replay with a real AY-3-8913 capture at a known write cycle. Record the match or discrepancy with the hardware evidence. |
+| Next audio validation | [AUDIO-014](docs/backlog/audio.md#audio-014) | The comparison with a real AY-3-8913 in § 3. |
 | After the release | [VALIDATION-009](docs/backlog/validation.md#validation-009) | Check the candidate Applesauce and izapple2 WOZ fixtures for provenance, permitted use and coverage gaps. Add a case only if it exercises a behaviour the corpus lacks. |
 | After the release | [RELEASE-017](docs/backlog/release.md#release-017) | Test one ES-DE or LaunchBox launch and exit with an installed POM2 and a disk path containing spaces. Document the working command. |
 | After the release, owner decision | [UI-025](docs/backlog/ui-debugger.md#ui-025) | Pick an About POM2 image from the recovered comparison and check it in the actual dialog at normal and high DPI. |
@@ -208,7 +202,7 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | Letter chords on non-QWERTY layouts | Ctrl+Alt+F, Ctrl+Alt+G and the quick-slot digits (Ctrl+Alt+[Shift+]0-9) match the GLFW key POSITION (`kKeyF`, `quickSlotChord` in `KeyChord.h`; `isToggleChord` in `MouseGrab.h`); Ctrl+V and Ctrl+Shift+P the layout's letter (`letterFromKeyName`, `keyboard/KeyRouting.h`). Alt+Enter has no letter: Enter is at one place on every layout. Same keys on QWERTY, QWERTZ and AZERTY; on Dvorak, Colemak or Bépo the cap labelled F or G is not the chord (checked against the code 2026-12-22). Owner: letters or positions for the letter chords? |
 | `stb_image` 2.34 | Upstream released 2.31 to 2.34 between 2026-11-08 and 2026-11-19 with many checks on corrupt files, and progressive JPEG coefficients cleared first (2.30 shows uninitialised memory there, measured 2026-12-24); POM2 has 2.30 plus two local patches (the GIF `two_back` pointer, the JPEG inverse DCT in unsigned arithmetic, neither compared with nor sent upstream). Update after the release: 2.32 fixed a regression of 2.31, and PIC support is gone. |
 | A diversion made by the LAST save | Left from "A save onto an empty mount point" (option (a) applied 2026-12-22, round 4: the volume is recorded at mount, a gone file whose folder moved to another file system is refused and retried, and the rescue skips that folder). Still open: should a diversion made by the LAST save (at quit) write a next-launch notice, as a rescue does? Today only the log says where the guest's disk went. ([hunt](docs/audits/bug-hunt-2026-12-22.md)) |
-| miniaudio's WAV reader | POM2 carries two guards upstream lacks (0.11.26 and `dev` 65c1fd3, 2026-11-19): a bound on forward seeks, and a refusal of an RF64 `ds64` chunk under 24 bytes. A 104-byte file hangs upstream's `ma_decoder_init_file` (over 45 s) and holds `ma_decoder_init_memory` for 29 s; issue #1209 there is the Wave64 cousin. The report is written; sending it is the owner's call. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| miniaudio's WAV reader | POM2 carries two guards upstream lacks (0.11.26 and `dev` 65c1fd3, 2026-11-19): a bound on forward seeks, and a refusal of an RF64 `ds64` chunk under 24 bytes. A 104-byte file hangs upstream's `ma_decoder_init_file` (over 45 s) and holds `ma_decoder_init_memory` for 29 s; issue #1209 there is the Wave64 cousin. The report is written; sending it is the owner's call. ([hunt](docs/archive/bug-hunt-2026-12-23-round2.md)) |
 
 Set aside by the owner and not proposed as next steps:
 [RELEASE-001](docs/backlog/release.md#release-001) (history distribution),
@@ -248,7 +242,7 @@ Release obligations: rerun the candidate checklist for each real release.
 | [DISPLAY-015](docs/backlog/display.md#display-015) | Colour-burst constants: a scope on CLRGATE', PAL monitor photos of 2/3-state and isolated burst-less lines; **the colour's return measured on other monitor models** (one model so far — a monitor setting waits for two or three). |
 | [AUDIO-011](docs/backlog/audio.md#audio-011) | Compare multiple inflections, articulation and levels against traceable recordings. For native timbre, reproduce the second resonance across analysis windows; for D7, isolate writes that change RATE or DUR. [Existing measurements](docs/audits/casso-peripheral-scenarios.md#ssi-263-phrase-recordings). |
 | [AUDIO-012](docs/backlog/audio.md#audio-012) | Electrical capture across the //e speaker before any physical model. |
-| [AUDIO-014](docs/backlog/audio.md#audio-014) | Capture an 8913 channel with a live period write near a match. Check the 524,912-cycle plateau in the corrected Digidream replay. |
+| [AUDIO-014](docs/backlog/audio.md#audio-014) | Compare the corrected Digidream replay with a real AY-3-8913 capture at a known write cycle: the first step following a shape write, writes close to counter matches (a live period write among them), retention at $0E/$0F, and the 524,912-cycle plateau. Record the match or discrepancy with the hardware evidence. |
 | Sources 2026-12-10: printers | ImageWriter II: lines printed after SELECT, the dot against the 1/6-inch line, the CR on the wire after `ESC ?`, a self-test photo; the NEC PC-8023A's answer to `ESC` + ASCII 1, 3-6 (POM2 ignores it, [F]); the //c port-2 DSR strobe length; [isolated pin strikes](docs/audits/sources-research-2026-12-28/decisions.md#imagewriter-ii-recordings) to separate impact and carriage noise. ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
 | Sources 2026-12-10: storage | Measure Sony /READY spin-up and step settling across zones. Check the [IIc reset connection](docs/audits/sources-research-2026-12-28/README.md#keyboard-reset-on-the-iic) on board revisions beyond 050-0093-A. Compare [IWM timer counts](docs/audits/sources-research-2026-12-28/README.md#iwm) across revisions and after I/O. Still open are the floating Disk II write-protect line after drive disable, the Liron's `JMP $FABA` on an original ][, [physical UniDisk retention](docs/audits/sources-research-2026-12-28/decisions.md#liron-unit-numbers) across Ctrl-Reset with no bus scan (ROM path tested) and the volume header access byte from Apple's formatter. ([storage](docs/audits/sources-research-2026-12-10/storage_report.md)) |
 | Sources 2026-12-10: video | Whether a write latches the UltraTerm memory page; a TMS9918 sprite pair overlapping only in the border; the PAL //e's LS175 and Q9 levels; the UltraTerm's control 2 after RESET (manual App. Y § Y.5 reloads it from the DIP switches; its schematic, MAME and POM2 keep it), whether reading `$C0n2` or writing `$C0n0` also moves its video switch, and its control 2 bit 3, documented "Unused" (the PAL equations or a card). ([video](docs/audits/sources-research-2026-12-10/video_report.md)) |

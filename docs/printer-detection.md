@@ -113,7 +113,7 @@ manual p. 47 (Table 4-5 and the text under it), "while address lines A2 and A3
 select the chip, A0 and A1 select the actual register": schematic 050-0045-A
 puts CS0 (pin 2) on A3 and /CS1 (pin 3) on A2, so `$C0nC-$C0nF` select nothing
 and read `$FF`: DEVSEL alone turns the card's bus buffer on, onto pulled-up lines. (MAME `a2ssc.cpp` mirrors them on A3 alone since
-2020 and POM2 copied that until 2026-11-01; AppleWin returns nothing there.)
+2020; AppleWin returns nothing there.)
 **A //c port is different:** [B] schematic 050-0093-A sheet 4/5 (page image)
 puts RS0/RS1 on A0/A1 and the select on A4/A5 and the GLU, whose inputs are A0 and
 A3-A7: no A2, so the built-in ports mirror their ACIA there (not measured), and
@@ -146,7 +146,7 @@ stores "state of SW2 and state of CTS") and Table A-7 ("Clear To Send (CTS) is
 true (−) when 0"). So `$C0n2` is the one place a program can read CTS without
 touching the 6551 — whose status register does not carry CTS at all (it only
 gates TDRE). With nothing on the connector the card's pull-ups hold it true
-and the bit reads 0. POM2 stored it as part of `dsw2` until 2026-11-05.
+and the bit reads 0.
 
 SW2:6 (interrupts) and SW1:7 (DCD connected) are **not** readable: MAME puts
 them in a third, non-mapped port (`DSWX`, `a2ssc.cpp:150-157 @ mame0289`).
@@ -217,8 +217,7 @@ card-side of the jumper block. +12 V is RS-232 ON and the 1489 inverts, so the
 states the resistors, not the consequence). An unplugged card reads `$10`,
 exactly like a ready printer. (MAME models the empty port as
 inactive and AppleWin reports DCD/DSR down with no client; both are wrong for
-this card. Until 2026-11-01 this paragraph called the open input "typically
-inactive — unverified on hardware"; the manual settles it.)
+this card.)
 
 **In POM2:** `cable=` on `--printer-port` / `/printer-port`, per port, persisted
 as `ssc_cable_slotN`: `auto` (POM2's historical model — lines active while a
@@ -232,7 +231,7 @@ line interrupt at all. A real one may: [B] the Synertek SY6551 sheet
 (1981-1982 Data Catalog p. 3-174; the SSC's part) and the //c Technical
 Reference Manual App. E ask for DTR alone, the rule POM2's //c ports follow.
 The slot card's choice is explained in DEV
-([DEV](../DEV.md#super-serial-card-slot-2--telnet-bridge), "Tied modem lines").
+([DEV](dev/card-super-serial.md#super-serial-card-acia-firmware-switches-line-interrupts), "Tied modem lines").
 With DCD inactive the SY6551 receives nothing ([B] Synertek p. 3-174); DSR acts on
 neither direction. POM2 keeps receiving, on purpose (`SuperSerialCard.h`). On a //c port only DCD comes from the cable (§6). Pinned by
 `ssc_firmware` (per-cable status bits; a printer going off line mid-job and

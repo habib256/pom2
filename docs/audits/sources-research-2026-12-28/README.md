@@ -34,9 +34,8 @@ the measurement script on the three bundled ImageWriter II recordings.
 ## First pass
 
 The most useful new result is a **measured IWM motor timeout with LATCH set**.
-A second result gives POM2 a repeatable Disk II regression. The initial
-collection changed documentation and tests. The table below includes the
-subsequent changes to both IWM paths.
+A second result gives POM2 a repeatable Disk II regression. The table below
+describes both IWM paths.
 
 The first pass covered 107 local copies across ten topics.
 It includes 65 PDFs, 16 images and 26 text snapshots. Sixteen of the snapshots
@@ -58,11 +57,9 @@ cover. OCR helps find a page. Check the image for pins, numbers and polarity.
 
 [B] Apple 050-0093-A routes RESET* from [keyboard J9 pin 29, sheet 5](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/IIc/Technical/Apple-IIc-Schematic-Page-5.jpg)
 to [IWM UD2 pin 23, sheet 3](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/IIc/Technical/Apple-IIc-Schematic-Page-3.jpg).
-The earlier audit identified J8, the 20-pin internal disk connector.
-The DISKACTY cross-references
+J8 is the 20-pin internal disk connector, not the keyboard's. The DISKACTY cross-references
 between J8-19 and J9-11 distinguish the two. The [PAL redraw, sheets 4 and 8](https://markfixesstuff.com/wp-content/uploads/2026/11/Apple-IIC-Pal-050-0093-A-Schematic-Redrawn.pdf#page=8)
-also identifies J9. This corrects the [20 December audit](../bug-hunt-2026-12-20.md)
-and two code comments. [F] Verify continuity on other board revisions.
+also identifies J9. [F] Verify continuity on other board revisions.
 The IIc Plus has its own MIG reset path.
 
 ### Drive enable after motor-off
@@ -80,8 +77,8 @@ at 7,159,090 Hz. The fixture did not measure floppy spindle coast time.
 
 | Mode | [B] Published design | [A] Reported result | POM2 |
 |---|---|---|---|
-| MOTIM clear, LATCH clear | 8,388,608 ± 100 FCLK | [Post 46](https://www.applefritter.com/content/iwm-reverse-engineering#comment-109195) gives 8,322,817 or 8,322,818 after power-up and reset with no other activity. [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives 8,322,815 in a mode comparison. About 1.163 s, outside the stated tolerance. | Both paths now use 1,188,974 stock cycles. This replaces the nominal 1.172 s. |
-| MOTIM clear, LATCH set | Patent gives 0.5 ms. Specification leaves the count open. | [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives **4,063 FCLK**, about 568 µs. LATCH (bit 0) selects it independently of ASYNC (bit 1). | Both paths now use 581 stock cycles. Previously the IWM used 500 µs and the 5.25-inch shadow used the long delay. |
+| MOTIM clear, LATCH clear | 8,388,608 ± 100 FCLK | [Post 46](https://www.applefritter.com/content/iwm-reverse-engineering#comment-109195) gives 8,322,817 or 8,322,818 after power-up and reset with no other activity. [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives 8,322,815 in a mode comparison. About 1.163 s, outside the stated tolerance. | Both paths now use 1,188,974 stock cycles. The nominal figure is 1.172 s. |
+| MOTIM clear, LATCH set | Patent gives 0.5 ms. Specification leaves the count open. | [Post 74](https://www.applefritter.com/content/iwm-reverse-engineering?page=1#comment-111007) gives **4,063 FCLK**, about 568 µs. LATCH (bit 0) selects it independently of ASYNC (bit 1). | Both paths now use 581 stock cycles. |
 | MOTIM set | Bit 2 disables the timer. | Post 74 reports the bypass in both cases. | Both paths bypass it. |
 
 [The shared timer](../../../src/IWMDriveTimer.h) uses the post 74 counts.
@@ -103,7 +100,7 @@ The reports do not establish that SmartPort firmware requires a precise count.
 
 | Question | Evidence and consequence |
 |---|---|
-| Mode decode and status echo | [B] Rev 19 [pp. 7–9](https://www.brutaldeluxe.fr/documentation/iwm/apple2_IWM_Spec_Rev19_1982.pdf#page=13) supports the selection by A0/L7/L6 and MOTOR-ON, plus mode bits 0–4 in status. Previously the comments at `IWMDevice::modeW` and the 5.25-inch shadow pointed to MAME [D]. |
+| Mode decode and status echo | [B] Rev 19 [pp. 7–9](https://www.brutaldeluxe.fr/documentation/iwm/apple2_IWM_Spec_Rev19_1982.pdf#page=13) supports the selection by A0/L7/L6 and MOTOR-ON, plus mode bits 0–4 in status. |
 | First byte and clock phase | [B] [Bailey, 29 Nov 1983, sheet 1](https://www.brutaldeluxe.fr/documentation/iwm/iwm_19831129.pdf#page=1) advises flushing one byte because the read logic is not reset. [A] [Post 12](https://www.applefritter.com/content/iwm-reverse-engineering#comment-107484) and [post 41](https://www.applefritter.com/content/iwm-reverse-engineering#comment-108185) describe variable slow-clock phase after RESET. [F] The first data value still needs a capture after a known byte. Zero in POM2 is deterministic initialization. |
 | D7 after a valid asynchronous read | [B] Rev 19 [p. 3](https://www.brutaldeluxe.fr/documentation/iwm/apple2_IWM_Spec_Rev19_1982.pdf#page=9) gives 14 FCLK. [A] [Post 43](https://www.applefritter.com/content/iwm-reverse-engineering#comment-108225) reports 14 and occasionally 15 on rev B. [Post 45](https://www.applefritter.com/content/iwm-reverse-engineering#comment-108612) leaves the cause open. Sweep RDDATA against /DEV before adding a condition to `controlAccess`. |
 | Close read pulses | [B] Rev 19 [p. 4](https://www.brutaldeluxe.fr/documentation/iwm/apple2_IWM_Spec_Rev19_1982.pdf#page=10) gives nominal half windows of 14/7/16/8 FCLK for mode bits 4–3 = 00/01/10/11. [A] [Post 14](https://www.applefritter.com/content/iwm-reverse-engineering#comment-107575) reports two pulses 10 FCLK apart on rev A in slow 7M. Post 41 reports filtering on rev B. POM2 omits edges during its half window. [B] Rev B ignores edges closer than 5/6 FCLK (fast 7M/8M), twice that in slow mode (Apple 343S0061-A sheet 53). [A] On rev A such an edge shifts a 1, down to 6 FCLK in slow 7M (posts 14 and 16). On rev B, an edge between the filter and the half window remains [F]. |
@@ -162,7 +159,7 @@ maxima as typical values would misrepresent the evidence.
 
 ## Verification
 
-The following 11 CTest targets passed on this checkout. The Disk II capture
+These 11 CTest targets cover the first pass. The Disk II capture
 ran through both paths with the P6 ROM present. The W5100 test needs a
 local loopback listener. These tests cover the model and its regression
 fixtures. Only the observations explicitly marked [A] come from hardware.

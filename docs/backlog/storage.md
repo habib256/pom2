@@ -2,14 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-Reorganised 2026-10-05. Priorities are inherited from the original TODO;
-older reports are **To verify**, not confirmed defects on current main.
-Before implementation, reproduce the described behavior on current main and
-record the result. If already resolved, remove the active entry and link its
-resolution in the changelog. Frozen work requires a named software need or
-an explicit request before scheduling.
-
-<a id="historical-findings"></a>
+States, the recheck before acting and the rule for frozen work: [README.md](README.md#task-lifecycle).
 
 ## Task index
 
@@ -28,17 +21,17 @@ an explicit request before scheduling.
 
 ## STORAGE-014 — ProDOS host folder write-back
 
-**State:** Done 2026-11-17, pinned `storage_folder_eject_race` ([core priorities](../audits/core-priorities-2026-11-17.md)). **Limit kept:** after four captures, writes made during the fourth commit are flushed inline by the final locked eject. By design, a file deleted on the host while mounted is written back only if the guest changed it.
+**State:** Done 2026-11-17, pinned `storage_folder_eject_race` ([core priorities](../archive/core-priorities-2026-11-17.md)). **Limit kept:** after four captures, writes made during the fourth commit are flushed inline by the final locked eject. By design, a file deleted on the host while mounted is written back only if the guest changed it.
 
 <a id="storage-002"></a>
 
 ## STORAGE-002 — Secondary-bay boot selection and control API
 
-**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): `bootMountedMedia` refuses secondary bays, so the wrong-medium risk is gone; a slot+bay `/media` endpoint needs a decision.
+**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)): `bootMountedMedia` refuses secondary bays, so the wrong-medium risk is gone; a slot+bay `/media` endpoint needs a decision.
 
 **Acceptance criterion (after revalidation):** Select and boot a secondary bay through both the UI and control API, with consistent bay numbering.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1476). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1476).
 
 - 🟡 **Secondary-bay boot selection and control API** *(2026-09-27).*
   `/disk` still only mounts Disk II; add explicit Sony / SmartPort slot-and-bay
@@ -53,11 +46,11 @@ an explicit request before scheduling.
 
 ## STORAGE-005 — SmartPort ProDOS multi-partition
 
-**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../audits/backlog-triage-2026-10-28.md). One image is one volume (`kMaxBlocks = 0x10000`). Reopen when a named multi-partition image is needed.
+**Priority:** 🧊 · **State:** Frozen — [triage 2026-10-28](../archive/backlog-triage-2026-10-28.md). One image is one volume (`kMaxBlocks = 0x10000`). Reopen when a named multi-partition image is needed.
 
 **Acceptance criterion (after revalidation):** Enumerate and read multiple ProDOS partitions from one image using an explicit guest-visible unit mapping.
 
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1528). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1528).
 
 - 🟡 **SmartPort ProDOS multi-partition** — 1 image = 1 unit = 1
   volume today; multi-volume CFFA3000-style not supported.
@@ -66,9 +59,9 @@ an explicit request before scheduling.
 
 ## STORAGE-010 — `.nib` track length
 
-**Priority:** 🧊 · **State:** Frozen — deliberate limit ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)). A rescale would re-base the LSS timeline and every golden, and no software needs it. Reopen if a title is shown to depend on the 200 ms revolution.
+**Priority:** 🧊 · **State:** Frozen — deliberate limit ([triage 2026-10-28](../archive/backlog-triage-2026-10-28.md)). A rescale would re-base the LSS timeline and every golden, and no software needs it. Reopen if a title is shown to depend on the 200 ms revolution.
 
-Fixed 2026-10-27: `.nib` sync bytes follow MAME's rule (`ap2_dsk.cpp`
+`.nib` sync bytes follow MAME's rule (`ap2_dsk.cpp`
 `a2_nib_format::generate_levels_from_nibbles`) — only "FF … FF D5" is a
 sync pattern, 10 cells per $FF; other $FF stay 8; a bit-7-clear byte is
 transparent (`disk_cnib2_smoke`).
@@ -92,7 +85,7 @@ capture's stays as the file has it.) Rescaling re-bases the LSS timeline
 
 ## STORAGE-003 — Heap-backed DiskImage track storage
 
-**State:** Done 2026-11-09: 20688 bytes instead of 253624 → [validation and timing limits](../audits/core-consolidation-2026-11-09.md).
+**State:** Done 2026-11-09: 20688 bytes instead of 253624 → [validation and timing limits](../archive/core-consolidation-2026-11-09.md).
 
 <a id="storage-004"></a>
 
@@ -106,17 +99,11 @@ capture's stays as the file has it.) Rescaling re-bases the LSS timeline
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1537). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1537).
 
 - 🟢 **Half-tracked NIB (88)** — deliberately out of scope as long as
-  WOZ covers it. Its two former companions are done: **Disk II in
-  snapshot** (snapshot v2 with nibble track buffers,
-  `DiskIICard` snapshot v2, pinned `rewind_disk_write` — see [UI/UX]
-  Rewind) and the
-  **Applesauce CNib2 format** (detected in `DiskImage.cpp`'s CNib2 branch of the `.nib` loader, pinned
-  `disk_cnib2_smoke`) — only the literal `.nib2`/`.app` extensions are
+  WOZ covers it. Of the Applesauce CNib2 format (read by the `.nib` loader,
+  pinned `disk_cnib2_smoke`), only the literal `.nib2`/`.app` extensions are
   still missing from `classifyDiskForSlot`.
 
 <a id="storage-008"></a>
@@ -125,9 +112,7 @@ capture's stays as the file has it.) Rescaling re-bases the LSS timeline
 
 **Priority:** 🧊 · **State:** Frozen.
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
-
-**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1545). Original dates and estimates are retained below.
+**Evidence:** [original report](../archive/todo-2026-10-05.md#source-1545).
 
 - 🟢 **Floppy Emu Dual-5.25" + Smartport-Unit-2 modes** — out of scope
   for v1 (4 main modes covered).
@@ -203,7 +188,7 @@ the cassette bootstrap, over serial, Ethernet and cassette, for a real Apple II
 or the one in POM2; `src/adtpro/`); nothing tried on a real machine.
 
 Plan and detail: [adt_server_plan.md](../adt_server_plan.md). Left, from the
-[hunt of 2026-12-04](../audits/bug-hunt-2026-12-04.md):
+[hunt of 2026-12-04](../archive/bug-hunt-2026-12-04.md):
 
 - **A real Apple II on the cable** — the manual checklist of the plan's § 4
   (adapter chipset, baud rates, DTR/RTS, a pulled cable). A pseudo-terminal

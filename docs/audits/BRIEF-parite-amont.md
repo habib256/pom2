@@ -115,7 +115,7 @@ Donc :
    **quels correctifs postérieurs sont pris ou non** — un commit amont peut
    être multi-parties et n'avoir été pris qu'à moitié. Le résultat va dans le
    rapport, et le pin de `DEV.md` doit devenir un tableau, pas un hash
-   (modèle : `DEV.md` § Zilog Z8530 SCC).
+   (modèle : docs/dev/chip-scc8530.md § Zilog Z8530 SCC (`Scc8530Device`)).
 2. Rends le verdict contre le tag **`mame0287`** (ou le `master` d'AppleWin)
    quand aucun pin n'existe.
 3. **Quand une citation ne tombe pas juste sur la révision de référence,
@@ -178,9 +178,9 @@ indiqué** : elle couvre souvent plus de cas que la ligne ci-dessous.
 | Divergence voulue | Justification |
 |---|---|
 | Horloge CPU PAL 1 015 625 Hz, pas le `A2PAL_1M_CLOCK = 1016966` de MAME | `CpuClock.h` — MAME porte un `FIXME` dessus |
-| Biais de relecture du T1 du 6522 à **-1**, pas celui de MAME | `DEV.md` § Mockingboard — l'oracle est TRIBU |
+| Biais de relecture du T1 du 6522 à **-1**, pas celui de MAME | docs/dev/audio-mockingboard.md § Mockingboard: 6522s, bus, interrupts, clocks — l'oracle est TRIBU |
 | Sync MMIO Mockingboard à `syncToCpuCycle()+1` | `DEV.md` — le cycle de donnée en vol |
-| `lssSync` sans la compensation d'offset de MAME | `DEV.md` § Storage |
+| `lssSync` sans la compensation d'offset de MAME | docs/dev/storage-mount.md § The outgoing medium |
 | Boot PROM et séquenceur Disk II propres à POM2 | `DiskIIBootRom.h`, `DiskIICard::ownSequencerStep` |
 | Crochets IWM d'un Disk II conditionnés par `setIwmHost()` | `CLAUDE.md` § conventions |
 | IWM sur sa propre horloge 7,16 MHz | `CpuClock.h`, `POM2_IWM_TICKS_PER_CPU_CYCLE` |

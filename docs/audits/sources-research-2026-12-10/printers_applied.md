@@ -80,11 +80,10 @@ Docs:
   - Medium-high. Both readings are in `pressPrintQuality`.
   - Change if adopted: one quality variable, `ESC c` → Draft, the lights show `quality_`, and `testPrintQualityButton` ("ESC c comes back to the button") is inverted.
   - The owner's prior decision "`ESC c` moves no paper" is unaffected.
-- **C3: self-test body.** Medium-high. The change if adopted, in `selfTestStream()`:
-  - start each line one character later ($7F wraps to $20);
-  - fill to the carriage width (80 characters at 10 cpi);
-  - end with CR (LF from A-8);
-  - run continuously, with Line Feed to stop and Select to resume.
+- **C3: self-test body**: applied since. `selfTestStream()` starts each line one character
+  later and fills the carriage ([sixth follow-up](README.md#sixth-follow-up-across-ten-claims)).
+  The real test runs until Line Feed stops it, and Select resumes it ([report C3](printers_report.md));
+  POM2 queues a 30-line sample.
 - **C5: CTRL-X.** Medium. The ROM's `$275D` restores only the record pointer and the horizontal position, so settings changed inside the cancelled line would survive.
   - Change if adopted: `cancelLine()` restores only curX/curY/formTop and the ink, not the LineState settings.
   - Settled by `ESC E A B C CAN D E F CR` on a real printer.
@@ -94,54 +93,12 @@ Docs:
 - How many lines print after SELECT (0 to 2).
 - Where the dot cell sits against the 1/6-in print line.
 - The ESC ? CR on a wire.
-- The hex-dump separator.
 - The self-test photo.
 - The //c port-2 DSR strobe length.
 - The printer-sound spectrum (the recorded IW II bank could settle it without iron).
 
 **Confidence too low**
-- Report row 6 (hex dump spaces): written as a lead only.
-
-**Outside my files**
-- None needed.
-- `docs/printer-detection.md` needed no change.
-- CHANGELOG entries are for the coordinator:
-  - ESC ? + CR
-  - cut sheet 1/6 in
-  - deselect keeps the buffer
-  - BUSY on deselect
-  - the TDRE comment
-  - the Backes attribution
-
-## Tests and guards
-Built (shared lock, -j2) and run (`ctest`):
-
-| Test | Result |
-|---|---|
-| imagewriter_serial | pass |
-| imagewriter_paper (with 2 new cases) | pass |
-| imagewriter_smoke | pass |
-| imagewriter_techref | pass |
-| imagewriter_escape | pass |
-| imagewriter_soak | pass |
-| imagewriter_pdf | pass |
-| printer_screen_dump | pass |
-| printer_sound | pass |
-| printer_paper_tray | pass |
-| printer_history | pass |
-| parallel_cards | pass |
-| grappler_card_smoke | pass |
-| grappler_printer_state | pass |
-| iic_printer_port | pass |
-| ssc_acia_smoke | pass |
-| adt_speediboot | pass |
-
-All 17 passed.
-
-Guards:
-- `check_file_sizes.sh`: passes. ImageWriter.cpp was +16 over its budget; I trimmed `advance()`'s header comment and my own additions until it fit.
-- `check_includes.sh`: clean.
-- `check_doc_refs.sh`: 0 errors.
+- Report row 6 (hex dump spaces): a lead only at the time, since resolved (below).
 
 The eighth follow-up resolved the ImageWriter II hex-dump separator and line width
 from an [owner's printout](https://i.sstatic.net/IHpoE.jpg). Each line holds
