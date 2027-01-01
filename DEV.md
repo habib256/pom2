@@ -2164,8 +2164,8 @@ one-way shortcut, and flickered.
   (`videoAuxData`; RamWorks banks other than 0 are skipped) and the Eve's
   CPREG auto-write. It costs the fast path nothing: arming clears
   `writable[]` over those pages, the same diversion the write watch and the
-  aux shadow use, and `MemoryWatch.cpp` keeps the three from re-enabling
-  each other's pages.
+  aux shadow use, and `MemoryWatch.cpp` keeps them, and a
+  TransWarp's write-through, from re-enabling each other's pages.
 - **Arming:** a published frame with any soft-switch event arms the log;
   `kVideoLogQuietFrames` (600) frames without one disarm it. Each
   publication trims the entries older than the published frame.
@@ -5209,7 +5209,8 @@ machine clock on 2026-11-30, below) — while
 `setVideoStandard` and Slot Config Apply, never from the accelerator path)
 feeds `SlotBusClock` (`SlotBusClock.h`): the AY `ticksPerSample` derives
 from it, and the lazy sync advances the VIAs by `busTicks(cpuCycles)`, a
-CPU→phase-0 divider with a fractional carry that passes through at ratio 1.
+CPU→phase-0 divider with a fractional carry, kept while the ratio is 1 (until
+2027-01-01 each 1 MHz window of an accelerator dropped it).
 `setMachineCpuClock` supplies the divider's CPU rate without menu pacing.
 Before 2026-09-29 a TransWarp made every note 3.5× sharp and every T1-paced
 tune 3.5× fast. Since 2026-11-09 the Mockingboard and Phasor also consume
@@ -7111,17 +7112,23 @@ arrangement costs (next paragraph).
 **The 1 MHz cycles** *(2027-01-01)*. [B] AAL 6:6: an access to `$C000-$CFFF`
 and a write to `$400-$BFF` / `$2000-$5FFF` ("written through" to the
 motherboard's RAM) each take one cycle at 1 MHz. `TranswarpCard::slowBusCycle`
-gives that in the card's cycles (the fraction is kept, and saved), and
+gives that in the card's cycles (what is left over is kept, and saved: version
+3, always the same size, or the rewind ring grows eightfold), and
 `Memory::noteSlowBusCycle` lengthens the instruction under way, so the beam,
-every device and the frame budget see it. The RAM fast path is untouched: the
+every device and the frame budget see it, the opcode fetch of code that runs
+from a slot's ROM included. The card waits for the Apple's next cycle and takes
+it whole: no text says so, but with that wait the eight SpeedTest loops timed on
+a real card ([A by report] ReActiveMicro's table, in `TranswarpCard.h`) come
+within 3 % (text 1.76x for a real 1.72x; 2.33x without it). The RAM fast path is untouched: the
 card closes it over the two screen areas the way the video write log does
 (`setScreenWriteThrough`, `writable[]` cleared), and over the //e's internal
 ROM with one of the tests `memRead` already made (`internalRomFast_`). That
-also lets the card see internal-ROM accesses to `$C100-$C7FF`, which open its
-slot window as [D] MAME's `dma_r` does. Nothing is charged at 1 MHz, to a card
-that has let go, to a DMA card's processor, or to the host. A run of `STA` to
-the screen comes to 2.10x; [A] AAL measured 2.0x on such a loop, and [F] the
-difference is not explained (`TranswarpCard.h`). Not modelled: RamWorks banks
+ROM costs its cycles but opens no slot window: [D] MAME's `dma_r` sees it, for
+20 µs; with the board's half second, 40-column output would never leave 1 MHz
+on a //e set as the manual's Fig. 2 draws it ([F] the board's decoder). Nothing
+is charged at 1 MHz, to a card that has let go, to a DMA card's processor, or
+to the host where it says so (`setUnattributedAccess`: debugger, Paint, SDK);
+a FujiNet block is bounded at about 40 cycles. Not modelled: RamWorks banks
 past the second, where AAL (1 MHz) and the manual p. 7 (fast) disagree.
 
 **Only a power-up activates the card** *(2026-12-22)*. `onReset` leaves it
@@ -7268,14 +7275,16 @@ the paddle delay, is wrong. Any write between the four `$5A`, RAM and stack
 included, cancels the unlock: `flatBus_` diverts every write to `memWriteSlow`
 while a count is under way, nothing on the hot path (`Memory::noteUnlockWrite`). **Writes reach the
 motherboard** (MAME `do_io` on each), so AN0-AN3 work locked or not, but for the
-manual's p. 24 rule *(2027-01-01)*: an unlocked write to `$C058-$C05F` made by
-code in the cache stays in the chip. `ZipChip::writeStaysInChip` takes an
-instruction for cached once it has run with the chip on and outside a slow
-window; it remembers 32 of them, not a cache ([F], `ZipChip.h`). Left out: the
+manual's p. 24 rule *(2027-01-01)*: an unlocked access to `$C05A-$C05F`, read or
+written, made by code in the cache stays in the chip. `ZipChip::staysInChip`
+takes an instruction for cached once it has run unlocked, with the chip on and
+outside a slow window; it remembers 32 of them by address, not a cache ([F],
+`ZipChip.h`: the manual's own outline, which reads its code once and runs it
+once, is still judged uncached). Left out: the host's own accesses, the
 //c Plus's soldered chip, whose writes do reach the board ([B] IIc Technical
 Reference App. H p. 626), the four unlocking writes, and a socket CPU halted by
-a TransWarp or a DMA card. An unlocked + fast *read* skips the annunciator
-(MAME's "executes from cache").
+a TransWarp or a DMA card. An unlocked + fast *read* of `$C058`/`$C059`, and any
+on the //c Plus, skips the annunciator (MAME's "executes from cache").
 
 **Speed.** The `$C05D` speed (4 MHz at reset), or stock when disabled; 52 ms at the stock clock after a masked slot's
 `$C0nX` (:1531-1535 @ mame0289), 5 ms after a speaker toggle (mask bit 0, :1880 @ mame0289) or a
@@ -7322,7 +7331,7 @@ settings, snapshots, the SDK's state check — stays the machine's own. Every
 off), owned by `EmulationController::setZipChipInstalled`. Snapshot: a Memory
 trailer section (the chip has no slot); the blob stays version 1 (the 1.3.3
 layout) while `$C05D` is `$00`, version 2 once a speed is set, version 3 once
-a cached `$C058-$C05F` write is known. The //c Plus seats its own instance
+a cached `$C05A-$C05F` access is known. The //c Plus seats its own instance
 at every profile load (`installSocketAccelerator`): its 4 MHz is this chip,
 driven by its ROM at reset, not a fixed profile budget.
 
@@ -11452,7 +11461,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   the burst a rewind during a DOS SAVE punched a hole in the sector, and with
   write-back on that hole reached the `.dsk`. Pre-v4 blobs restore with an idle
   controller.
-* **TransWarp v2** (`TranswarpCard.cpp:41`, `kSnapVersion`) serialises `displaced_`, the 4 KB
+* **TransWarp v2** (`TranswarpCard.cpp`, `kSnapVersion`; v3 since 2027-01-01 adds where its last 1 MHz access ended) serialises `displaced_`, the 4 KB
   of `$F000` ROM the card holds while it shadows — the only copy of Applesoft +
   Monitor at that moment. The loader used to re-derive `shadowing_` and a later
   `$C072` wrote stale or zero bytes over the ROM.
@@ -20792,7 +20801,7 @@ machine, so the actions given to the first one were lost. `main.cpp` holds them
 (`waitsForRom`): `--tape`, `--35-disk*` and `--rgb-card-invert-bit7`, the
 frame-30 step (folder, blank disk, `--mount`), then the deferred actions, in the
 usual order. A session or a recording brings its own machine and waits for
-nothing, nor does `--ai-control`, whose client may load its own program; a session the user loads meanwhile drops them.
+nothing, nor does `--ai-control` once its server is up, whose client may load its own program (the log warns); a session the user loads meanwhile drops them.
 
 **`RomFetchEntry::altPresentSize`** *(2026-09-08, bug hunt #10)*: a local
 file of that size counts as present even though a download must match
@@ -23338,7 +23347,7 @@ memRead's three gates (Memory.h § Read watchpoints) and `writable[]` is
 cleared below `$C000` so memWrite's own test fails (§ Write watchpoints;
 `ramWritable()` then reports RAM below `$C000` as writable). Every restore
 path of `writable[]` — a write watch disarmed, the aux shadow, the video
-write log, the heatmap itself — leaves a byte diverted while any of the
+write log, a TransWarp's write-through, the heatmap itself — leaves a byte diverted while any of the
 others still holds it (`writeHeldDiverted`). `memReadSlow` /
 `memWriteSlow` hand the diverted accesses to `MemoryWatch.cpp`
 (`noteDivertedRead` / `noteDivertedWrite`). Closed: hashes identical
@@ -23891,8 +23900,8 @@ and withdraws the download offer if it is open (a drop goes through it, `romOffe
 File ▸ Insert disk and boot, Recent disks, the Disk Library) waits in `DiskWaitingForRom` (`RomOfferText.h`); `bootDiskThatWaited`, polled every frame, boots it as
 soon as a ROM is loaded, whoever loaded it. Until 2026-12-31 it was lost with one log line. The last one asked for
 wins; a session loaded meanwhile drops it, and so does **Do not start this disk** on the empty screen. Inserting another
-disk without booting does not. Once it boots, the Welcome panel closes: it covered the screen. It lives in memory only: a restart forgets it. `--prodos-folder` and
-SmartPort `--mount`s given beside it do not survive the switch to the new machine.
+disk without booting does not. Once it boots, the Welcome panel closes: it covered the screen. It lives in memory only: a restart forgets it. The command line's other
+actions wait with it, except with `--ai-control` (§ below), where they have already run on the machine the ROM replaces.
 `MainWindow`'s
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only
 the //c firmware resolves (the browser bundle). The release boot smoke passes

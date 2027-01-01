@@ -124,7 +124,8 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "source.", "SlinkyCard.h/.cpp" },
     { "transwarp", "CPU & memory", "TransWarp accelerator (Applied Engineering)", AbsLevel::H1,
       "The accelerator as a policy: $C074 speed control, the $F000 ROM-shadow "
-      "window and a slow-cycle budget; a change of speed ends "
+      "window, the slow windows and the board's 1 MHz cycles ($C000-$CFFF, "
+      "writes to screen memory); a change of speed ends "
       "the CPU slice (transwarp_chunk_sampling)",
       "POM2 has one CPU core and one clock: no 65C02 at 3.6 MHz on its own "
       "clock domain.", "TranswarpCard.h/.cpp" },
@@ -135,7 +136,7 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "or //e (the CPU core then runs 65C02 code); the //c Plus's built-in "
       "4 MHz is this same chip",
       "Same reason as the TransWarp: a speed policy on the one CPU core; the "
-      "cache is not modelled, so RAM cards the real chip must be configured "
+      "cache is not modelled but for $C05A-$C05F accesses made from it, so RAM cards the real chip must be configured "
       "for work as they are.", "ZipChip.h/.cpp" },
     { "fastchip", "CPU & memory", "FASTChip //e (6502-socket accelerator)", AbsLevel::H1,
       "The User's Guide's $C06A-$C06F registers: unlock, enable, slot "

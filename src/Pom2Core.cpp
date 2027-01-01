@@ -1624,14 +1624,17 @@ void Core::clearWatchedAddresses()
     impl_->memory.clearWriteWatches();
 }
 
+// The host's accesses, not an instruction's (Memory::setUnattributedAccess).
 std::uint8_t Core::read(std::uint16_t address)
 {
-    return impl_->memory.memRead(address);
+    Memory& m = impl_->memory; m.setUnattributedAccess(true);
+    const std::uint8_t v = m.memRead(address); m.setUnattributedAccess(false); return v;
 }
 
 void Core::write(std::uint16_t address, std::uint8_t value)
 {
-    impl_->memory.memWrite(address, value);
+    Memory& m = impl_->memory; m.setUnattributedAccess(true);
+    m.memWrite(address, value); m.setUnattributedAccess(false);
 }
 
 void Core::setKeyHeld(std::uint16_t token, bool down)

@@ -38,8 +38,9 @@ namespace {
 constexpr uint32_t kSnapMagic   = 0x50525754u;   // 'TWRP' little-endian
 // v2 appends the displaced $F000 window (see appendSnapshotState). v1 blobs
 // still load — they simply leave `displaced_` at whatever the live card has.
-// v3 appends stall64_, and is written only while it is not 0, so that a state
-// without it stays readable by 1.3.5 and older.
+// v3 appends stall16_ and lastSlowEnd_, always: a byte that came and went moved every section
+// after this one, and the rewind ring, which compares at equal offsets, kept
+// them whole (6.5 MB became 54 in a minute, bug hunt 2027-01-01).
 constexpr uint16_t kSnapVersion = 3;
 
 /// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
@@ -102,16 +103,23 @@ double TranswarpCard::cpuSpeedMultiplier() const
     return fullAcceleration() ? kFullSpeed : kHalfSpeed;
 }
 
-int TranswarpCard::slowBusCycle()
+int TranswarpCard::slowBusCycle(uint64_t at)
 {
     const double speed = cpuSpeedMultiplier();
     if (speed <= 1.0) return 0;
-    // One Apple cycle is `speed` of the card's, and one is counted already:
-    // 148/64 at full speed, 44/64 at half, exactly.
-    stall64_ += static_cast<int>((speed - 1.0) * 64.0);
-    const int whole = stall64_ / 64;
-    stall64_ %= 64;
-    return whole;
+    // The cycles run since the last such access, which ended as an Apple cycle
+    // did: 3.5 of them make one (1.75 at half speed). The card waits for the
+    // next to begin, then takes it whole. `speed` counts the refresh too; where
+    // that alone runs past the beginning, the wait has hidden none of it.
+    // All in 16ths of the card's cycle, 53 (27) to an Apple cycle.
+    const uint64_t apple  = static_cast<uint64_t>(speed * 16.0);
+    const uint64_t clocks = speed == kFullSpeed ? 2 : 4;       // 7ths of an Apple cycle each
+    const uint64_t run    = at > lastSlowEnd_ ? at - lastSlowEnd_ : 0;
+    const uint64_t begin  = std::max((run * clocks + 6) / 7 * apple, run * 16);
+    const uint64_t total  = static_cast<uint64_t>(stall16_) + begin + apple;
+    stall16_     = static_cast<int>(total % 16);
+    lastSlowEnd_ = at - run + total / 16;
+    return static_cast<int>(total / 16 - run) - 1;
 }
 
 void TranswarpCard::advanceCycles(int cycles)
@@ -352,7 +360,8 @@ void TranswarpCard::powerUp()
     readA2Rom_ = false;
     halted_    = false;
     slowCycles_ = 0;
-    stall64_ = 0;
+    stall16_ = 0;
+    lastSlowEnd_ = 0;
     // Full speed at power-up: the firmware itself writes $C074 = 0 before it
     // boots the Apple ([C] ROM v1.4 +$2C9). MAME keeps m_bIn1MHzMode across
     // reset_from_bus and does not cancel m_timer, so its next slot-window
@@ -377,7 +386,7 @@ void TranswarpCard::onReset()
 void TranswarpCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     byteio::putU32(out, kSnapMagic);
-    byteio::putU16(out, stall64_ ? kSnapVersion : uint16_t{2});
+    byteio::putU16(out, kSnapVersion);
     out.push_back(dsw1_);
     out.push_back(dsw2_);
     out.push_back(enabled_   ? 1 : 0);
@@ -398,7 +407,8 @@ void TranswarpCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // XOR delta codec collapses them to nothing after the first keyframe.
     out.push_back(shadowing_ ? 1 : 0);
     if (shadowing_) out.insert(out.end(), displaced_.begin(), displaced_.end());
-    if (stall64_) out.push_back(static_cast<uint8_t>(stall64_));   // v3
+    out.push_back(static_cast<uint8_t>(stall16_));   // v3
+    byteio::putU64(out, lastSlowEnd_);
 }
 
 void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -418,7 +428,7 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         tail.pos += 6 + 4;  // flags/DIPs + slow-cycle count, checked above
         if (!tail.has(1)) return;
         const bool carriesRom = tail.u8() != 0;
-        if (!tail.has((carriesRom ? kRomSize : 0) + (version >= 3 ? 1 : 0))) return;
+        if (!tail.has((carriesRom ? kRomSize : 0) + (version >= 3 ? 1 + 8 : 0))) return;
     }
 
     dsw1_      = r.u8();
@@ -449,7 +459,8 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
             haveBlobDisplaced = true;
         }
     }
-    stall64_ = version >= 3 ? r.u8() & 63 : 0;
+    stall16_ = version >= 3 ? r.u8() & 15 : 0;
+    lastSlowEnd_ = version >= 3 ? r.u64() : 0;
     // RECONCILE THE PHYSICAL WINDOW, don't just believe a flag. A snapshot
     // or rewind restore goes through `Memory::restoreMainRam`, which skips
     // every byte `writable[]` says is ROM — so $F000-$FFFF is NOT part of

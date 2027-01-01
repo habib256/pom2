@@ -759,7 +759,8 @@ Configuration v1 is four bytes: version, No-Slot Clock present, enabled and
 slot (255 means no slot). Configuration v2 appends a socket-accelerator kind byte and one
 parameter: 1 = Zip Chip + its boot-fast flag, 2 = FASTChip //e + its power-on speed
 (0-40, the speed register's scale; FastChip.h). The chip's live registers travel in the
-machine snapshot like the Zip Chip's.
+machine snapshot like the Zip Chip's. The Zip's record gains 32 16-bit addresses (version 3,
+2027-01-01) once its program has used `$C05A-$C05F` unlocked; 1.3.5 refuses a session with them.
 The ENV section carries the exact firmware and geometry used to build the
 candidate; standalone `.pom2snap` loads continue comparing ENV without
 installing it.
@@ -1240,7 +1241,9 @@ with the bit set because the runtime fails their canonical encoding check.
 TransWarp identity is empty or its 4096-byte firmware; volatile state uses
 the existing versioned snapshot, including displaced motherboard ROM.
 Its slow-window count reaches half a second since 2026-12-25; 1.3.4 clamps it
-near 2,900 cycles and refuses a session saved with more.
+near 2,900 cycles and refuses a session saved with more. Version 3 (2027-01-01)
+appends nine bytes: the 16ths of a cycle left over and the 6502 cycle its last
+1 MHz access ended on. 1.3.5 refuses any session with the card fitted since.
 Sound II (MBS3), Echo (EP2) and Phasor (PHS3) retain their record sizes.
 In each trailing SSI-263 record, sessions encode the latched phoneme in
 the playback field and zero the PCM offset and fractional resampler.

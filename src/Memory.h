@@ -115,7 +115,7 @@ public:
     /// 3.6 x 4 = ~14x with both fitted — and then, until 2026-11-18, the
     /// Zip took over at ~3.9x inside every TransWarp slow-down window, which
     /// is exactly when the card had asked for 1 MHz.
-    void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; void noteSlowBusCycle(uint16_t addr); uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); bool accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
+    void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; void noteSlowBusCycle(); bool accelCached(pom2::CpuSocketAccelerator&, uint16_t); uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); bool accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
     double cpuSpeedMultiplier() const
     {
         const double m = slots.cpuSpeedMultiplier();
@@ -888,7 +888,7 @@ public:
     /// A write in progress is the debugger's own (a Memory-viewer edit of a
     /// display switch, the assembler): the video event it throws names no
     /// instruction, and the memory heatmap does not record it. Set and
-    /// cleared by Debugger::patchMemory (and the Paint editor's switches).
+    /// cleared by Debugger::patchMemory, Paint's switches and the SDK's read/write.
     void setUnattributedAccess(bool on) { unattributedAccess_ = on; }
     /// A machine restore normally empties the soft-switch log and the
     /// published frame: their cycles belong to a timeline that is gone. The

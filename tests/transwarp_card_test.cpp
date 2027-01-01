@@ -27,6 +27,7 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "SlotBus.h"
+#include "SlotBusClock.h"
 #include "TranswarpCard.h"
 #include "ResourcePaths.h"
 
@@ -335,6 +336,27 @@ void testRomShadow()
 }
 
 // ── The 1 MHz cycles (TranswarpCard.h): $C000-$CFFF, and screen writes ────
+/// What one instruction costs, in the card's cycles.
+int costOf(Memory& mem, M6502& cpu, uint16_t pc)
+{
+    cpu.setProgramCounter(pc);
+    const uint64_t before = mem.getCycleCounter();
+    cpu.step();
+    return static_cast<int>(mem.getCycleCounter() - before);
+}
+
+/// The same bytes read by a slot: code that runs from a card's ROM.
+struct RomCard : SlotPeripheral
+{
+    std::string_view name() const override { return "ROM of NOPs"; }
+    uint8_t slotRomRead(uint8_t) override { return 0xEA; }
+};
+struct HalfSpeedDma : SlotPeripheral
+{
+    std::string_view name() const override { return "holds the bus at half speed"; }
+    double cpuSpeedMultiplier() const override { return 0.5; }
+};
+
 /// How many times faster than a stock Apple 1600 runs of `code` (3 bytes) go.
 double speedOf(Memory& mem, M6502& cpu, const TranswarpCard& tw, std::array<uint8_t, 3> code)
 {
@@ -361,7 +383,9 @@ void testOneMegahertzCycles()
     TranswarpCard* tw = plug(mem, 4);
     auto is = [](double got, double want) { return std::fabs(got - want) < 0.005; };
     const double full = TranswarpCard::kFullSpeed;
-    const double oneSlow = 4.0 / (3.0 / full + 1.0);   // 2.10
+    // Three cycles of the card's are 0.91 Apple cycle: it waits for the next,
+    // then takes one. [A] AAL 6:6 measured 2.0 on a loop of such stores.
+    const double oneSlow = 2.0;
 
     assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x60}), full) && "STA $6000 is all card");
     assert(is(speedOf(mem, cpu, *tw, {0xAD, 0x00, 0x20}), full) && "a screen READ is the card's RAM");
@@ -375,8 +399,13 @@ void testOneMegahertzCycles()
 
     // Half speed: the same Apple cycle, fewer of the card's.
     tw->setFullAcceleration(false);
-    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x20}), 4.0 / (3.0 / TranswarpCard::kHalfSpeed + 1.0)));
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0x20}), 4.0 / 3.0));
     tw->setFullAcceleration(true);
+
+    // Nothing at $D000, and all of $C800-$CFFF.
+    assert(is(speedOf(mem, cpu, *tw, {0xAD, 0x00, 0xD0}), full));
+    assert(is(speedOf(mem, cpu, *tw, {0xAD, 0x00, 0xC8}), oneSlow));
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x00, 0xCF}), oneSlow));
 
     // At 1 MHz every cycle already is one: nothing more to pay.
     mem.memWrite(0xC074, 1);
@@ -391,6 +420,44 @@ void testOneMegahertzCycles()
     mem.setVideoWriteLog(false);
     mem.setWriteWatch(0x2080, false);
     assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x80, 0x20}), oneSlow) && "another diversion dropped ours");
+    // Each of them alone, the log disarmed.
+    mem.setAuxShadow(false, true, 0);
+    mem.setAuxShadow(false, false, 0);
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x80, 0x20}), oneSlow) && "the aux shadow dropped ours");
+
+    // A restore across $C074 = 3 takes the diversion back with the bus.
+    std::vector<uint8_t> running;
+    tw->appendSnapshotState(running);
+    mem.memWrite(0xC074, 3);
+    tw->loadSnapshotState(running.data(), running.size());
+    assert(is(speedOf(mem, cpu, *tw, {0x8D, 0x80, 0x20}), oneSlow) && "a restored card writes the screen for free");
+
+    // The host's own writes cost the program nothing, and leave the card alone.
+    cpu.clearInFlightCycles();
+    std::vector<uint8_t> before, after;
+    tw->appendSnapshotState(before);
+    mem.setUnattributedAccess(true);
+    for (int i = 0; i < 100; ++i) mem.memWrite(static_cast<uint16_t>(0x2000 + i), 1);
+    mem.setUnattributedAccess(false);
+    tw->appendSnapshotState(after);
+    assert(cpu.getCurrentInstructionCycles() == 0 && before == after);
+    // A block written inside an instruction is bounded.
+    for (int i = 0; i < 1000; ++i) mem.memWrite(static_cast<uint16_t>(0x2000 + i), 1);
+    assert(cpu.getCurrentInstructionCycles() < 50);
+
+    // Code that runs from a slot's ROM: both cycles of a NOP are the Apple's,
+    // the opcode fetch included.
+    mem.slotBus().plug(5, std::make_unique<RomCard>());
+    (void)costOf(mem, cpu, 0xC500);
+    int nops = 0;
+    for (int i = 0; i < 160; ++i) nops += costOf(mem, cpu, static_cast<uint16_t>(0xC510 + i));
+    assert(nops == 160 * 2 * 53 / 16 && "an opcode fetched from a slot ROM was not charged");
+    // Another card holds the machine below its clock: nothing owed.
+    mem.slotBus().plug(2, std::make_unique<HalfSpeedDma>());
+    assert(mem.slotBus().cpuSpeedMultiplier() < 1.0 && costOf(mem, cpu, 0xC510) == 2);
+    mem.slotBus().unplug(2);
+    mem.slotBus().unplug(5);
+
     mem.setVideoWriteLog(true);
     mem.memWrite(0xC074, 3);                 // the card lets go of the bus
     mem.setVideoWriteLog(false);
@@ -400,51 +467,168 @@ void testOneMegahertzCycles()
     mem.slotBus().unplug(4);
     mem.memWrite(0x0480, 0xA5);
     assert(mem.memRead(0x0480) == 0xA5);
-    std::printf("  ok: $C000-$CFFF and screen writes cost one Apple cycle (%.2fx on STA $2000)\n", oneSlow);
+    std::printf("  ok: $C000-$CFFF and screen writes wait for an Apple cycle and take it (%.2fx on STA $2000)\n", oneSlow);
 }
 
-// A //e answers $C100-$C7FF from its own ROM under INTCXROM: the card drives
-// that address too ([D] MAME transwarp.cpp:259-279 @ mame0289, dma_r).
-void testInternalRomOpensTheSlotWindow()
+// [A by report] ReActiveMicro's table of SpeedTest 2.2.2 on a real //e with the
+// card (TranswarpCard.h): loops of the same shape, within 5 %.
+void testRealCardSpeeds()
+{
+    struct Loop { const char* what; std::vector<uint8_t> code; double real; };
+    std::vector<Loop> loops{{"memory write", {}, 119.2 / 59}, {"text writes", {}, 115.0 / 67},
+                            {"lo-res writes", {}, 118.0 / 51}, {"memory read", {}, 119.2 / 37},
+                            {"hi-res fill", {}, 114.5 / 42}};
+    auto add = [](std::vector<uint8_t>& c, std::initializer_list<uint8_t> b, int n) {
+        for (int i = 0; i < n; ++i) c.insert(c.end(), b);
+    };
+    add(loops[0].code, {0x8D, 0x00, 0x40}, 8);               // STA $4000
+    add(loops[1].code, {0x99, 0x80, 0x04}, 24);              // STA $0480,Y
+    add(loops[2].code, {0xA9, 0x00, 0xA9, 0x00, 0x99, 0x80, 0x04}, 24);   // LDA # twice, STA $0480,Y
+    add(loops[3].code, {0xAD, 0x00, 0x40}, 8);               // LDA $4000
+    add(loops[4].code, {0x91, 0x06, 0xC8, 0xD0, 0x00}, 24);  // STA ($06),Y; INY; BNE
+    for (Loop& loop : loops) {
+        add(loop.code, {0xCA, 0xD0, 0x00}, 1);               // DEX, BNE
+        double time[2];
+        for (const bool fitted : {false, true}) {
+            Memory mem;
+            M6502 cpu(&mem);
+            mem.setCpu(&cpu);
+            if (fitted) (void)plug(mem, 4);
+            for (std::size_t i = 0; i < loop.code.size(); ++i)
+                mem.memWrite(static_cast<uint16_t>(0x0C00 + i), loop.code[i]);
+            mem.memWrite(0x07, 0x40);                        // ($06) = $4000
+            cpu.clearInFlightCycles();
+            cpu.setProgramCounter(0x0C00);
+            const uint64_t from = mem.getCycleCounter();
+            for (int turns = 0; turns < 500; ) {
+                cpu.step();
+                if (cpu.getProgramCounter() >= 0x0C00 + loop.code.size()) { cpu.setProgramCounter(0x0C00); ++turns; }
+            }
+            time[fitted] = static_cast<double>(mem.getCycleCounter() - from) / mem.cpuSpeedMultiplier();
+        }
+        const double got = time[0] / time[1];
+        std::printf("      %-14s %.2fx (a real card: %.2fx)\n", loop.what, got, loop.real);
+        assert(std::fabs(got / loop.real - 1.0) < 0.05);
+    }
+    std::printf("  ok: the speeds measured on a real card\n");
+}
+
+// A //e's own ROM at $C100-$C7FF costs its 1 MHz cycle and opens no window:
+// with the manual's own settings (slots 2, 4, 6 at 1 MHz) 40-column output
+// would never leave it (TranswarpCard.h § The slowdowns).
+void testInternalRomLeavesTheSlotWindow()
 {
     Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
     mem.setIIEMode(true);
     TranswarpCard* tw = plug(mem, 4);
+    for (int s = 1; s <= 7; ++s) tw->setSlotAccelerated(s, false);
     mem.memWrite(0xC007, 0);                 // INTCXROM on
-    (void)mem.memRead(0xC500);
-    assert(tw->slowCyclesRemaining() == 0 && "slot 5 ships accelerated");
+    for (const uint16_t a : {0xC100, 0xC200, 0xC300, 0xC600, 0xC800}) {
+        cpu.clearInFlightCycles();
+        (void)mem.memRead(a);
+        assert(cpu.getCurrentInstructionCycles() >= 2 && "the internal ROM hid the cycle from the card");
+    }
+    assert(tw->slowCyclesRemaining() == 0 && "the internal ROM opened a slot's window");
+    mem.memWrite(0xC006, 0);                 // INTCXROM off: the slot answers
     (void)mem.memRead(0xC600);
-    assert(tw->slowCyclesRemaining() > 0 && "the internal ROM hid the access from the card");
-    tw->onPowerCycle();
-    mem.memWrite(0xC006, 0);                 // INTCXROM off, SLOTC3ROM off
-    tw->setSlotAccelerated(3, false);
-    (void)mem.memRead(0xC300);
-    assert(tw->slowCyclesRemaining() > 0 && "$C3xx from the 80-column firmware too");
-    std::printf("  ok: internal-ROM accesses to $C100-$C7FF open the window\n");
+    assert(tw->slowCyclesRemaining() > 0);
+    std::printf("  ok: the internal ROM costs its cycles and opens no slot window\n");
 }
 
-// The fraction of a cycle still owed survives a save, and a state that owes
-// nothing keeps the layout 1.3.5 reads.
+// The part of a cycle left over survives a save, and the record never changes
+// size: the rewind ring compares at equal offsets.
 void testStallFractionSnapshot()
 {
     Memory mem, mem2;
     TranswarpCard* tw = plug(mem, 4);
     std::vector<uint8_t> blob;
     tw->appendSnapshotState(blob);
-    assert(blob[4] == 2 && "a state that owes nothing is version 2");
-    (void)tw->slowBusCycle();                // 2 cycles, 20/64 left
-    blob.clear();
-    tw->appendSnapshotState(blob);
-    assert(blob[4] == 3);
+    const std::size_t size = blob.size();
+    uint64_t at = 0;
+    for (int i = 0; i < 40; ++i) {
+        at += static_cast<uint64_t>(tw->slowBusCycle(at)) + 3;
+        blob.clear();
+        tw->appendSnapshotState(blob);
+        assert(blob.size() == size && "the record grew or shrank");
+    }
+    auto owed = [](const std::vector<uint8_t>& b) { return b[b.size() - 9]; };
+    assert(owed(blob) != 0);
     TranswarpCard* tw2 = plug(mem2, 4);
     tw2->loadSnapshotState(blob.data(), blob.size());
-    for (int i = 0; i < 64; ++i) assert(tw->slowBusCycle() == tw2->slowBusCycle());
+    for (int i = 0; i < 64; ++i) {
+        const int cost = tw->slowBusCycle(at);
+        assert(cost == tw2->slowBusCycle(at));
+        at += static_cast<uint64_t>(cost) + 2;
+    }
+    // A power-up owes nothing.
+    tw->onPowerCycle();
+    std::vector<uint8_t> fresh;
+    tw->appendSnapshotState(fresh);
+    assert(owed(fresh) == 0);
+    // Version 2 (1.3.5): no byte, nothing owed.
+    std::vector<uint8_t> old = blob;
+    old[4] = 2;
+    old.resize(old.size() - 9);
+    tw2->loadSnapshotState(old.data(), old.size());
+    fresh.clear();
+    tw2->appendSnapshotState(fresh);
+    assert(owed(fresh) == 0);
     TranswarpCard* tw3 = plug(mem2, 5);
     tw3->setDsw1(0x12);
     blob.pop_back();
     tw3->loadSnapshotState(blob.data(), blob.size());
     assert(tw3->dsw1() == 0x12 && "a short version 3 blob is refused whole");
-    std::printf("  ok: the owed fraction round-trips\n");
+    std::printf("  ok: the part of a cycle left over round-trips\n");
+}
+
+// The 65C02's one-cycle NOP holds an interrupt off one instruction more, from
+// a slot's ROM as from RAM: there it lasts a whole Apple cycle, several of the
+// card's.
+void testOneCycleNopFromSlotRom()
+{
+    struct Nop1 : SlotPeripheral
+    {
+        std::string_view name() const override { return "ROM of one-cycle NOPs"; }
+        uint8_t slotRomRead(uint8_t) override { return 0x03; }
+    };
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    (void)plug(mem, 4);
+    mem.slotBus().plug(5, std::make_unique<Nop1>());
+    for (const uint16_t pc : {0x0C00, 0xC510}) {
+        for (int i = 0; i < 8; ++i) mem.memWrite(static_cast<uint16_t>(0x0C00 + i), 0x03);
+        cpu.setIRQ(0);
+        cpu.setStatusRegister(0x20);
+        cpu.setProgramCounter(pc);
+        cpu.step();
+        cpu.setIRQ(1);
+        cpu.step();
+        assert(cpu.getProgramCounter() == pc + 2 && "the interrupt was not held off");
+        cpu.setIRQ(0);
+    }
+    std::printf("  ok: a one-cycle NOP holds an interrupt off from a slot's ROM too\n");
+}
+
+// A card on the slot bus keeps its part of a tick across the 1 MHz windows.
+void testBusClockKeepsItsRemainder()
+{
+    pom2::SlotBusClock clock;
+    clock.setBusClock(1'000'000.0);
+    double wanted = 0;
+    uint64_t ticks = 0;
+    for (int i = 0; i < 3000; ++i) {
+        clock.setCpuClock(1'000'000.0 * TranswarpCard::kFullSpeed);
+        ticks += clock.busTicks(101);
+        wanted += 101.0 / TranswarpCard::kFullSpeed;
+        clock.setCpuClock(1'000'000.0);
+        ticks += clock.busTicks(7);
+        wanted += 7;
+    }
+    assert(std::fabs(static_cast<double>(ticks) - wanted) <= 1.0 && "a slow window dropped part of a tick");
+    std::printf("  ok: the slot bus clock does not drift over 3000 slow windows\n");
 }
 
 void testBusAggregationAndAbsence()
@@ -560,7 +744,7 @@ void testTruncatedSnapshotIsIgnored()
     (void)mem.memRead(0xC070);                 // arm the joystick slow window
     std::vector<uint8_t> source;
     tw->appendSnapshotState(source);
-    assert(source.size() == 17 + TranswarpCard::kRomSize);
+    assert(source.size() == 17 + TranswarpCard::kRomSize + 9);
 
     tw->onPowerCycle();
     tw->setFullAcceleration(true);
@@ -802,7 +986,10 @@ int main()
     testRomShadow();
     testRomReloadUnderShadow();
     testOneMegahertzCycles();
-    testInternalRomOpensTheSlotWindow();
+    testRealCardSpeeds();
+    testOneCycleNopFromSlotRom();
+    testBusClockKeepsItsRemainder();
+    testInternalRomLeavesTheSlotWindow();
     testStallFractionSnapshot();
     testBusAggregationAndAbsence();
     testSnapshotRoundTrip();

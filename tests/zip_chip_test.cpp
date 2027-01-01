@@ -27,8 +27,8 @@
 //     $C05A = stop, $C05B = go — visible in Memory::cpuSpeedMultiplier AND in
 //     the cycles a frame actually burns;
 //   * unlocked + fast, a READ of $C058 skips the annunciator; a WRITE only
-//     once its instruction has run from the cache (cachedWrites). It never
-//     does;
+//     never does, and the registers $C05A-$C05F, read or written, only once
+//     their instruction has run from the cache (cachedWrites);
 //   * slot 6 ($C0E0) opens the 52 ms slow-down window under the reset mask;
 //   * a ][+ (no iieMode) decodes it too, and it is the 65C02 there: the
 //     registers, the 4 MHz frame, $C05E with the //e switches at 0, the
@@ -487,51 +487,79 @@ void cachedWrites()
         pom2::ZipChip zip;
         zip.setSoldered(soldered);
         m.setCpuSocketAccelerator(&zip);
-        const uint8_t sta[] = {0x8D, 0x59, 0xC0, 0x8D, 0x5A, 0xC0};   // STA $C059 / $C05A
-        for (int i = 0; i < 6; ++i) m.memWrite(static_cast<uint16_t>(0x0800 + i), sta[i]);
-        // One run of the STA at `pc`, AN0 cleared first; true if it set AN0.
-        auto setsAn0 = [&](uint16_t pc) {
+        // One run of `op` $C0xx at `pc` with the switch cleared first, by the
+        // board alone; true if the access moved it.
+        struct Switch { uint8_t set, clear; bool (*on)(const Memory&); };
+        const Switch an0{0x59, 0x58, [](const Memory& x) { return x.getDisplayState().an0; }};
+        const Switch an2{0x5D, 0x5C, [](const Memory& x) { return x.getDisplayState().an2; }};
+        const Switch an3{0x5F, 0x5E, [](const Memory& x) { return x.getDisplayState().an3; }};
+        const Switch gfx{0x50, 0x51, [](const Memory& x) { return !x.getDisplayState().textMode; }};
+        auto moves = [&](uint16_t pc, const Switch& s, uint8_t op = 0x8D) {
             m.setCpuSocketAccelerator(nullptr);
-            (void)m.memRead(0xC058);
+            (void)m.memRead(static_cast<uint16_t>(0xC000 + s.clear));
             m.setCpuSocketAccelerator(&zip);
+            const uint8_t code[] = {op, s.set, 0xC0};
+            for (int i = 0; i < 3; ++i) m.memWrite(static_cast<uint16_t>(pc + i), code[i]);
+            cpu.setAccumulator(s.set == 0x5F ? 0x40 : 0x00);   // the chip's own reset values
             cpu.setProgramCounter(pc);
             cpu.step();
-            return m.getDisplayState().an0;
+            return s.on(m);
         };
-        expect(setsAn0(0x0800) && setsAn0(0x0800), "locked: every write reaches the board");
-        // The four unlocking writes reach AN2, in a loop too.
-        cpu.setAccumulator(0x5A);
-        for (int i = 0; i < 4; ++i) {
-            m.setCpuSocketAccelerator(nullptr);
-            (void)m.memRead(0xC05B);         // AN1, by the board alone
-            m.setCpuSocketAccelerator(&zip);
-            cpu.setProgramCounter(0x0803);
-            cpu.step();
-        }
-        expect(zip.unlocked(), "four STA $C05A unlock");
-        expect(setsAn0(0x0800), "unlocked, first pass: fetched from the Apple, the write acts");
+        expect(moves(0x0800, an2) && moves(0x0800, an2), "locked: every write reaches the board");
+        unlock(m);
+        expect(zip.unlocked(), "unlocked");
+        expect(moves(0x0800, an2), "unlocked, first pass: fetched from the Apple, the write acts");
         if (soldered) {
-            expect(setsAn0(0x0800), "//c Plus: unlocked writes reach the board, cached or not");
+            expect(moves(0x0800, an2), "//c Plus: unlocked writes reach the board, cached or not");
             continue;
         }
-        expect(!setsAn0(0x0800), "unlocked, second pass: from the cache, the write stays in the chip");
+        expect(!moves(0x0800, an2), "unlocked, second pass: from the cache, the write stays in the chip");
+        expect(moves(0x0810, an3) && !moves(0x0810, an3), "$C05F too");
+        expect(!moves(0x0800, an2), "and the first instruction is still remembered");
+        expect(moves(0x0806, an3, 0xAD) && !moves(0x0806, an3, 0xAD), "a read follows the same rule");
+        expect(moves(0x0809, gfx) && moves(0x0809, gfx), "$C050 is no register of the chip's");
+        expect(moves(0x080C, an0) && moves(0x080C, an0), "nor is $C059: the manual names $C05A-$C05F");
+        expect(moves(0x0820, an2) && moves(0x0800, an2) && !moves(0x0800, an2),
+               "another instruction in the same entry is not taken for this one");
+
+        // The host's writes are no instruction, wherever the CPU is parked.
+        for (int i = 0; i < 3; ++i) {
+            m.setUnattributedAccess(true);
+            m.memWrite(0xC05E, 0);
+            expect(!m.getDisplayState().an3, "the host's $C05E reaches the board");
+            m.memWrite(0xC05F, 0x40);
+            m.setUnattributedAccess(false);
+            expect(m.getDisplayState().an3, "the host's $C05F reaches the board");
+        }
+
+        // $C05F bit 7: language card memory is not cached.
+        (void)m.memRead(0xC083);
+        (void)m.memRead(0xC083);
+        expect(moves(0xD01A, an2) && !moves(0xD01A, an2), "language card code is cached at reset");
+        m.memWrite(0xC05F, 0xC0);
+        expect(moves(0xD01A, an2) && moves(0xD01A, an2), "$C05F bit 7: it is not");
+        m.memWrite(0xC05F, 0x40);
 
         // The state carries what the cache knows.
+        expect(!moves(0x0800, an2), "still cached");
         std::vector<uint8_t> blob;
         zip.appendSnapshotState(blob);
         zip.onReset(0);
+        for (int i = 0; i < 4; ++i) m.memWrite(0xC05A, 0x5A);
+        expect(moves(0x0800, an2), "a reset empties the cache");
+        zip.onReset(0);
         expect(zip.loadSnapshotState(blob.data(), blob.size()), "the blob loads");
-        expect(!setsAn0(0x0800), "a restored chip still has the code in its cache");
+        expect(!moves(0x0800, an2), "a restored chip still has the code in its cache");
         blob.pop_back();
         expect(!zip.validateSnapshotState(blob.data(), blob.size()), "a short version 3 blob is refused");
 
         // A slow window fetches from the Apple; so does a stopped chip.
         (void)m.memRead(0xC0E0);
-        expect(zip.delayActive(m.getCycleCounter()) && setsAn0(0x0800), "in a slow window the write acts");
+        expect(zip.delayActive(m.getCycleCounter()) && moves(0x0800, an2), "in a slow window the write acts");
         m.advanceCycles(400000);
-        expect(!setsAn0(0x0800), "the window over, from the cache again");
+        expect(!moves(0x0800, an2), "the window over, from the cache again");
         m.memWrite(0xC05A, 0x00);
-        expect(!zip.fast() && setsAn0(0x0800), "a disabled chip sends the write on");
+        expect(!zip.fast() && moves(0x0810, an3), "a disabled chip sends the write on");
     }
 }
 

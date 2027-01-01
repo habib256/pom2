@@ -475,9 +475,9 @@ public:
     virtual bool awaitsHostWork() const { return false; }
     virtual bool snoopsBus() const { return false; }
     /// The snooping accelerator's 6502 makes one bus cycle at the Apple's
-    /// 1 MHz: how many of its own cycles that costs beyond the one counted,
-    /// now. Memory lengthens the instruction by as much (noteSlowBusCycle).
-    virtual int slowBusCycle() { return 0; }
+    /// 1 MHz, starting at 6502 cycle `at`: how many of its own cycles that
+    /// costs beyond the one counted, the wait for it included. Memory lengthens the instruction by as much (noteSlowBusCycle).
+    virtual int slowBusCycle(uint64_t at) { (void)at; return 0; }
     virtual bool busSnoop(uint16_t /*addr*/, bool /*isWrite*/, uint8_t /*value*/)
     {
         return false;

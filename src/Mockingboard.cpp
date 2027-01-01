@@ -574,7 +574,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         //
         // Phase 0, NOT the CPU clock: an accelerator (TransWarp 3.3x, the
         // //c+ 4x) speeds the 6502 and leaves phase 0 alone. Deriving this
-        // from `cpuClockHz` put every note 3.5x sharp under a TransWarp.
+        // from `cpuClockHz` put every note that much sharp under a TransWarp.
         // The speed menu's pacing k is another matter: it scales the whole
         // universe, so the generators run on the SAME paced clock as the
         // replay cursor above — x2 is an octave up as well as twice the

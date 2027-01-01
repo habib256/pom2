@@ -64,7 +64,7 @@
 // Transwarp will execute 53 clock cycles" (52 whole ones in 15, and the slow
 // one), and [A] "the very highest factor I
 // could coax out of my board was about 3.3". kFullSpeed is that 53/16, as an
-// average: POM2 does not place each refresh. [F] Half speed is the same count
+// average: POM2 does not place each refresh, nor the card's wait for it. [F] Half speed is the same count
 // at 1.75, 26 + 1 in 16; no source gives or measures it. Settled by a counted loop
 // against the VBL on a real card with block 1 switch 8 CLOSED.
 // [A] The card takes its clock from the bus:
@@ -136,28 +136,54 @@
 // 20 µs "should be more than enough", a guess. Neither the manual nor AAL
 // mentions the paddle window, which is MAME's own reasoning: [F] whether the
 // board has one, and its length; settled by timing a loop after one $C070
-// read, all block 2 switches CLOSED but 8, on a real card. A //e's
-// INTERNAL-ROM accesses to $C100-$C7FF open the window too: [D] MAME's dma_r
-// (transwarp.cpp:259-279 @ mame0289) sees every address the card drives
-// (Memory::noteSlowBusCycle). The Disk II keeps its own real time under the card (setMachineCpuClock
+// read, all block 2 switches CLOSED but 8, on a real card.
+// A //e's INTERNAL-ROM accesses to $C100-$C7FF do not open the window. [D]
+// MAME's dma_r (transwarp.cpp:259-279 @ mame0289) sees every address the card
+// drives, but for 20 µs; with the board's half second, 40-column text output
+// ($C1xx-$C2xx) would hold at 1 MHz a //e set as [B] manual p. 5 Fig. 2 draws
+// it (slots 2, 4, 6), where p. 3 promises "a very small effect on the overall
+// TransWarp speed". [F] what the board's decoder does; settled by switch 2 of
+// block 2 OPEN and a long 40-column listing timed against the VBL.
+// The Disk II keeps its own real time under the card (setMachineCpuClock
 // against setStandardClock), so the fast 6502 meets it that much more often.
+// A change of speed acts from the next instruction: in the one that opens a
+// window, the accesses after the first are not charged (§ below), 1.5 Apple
+// cycles at most.
 //
 // ─── The 1 MHz cycles ───────────────────────────────────────────────────
 //
 // [B] AAL 6:6: "Reads from and writes to any address in the range $C000-$CFFF
 // will slow down to 1 MHz for one cycle", and a write to $400-$BFF or
 // $2000-$5FFF "is "written through" to the motherboard RAM" ([F] the aux bank
-// too: the article says "any address"); reads there come from the card's RAM at full speed. slowBusCycle()
-// gives what such a cycle costs in the card's own, and Memory lengthens the
-// instruction by it (noteSlowBusCycle; screen writes reach it by the
-// `writable[]` diversion, setScreenWriteThrough). Nothing is charged while the
-// card runs at 1 MHz. [A] AAL 6:6 measured 2.0x on a loop storing into $800;
-// a run of STA absolute comes to 2.10x here. [F] The difference fits a wait
-// for the motherboard's next phase 0 before each such write (4 cycles of the
-// card's then take exactly 2 of the Apple's), which no source states: not
-// modelled. Settled by timing 1, 2, 3 NOPs between stores on a real card.
-// Not modelled either: RamWorks banks past the second. AAL: "usable but at
-// "only" 1 MHz"; manual v1.1 p. 7 says all run fast. Two [B] that disagree;
+// too: the article says "any address"). [B] Manual v1.1 p. 7 (OCR): "The
+// Apple's memory is used only for video display of text and graphics, which
+// requires the 1 MHz rate." Reads there come from the card's RAM at full speed.
+// slowBusCycle() gives what such a cycle costs in the card's own, and Memory
+// lengthens the instruction by it (noteSlowBusCycle; screen writes reach it by
+// the `writable[]` diversion, setScreenWriteThrough). Nothing is charged while
+// the card runs at 1 MHz.
+// The card waits for the Apple's next cycle to begin, then takes a whole one.
+// No text says so; the speeds measured on real cards do. [A by report]
+// ReActiveMicro, wiki.reactivemicro.com/Accelerator_Speeds, SpeedTest 2.2.2 on
+// a //e, "AE TransWarp 3.6MHz", read 2027-01-01; stock time / card time:
+//
+//     test                      real    POM2   without the wait
+//     memory write ($4000)      2.02x   2.06   2.21
+//     direct text writes        1.72x   1.76   2.33
+//     direct lo-res writes      2.31x   2.35   2.68
+//     hi-res fill               2.73x   2.74   2.74
+//     memory read               3.22x   3.31   3.31
+//
+// and [A] AAL 6:6 measured 2.0x on a loop storing into $800: 2.00 here. The
+// wait is counted from the end of the last such access, in the card's own
+// cycles (3.5 to an Apple cycle), not at the average speed: ten cycles between
+// two stores fit in three of the Apple's (2.86), which the average (3.02)
+// would miss by a hair and lose a whole one. [F] That $C000-$CFFF waits too: the same
+// bus, but none of these tests shows it; settled by LDA $C000 in a loop with
+// 0 to 3 NOPs, timed.
+// Not modelled: RamWorks banks past the second. AAL: "usable but at
+// "only" 1 MHz"; manual v1.1 p. 7 says all run fast. A third [B], A+ April 1989
+// p. 24 (page image), gives the card "main memory and the first 64K bank" only;
 // settled by the same loop run from bank 3.
 //
 // ─── When the speed is read ──────────────────────────────────────────────
@@ -316,7 +342,7 @@ public:
     bool snoopsBus() const override { return true; }
     bool busSnoop(uint16_t addr, bool isWrite, uint8_t value) override;
 
-    int  slowBusCycle() override;
+    int  slowBusCycle(uint64_t at) override;
     void advanceCycles(int cycles) override;
     /// The standard's clock (1 022 727 NTSC / 1 015 625 PAL): what a
     /// microsecond of a slow window is worth in 1 MHz cycles.
@@ -373,7 +399,8 @@ private:
     // MAME's emu_timer, in CPU cycles instead of attotime: counted down by
     // advanceCycles, which is the only clock a slot card gets here.
     int slowCycles_ = 0;
-    int stall64_ = 0;      // slowBusCycle: 64ths of a cycle owed, 0..63
+    int stall16_ = 0;      // slowBusCycle: 16ths of a cycle left over, 0..15
+    uint64_t lastSlowEnd_ = 0;   // the 6502 cycle its last 1 MHz access ended on
     double standardHz_ = POM2_CPU_CLOCK_HZ;   // setStandardClock; NTSC until told
 
     bool    shadowing_ = false;

@@ -1923,7 +1923,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         return v;
     }
 
-    if (slots.busSnooper()) noteSlowBusCycle(addr);   // a TransWarp's 1 MHz cycle
+    if (slots.busSnooper()) noteSlowBusCycle();   // a TransWarp's 1 MHz cycle
     // Diagnostic: $C000-$C0FF reads, for the hang detector.
     if (addr <= 0xC0FF) noteIoRead(addr);
 
@@ -2186,7 +2186,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // Fast path: writable RAM and Language Card overlay for $D000-$FFFF.
     if (addr < 0xC000) {
         if (!ramWritable(addr)) return;
-        if (writeThrough_ && inScreenRam(addr)) noteSlowBusCycle(addr);   // TransWarp
+        if (writeThrough_ && inScreenRam(addr)) noteSlowBusCycle();   // TransWarp
         if (videoWriteLogCovers(addr)) noteVideoWrite(addr, value);   // MemoryVideoLog.cpp
         // Diagnostic: writes to $0400 while the IIe reboot trace is armed — an
         // 'M' landing there after Choplifter's title screen.
@@ -2256,7 +2256,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // outside slot 5's device select closes the punched card's $C800 window.
     // BEFORE the soft-switch early return: the firmware WRITES them too (STA
     // $C00D, [C] 3420033a.256 $CEAD); left open, JSR $CExx ran the card bank.
-    if (slots.busSnooper()) noteSlowBusCycle(addr);   // as on the read side
+    if (slots.busSnooper()) noteSlowBusCycle();   // as on the read side
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;

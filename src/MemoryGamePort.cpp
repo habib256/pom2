@@ -152,11 +152,18 @@ bool Memory::accelRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
     return took;
 }
 
+// The access is made by an instruction the chip runs from its cache. Only the
+// 6502 in the socket has one: not an accelerator card's, a Z80, nor the host
+// (Paint's display hold, the debugger), whose parked PC names nothing.
+bool Memory::accelCached(pom2::CpuSocketAccelerator& a, uint16_t addr)
+{
+    return cpu && !unattributedAccess_ && timingAccel() == &a && !slots.dmaClaimant() &&
+           a.staysInChip(static_cast<uint8_t>(addr), accelNow(), cpu->getProgramCounter());
+}
+
 bool Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
 {
-    // The 6502 in the socket makes the access: not an accelerator card's, nor a Z80.
-    const bool kept = cpu && timingAccel() == &a && !slots.dmaClaimant() &&
-                      a.writeStaysInChip(static_cast<uint8_t>(addr), accelNow(), cpu->getProgramCounter());
+    const bool kept = accelCached(a, addr);
     const double before = a.cpuSpeedMultiplier(cycleCounter);
     a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
     if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
@@ -169,21 +176,19 @@ bool Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t va
 // its own cycles and the instruction under way lasts that much longer, so
 // every device, the beam and the frame budget see the time pass. Called on
 // the slow paths only. A card's own processor (SoftCard) has no 6502
-// instruction to lengthen: not charged. Nor has the host (a program loaded
-// through memWrite): one instruction never owes kMaxOwed, its eight accesses
-// at most, so a host's thousands cannot pile up on the next one.
-void Memory::noteSlowBusCycle(uint16_t addr)
+// instruction to lengthen: not charged. Nor has the host when it says so
+// (setUnattributedAccess: the debugger, Paint, the SDK). A block the host
+// writes for the guest inside an instruction (FujiNetCard) is bounded: an
+// instruction's own accesses, eight at most, never reach kMaxOwed.
+void Memory::noteSlowBusCycle()
 {
     SlotPeripheral* card = slots.busSnooper();
-    if (!card) return;
-    const int extra = (cpu && !slots.dmaClaimant()) ? card->slowBusCycle() : 0;
-    constexpr int kMaxOwed = 32;
-    if (extra > 0 && cpu->getCurrentInstructionCycles() < kMaxOwed)
-        cpu->setInFlightCycles(cpu->getCurrentInstructionCycles() + extra);
-    // The card sees the address, whoever answers it: a //e's internal ROM at
-    // $C100-$C7FF never reaches SlotBus, which tells the card of the others.
-    // [D] MAME transwarp.cpp:259-279 @ mame0289 (dma_r), every address.
-    if (addr >= 0xC100 && addr <= 0xC7FF) (void)card->busSnoop(addr, false, 0);
+    constexpr int kMaxOwed = 40;
+    if (!card || !cpu || unattributedAccess_ || cpu->getCurrentInstructionCycles() >= kMaxOwed) return;
+    // Another card may hold the whole machine below its clock (the Mountain
+    // MusicSystem's DMA): the bus is the slower one, and nothing is owed.
+    if (slots.dmaClaimant() || slots.cpuSpeedMultiplier() <= 1.0) return;
+    cpu->setInFlightCycles(cpu->getCurrentInstructionCycles() + card->slowBusCycle(accessCycle()));
 }
 
 // While a Zip counts its four $5A writes, ANY other write cancels the count
@@ -249,14 +254,14 @@ uint8_t Memory::zipStateByte() const
 }
 
 // A read the Zip answers: the motherboard switch still acts unless the chip
-// says it runs from cache (ReadResult::skipMotherboard).
+// says it runs from cache (ReadResult::skipMotherboard, staysInChip).
 bool Memory::accelIoRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
 {
     const uint8_t low = static_cast<uint8_t>(addr);
     const auto r = a.ioRead(low, accelNow(), low == 0x5E ? zipStateByte() : 0,
                             videoAccessCycle());
     if (!r.answer) return false;
-    if (!r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
+    if (!accelCached(a, addr) && !r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
     v = r.value;
     return true;
 }

@@ -114,8 +114,8 @@ void checkAgrees(EmulationController& c, const char* what)
 // clock), which a TransWarp leaves alone. Before 2026-09-29 the fan-out
 // handed the card 3.5x and its VIAs ticked once per CPU cycle, so T1-paced
 // music ran 3.5x fast. Arm a one-shot T1 at $FFFF and let one frame of NOPs
-// run at 3.5x: the timer must have moved one frame of BUS ticks (17 045),
-// not one frame of CPU cycles (~59 657).
+// run at 3.3x: the timer must have moved one frame of BUS ticks (17 045),
+// not one frame of CPU cycles (~56 460).
 void checkMockingboardStaysOnPhase0()
 {
     auto c = makeWithTranswarp();
@@ -130,7 +130,7 @@ void checkMockingboardStaysOnPhase0()
     // What Slot Config Apply does after a replug: both clocks, to every card.
     c->setVideoStandard(VideoStandard::NTSC);
     loadNops(*c);
-    c->tickFrame();                          // settle the 3.5x fan-out
+    c->tickFrame();                          // settle the 3.3x fan-out
     uint16_t before;
     {
         auto st = c->lockState();
@@ -151,7 +151,7 @@ void checkMockingboardStaysOnPhase0()
     }
     (void)cpuCycles;
     const int ticks = static_cast<uint16_t>(before - after);
-    std::printf("  Mockingboard T1 over one 3.5x frame: %d ticks "
+    std::printf("  Mockingboard T1 over one 3.3x frame: %d ticks "
                 "(phase 0 wants ~%d)\n", ticks, kBase);
     assert(c->emulatedCpuClockHz() > kNominal * 3.0 &&
            "the fixture is supposed to run accelerated");
@@ -337,7 +337,7 @@ void checkAuxSlotFollowsSpeedMenu()
 
 // The //e aux slot is SlotBus slot 0 (PremiumSoftCard::kAuxSlot), and every
 // clock fan-out walked slots 1-7: the Premium SoftCard's Z80 divided by the
-// stock NTSC 1 022 727 Hz for ever — 0.7 % fast on PAL, ~3.5x under a
+// stock NTSC 1 022 727 Hz for ever — 0.7 % fast on PAL, ~3.3x under a
 // TransWarp, 4x under a FASTChip.
 void checkAuxSlotGetsTheClock()
 {
@@ -352,7 +352,7 @@ void checkAuxSlotGetsTheClock()
     }
     loadNops(*c);
     for (int i = 0; i < 3; ++i) c->tickFrame();
-    std::printf("  aux-slot card at 3.5x: holds %9.0f Hz, machine %9.0f Hz\n",
+    std::printf("  aux-slot card at 3.3x: holds %9.0f Hz, machine %9.0f Hz\n",
                 psc->cpuClockHz(), c->machineCpuClockHz());
     assert(std::fabs(psc->cpuClockHz() - c->machineCpuClockHz()) < 1.0 &&
            "the accelerator fan-out skipped the //e aux slot");
@@ -391,7 +391,7 @@ void testRatioFollowsTheAcceleratorAway()
 int main()
 {
     testRatioFollowsTheAcceleratorAway();
-    // 1. Steady 3.5x: nothing to get wrong, and it must stay right.
+    // 1. Steady 3.3x: nothing to get wrong, and it must stay right.
     {
         auto c = makeWithTranswarp();
         loadNops(*c);
@@ -415,7 +415,7 @@ int main()
         checkAgrees(*c, "window opens mid-frame");
     }
     // 4. ...and the mirror: a frame that begins inside a window and leaves
-    //    it. The frame ends at 3.5x, so the devices must be holding
+    //    it. The frame ends at 3.3x, so the devices must be holding
     //    3 579 544 Hz — a frame-granular fan-out leaves them on 1 022 727.
     {
         auto c = makeWithTranswarp();

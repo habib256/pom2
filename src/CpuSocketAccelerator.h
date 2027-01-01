@@ -60,13 +60,13 @@ public:
                               uint64_t stockNow) = 0;
 
     /// A write of `value` to $C000+`low`. It reaches the motherboard as
-    /// well (MAME calls `do_io` on every one) unless writeStaysInChip.
+    /// well (MAME calls `do_io` on every one) unless staysInChip.
     virtual void ioWrite(uint8_t low, uint8_t value, uint64_t now) = 0;
 
-    /// Asked before ioWrite: the chip keeps this write to itself and the
-    /// motherboard switch does NOT act. `pc` is the 6502's program counter at
+    /// Asked before ioWrite, and after an ioRead that answered: the chip
+    /// keeps this access to itself and the motherboard switch does NOT act. `pc` is the 6502's program counter at
     /// the access, which names the instruction.
-    virtual bool writeStaysInChip(uint8_t low, uint64_t now, uint16_t pc)
+    virtual bool staysInChip(uint8_t low, uint64_t now, uint16_t pc)
     { (void)low; (void)now; (void)pc; return false; }
 
     /// An unlock sequence is under way: Memory then reports a write outside

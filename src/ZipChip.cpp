@@ -112,10 +112,11 @@ void ZipChip::onReset(uint64_t /*now*/)
 }
 
 // ZipChip.h § Register interface: the manual's p. 24 rule.
-bool ZipChip::writeStaysInChip(uint8_t low, uint64_t now, uint16_t pc)
+bool ZipChip::staysInChip(uint8_t low, uint64_t now, uint16_t pc)
 {
-    if (soldered_ || !unlocked_ || (low & 0xF8) != 0x58) return false;
+    if (soldered_ || !unlocked_ || low < 0x5A || low > 0x5F) return false;
     if (!fast_ || now < slowUntil_) return false;   // fetched from the Apple
+    if ((gameIo_ & 0x80) && pc >= 0xD000) return false;   // language card not cached
     uint16_t& tag = cachedPc_[pc % cachedPc_.size()];
     const bool cached = pc != 0 && tag == pc;
     tag = pc;
@@ -154,9 +155,11 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
     if (!unlocked_ || (low & 0xF8) != 0x58) return r;
 
     // :2186-2195 — the annunciator side effect is skipped when unlocked AND
-    // fast; :2197-2233 — the register values.
+    // fast. Kept for the soldered part, and for $C058/$C059, which the manual
+    // does not name; a socket Zip's registers follow the manual (staysInChip).
+    // :2197-2233 — the register values.
     r.answer = true;
-    r.skipMotherboard = fast_;
+    r.skipMotherboard = fast_ && (soldered_ || low < 0x5A);
     switch (low) {
         case 0x58: r.value = 0xC0; break;     // "undocumented, not floating bus"
         case 0x59: r.value = 0x20; break;

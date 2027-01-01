@@ -7,7 +7,7 @@
 // re-read per 4096-cycle chunk. Three frames through the single-threaded
 // tickFrame() path: no window (full 3.3×), a window open from the first
 // cycle (1× throughout), and a window opening a third of the way in — the
-// case per-frame sampling got wrong by a factor of ~2.7.
+// case per-frame sampling got wrong by a factor of ~2.6.
 
 #include "EmulationController.h"
 #include "M6502.h"
