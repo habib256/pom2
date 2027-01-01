@@ -10,6 +10,8 @@ import tempfile
 import time
 import zlib
 
+import peripheral_media
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -241,9 +243,9 @@ def shared_disk(tool, dos, tmp):
 
 
 def media(name, digest, tmp):
-    if name not in os.environ:
+    source = peripheral_media.find(name)
+    if source is None:
         sys.exit(77)
-    source = Path(os.environ[name])
     if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
         raise ValueError(f"{name}: unexpected disk revision")
     disk = tmp / source.name

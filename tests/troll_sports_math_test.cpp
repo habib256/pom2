@@ -5,6 +5,7 @@
 #include "ResourcePaths.h"
 #include "SmartPortHub.h"
 #include "Sha256.h"
+#include "Utf8Path.h"
 #include <iterator>
 #include <vector>
 
@@ -30,12 +31,13 @@ constexpr uint32_t kMamePage = 0xE2042ED4, kCassoPage = 0x35B52330;
 int runToPrompt(const char* machine, bool cassoRam)
 {
     const bool internal = std::string(machine) == "iicplus";
-    const char* disk = std::getenv("POM2_TROLL_WOZ");
+    const char* named = std::getenv("POM2_TROLL_WOZ");
+    const std::string disk = named ? named : pom2::findResource("disks_3.5/TrollSportsMath.woz");
     const auto rom = pom2::findResource(internal ? "roms/apple2cp.rom" : "roms/apple2e.rom");
-    if (!disk) return 77;
+    if (disk.empty()) return 77;
 
     if (rom.empty()) return 77;
-    std::ifstream file(disk, std::ios::binary);
+    std::ifstream file(pom2::fsPath(disk), std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
     if (pom2::sha256Hex(bytes.data(), bytes.size()) !=
         "d8f5e3e7a0ace326689af0afd16503c4327b1f38d3db3d233c4877e1948dfc1f") return 1;

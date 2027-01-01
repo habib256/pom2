@@ -31,7 +31,7 @@ What is tracked:
 
 - Every dump and third-party disk the tests open is in **archive.org `pom2_media_20261119_1827`** — `tools/fetch_test_media.py` downloads it and checks each file against `tools/test_media.sha256` (CI runs it in every build/test job; run it once in a fresh clone).
 - Four dumps come from the ROM archive below instead (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C: `tools/test_firmware.sha256`, read by the same script).
-- The scenario disks and card firmware of the guest-peripheral tests (UniDisk, SCSI Rev C, ProFile ROMs, several WOZ titles) are a second list, `tools/peripheral_test_media.json`, fetched by `tools/fetch_peripheral_test_media.py` from their own hosts (hash-pinned) into a cache and handed to the tests through `POM2_*` environment variables.
+- The scenario disks and card firmware of the guest-peripheral tests (UniDisk, SCSI Rev C, ProFile ROMs, several WOZ titles) are a second list, `tools/peripheral_test_media.json`, fetched by `tools/fetch_peripheral_test_media.py` from their own hosts (hash-pinned). Run without an argument it puts them in `roms/`, `disks_5.4/` and `disks_3.5/` (git-ignored; a file already there is never replaced), where the tests look by themselves (`tests/peripheral_media.py`); CI gives it a cache folder instead and the tests get the `POM2_*` environment variables, which win when set.
 
 ### Running without Apple's Disk II PROMs
 

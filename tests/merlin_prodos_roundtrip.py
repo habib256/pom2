@@ -7,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 
+import peripheral_media
+
 
 def main():
-    source = os.environ.get("POM2_MERLIN_PRO_DISK")
+    source = peripheral_media.find("POM2_MERLIN_PRO_DISK")
     if not source:
         return 77
     if hashlib.sha256(Path(source).read_bytes()).hexdigest() != (

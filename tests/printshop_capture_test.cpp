@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ImageWriter.h"
+#include "ResourcePaths.h"
 #include "Sha256.h"
+#include "Utf8Path.h"
 
 #include <array>
 #include <cmath>
@@ -8,13 +10,15 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <vector>
 
 int main()
 {
-    const char* path = std::getenv("POM2_PRINTSHOP_CAPTURE");
-    if (!path) return 77;
-    std::ifstream file(path, std::ios::binary);
+    const char* named = std::getenv("POM2_PRINTSHOP_CAPTURE");
+    const std::string path = named ? named : pom2::findResource("disks_5.4/dsk/printshop-color-testpage.bin");
+    if (path.empty()) return 77;
+    std::ifstream file(pom2::fsPath(path), std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
     if (bytes.size() != 2097 || pom2::sha256Hex(bytes.data(), bytes.size()) !=
         "2871a11c8eb12f5b3545807daa84954cde6ebae314131a3033f845efd539b287") return 1;

@@ -1,12 +1,13 @@
 """Wizardry 2.1: same 560 sectors, two angular layouts, one protection check."""
 import hashlib
-import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
+
+import peripheral_media
 
 SOURCE_SHA = "ef412f6871bf0f90918d7d06a91123df004bfc60ac7e3e6ae65c19ae78946c04"
 SECTORS_SHA = "c22cbca251a7229ab9b348984743b073143747a97020e2728c0a9410a6fb05ee"
@@ -85,7 +86,7 @@ def layouts(source):
 
 
 def main():
-    source = os.environ.get("POM2_WIZARDRY_WOZ")
+    source = peripheral_media.find("POM2_WIZARDRY_WOZ")
     if not source:
         return 77
     raw = Path(source).read_bytes()

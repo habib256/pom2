@@ -3,11 +3,12 @@ STORY.Z3 uses https://eblong.com/infocom/gamefiles/zork1-r88-s840726.z3.
 """
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+import peripheral_media
 
 
 def digest(path):
@@ -21,7 +22,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         output = Path(work) / "file.bin"
         for item in fixtures:
-            image = Path(os.environ.get(item["env"], root / item.get("local", "missing")))
+            image = peripheral_media.find(item["env"]) or root / item.get("local", "missing")
             if not image.is_file():
                 print(f'Missing {item["env"]}', file=sys.stderr)
                 return 77
